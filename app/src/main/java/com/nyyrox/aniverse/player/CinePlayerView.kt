@@ -1334,6 +1334,7 @@ fun CinePlayerView(
 
     // Stream Sniffer for Embed URLs
     LaunchedEffect(streamUrl) {
+        if (streamUrl.isBlank()) return@LaunchedEffect
         if (currentPositionMs > 1000L && streamChangeResumeMs == null) {
             streamChangeResumeMs = currentPositionMs
         }
@@ -1385,7 +1386,7 @@ fun CinePlayerView(
 
     // Initialize ExoPlayer when NATIVE_EXO is active
     LaunchedEffect(engineMode, sniffedStream) {
-        if (engineMode == PlayerEngineMode.NATIVE_EXO && sniffedStream != null) {
+        if (engineMode == PlayerEngineMode.NATIVE_EXO && sniffedStream != null && sniffedStream?.streamUrl?.isNotBlank() == true) {
             val adopted = MiniPlayerManager.claim(anilistId, episode, streamUrl)
             if (adopted == null) {
                 exoPlayer?.release()
@@ -1464,19 +1465,12 @@ fun CinePlayerView(
                 .setBackBuffer(30_000, false)
                 .build()
 
+            val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
                 .build()
             if (adopted != null) hasAppliedInitialSeek = true // keep adopted position, don't re-seek to saved pos
-
-            if (adopted == null) {
-            // Initialize audio track selection preference based on dub/sub mode
-            val initialAudioLang = if (isDub) "en" else "ja"
-            player.trackSelectionParameters = player.trackSelectionParameters
-                .buildUpon()
-                .setPreferredAudioLanguage(initialAudioLang)
-                .build()
 
             val allSubs = (externalSubtitles + stream.subtitles).distinctBy { it.url }
             val subtitleConfigs = allSubs.map { sub ->
@@ -1498,12 +1492,11 @@ fun CinePlayerView(
                     .build()
             }
 
-            // Playback: Direct MP4/HTTPS streams bypass local loopback proxy to avoid socket exhaustion and port drift.
+            // Playback: Remote CDN streams route through local StreamProxyServer (Capacitor CORS bypass)
             val playUrl = stream.streamUrl
             val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://")
             val isAlreadyProxy = playUrl.startsWith("http://127.0.0.1") || playUrl.startsWith("http://localhost")
-            val isDirectMp4 = isDirectStream || playUrl.contains(".mp4", ignoreCase = true)
-            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isDirectMp4) {
+            val finalPlayUrl = if (isLocalFile || isAlreadyProxy) {
                 playUrl
             } else {
                 StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
@@ -1537,16 +1530,26 @@ fun CinePlayerView(
             mediaItemBuilder.setMediaMetadata(mediaMetadata)
             val mediaItem = mediaItemBuilder.build()
 
-            if (isHlsStream) {
-                // Chunkless preparation for instant start matching Hls.js in test_shaka_player.html
-                val hlsSource = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
-                    .setAllowChunklessPreparation(!isLocalFile)
-                    .createMediaSource(mediaItem)
-                player.setMediaSource(hlsSource)
-            } else {
-                player.setMediaItem(mediaItem)
-            }
-            player.setPlaybackSpeed(1.0f)
+            if (adopted == null) {
+                // Initialize audio track selection preference based on dub/sub mode
+                val initialAudioLang = if (isDub) "en" else "ja"
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .setPreferredAudioLanguage(initialAudioLang)
+                    .build()
+
+                if (isHlsStream) {
+                    // Chunkless preparation for instant start matching Hls.js in test_shaka_player.html
+                    val hlsSource = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
+                        .setAllowChunklessPreparation(!isLocalFile)
+                        .createMediaSource(mediaItem)
+                    player.setMediaSource(hlsSource)
+                } else {
+                    val progressiveSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSourceFactory)
+                        .createMediaSource(mediaItem)
+                    player.setMediaSource(progressiveSource)
+                }
+                player.setPlaybackSpeed(1.0f)
             }
 
             val playerListener = object : Player.Listener {
@@ -1737,6 +1740,48 @@ fun CinePlayerView(
                     playbackErrorCode = "$codeName ($code)"
                     playbackErrorInfo = issueMsg
                     android.util.Log.e("CinePlayerView", "Player error: $codeName ($code): $issueMsg", error)
+
+                    // If stream fails with network or bad HTTP status, auto dual-fallback (Proxy <-> Direct)
+                    if (!isLocalFile && (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) {
+                        val currentPlayUri = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                        if (currentPlayUri.startsWith("http://127.0.0.1") || currentPlayUri.startsWith("http://localhost")) {
+                            // Proxy had an issue, fallback directly to remote CDN stream with headers
+                            val rawUrl = stream.streamUrl
+                            android.util.Log.w("CinePlayerView", "Proxy failed ($code), trying direct remote CDN stream: $rawUrl")
+                            val directItem = mediaItem.buildUpon().setUri(Uri.parse(rawUrl)).build()
+                            val directSource = if (isHlsStream) {
+                                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
+                                    .createMediaSource(directItem)
+                            } else {
+                                androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSourceFactory)
+                                    .createMediaSource(directItem)
+                            }
+                            playbackErrorCode = null
+                            player.setMediaSource(directSource)
+                            player.prepare()
+                            player.playWhenReady = true
+                            return
+                        } else {
+                            // Direct failed, fallback via local StreamProxyServer (Capacitor CORS bypass)
+                            val proxyUrl = StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
+                            android.util.Log.w("CinePlayerView", "Direct stream failed ($code), trying fallback via StreamProxyServer: $proxyUrl")
+                            val fallbackItem = mediaItem.buildUpon().setUri(Uri.parse(proxyUrl)).build()
+                            val fallbackSource = if (isHlsStream) {
+                                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(
+                                    androidx.media3.datasource.DefaultDataSource.Factory(context)
+                                ).createMediaSource(fallbackItem)
+                            } else {
+                                androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                                    androidx.media3.datasource.DefaultDataSource.Factory(context)
+                                ).createMediaSource(fallbackItem)
+                            }
+                            playbackErrorCode = null
+                            player.setMediaSource(fallbackSource)
+                            player.prepare()
+                            player.playWhenReady = true
+                            return
+                        }
+                    }
 
                     // If ExoPlayer fails on a sniffed stream (e.g. HTTP 403 / 2004 or CDN CORS token expired), fallback to Iframe player
                     if (engineMode == PlayerEngineMode.NATIVE_EXO && sniffedStream != null && streamUrl != sniffedStream?.streamUrl) {

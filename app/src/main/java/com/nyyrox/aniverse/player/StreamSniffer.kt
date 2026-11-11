@@ -134,6 +134,10 @@ object StreamSniffer {
                         userAgentString = TARGET_UA
                         cacheMode = WebSettings.LOAD_NO_CACHE
                         mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        allowFileAccess = true
+                        allowContentAccess = true
+                        allowFileAccessFromFileURLs = true
+                        allowUniversalAccessFromFileURLs = true
                     }
 
                     CookieManager.getInstance().setAcceptCookie(true)

@@ -420,52 +420,54 @@ fun MoviePlayerScreen(
                 }
             ) {
                 if (currentServer.isDirect) {
-                    if (isLoadingStream && streamResult == null) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(32.dp))
-                                Text(text = "Resolving direct stream…", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                            }
-                        }
-                    } else if (streamError != null && currentStreamUrl.isBlank()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(24.dp)
-                            ) {
-                                Icon(Icons.Default.Warning, null, tint = Color(0xFFFF5252), modifier = Modifier.size(28.dp))
-                                Text(text = streamError ?: "Stream error", color = Color.White, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color(0xFF2A2A32))
-                                            .clickable { loadMovieBoxStream() }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("Retry MovieBox", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    val fallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
-                                    if (fallback != null) {
+                    if (isLoadingStream || currentStreamUrl.isBlank()) {
+                        if (streamError != null && currentStreamUrl.isBlank()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(24.dp)
+                                ) {
+                                    Icon(Icons.Default.Warning, null, tint = Color(0xFFFF5252), modifier = Modifier.size(28.dp))
+                                    Text(text = streamError ?: "Stream error", color = Color.White, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
-                                                .background(p.accentBrush)
-                                                .clickable { switchToServer(fallback.id) }
+                                                .background(Color(0xFF2A2A32))
+                                                .clickable { loadMovieBoxStream() }
                                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                         ) {
-                                            Text("Switch to ${fallback.label}", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("Retry MovieBox", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        val fallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
+                                        if (fallback != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(p.accentBrush)
+                                                    .clickable { switchToServer(fallback.id) }
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Switch to ${fallback.label}", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }
                             }
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(32.dp))
+                                    Text(text = "Resolving direct stream…", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                                }
+                            }
                         }
                     } else {
-                        key(currentSeason, currentEpisode, selectedServerId, selectedDub) {
+                        key(currentSeason, currentEpisode, selectedServerId, selectedDub, currentStreamUrl) {
                             val activeStreamObj = streamResult?.streams?.find { it.quality == selectedQuality } ?: streamResult?.streams?.firstOrNull()
                             val effectiveStreamHeaders = activeStreamObj?.headers?.takeIf { it.isNotEmpty() }
                                 ?: streamResult?.headers

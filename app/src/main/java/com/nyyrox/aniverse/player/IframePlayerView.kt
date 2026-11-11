@@ -210,6 +210,8 @@ fun IframePlayerView(
                             cacheMode = WebSettings.LOAD_DEFAULT
                             allowFileAccess = true
                             allowContentAccess = true
+                            allowFileAccessFromFileURLs = true
+                            allowUniversalAccessFromFileURLs = true
                             setSupportMultipleWindows(false)
                             javaScriptCanOpenWindowsAutomatically = false
                             userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
