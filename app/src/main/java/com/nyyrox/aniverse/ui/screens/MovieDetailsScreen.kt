@@ -95,6 +95,8 @@ import com.nyyrox.aniverse.data.movie.MovieEpisode
 import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.toAnime
+import com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet
+import com.nyyrox.aniverse.data.download.DownloadManager.Companion.normalizeTmdbImageUrl
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -998,6 +1000,46 @@ fun MovieDetailsScreen(
                         }
                     }
                 }
+            }
+
+            if (showDownloadOptionsSheet) {
+                val fullPoster = normalizeTmdbImageUrl(details?.poster ?: cachedPoster ?: savedHistory?.poster, isBackdrop = false)
+                val fullBackdrop = normalizeTmdbImageUrl(details?.backdrop ?: savedHistory?.backdrop ?: details?.poster, isBackdrop = true)
+                DownloadMovieOptionsSheet(
+                    movieId = id,
+                    title = details?.title ?: cachedTitle ?: savedHistory?.title ?: "Movie",
+                    type = type,
+                    season = downloadTargetSeason,
+                    episode = downloadTargetEpisode,
+                    episodeTitle = downloadTargetEpTitle ?: if (isTv) "S$downloadTargetSeason E$downloadTargetEpisode" else null,
+                    poster = fullPoster,
+                    backdrop = fullBackdrop,
+                    overview = details?.overview,
+                    year = details?.year,
+                    onDismiss = { showDownloadOptionsSheet = false },
+                    onStartDownload = { quality, dubId ->
+                        showDownloadOptionsSheet = false
+                        downloadManager.downloadMovie(
+                            id = id,
+                            title = details?.title ?: cachedTitle ?: savedHistory?.title ?: "Movie",
+                            poster = fullPoster,
+                            backdrop = fullBackdrop,
+                            overview = details?.overview,
+                            year = details?.year,
+                            type = type,
+                            season = downloadTargetSeason,
+                            episode = downloadTargetEpisode,
+                            episodeTitle = downloadTargetEpTitle ?: if (isTv) "S$downloadTargetSeason E$downloadTargetEpisode" else null,
+                            quality = quality,
+                            dubId = dubId
+                        )
+                        android.widget.Toast.makeText(
+                            context,
+                            "Download queued: ${downloadTargetEpTitle ?: (details?.title ?: "Movie")} ($quality)",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
             }
         }
     }

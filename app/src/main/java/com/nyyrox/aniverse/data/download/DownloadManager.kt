@@ -50,6 +50,18 @@ class DownloadManager(private val context: Context) {
                 instance ?: DownloadManager(context.applicationContext).also { instance = it }
             }
         }
+
+        fun normalizeTmdbImageUrl(raw: String?, isBackdrop: Boolean = false): String? {
+            if (raw.isNullOrBlank()) return null
+            if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+            val f = File(raw)
+            if (f.exists() && f.length() > 0) return f.absolutePath
+            if (raw.startsWith("/data/") || raw.startsWith("/storage/") || raw.contains("\\")) return null
+            val clean = raw.trim().removePrefix("/")
+            if (clean.isBlank()) return null
+            val size = if (isBackdrop) "w780" else "w500"
+            return "https://image.tmdb.org/t/p/$size/$clean"
+        }
     }
 
     // Safety net: no background download/IO error can ever crash the app
@@ -70,9 +82,26 @@ class DownloadManager(private val context: Context) {
         if (destFile.exists() && destFile.length() > 500L) {
             return@withContext destFile.absolutePath
         }
+        val existingFile = File(imageUrl)
+        if (existingFile.exists() && existingFile.length() > 500L) {
+            if (existingFile.absolutePath != destFile.absolutePath) {
+                try {
+                    existingFile.copyTo(destFile, overwrite = true)
+                    return@withContext destFile.absolutePath
+                } catch (_: Exception) {
+                    return@withContext existingFile.absolutePath
+                }
+            }
+            return@withContext destFile.absolutePath
+        }
+        val fullUrl = normalizeTmdbImageUrl(imageUrl, isBackdrop = destFile.name.contains("backdrop"))
+            ?: return@withContext null
+        if (!fullUrl.startsWith("http://") && !fullUrl.startsWith("https://")) {
+            return@withContext null
+        }
         try {
             val req = Request.Builder()
-                .url(imageUrl)
+                .url(fullUrl)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -2049,8 +2078,8 @@ class DownloadManager(private val context: Context) {
 
             val metaFile = File(dir, "meta.json").takeIf { it.exists() } ?: File(movieFolder, "meta.json")
             var title = "Movie #$movieId"
-            var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
-            var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
+            var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var overview: String? = null
             var epTitle: String? = null
             var quality = "Auto HD"
@@ -2059,8 +2088,12 @@ class DownloadManager(private val context: Context) {
                 try {
                     val j = JSONObject(metaFile.readText())
                     title = j.optString("movieTitle", j.optString("title", title))
-                    if (poster == null) poster = j.optString("poster").takeIf { it.isNotBlank() }
-                    if (backdrop == null) backdrop = j.optString("backdrop").takeIf { it.isNotBlank() }
+                    if (poster == null) {
+                        poster = normalizeTmdbImageUrl(j.optString("poster"), isBackdrop = false)
+                    }
+                    if (backdrop == null) {
+                        backdrop = normalizeTmdbImageUrl(j.optString("backdrop"), isBackdrop = true)
+                    }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     epTitle = j.optString("title").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
@@ -2107,8 +2140,8 @@ class DownloadManager(private val context: Context) {
             val metaFile = File(dir, "meta.json").takeIf { it.exists() } ?: File(movieFolder, "meta.json")
             var epTitle = "Season $sNum Episode $eNum"
             var movieTitle = "Title"
-            var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() }?.absolutePath
-            var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() }?.absolutePath
+            var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var overview: String? = null
             var quality = "Auto HD"
 
@@ -2117,8 +2150,12 @@ class DownloadManager(private val context: Context) {
                     val j = JSONObject(metaFile.readText())
                     epTitle = j.optString("title", epTitle)
                     movieTitle = j.optString("movieTitle", movieTitle)
-                    if (poster == null) poster = j.optString("poster").takeIf { it.isNotBlank() }
-                    if (backdrop == null) backdrop = j.optString("backdrop").takeIf { it.isNotBlank() }
+                    if (poster == null) {
+                        poster = normalizeTmdbImageUrl(j.optString("poster"), isBackdrop = false)
+                    }
+                    if (backdrop == null) {
+                        backdrop = normalizeTmdbImageUrl(j.optString("backdrop"), isBackdrop = true)
+                    }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
                 } catch (_: Exception) {}
@@ -2194,8 +2231,8 @@ class DownloadManager(private val context: Context) {
             val mId = dir.name.toIntOrNull() ?: continue
             val metaFile = File(dir, "meta.json")
             var title = "Movie #$mId"
-            var poster: String? = File(dir, "poster.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
-            var backdrop: String? = File(dir, "backdrop.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
+            var poster: String? = File(dir, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var backdrop: String? = File(dir, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var overview: String? = null
             var year: String? = null
             var type = "movie"
@@ -2205,8 +2242,12 @@ class DownloadManager(private val context: Context) {
                 try {
                     val j = JSONObject(metaFile.readText())
                     title = j.optString("title", title)
-                    if (poster == null) poster = j.optString("poster").takeIf { it.isNotBlank() }
-                    if (backdrop == null) backdrop = j.optString("backdrop").takeIf { it.isNotBlank() }
+                    if (poster == null) {
+                        poster = normalizeTmdbImageUrl(j.optString("poster"), isBackdrop = false)
+                    }
+                    if (backdrop == null) {
+                        backdrop = normalizeTmdbImageUrl(j.optString("backdrop"), isBackdrop = true)
+                    }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     year = j.optString("year").takeIf { it.isNotBlank() }
                     type = j.optString("type", type)
@@ -2219,6 +2260,25 @@ class DownloadManager(private val context: Context) {
 
             val subDirs = dir.listFiles { f -> f.isDirectory } ?: emptyArray()
             for (sub in subDirs) {
+                val subMeta = File(sub, "meta.json")
+                if (subMeta.exists()) {
+                    try {
+                        val sj = JSONObject(subMeta.readText())
+                        if (poster == null) {
+                            poster = normalizeTmdbImageUrl(sj.optString("poster"), isBackdrop = false)
+                        }
+                        if (backdrop == null) {
+                            backdrop = normalizeTmdbImageUrl(sj.optString("backdrop"), isBackdrop = true)
+                        }
+                        if (title == "Movie #$mId") {
+                            title = sj.optString("movieTitle", sj.optString("title", title))
+                        }
+                        if (type == "movie" && sj.has("type")) {
+                            type = sj.optString("type", type)
+                        }
+                    } catch (_: Exception) {}
+                }
+
                 val vf = File(sub, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
                     ?: File(sub, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
                     ?: File(sub, "video.ts").takeIf { it.exists() && it.length() > 1024 }
@@ -2235,6 +2295,22 @@ class DownloadManager(private val context: Context) {
                 if (epCount == 0) epCount = 1
                 totalBytes += directVf.length()
                 lastDownloaded = maxOf(lastDownloaded, directVf.lastModified())
+            }
+
+            // Self-healing: if poster.jpg is missing or small, but poster is a remote URL, download it asynchronously!
+            val localPosterFile = File(dir, "poster.jpg")
+            if ((!localPosterFile.exists() || localPosterFile.length() < 500L) && poster != null && poster.startsWith("http")) {
+                val pUrl = poster
+                scope.launch(Dispatchers.IO) {
+                    val downloaded = downloadImageToDisk(pUrl, localPosterFile)
+                    if (downloaded != null) {
+                        try {
+                            val currJson = if (metaFile.exists()) JSONObject(metaFile.readText()) else JSONObject()
+                            currJson.put("poster", downloaded)
+                            metaFile.writeText(currJson.toString(2), Charsets.UTF_8)
+                        } catch (_: Exception) {}
+                    }
+                }
             }
 
             if (epCount > 0) {
@@ -2324,23 +2400,25 @@ class DownloadManager(private val context: Context) {
                     status = DownloadStatus.DOWNLOADING
                 ))
 
-                // Cache poster/backdrop
-                val localPoster = downloadImageToDisk(poster, File(movieFolder, "poster.jpg")) ?: poster
-                val localBackdrop = downloadImageToDisk(backdrop ?: poster, File(movieFolder, "backdrop.jpg")) ?: backdrop
+                // Cache poster/backdrop with URL normalization
+                val normPoster = normalizeTmdbImageUrl(poster, isBackdrop = false)
+                val normBackdrop = normalizeTmdbImageUrl(backdrop ?: poster, isBackdrop = true)
+
+                val localPoster = downloadImageToDisk(normPoster, File(movieFolder, "poster.jpg")) ?: normPoster
+                val localBackdrop = downloadImageToDisk(normBackdrop, File(movieFolder, "backdrop.jpg")) ?: normBackdrop
 
                 val movieMeta = File(movieFolder, "meta.json")
-                if (!movieMeta.exists()) {
-                    val mJson = JSONObject().apply {
-                        put("movieId", id)
-                        put("title", title)
-                        put("poster", localPoster)
-                        put("backdrop", localBackdrop)
-                        put("overview", overview.orEmpty())
-                        put("year", year.orEmpty())
-                        put("type", type)
-                    }
-                    movieMeta.writeText(mJson.toString(2), Charsets.UTF_8)
-                }
+                val mJson = if (movieMeta.exists()) {
+                    try { JSONObject(movieMeta.readText()) } catch (_: Exception) { JSONObject() }
+                } else JSONObject()
+                mJson.put("movieId", id)
+                mJson.put("title", title)
+                if (localPoster != null) mJson.put("poster", localPoster)
+                if (localBackdrop != null) mJson.put("backdrop", localBackdrop)
+                mJson.put("overview", overview.orEmpty())
+                mJson.put("year", year.orEmpty())
+                mJson.put("type", type)
+                movieMeta.writeText(mJson.toString(2), Charsets.UTF_8)
 
                 val streamRes = MovieRepository.fetchMovieStream(
                     id = id,

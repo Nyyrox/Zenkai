@@ -1028,6 +1028,8 @@ fun MoviePlayerScreen(
     }
 
     if (showDownloadOptionsSheet) {
+        val fullPoster = com.nyyrox.aniverse.data.download.DownloadManager.normalizeTmdbImageUrl(details?.poster, isBackdrop = false)
+        val fullBackdrop = com.nyyrox.aniverse.data.download.DownloadManager.normalizeTmdbImageUrl(details?.backdrop ?: details?.poster, isBackdrop = true)
         com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet(
             movieId = id,
             title = details?.title ?: "Movie",
@@ -1035,8 +1037,8 @@ fun MoviePlayerScreen(
             season = downloadTargetSeason,
             episode = downloadTargetEpisode,
             episodeTitle = downloadTargetEpTitle ?: if (isTv) "S$downloadTargetSeason E$downloadTargetEpisode" else null,
-            poster = details?.poster,
-            backdrop = details?.backdrop,
+            poster = fullPoster,
+            backdrop = fullBackdrop,
             overview = details?.overview,
             year = details?.year,
             initialQuality = selectedQuality,
@@ -1048,8 +1050,8 @@ fun MoviePlayerScreen(
                 downloadManager.downloadMovie(
                     id = id,
                     title = details?.title ?: "Movie",
-                    poster = details?.poster,
-                    backdrop = details?.backdrop,
+                    poster = fullPoster,
+                    backdrop = fullBackdrop,
                     overview = details?.overview,
                     year = details?.year,
                     type = type,

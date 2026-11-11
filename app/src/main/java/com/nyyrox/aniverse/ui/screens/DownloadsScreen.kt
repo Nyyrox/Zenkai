@@ -191,7 +191,10 @@ fun DownloadsScreen(
     }
     val ambient = when (selectedTab) {
         0 -> downloadedAnime.firstOrNull()?.cover
-        1 -> downloadedMovies.firstOrNull()?.let { it.poster ?: it.backdrop }
+        1 -> downloadedMovies.firstOrNull()?.let {
+            val c = it.poster ?: it.backdrop
+            com.nyyrox.aniverse.data.download.DownloadManager.normalizeTmdbImageUrl(c, isBackdrop = true)
+        }
         2 -> downloadedManga.firstOrNull()?.poster
         else -> downloadedNovels.firstOrNull()?.cover
     }
@@ -760,7 +763,7 @@ private fun DownloadTabs(
 @Composable
 private fun LibraryItemCard(
     glass: Boolean,
-    cover: String?,
+    cover: Any?,
     title: String,
     meta: String,
     badge: String,
@@ -770,20 +773,45 @@ private fun LibraryItemCard(
     children: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val resolvedCover = remember(cover) {
+        when (cover) {
+            is java.io.File -> if (cover.exists() && cover.length() > 0) cover else null
+            is String -> com.nyyrox.aniverse.data.download.DownloadManager.normalizeTmdbImageUrl(cover, isBackdrop = false)
+            else -> cover
+        }
+    }
+    var imageLoadFailed by remember(resolvedCover) { mutableStateOf(false) }
+
     Column(modifier.fillMaxWidth().surface(glass).padding(12.dp)) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = cover,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
                     .size(width = 54.dp, height = 76.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x20FFFFFF))
-            )
+                    .background(Color(0x20FFFFFF)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (resolvedCover != null && !imageLoadFailed) {
+                    AsyncImage(
+                        model = resolvedCover,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        onError = { imageLoadFailed = true }
+                    )
+                }
+                if (resolvedCover == null || imageLoadFailed) {
+                    Icon(
+                        imageVector = Icons.Default.Movie,
+                        contentDescription = title,
+                        tint = Color.White.copy(alpha = 0.4f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = OttTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
