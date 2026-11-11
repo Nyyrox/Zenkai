@@ -466,12 +466,18 @@ fun MoviePlayerScreen(
                         }
                     } else {
                         key(currentSeason, currentEpisode, selectedServerId, selectedDub) {
+                            val activeStreamObj = streamResult?.streams?.find { it.quality == selectedQuality } ?: streamResult?.streams?.firstOrNull()
+                            val effectiveStreamHeaders = activeStreamObj?.headers?.takeIf { it.isNotEmpty() }
+                                ?: streamResult?.headers
+                                ?: emptyMap()
+
                             CinePlayerView(
                                 props = CinePlayerProps(
                                     title = details?.title ?: "Playing",
                                     episode = currentEpisode,
                                     episodeTitle = epName,
                                     streamUrl = currentStreamUrl,
+                                    headers = effectiveStreamHeaders,
                                     isDirectStream = true,
                                     isFullscreen = isFullscreen,
                                     onToggleFullscreen = { toggleFullscreen() },

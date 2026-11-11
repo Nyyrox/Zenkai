@@ -1400,16 +1400,29 @@ fun CinePlayerView(
             val isMegaplayStream = embedHost.contains("megaplay") || streamHost.contains("megaplay") || stream.streamUrl.contains("megaplay") || streamUrl.contains("megaplay")
             val isLocalProxy = streamHost == "127.0.0.1" || streamHost == "localhost"
             val isMovieBoxStream = streamHost.contains("hakunaymatata") || streamHost.contains("aoneroom") ||
-                    streamUrl.contains("hakunaymatata") || streamUrl.contains("aoneroom")
+                    streamUrl.contains("hakunaymatata") || streamUrl.contains("aoneroom") ||
+                    stream.streamUrl.contains("hakunaymatata") || stream.streamUrl.contains("aoneroom")
+            val isWebMb = isMovieBoxStream && (
+                    streamHost.contains("bcdnxw") || streamHost.contains("hakunaymatata.com/bt") ||
+                    streamUrl.contains("bcdnxw") || streamUrl.contains("hakunaymatata.com/bt") ||
+                    stream.streamUrl.contains("bcdnxw") || stream.streamUrl.contains("hakunaymatata.com/bt")
+            )
+            val isNativeMb = isMovieBoxStream && !isWebMb
 
             val effectiveHeaders = stream.headers.toMutableMap()
             effectiveHeaders.putAll(headers)
-            effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
-            if (isLocalProxy || isMovieBoxStream) {
-                // Local proxy or direct MovieBox: do NOT inject arbitrary referer/origin that causes 429
-                if (isMovieBoxStream && !effectiveHeaders.containsKey("User-Agent")) {
-                    effectiveHeaders["User-Agent"] = "ExoPlayerLib/2.19.1"
-                }
+            if (isWebMb) {
+                // Web CDN mirror (series like Peaky Blinders & One Piece): MUST have browser User-Agent AND active Referer to avoid 428/429
+                effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
+                effectiveHeaders["Referer"] = headers["Referer"] ?: stream.headers["Referer"] ?: "https://123moviesfree.club/"
+                effectiveHeaders.remove("Origin")
+            } else if (isNativeMb) {
+                // Native Mobile MovieBox CDN: MUST have ExoPlayer User-Agent and NO Referer/Origin to avoid 428
+                effectiveHeaders["User-Agent"] = "ExoPlayerLib/2.19.1"
+                effectiveHeaders.remove("Referer")
+                effectiveHeaders.remove("Origin")
+            } else if (isLocalProxy) {
+                // Already proxied through StreamProxyServer
             } else if (isVidnestStream) {
                 if (!effectiveHeaders.containsKey("Referer")) effectiveHeaders["Referer"] = "https://vidnest.fun/"
                 if (!effectiveHeaders.containsKey("Origin")) effectiveHeaders["Origin"] = "https://vidnest.fun"
@@ -1417,6 +1430,9 @@ fun CinePlayerView(
                 if (!effectiveHeaders.containsKey("Referer")) effectiveHeaders["Referer"] = "https://megaplay.buzz/"
                 if (!effectiveHeaders.containsKey("Origin")) effectiveHeaders["Origin"] = "https://megaplay.buzz"
             } else {
+                if (!effectiveHeaders.containsKey("User-Agent")) {
+                    effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
+                }
                 if (!effectiveHeaders.containsKey("Referer")) {
                     effectiveHeaders["Referer"] = if (embedHost.isNotBlank()) "https://$embedHost/" else if (streamHost.isNotBlank()) "https://$streamHost/" else "https://vidnest.fun/"
                 }
@@ -1426,7 +1442,7 @@ fun CinePlayerView(
             }
 
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(StreamSniffer.TARGET_UA)
+                .setUserAgent(effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA)
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(20000)
                 .setAllowCrossProtocolRedirects(true)
@@ -1482,11 +1498,12 @@ fun CinePlayerView(
                     .build()
             }
 
-            // Playback via local client proxy for remote streams (bypasses 403, 404, CORS and CDN restrictions)
+            // Playback: Direct MP4/HTTPS streams bypass local loopback proxy to avoid socket exhaustion and port drift.
             val playUrl = stream.streamUrl
             val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://")
             val isAlreadyProxy = playUrl.startsWith("http://127.0.0.1") || playUrl.startsWith("http://localhost")
-            val finalPlayUrl = if (isLocalFile || isAlreadyProxy) {
+            val isDirectMp4 = isDirectStream || playUrl.contains(".mp4", ignoreCase = true)
+            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isDirectMp4) {
                 playUrl
             } else {
                 StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
@@ -1500,9 +1517,10 @@ fun CinePlayerView(
 
             val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
             val isHlsStream = stream.isHls || playUrl.contains(".m3u8", ignoreCase = true)
-            if (playUrl.endsWith(".ts", ignoreCase = true)) {
+            val cleanPlayUrl = playUrl.substringBefore("?")
+            if (cleanPlayUrl.endsWith(".ts", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP2T)
-            } else if (playUrl.endsWith(".mp4", ignoreCase = true)) {
+            } else if (cleanPlayUrl.endsWith(".mp4", ignoreCase = true) || playUrl.contains(".mp4", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP4)
             } else if (isHlsStream) {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)

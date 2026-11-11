@@ -799,16 +799,14 @@ object MovieBoxResolver {
             val fileBase = listOf(matched.title, epTag, dubTag, "[${s.quality}]").filter { it.isNotBlank() }.joinToString(" ").trim()
             val downloadFileName = "$fileBase.mp4"
 
-            // Hybrid stream URL resolution:
-            // Web CDN (bcdnxw / series) routes through StreamProxyServer with referer (123moviesfree.club)
-            // Native mobile CDN (bcdn / movies) routes through StreamProxyServer with ExoPlayer UA & NO referer to avoid 429.
+            // Web CDN (bcdnxw / series) requires active referer (e.g. 123moviesfree.club)
+            // Native mobile CDN (bcdn / movies) requires no referer and ExoPlayer UA
             val isWebCdn = s.url.contains("bcdnxw") || s.url.contains("hakunaymatata.com/bt/")
-            val directStreamUrl = if (isWebCdn) {
-                StreamProxyServer.buildProxyUrl(s.url, mapOf("Referer" to activeReferer))
+            val streamHeaders = if (isWebCdn) {
+                mapOf("Referer" to activeReferer)
             } else {
-                StreamProxyServer.buildProxyUrl(s.url)
+                emptyMap()
             }
-            val downloadUrl = s.url
 
             MovieStream(
                 quality = s.quality,
@@ -817,9 +815,10 @@ object MovieBoxResolver {
                 size = s.size.takeIf { it > 0 },
                 sizeLabel = formatSize(s.size),
                 duration = s.duration.takeIf { it > 0 },
-                streamUrl = directStreamUrl,
-                downloadUrl = downloadUrl,
-                downloadFileName = downloadFileName
+                streamUrl = s.url,
+                downloadUrl = s.url,
+                downloadFileName = downloadFileName,
+                headers = streamHeaders
             )
         }
 
@@ -836,7 +835,8 @@ object MovieBoxResolver {
             duration = best.duration,
             dubs = finalDubs,
             streams = formattedStreams,
-            subtitles = emptyList()
+            subtitles = emptyList(),
+            headers = best.headers
         )
     }
 }

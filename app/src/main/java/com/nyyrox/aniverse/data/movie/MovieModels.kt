@@ -154,7 +154,8 @@ data class MovieStream(
     val duration: Double? = null,
     val streamUrl: String,
     val downloadUrl: String,
-    val downloadFileName: String? = null
+    val downloadFileName: String? = null,
+    val headers: Map<String, String> = emptyMap()
 )
 
 data class MovieSubtitle(
@@ -176,6 +177,7 @@ data class MovieStreamResult(
     val dubs: List<MovieDub> = emptyList(),
     val streams: List<MovieStream> = emptyList(),
     val subtitles: List<MovieSubtitle> = emptyList(),
+    val headers: Map<String, String> = emptyMap(),
     val error: String? = null
 )
 

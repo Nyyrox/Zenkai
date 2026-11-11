@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -53,7 +54,10 @@ object StreamProxyServer {
             var port = DEFAULT_START_PORT
             while (port < MAX_PORT) {
                 try {
-                    serverSocket = ServerSocket(port, 50, InetAddress.getByName("127.0.0.1"))
+                    val ss = ServerSocket()
+                    ss.reuseAddress = true
+                    ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 50)
+                    serverSocket = ss
                     serverPort = port
                     break
                 } catch (_: Exception) {
