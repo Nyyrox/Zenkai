@@ -288,7 +288,7 @@ object DirectStreamResolver {
             normalized == "vidstream" || normalized == "hd3" || normalized == "hd-3" ->
                 Provider("vidstream-direct-$audio", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true)
             normalized.contains("animesalt") || normalized.contains("acdn") || normalized.contains("salt") ->
-                if (audio == "dub" && anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)) {
+                if (anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)) {
                     Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
                 } else null
             else -> null
@@ -297,14 +297,13 @@ object DirectStreamResolver {
 
     fun getDefaultDirectProviders(audioMode: String, anilistId: Int = 0): List<Provider> {
         val audio = if (audioMode.equals("dub", ignoreCase = true)) "dub" else "sub"
-        val list = mutableListOf(
-            Provider("flixcloud-$audio", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true),
-            Provider("megaplay-direct-$audio", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true),
-            Provider("vidstream-direct-$audio", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true)
-        )
-        if (audio == "dub" && anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)) {
+        val list = mutableListOf<Provider>()
+        if (anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)) {
             list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
         }
+        list.add(Provider("flixcloud-$audio", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
+        list.add(Provider("vidstream-direct-$audio", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
+        list.add(Provider("megaplay-direct-$audio", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
         return list
     }
 
@@ -412,7 +411,7 @@ object DirectStreamResolver {
         val targetAudio = if (isDub) "dub" else "sub"
         val isMapped = anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)
 
-        // When a specific server is targeted (e.g. switching audio between sub and dub on VidStream or MegaPlay)
+        // When a specific server is targeted (e.g. manual server selection or switching audio)
         if (preferredServer != null) {
             when (preferredServer) {
                 ServerType.ACDN -> {
@@ -426,6 +425,7 @@ object DirectStreamResolver {
                 }
                 ServerType.FLIXCLOUD -> {
                     val flix = ReAnimeResolver.resolveStream(anilistId, episode, targetAudio, animeTitle, preferredServer = "FlixCloud")
+                        ?: if (isDub) ReAnimeResolver.resolveStream(anilistId, episode, "sub", animeTitle, preferredServer = "FlixCloud") else null
                     if (flix != null && flix.streamUrl.isNotBlank()) {
                         val prov = Provider("flixcloud-$targetAudio", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
                         return@withContext PriorityStreamResult(ServerType.FLIXCLOUD, prov, flix)
@@ -434,6 +434,10 @@ object DirectStreamResolver {
                 ServerType.VIDSTREAM -> {
                     val vid = AnikotoResolver.resolveStream(anilistId, episode, targetAudio, animeTitle, server = "vidstream")
                         ?: AnikotoResolver.resolveDirectMegaPlayWithServer(anilistId, episode, targetAudio, server = "vidstream")
+                        ?: if (isDub) {
+                            AnikotoResolver.resolveStream(anilistId, episode, "sub", animeTitle, server = "vidstream")
+                                ?: AnikotoResolver.resolveDirectMegaPlayWithServer(anilistId, episode, "sub", server = "vidstream")
+                        } else null
                     if (vid != null && vid.streamUrl.isNotBlank()) {
                         val prov = Provider("vidstream-direct-$targetAudio", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true)
                         return@withContext PriorityStreamResult(ServerType.VIDSTREAM, prov, vid)
@@ -442,12 +446,18 @@ object DirectStreamResolver {
                 ServerType.MEGAPLAY -> {
                     val mega = AnikotoResolver.resolveStream(anilistId, episode, targetAudio, animeTitle, server = "bcdn")
                         ?: AnikotoResolver.resolveDirectMegaPlayWithServer(anilistId, episode, targetAudio, server = "bcdn")
+                        ?: if (isDub) {
+                            AnikotoResolver.resolveStream(anilistId, episode, "sub", animeTitle, server = "bcdn")
+                                ?: AnikotoResolver.resolveDirectMegaPlayWithServer(anilistId, episode, "sub", server = "bcdn")
+                        } else null
                     if (mega != null && mega.streamUrl.isNotBlank()) {
                         val prov = Provider("megaplay-direct-$targetAudio", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true)
                         return@withContext PriorityStreamResult(ServerType.MEGAPLAY, prov, mega)
                     }
                 }
             }
+            // User explicitly requested this server; do NOT fall through to ACDN!
+            return@withContext null
         }
 
         // 1st: ACDN (if anime mapping json has the anime mapped, then try that; else fallback to FlixCloud)

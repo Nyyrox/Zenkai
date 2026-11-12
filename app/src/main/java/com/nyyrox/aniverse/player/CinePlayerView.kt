@@ -601,6 +601,8 @@ data class CinePlayerProps(
     val onToggleAutoPlayNext: (Boolean) -> Unit = {},
     val isAutoSkipIntroOutro: Boolean = false,
     val onToggleAutoSkipIntroOutro: (Boolean) -> Unit = {},
+    val isAutoServer: Boolean = true,
+    val onToggleAutoServer: ((Boolean) -> Unit)? = null,
     val onProgressUpdate: (currentMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     val onPlaybackFailed: () -> Unit = {},
     val availableServers: List<StreamServerOption> = emptyList(),
@@ -712,6 +714,7 @@ fun CinePlayerView(
         if (isAutoSkipIntroOutro) true else storageManager.isAutoSkipIntroOutro()
     }
     var autoSkipIntroOutroEnabled by remember(initialAutoSkip) { mutableStateOf(initialAutoSkip) }
+    var isAutoServer by remember(props.isAutoServer) { mutableStateOf(storageManager.isAutoServerEnabled()) }
     var isNextTriggered by remember(episode, streamUrl) { mutableStateOf(false) }
     var isUpNextCanceled by remember(episode, streamUrl) { mutableStateOf(false) }
     var showPlayerSettingsModal by remember { mutableStateOf(false) }
@@ -3888,9 +3891,18 @@ CxPillIcon(
                 storageManager.setAutoSkipIntroOutro(checked)
                 onToggleAutoSkipIntroOutro(checked)
             },
+            isAutoServer = isAutoServer,
+            onToggleAutoServer = { checked: Boolean ->
+                isAutoServer = checked
+                storageManager.setAutoServerEnabled(checked)
+                props.onToggleAutoServer?.invoke(checked)
+            },
             availableServers = availableServers,
             currentStreamUrl = streamUrl,
             onSelectServer = { srv ->
+                isAutoServer = false
+                storageManager.setAutoServerEnabled(false)
+                props.onToggleAutoServer?.invoke(false)
                 onSelectServer?.invoke(srv)
             },
             serverName = serverName,
@@ -4594,6 +4606,8 @@ private fun PlayerSettingsModal(
     onToggleAutoPlayNext: (Boolean) -> Unit,
     autoSkipIntroOutroEnabled: Boolean,
     onToggleAutoSkipIntroOutro: (Boolean) -> Unit,
+    isAutoServer: Boolean = true,
+    onToggleAutoServer: (Boolean) -> Unit = {},
     availableServers: List<StreamServerOption> = emptyList(),
     currentStreamUrl: String = "",
     onSelectServer: (StreamServerOption) -> Unit = {},
@@ -4612,7 +4626,6 @@ private fun PlayerSettingsModal(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var isAutoServer by remember { mutableStateOf(true) }
 
     PlayerPanel(onDismiss = onDismiss) {
         Box(
@@ -4916,7 +4929,7 @@ private fun PlayerSettingsModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { isAutoServer = !isAutoServer }
+                                .clickable { onToggleAutoServer(!isAutoServer) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -4948,7 +4961,7 @@ private fun PlayerSettingsModal(
                             }
                             CxSwitch(
                                 checked = isAutoServer,
-                                onCheckedChange = { isAutoServer = it }
+                                onCheckedChange = { onToggleAutoServer(it) }
                             )
                         }
 
@@ -5078,7 +5091,7 @@ private fun PlayerSettingsModal(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
                                         .clickable {
-                                            isAutoServer = false
+                                            onToggleAutoServer(false)
                                             onSelectServer(srv)
                                             onDismiss()
                                         }

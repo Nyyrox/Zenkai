@@ -837,7 +837,7 @@ class DownloadManager(private val context: Context) {
 
                         val priorityServerTarget = when (attempt) {
                             1 -> targetServerType
-                            2 -> if (targetServerType == ServerType.FLIXCLOUD) ServerType.ACDN else ServerType.FLIXCLOUD
+                            2 -> if (isMulti) ServerType.ACDN else if (targetServerType == ServerType.FLIXCLOUD) ServerType.VIDSTREAM else ServerType.FLIXCLOUD
                             3 -> if (targetServerType == ServerType.VIDSTREAM) ServerType.MEGAPLAY else ServerType.VIDSTREAM
                             4 -> ServerType.MEGAPLAY
                             else -> null

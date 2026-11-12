@@ -308,6 +308,8 @@ fun PlayerScreen(
             targetId = anime.id.toString()
         )
     }
+    val storageManager = remember { com.nyyrox.aniverse.data.StorageManager(context) }
+    var isAutoServer by remember { mutableStateOf(storageManager.isAutoServerEnabled()) }
     var isAcdnMapped by remember(anime.id) {
         mutableStateOf(com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.isMapped(anime.id))
     }
@@ -526,12 +528,25 @@ fun PlayerScreen(
         isDirectStreamLoading = true
         directStreamFailed = false
         try {
+            val autoServer = storageManager.isAutoServerEnabled()
+            val preferredServerType = if (!autoServer) {
+                val savedId = storageManager.getPreferredServerId() ?: currentServerType?.name?.lowercase()
+                when {
+                    savedId?.contains("acdn", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                    savedId?.contains("flixcloud", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                    savedId?.contains("vidstream", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                    savedId?.contains("megaplay", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                    else -> currentServerType
+                }
+            } else {
+                null
+            }
             val priorityRes = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
                 anilistId = anime.id,
                 episode = currentEpisode,
                 isDub = isDubSelected,
                 animeTitle = anime.title,
-                preferredServer = null
+                preferredServer = preferredServerType
             )
             if (priorityRes != null) {
                 currentServerType = priorityRes.serverType
@@ -1169,6 +1184,11 @@ fun PlayerScreen(
                         onToggleAutoPlayNext = { vm.setAutoPlayNext(it) },
                         isAutoSkipIntroOutro = vm.isAutoSkipIntroOutro,
                         onToggleAutoSkipIntroOutro = { vm.setAutoSkipIntroOutro(it) },
+                        isAutoServer = isAutoServer,
+                        onToggleAutoServer = { enabled ->
+                            isAutoServer = enabled
+                            storageManager.setAutoServerEnabled(enabled)
+                        },
                         onProgressUpdate = { pos, dur ->
                             val epStill = tmdbEpisodes[playingEpisode]?.stillUrl
                                 ?: vm.tmdbEpisodeStills["${anime.id}_$playingEpisode"]
@@ -1218,36 +1238,73 @@ fun PlayerScreen(
                                 }
                             }
                         },
-                        availableServers = remember(directStreamResult, availableDirectServers) {
+                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped) {
+                            val list = mutableListOf<com.nyyrox.aniverse.data.extractor.StreamServerOption>()
+                            if (isAcdnMapped) {
+                                val acdnUrl = if (directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) {
+                                    directStreamResult?.streamUrl.orEmpty()
+                                } else ""
+                                list.add(
+                                    com.nyyrox.aniverse.data.extractor.StreamServerOption(
+                                        serverId = "animesalt-direct-dub",
+                                        serverName = "ACDN",
+                                        streamUrl = acdnUrl,
+                                        isHls = true
+                                    )
+                                )
+                            }
                             val fromDirect = directStreamResult?.availableServers.orEmpty()
-                            if (fromDirect.isNotEmpty()) {
-                                fromDirect
-                            } else {
-                                availableDirectServers.map { prov ->
+                            for (prov in availableDirectServers) {
+                                if (prov.name.equals("ACDN", ignoreCase = true)) continue
+                                val matchingDirect = fromDirect.find { it.serverId == prov.id || it.serverName.equals(prov.name, ignoreCase = true) }
+                                val sUrl = if (directStreamResult?.serverName.equals(prov.name, ignoreCase = true)) {
+                                    directStreamResult?.streamUrl.orEmpty()
+                                } else {
+                                    matchingDirect?.streamUrl.orEmpty()
+                                }
+                                list.add(
                                     com.nyyrox.aniverse.data.extractor.StreamServerOption(
                                         serverId = prov.id,
                                         serverName = prov.name,
-                                        streamUrl = "",
-                                        isHls = prov.isDirectStream
+                                        streamUrl = sUrl,
+                                        isHls = prov.isDirectStream,
+                                        headers = matchingDirect?.headers.orEmpty()
                                     )
-                                }
+                                )
                             }
+                            list
                         },
                         onSelectServer = { selectedOpt ->
                             coroutineScope.launch {
-                                val targetProvider = ALL_PROVIDERS.find {
-                                    it.id == selectedOpt.serverId || it.name.equals(selectedOpt.serverName, ignoreCase = true)
+                                isAutoServer = false
+                                storageManager.setAutoServerEnabled(false)
+
+                                val serverType = when {
+                                    selectedOpt.serverName.equals("ACDN", ignoreCase = true) || selectedOpt.serverId.contains("acdn", ignoreCase = true) ->
+                                        com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                                    selectedOpt.serverName.equals("FlixCloud", ignoreCase = true) || selectedOpt.serverId.contains("flixcloud", ignoreCase = true) ->
+                                        com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                                    selectedOpt.serverName.equals("Vidstream", ignoreCase = true) || selectedOpt.serverId.contains("vidstream", ignoreCase = true) ->
+                                        com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                                    selectedOpt.serverName.equals("MegaPlay", ignoreCase = true) || selectedOpt.serverId.contains("megaplay", ignoreCase = true) ->
+                                        com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                                    else -> null
                                 }
+
+                                val targetProvider = availableDirectServers.find {
+                                    it.name.equals(selectedOpt.serverName, ignoreCase = true) || it.id == selectedOpt.serverId
+                                } ?: ALL_PROVIDERS.find {
+                                    it.name.equals(selectedOpt.serverName, ignoreCase = true) || it.id == selectedOpt.serverId
+                                }
+
                                 if (targetProvider != null) {
                                     currentProvider = targetProvider
+                                    storageManager.savePreferredServerId(targetProvider.id)
                                     vm.setPreferredServer(targetProvider.id)
-                                    val serverType = when {
-                                        targetProvider.id.contains("acdn", ignoreCase = true) -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
-                                        targetProvider.id.contains("flixcloud", ignoreCase = true) -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-                                        targetProvider.id.contains("vidstream", ignoreCase = true) -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
-                                        targetProvider.id.contains("megaplay", ignoreCase = true) -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
-                                        else -> null
-                                    }
+                                }
+
+                                if (serverType != null) {
+                                    currentServerType = serverType
                                     isDirectStreamLoading = true
                                     try {
                                         val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(

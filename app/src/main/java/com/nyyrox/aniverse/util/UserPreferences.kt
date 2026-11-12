@@ -44,6 +44,7 @@ object UserPreferences {
     private val SUB_LANGUAGE = stringPreferencesKey("preferred_sub_language")
     private val QUALITY_HEIGHT = intPreferencesKey("preferred_quality_height")
     private val QUALITY_LABEL = stringPreferencesKey("preferred_quality_label")
+    private val AUTO_SERVER_ENABLED = booleanPreferencesKey("auto_server_enabled")
 
     private val CAPTIONS_ENABLED = booleanPreferencesKey("captions_enabled")
     private val CAPTION_FONT_SIZE = floatPreferencesKey("caption_font_size")
@@ -105,6 +106,19 @@ object UserPreferences {
 
     fun getPreferredQualityLabel(context: Context): Flow<String> =
         context.userPrefsDataStore.data.map { prefs -> prefs[QUALITY_LABEL] ?: "" }
+
+    // --- Auto Server Setting ---
+    suspend fun saveAutoServerEnabled(context: Context, enabled: Boolean) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[AUTO_SERVER_ENABLED] = enabled
+        }
+    }
+
+    fun getAutoServerEnabled(context: Context): Flow<Boolean> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[AUTO_SERVER_ENABLED] ?: true }
+
+    suspend fun getAutoServerEnabledSync(context: Context): Boolean =
+        try { getAutoServerEnabled(context).first() } catch (_: Exception) { true }
 
     // --- Caption Settings ---
     suspend fun saveCaptionsEnabled(context: Context, enabled: Boolean) {

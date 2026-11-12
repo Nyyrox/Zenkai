@@ -47,6 +47,7 @@ class StorageManager(context: Context) {
         private const val KEY_DELETED_NOVEL_SLUGS = "key_deleted_novel_slugs"
         private const val KEY_LAST_DAILY_CLOUD_SYNC = "key_last_daily_cloud_sync"
         private const val KEY_VIDEO_FILTERS = "key_video_filters"
+        private const val KEY_AUTO_SERVER_ENABLED = "key_auto_server_enabled"
     }
 
     // --- Daily Cloud Sync Tracking ---
@@ -1317,6 +1318,15 @@ class StorageManager(context: Context) {
 
     fun savePreferredServerId(serverId: String) {
         prefs.edit().putString(KEY_PREFERRED_SERVER, serverId).apply()
+    }
+
+    // --- Auto Server Setting ---
+    fun isAutoServerEnabled(): Boolean {
+        return prefs.getBoolean(KEY_AUTO_SERVER_ENABLED, true)
+    }
+
+    fun setAutoServerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SERVER_ENABLED, enabled).apply()
     }
 
     // --- Download Preferences ---

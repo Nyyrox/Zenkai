@@ -120,14 +120,20 @@ fun DownloadAnimeOptionsSheet(
     }
 
     val initialAudioMode = if (initialProvider?.isDub == true && hasDubAvailable) "DUB"
-        else if (initialProvider?.isMulti == true) "MULTI"
+        else if (initialProvider?.isMulti == true && isAcdnMapped) "MULTI"
         else if (initialProvider != null) "SUB"
         else null
 
-    var selectedAudio by remember(initialProvider, hasDubAvailable) {
+    var selectedAudio by remember(initialProvider, hasDubAvailable, isAcdnMapped) {
+        val candidate = initialAudioMode ?: savedAudio ?: "SUB"
         mutableStateOf(
-            if (!hasDubAvailable && (initialAudioMode == "DUB" || savedAudio == "DUB")) "SUB"
-            else (initialAudioMode ?: savedAudio ?: "SUB")
+            if (candidate == "MULTI" && !isAcdnMapped) {
+                if (hasDubAvailable) "DUB" else "SUB"
+            } else if (candidate == "DUB" && !hasDubAvailable) {
+                "SUB"
+            } else {
+                candidate
+            }
         )
     }
     var selectedQuality by remember {
@@ -136,15 +142,20 @@ fun DownloadAnimeOptionsSheet(
 
     val availableProviders = remember(selectedAudio, availableDirectServers, isAcdnMapped) {
         val isDubSelected = selectedAudio.equals("dub", ignoreCase = true)
+        val isMultiSelected = selectedAudio.equals("multi", ignoreCase = true)
         val audioKey = if (isDubSelected) "dub" else "sub"
 
         val list = mutableListOf<Provider>()
-        if (isAcdnMapped) {
-            list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
+        if (isMultiSelected) {
+            if (isAcdnMapped) {
+                list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
+            }
+        } else {
+            // ACDN is removed from SUB and DUB in downloads; only available under MULTI
+            list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
+            list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
+            list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
         }
-        list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
-        list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
-        list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
 
         list
     }
@@ -278,10 +289,12 @@ fun DownloadAnimeOptionsSheet(
             // Audio track selection
             Column(Modifier.floatIn(1, dragPx), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("AUDIO TRACK")
-                val audioOptions = if (hasDubAvailable) {
-                    listOf("SUB" to "Subbed", "DUB" to "Dubbed", "MULTI" to "Multi")
+                val audioOptions = if (isAcdnMapped) {
+                    if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed", "MULTI" to "Multi")
+                    else listOf("SUB" to "Subbed", "MULTI" to "Multi")
                 } else {
-                    listOf("SUB" to "Subbed", "MULTI" to "Multi")
+                    if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed")
+                    else listOf("SUB" to "Subbed")
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     audioOptions.forEach { (key, sub) ->

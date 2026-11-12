@@ -477,21 +477,24 @@ class AnimeStreamDownloader(
                 val isMultiRequested = preferredAudio?.contains("MULTI", ignoreCase = true) == true
                 if (isMultiRequested) {
                     // Include all distinct audio tracks ONLY when Multi is explicitly requested
-                    val distinctTracks = effectiveTracks.distinctBy { it.uri }
+                    val distinctTracks = (effectiveTracks + audioTracks).distinctBy { it.uri }
                     tracksToDownload.addAll(distinctTracks)
                 } else {
+                    // For single audio (e.g. DUB or SUB), download strictly one audio track
                     val singleTrack = when {
                         preferredAudio?.contains("DUB", ignoreCase = true) == true || preferredAudio?.contains("English", ignoreCase = true) == true -> {
-                            effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
-                                ?: effectiveTracks.firstOrNull { it.isDefault }
+                            audioTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
+                                ?: effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
+                                ?: effectiveTracks.firstOrNull { !it.name.contains("Sub", true) && !it.name.contains("Japanese", true) && it.language?.startsWith("ja", true) != true }
                                 ?: effectiveTracks.firstOrNull()
                         }
                         preferredAudio?.contains("SUB", ignoreCase = true) == true || preferredAudio?.contains("Japanese", ignoreCase = true) == true -> {
-                            effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
+                            audioTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
+                                ?: effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
                                 ?: effectiveTracks.firstOrNull { it.isDefault }
                                 ?: effectiveTracks.firstOrNull()
                         }
-                        else -> effectiveTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
+                        else -> effectiveTracks.firstOrNull { it.isDefault } ?: audioTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
                     }
                     if (singleTrack != null) {
                         tracksToDownload.add(singleTrack)
