@@ -577,6 +577,7 @@ class DownloadManager(private val context: Context) {
             var metaFileSize = 0L
             var epStill: String? = File(epDir, "thumbnail.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
             var epOverview: String? = null
+            var epAudio: String? = null
 
             val parsedSubtitles = mutableListOf<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>()
             if (metaFile.exists()) {
@@ -591,6 +592,8 @@ class DownloadManager(private val context: Context) {
                     epOverview = json.optString("episodeOverview").takeIf { it.isNotBlank() }
                     provId = json.optString("providerId", "")
                     provName = json.optString("providerName", "")
+                    epAudio = json.optString("audio").takeIf { it.isNotBlank() }
+                        ?: if (provId.contains("dub", ignoreCase = true) || provName.contains("dub", ignoreCase = true)) "DUB" else if (provId.contains("multi", ignoreCase = true)) "MULTI" else "SUB"
                     downloadedAt = json.optLong("downloadedAt", downloadedAt)
                     metaFileSize = json.optLong("fileSize", 0L)
 
@@ -662,7 +665,8 @@ class DownloadManager(private val context: Context) {
                 localUri = videoFile.absolutePath,
                 sizeBytes = actualSize,
                 downloadedAt = downloadedAt,
-                subtitles = parsedSubtitles
+                subtitles = parsedSubtitles,
+                audio = epAudio
             )
         }
         return null
@@ -835,10 +839,11 @@ class DownloadManager(private val context: Context) {
                             else -> null
                         }
 
-                        val priorityServerTarget = when (attempt) {
-                            1 -> targetServerType
-                            2 -> if (isMulti) ServerType.ACDN else if (targetServerType == ServerType.FLIXCLOUD) ServerType.VIDSTREAM else ServerType.FLIXCLOUD
-                            3 -> if (targetServerType == ServerType.VIDSTREAM) ServerType.MEGAPLAY else ServerType.VIDSTREAM
+                        // If a specific server was chosen (e.g. FlixCloud, Vidstream, ACDN, MegaPlay), stay strictly on it without auto-hopping!
+                        val priorityServerTarget = targetServerType ?: when (attempt) {
+                            1 -> null
+                            2 -> if (isMulti) ServerType.ACDN else ServerType.FLIXCLOUD
+                            3 -> ServerType.VIDSTREAM
                             4 -> ServerType.MEGAPLAY
                             else -> null
                         }
@@ -846,7 +851,7 @@ class DownloadManager(private val context: Context) {
                         _animeTasks.value = _animeTasks.value + (taskKey to initialTask.copy(
                             providerId = activeProvider.id,
                             providerName = activeProvider.name,
-                            speedFormatted = if (attempt > 1) "Retrying with next server ($attempt/$maxAttempts)..." else "Connecting to best server...",
+                            speedFormatted = if (attempt > 1) "Retrying attempt $attempt/$maxAttempts..." else "Connecting to ${activeProvider.name}...",
                             status = DownloadStatus.DOWNLOADING
                         ))
 

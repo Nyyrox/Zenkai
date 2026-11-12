@@ -309,15 +309,23 @@ fun PlayerScreen(
         )
     }
     val storageManager = remember { com.nyyrox.aniverse.data.StorageManager(context) }
-    var isAutoServer by remember { mutableStateOf(storageManager.isAutoServerEnabled()) }
+    var isAutoServer by remember(anime.id) { mutableStateOf(storageManager.isAutoServerEnabled()) }
     var isAcdnMapped by remember(anime.id) {
         mutableStateOf(com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.isMapped(anime.id))
     }
-    val initialIsDub = remember {
+    LaunchedEffect(anime.id) {
+        if (anime.id > 0) {
+            val mapped = com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.ensureMapped(anime.id)
+            if (mapped) {
+                isAcdnMapped = true
+            }
+        }
+    }
+    val initialIsDub = remember(anime.id) {
         val prefs = context.getSharedPreferences("playback_settings", android.content.Context.MODE_PRIVATE)
         prefs.getString("default_audio", "sub")?.contains("dub", ignoreCase = true) == true
     }
-    var isDubSelected by remember { mutableStateOf(initialIsDub) }
+    var isDubSelected by remember(anime.id) { mutableStateOf(initialIsDub) }
     var currentServerType by remember(anime.id, currentEpisode) { mutableStateOf<com.nyyrox.aniverse.data.extractor.ServerType?>(null) }
     var currentProvider by remember(anime.id, currentEpisode) {
         mutableStateOf(
@@ -537,7 +545,7 @@ fun PlayerScreen(
                     savedId?.contains("flixcloud", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
                     savedId?.contains("vidstream", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
                     savedId?.contains("megaplay", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
-                    else -> currentServerType
+                    else -> currentServerType ?: com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
                 }
             } else {
                 null
@@ -1124,7 +1132,12 @@ fun PlayerScreen(
                             ?: anime.cover,
                         streamUrl = if (playInZenkaiPlayer && !sniffedStreamUrl.isNullOrBlank()) sniffedStreamUrl!! else (adoptUrl.takeIf { adopting } ?: activeStreamUrl),
                         isDirectStream = if (playInZenkaiPlayer) true else isDirectStreamActive,
-                        isDub = currentProvider.isDub || selectedCategory == "DUB",
+                        isDub = if (isPlayingOffline) {
+                            downloadedEpInfo?.audio?.contains("DUB", ignoreCase = true) == true
+                        } else {
+                            currentProvider.isDub || selectedCategory == "DUB"
+                        },
+                        audioMode = if (isPlayingOffline) downloadedEpInfo?.audio else (if (currentProvider.isMulti) "MULTI" else if (currentProvider.isDub || selectedCategory == "DUB") "DUB" else "SUB"),
                         headers = if (playInZenkaiPlayer && sniffedStreamHeaders.isNotEmpty()) sniffedStreamHeaders else activeDirectHeaders,
                         externalSubtitles = combinedSubtitles,
                         isFullscreen = isFullscreen,
@@ -1208,40 +1221,46 @@ fun PlayerScreen(
                             }
                         },
                         onPlaybackFailed = {
-                            val nextServer = when (currentServerType) {
-                                com.nyyrox.aniverse.data.extractor.ServerType.ACDN -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-                                com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
-                                com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
-                                com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY -> null
-                                null -> null
-                            }
-                            if (nextServer != null) {
-                                coroutineScope.launch {
-                                    isDirectStreamLoading = true
-                                    try {
-                                        val fallback = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
-                                            anilistId = anime.id,
-                                            episode = currentEpisode,
-                                            isDub = isDubSelected,
-                                            animeTitle = anime.title,
-                                            preferredServer = nextServer
-                                        )
-                                        if (fallback != null) {
-                                            currentServerType = fallback.serverType
-                                            currentProvider = fallback.provider
-                                            directStreamResult = fallback.result
-                                            directStreamFailed = false
+                            if (!storageManager.isAutoServerEnabled()) {
+                                // Manual server selected: DO NOT auto-switch servers on failure!
+                                android.util.Log.d("PlayerScreen", "Auto-server disabled: keeping current server $currentServerType")
+                            } else {
+                                val nextServer = when (currentServerType) {
+                                    com.nyyrox.aniverse.data.extractor.ServerType.ACDN -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                                    com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                                    com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                                    com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY -> null
+                                    null -> null
+                                }
+                                if (nextServer != null) {
+                                    coroutineScope.launch {
+                                        isDirectStreamLoading = true
+                                        try {
+                                            val fallback = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                                                anilistId = anime.id,
+                                                episode = currentEpisode,
+                                                isDub = isDubSelected,
+                                                animeTitle = anime.title,
+                                                preferredServer = nextServer
+                                            )
+                                            if (fallback != null) {
+                                                currentServerType = fallback.serverType
+                                                currentProvider = fallback.provider
+                                                directStreamResult = fallback.result
+                                                directStreamFailed = false
+                                            }
+                                        } catch (_: Exception) {
+                                        } finally {
+                                            isDirectStreamLoading = false
                                         }
-                                    } catch (_: Exception) {
-                                    } finally {
-                                        isDirectStreamLoading = false
                                     }
                                 }
                             }
                         },
-                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped) {
+                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn) {
                             val list = mutableListOf<com.nyyrox.aniverse.data.extractor.StreamServerOption>()
-                            if (isAcdnMapped) {
+                            val hasAcdnStream = isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)
+                            if (hasAcdnStream) {
                                 val acdnUrl = if (directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) {
                                     directStreamResult?.streamUrl.orEmpty()
                                 } else ""
@@ -1279,6 +1298,9 @@ fun PlayerScreen(
                             coroutineScope.launch {
                                 isAutoServer = false
                                 storageManager.setAutoServerEnabled(false)
+                                playInZenkaiPlayer = false
+                                sniffedStreamUrl = null
+                                manualSelectedServer = null
 
                                 val serverType = when {
                                     selectedOpt.serverName.equals("ACDN", ignoreCase = true) || selectedOpt.serverId.contains("acdn", ignoreCase = true) ->
@@ -1320,8 +1342,13 @@ fun PlayerScreen(
                                             currentProvider = res.provider
                                             directStreamResult = res.result
                                             directStreamFailed = false
+                                        } else {
+                                            directStreamResult = null
+                                            directStreamFailed = true
                                         }
                                     } catch (_: Exception) {
+                                        directStreamResult = null
+                                        directStreamFailed = true
                                     } finally {
                                         isDirectStreamLoading = false
                                     }

@@ -1563,7 +1563,7 @@ fun ProfileScreen(
                                 .background(cardElevated)
                                 .border(1.dp, borderColor, CircleShape)
                                 .clickable {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/kHxHzZtH7"))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/ndKGCks6v"))
                                     context.startActivity(intent)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1605,7 +1605,7 @@ fun ProfileScreen(
                             .clickable {
                                 try {
                                     context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/kHxHzZtH7"))
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/ndKGCks6v"))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     )
                                 } catch (_: Exception) {}

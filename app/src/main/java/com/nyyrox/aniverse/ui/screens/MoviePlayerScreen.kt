@@ -239,15 +239,16 @@ fun MoviePlayerScreen(
                         return@launch
                     }
                 }
+                val activeDetails = details ?: MovieRepository.getDetails(id, type)?.also { details = it }
                 val res = MovieRepository.fetchMovieStream(
                     id = id,
                     type = type,
                     season = currentSeason,
                     episode = currentEpisode,
-                    title = details?.title,
-                    year = details?.year,
+                    title = activeDetails?.title,
+                    year = activeDetails?.year,
                     dubId = selectedDub,
-                    imdbId = details?.imdbId
+                    imdbId = activeDetails?.imdbId
                 )
                 if (res.success && res.streamUrl.isNotBlank()) {
                     streamResult = res
@@ -260,22 +261,10 @@ fun MoviePlayerScreen(
                     loadMovieBoxStream()
                     return@launch
                 } else {
-                    val fallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
-                    if (fallback != null) {
-                        selectedServerId = fallback.id
-                        Toast.makeText(context, "MovieBox unavailable, switched to ${fallback.label}", Toast.LENGTH_SHORT).show()
-                    } else {
-                        streamError = res.error ?: "Stream not available on MovieBox"
-                    }
+                    streamError = res.error ?: "Stream not available on MovieBox"
                 }
             } catch (e: Exception) {
-                val fallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
-                if (fallback != null) {
-                    selectedServerId = fallback.id
-                    Toast.makeText(context, "MovieBox unavailable, switched to ${fallback.label}", Toast.LENGTH_SHORT).show()
-                } else {
-                    streamError = e.message ?: "Playback error"
-                }
+                streamError = e.message ?: "Playback error"
             } finally {
                 isLoadingStream = false
             }

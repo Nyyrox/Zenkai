@@ -480,21 +480,21 @@ class AnimeStreamDownloader(
                     val distinctTracks = (effectiveTracks + audioTracks).distinctBy { it.uri }
                     tracksToDownload.addAll(distinctTracks)
                 } else {
-                    // For single audio (e.g. DUB or SUB), download strictly one audio track
+                    // For single audio (e.g. DUB or SUB), download strictly one matching audio track
                     val singleTrack = when {
                         preferredAudio?.contains("DUB", ignoreCase = true) == true || preferredAudio?.contains("English", ignoreCase = true) == true -> {
                             audioTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
                                 ?: effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
                                 ?: effectiveTracks.firstOrNull { !it.name.contains("Sub", true) && !it.name.contains("Japanese", true) && it.language?.startsWith("ja", true) != true }
-                                ?: effectiveTracks.firstOrNull()
                         }
                         preferredAudio?.contains("SUB", ignoreCase = true) == true || preferredAudio?.contains("Japanese", ignoreCase = true) == true -> {
+                            // In HLS streams, the original Japanese/Sub audio is already multiplexed inside the video TS/fMP4 stream.
+                            // Only add an explicit track if there is a dedicated separate Sub/Japanese audio playlist.
+                            // DO NOT fall back to English/Dub audio for a SUB download!
                             audioTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
                                 ?: effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
-                                ?: effectiveTracks.firstOrNull { it.isDefault }
-                                ?: effectiveTracks.firstOrNull()
                         }
-                        else -> effectiveTracks.firstOrNull { it.isDefault } ?: audioTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
+                        else -> null
                     }
                     if (singleTrack != null) {
                         tracksToDownload.add(singleTrack)
@@ -955,10 +955,12 @@ class AnimeStreamDownloader(
                 mSb.append("#EXTM3U\n#EXT-X-VERSION:$hlsVersion\n")
                 for (track in audioTracks) {
                     val trackIdx = track.index
-                    val defStr = if (audioTracks.size == 1 || track.isDefault) "YES" else "NO"
+                    val isSingle = audioTracks.size == 1
+                    val defStr = if (isSingle || track.isDefault) "YES" else "NO"
+                    val forcedStr = if (isSingle) ",FORCED=YES" else ""
                     val langStr = if (!track.language.isNullOrBlank()) "LANGUAGE=\"${track.language}\"," else ""
                     val safeName = track.name.replace("\"", "")
-                    mSb.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"$safeName\",DEFAULT=$defStr,AUTOSELECT=YES,${langStr}URI=\"audio_playlist_${trackIdx}.m3u8\"\n")
+                    mSb.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"$safeName\",DEFAULT=$defStr,AUTOSELECT=YES$forcedStr,${langStr}URI=\"audio_playlist_${trackIdx}.m3u8\"\n")
                 }
                 mSb.append("#EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO=\"audio\"\n")
                 mSb.append("video_playlist.m3u8\n")

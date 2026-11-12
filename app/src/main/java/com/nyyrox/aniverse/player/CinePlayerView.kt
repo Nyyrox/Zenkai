@@ -577,6 +577,7 @@ data class CinePlayerProps(
     val streamUrl: String,
     val isDirectStream: Boolean,
     val isDub: Boolean = false,
+    val audioMode: String? = null,
     val isFullscreen: Boolean = false,
     val onToggleFullscreen: () -> Unit = {},
     val onBack: () -> Unit = {},
@@ -1415,7 +1416,11 @@ fun CinePlayerView(
 
             val effectiveHeaders = stream.headers.toMutableMap()
             effectiveHeaders.putAll(headers)
-            if (isWebMb) {
+            if (effectiveHeaders.containsKey("Referer") && !effectiveHeaders["Referer"].isNullOrBlank()) {
+                // If a Referer is already specified (e.g. Web CDN mirrors for TV series like Peaky Blinders & One Piece), ALWAYS preserve it!
+                effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
+                effectiveHeaders.remove("Origin")
+            } else if (isWebMb) {
                 // Web CDN mirror (series like Peaky Blinders & One Piece): MUST have browser User-Agent AND active Referer to avoid 428/429
                 effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
                 effectiveHeaders["Referer"] = headers["Referer"] ?: stream.headers["Referer"] ?: "https://123moviesfree.club/"
@@ -1665,7 +1670,28 @@ fun CinePlayerView(
                         }
                     }
 
-                    audioTracks = audios
+                    // For offline single-audio downloads, enforce showing only the downloaded single audio track
+                    val isSingleAudioDownload = isLocalFile && props.audioMode?.contains("MULTI", ignoreCase = true) != true
+                    val filteredAudios = if (isSingleAudioDownload && audios.size > 1) {
+                        if (isDub || props.audioMode?.contains("DUB", ignoreCase = true) == true) {
+                            audios.filter {
+                                it.language.startsWith("en", ignoreCase = true) ||
+                                it.label.contains("english", ignoreCase = true) ||
+                                it.label.contains("dub", ignoreCase = true)
+                            }.ifEmpty { audios.takeLast(1) }
+                        } else {
+                            audios.filter {
+                                it.language.startsWith("ja", ignoreCase = true) ||
+                                it.label.contains("japanese", ignoreCase = true) ||
+                                it.label.contains("native", ignoreCase = true) ||
+                                it.label.contains("sub", ignoreCase = true)
+                            }.ifEmpty { audios.take(1) }
+                        }
+                    } else {
+                        audios
+                    }
+
+                    audioTracks = filteredAudios
                     qualityTracks = qualities.sortedByDescending { it.height }
                     subtitleTracks = emptyList() // HLS stream tracks omitted per user instruction
 
@@ -1677,20 +1703,20 @@ fun CinePlayerView(
                                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.contains(preferredAudioLanguage, ignoreCase = true)
                             }
-                        } else if (isDub) {
+                        } else if (isDub || props.audioMode?.contains("DUB", ignoreCase = true) == true) {
                             // In DUB mode: default to English track if user hasn't explicitly selected
                             audios.firstOrNull {
                                 it.language.startsWith("en", ignoreCase = true) ||
                                 it.label.contains("english", ignoreCase = true) ||
                                 it.label.contains("dub", ignoreCase = true)
-                            }
+                            } ?: audios.firstOrNull()
                         } else {
                             // In SUB mode: default to Japanese/Native track
                             audios.firstOrNull {
                                 it.language.startsWith("ja", ignoreCase = true) ||
                                 it.label.contains("japanese", ignoreCase = true) ||
                                 it.label.contains("native", ignoreCase = true)
-                            }
+                            } ?: audios.firstOrNull()
                         }
 
                         if (targetAudio != null && !targetAudio.isSelected) {

@@ -117,7 +117,8 @@ data class DownloadedAnimeEpisode(
     val localUri: String = filePath,
     val sizeBytes: Long = 0L,
     val downloadedAt: Long = System.currentTimeMillis(),
-    val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
+    val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList(),
+    val audio: String? = null
 )
 
 data class DownloadedMovie(

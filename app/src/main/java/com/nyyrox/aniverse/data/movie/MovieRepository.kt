@@ -386,13 +386,6 @@ object MovieRepository {
                 isDirect = true
             ),
             MovieServerOption(
-                id = "cinemaos",
-                label = "Scarlet Witch",
-                tags = listOf("Multi audio"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://cinemaos.tech/player/$id/$season/$episode?lang=en" else "https://cinemaos.tech/player/$id?lang=en"
-            ),
-            MovieServerOption(
                 id = "vidzee",
                 label = "Captain America",
                 tags = listOf("Multi audio"),

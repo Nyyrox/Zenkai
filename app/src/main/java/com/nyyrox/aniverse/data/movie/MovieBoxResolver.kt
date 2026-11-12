@@ -799,11 +799,14 @@ object MovieBoxResolver {
             val fileBase = listOf(matched.title, epTag, dubTag, "[${s.quality}]").filter { it.isNotBlank() }.joinToString(" ").trim()
             val downloadFileName = "$fileBase.mp4"
 
-            // Web CDN (bcdnxw / series) requires active referer (e.g. 123moviesfree.club)
+            // Web CDN (bcdnxw / series like Peaky Blinders & One Piece) requires active referer (e.g. 123moviesfree.club)
             // Native mobile CDN (bcdn / movies) requires no referer and ExoPlayer UA
-            val isWebCdn = s.url.contains("bcdnxw") || s.url.contains("hakunaymatata.com/bt/")
+            val isWebCdn = s.url.contains("bcdn") || s.url.contains("hakunaymatata") || activeReferer.isNotBlank()
             val streamHeaders = if (isWebCdn) {
-                mapOf("Referer" to activeReferer)
+                mapOf(
+                    "Referer" to activeReferer,
+                    "User-Agent" to com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA
+                )
             } else {
                 emptyMap()
             }

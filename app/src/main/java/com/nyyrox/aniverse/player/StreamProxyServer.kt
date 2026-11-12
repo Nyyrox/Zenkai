@@ -550,9 +550,9 @@ object StreamProxyServer {
             conn.setRequestProperty("Accept", "*/*")
 
             val effReferer = when {
-                isNativeMb -> null
-                isWebMb -> headers["Referer"] ?: "https://123moviesfree.club/"
                 !headers["Referer"].isNullOrBlank() -> headers["Referer"]
+                isWebMb -> "https://123moviesfree.club/"
+                isNativeMb -> null
                 isAsCdn -> "https://$host/"
                 isRundownOrFlix -> "https://flixcloud.cc/"
                 isMegaplayCdn -> "https://megaplay.buzz/"
