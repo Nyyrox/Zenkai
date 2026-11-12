@@ -1898,6 +1898,7 @@ fun DetailScreen(
             episodeTitle = if (anime.isMovie) anime.displayTitle else tmdbEpisodes[downloadEp]?.name,
             episodesRange = downloadRange,
             initialProvider = selectedProvider,
+            availableDirectServers = availableDirectServers,
             onDismiss = {
                 showDownloadSheet = false
                 downloadRange = null

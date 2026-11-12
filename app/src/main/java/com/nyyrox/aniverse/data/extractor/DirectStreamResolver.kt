@@ -92,6 +92,10 @@ object DirectStreamResolver {
         }
     }
 
+    fun getCachedAudioAvailability(anilistId: Int, episode: Int): EpisodeAudioAvailability? {
+        return audioAvailabilityCache["$anilistId:$episode"]
+    }
+
     /**
      * Dynamically fetches only the providers that have active episodes for this anime and audio category.
      * Supports audioMode: "sub", "dub", or "multi".
@@ -111,50 +115,7 @@ object DirectStreamResolver {
         var hasSub = true
         var hasDub = isAcdnMapped // If in anime-mapping.json, ACDN provides multi-audio / dub
 
-        // 1. Query worker for episode providers
-        try {
-            val req = Request.Builder()
-                .url("$ANIVEXA_WORKER_BASE/episodes/$anilistId")
-                .addHeader("User-Agent", USER_AGENT)
-                .addHeader("Accept", "application/json")
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body.string())
-                    val provObj = json.optJSONObject("providers")
-                    if (provObj != null) {
-                        val keys = provObj.keys()
-                        var workerDub = false
-                        var workerSub = false
-                        while (keys.hasNext()) {
-                            val provKey = keys.next()
-                            val data = provObj.optJSONObject(provKey) ?: continue
-                            val dubEps = data.optJSONArray("dub")
-                            if (dubEps != null && (0 until dubEps.length()).any { idx ->
-                                val epItem = dubEps.optJSONObject(idx)
-                                val num = epItem?.optInt("number", idx + 1) ?: (idx + 1)
-                                num == episode || dubEps.length() >= episode
-                            }) {
-                                workerDub = true
-                            }
-                            val subEps = data.optJSONArray("sub")
-                            if (subEps != null && (0 until subEps.length()).any { idx ->
-                                val epItem = subEps.optJSONObject(idx)
-                                val num = epItem?.optInt("number", idx + 1) ?: (idx + 1)
-                                num == episode || subEps.length() >= episode
-                            }) {
-                                workerSub = true
-                            }
-                        }
-                        if (workerDub) hasDub = true
-                        if (workerSub) hasSub = true
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 2. Fallback check: ReAnime Flix API
+        // 1. Direct check: ReAnime Flix API (fastest, directly checks FlixCloud & MegaPlay for dub/sub)
         if (!hasDub && anilistId > 0) {
             try {
                 val flixReq = Request.Builder()
@@ -172,6 +133,49 @@ object DirectStreamResolver {
                                 val dt = s.optString("dataType").lowercase()
                                 if (dt.contains("dub")) hasDub = true
                                 if (dt.contains("sub") || dt.contains("raw")) hasSub = true
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 2. Fallback check: Query worker for episode providers if still not verified
+        if (!hasDub && anilistId > 0) {
+            try {
+                val req = Request.Builder()
+                    .url("$ANIVEXA_WORKER_BASE/episodes/$anilistId")
+                    .addHeader("User-Agent", USER_AGENT)
+                    .addHeader("Accept", "application/json")
+                    .build()
+
+                kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val json = JSONObject(resp.body.string())
+                            val provObj = json.optJSONObject("providers")
+                            if (provObj != null) {
+                                val keys = provObj.keys()
+                                while (keys.hasNext()) {
+                                    val provKey = keys.next()
+                                    val data = provObj.optJSONObject(provKey) ?: continue
+                                    val dubEps = data.optJSONArray("dub")
+                                    if (dubEps != null && (0 until dubEps.length()).any { idx ->
+                                        val epItem = dubEps.optJSONObject(idx)
+                                        val num = epItem?.optInt("number", idx + 1) ?: (idx + 1)
+                                        num == episode || dubEps.length() >= episode
+                                    }) {
+                                        hasDub = true
+                                    }
+                                    val subEps = data.optJSONArray("sub")
+                                    if (subEps != null && (0 until subEps.length()).any { idx ->
+                                        val epItem = subEps.optJSONObject(idx)
+                                        val num = epItem?.optInt("number", idx + 1) ?: (idx + 1)
+                                        num == episode || subEps.length() >= episode
+                                    }) {
+                                        hasSub = true
+                                    }
+                                }
                             }
                         }
                     }

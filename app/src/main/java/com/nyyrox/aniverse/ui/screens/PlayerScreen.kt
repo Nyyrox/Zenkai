@@ -324,7 +324,7 @@ fun PlayerScreen(
             if (isAcdnMapped) {
                 com.nyyrox.aniverse.data.Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
             } else {
-                com.nyyrox.aniverse.data.Provider("flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
+                com.nyyrox.aniverse.data.Provider(if (initialIsDub) "flixcloud-dub" else "flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
             }
         )
     }
@@ -359,10 +359,11 @@ fun PlayerScreen(
 
     // Dynamically track episode audio availability (SUB vs DUB)
     var audioAvailability by remember(anime.id, currentEpisode) {
+        val cached = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getCachedAudioAvailability(anime.id, currentEpisode)
         mutableStateOf(
-            com.nyyrox.aniverse.data.extractor.EpisodeAudioAvailability(
+            cached ?: com.nyyrox.aniverse.data.extractor.EpisodeAudioAvailability(
                 hasSub = true,
-                hasDub = isAcdnMapped,
+                hasDub = isAcdnMapped || true,
                 hasAcdn = isAcdnMapped
             )
         )
@@ -1940,6 +1941,7 @@ fun PlayerScreen(
             episodeTitle = targetDownloadTitle ?: if (isMovie) anime.displayTitle else null,
             episodesRange = targetDownloadRange,
             initialProvider = currentProvider,
+            availableDirectServers = availableDirectServers,
             onDismiss = {
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null

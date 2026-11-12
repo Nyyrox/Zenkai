@@ -115,8 +115,20 @@ fun DownloadAnimeOptionsSheet(
     val isAcdnMapped = remember(anime.id) {
         com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.isMapped(anime.id)
     }
-    val hasDubAvailable = remember(availableDirectServers, isAcdnMapped) {
-        isAcdnMapped || (availableDirectServers?.any { it.isDub } == true)
+    var hasDubAvailable by remember(anime.id, episode) {
+        val cached = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getCachedAudioAvailability(anime.id, episode)
+        mutableStateOf(isAcdnMapped || (cached?.hasDub ?: true))
+    }
+
+    LaunchedEffect(anime.id, episode) {
+        try {
+            val avail = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.checkEpisodeAudioAvailability(
+                anilistId = anime.id,
+                episode = episode,
+                animeTitle = anime.title
+            )
+            hasDubAvailable = isAcdnMapped || avail.hasDub
+        } catch (_: Exception) {}
     }
 
     val initialAudioMode = if (initialProvider?.isDub == true && hasDubAvailable) "DUB"
