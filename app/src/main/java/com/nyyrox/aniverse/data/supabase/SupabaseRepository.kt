@@ -143,7 +143,17 @@ data class CloudProfile(
 
     @SerialName("created_at") val createdAt: String? = null,
 
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("updated_at") val updatedAt: String? = null,
+
+    @SerialName("total_xp") val totalXp: Long? = 0L,
+
+    @SerialName("name_color") val nameColor: String? = null,
+
+    @SerialName("equipped_text_effect") val equippedTextEffect: String? = null,
+
+    @SerialName("equipped_font_style") val equippedFontStyle: String? = null,
+
+    @SerialName("equipped_title") val equippedTitle: String? = null
 
 )
 
@@ -922,7 +932,17 @@ class SupabaseRepository {
 
         isMangaPrivate: Boolean? = null,
 
-        isNovelPrivate: Boolean? = null
+        isNovelPrivate: Boolean? = null,
+
+        nameColor: String? = null,
+
+        equippedTextEffect: String? = null,
+
+        equippedFontStyle: String? = null,
+
+        equippedTitle: String? = null,
+
+        totalXp: Long? = null
 
     ) {
 
@@ -945,6 +965,16 @@ class SupabaseRepository {
                 bannerUrl?.let { put("banner_url", it) }
 
                 effFrame?.let { put("frame", it) }
+
+                nameColor?.let { put("name_color", if (it == "default") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
+
+                equippedTextEffect?.let { put("equipped_text_effect", if (it == "none") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
+
+                equippedFontStyle?.let { put("equipped_font_style", if (it == "default") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
+
+                equippedTitle?.let { put("equipped_title", if (it == "Otaku") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
+
+                totalXp?.let { put("total_xp", it) }
 
                 put("updated_at", nowIso)
 

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forum
@@ -344,6 +345,9 @@ fun CommunityScreen(
 
     // Room pulse bottom sheet
     var showPulseSheet by remember { mutableStateOf(false) }
+
+    // Hall of Hunters ranking leaderboard sheet
+    var showLeaderboardSheet by remember { mutableStateOf(false) }
 
     // Edit message dialog / sheet
     var editingMessage by remember { mutableStateOf<CommunityMessage?>(null) }
@@ -682,6 +686,23 @@ fun CommunityScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Hall of Hunters ranking trophy button
+                    IconButton(
+                        onClick = { showLeaderboardSheet = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(cardElevated)
+                            .border(1.dp, Color(0xFFFFD700).copy(alpha = 0.55f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Default.EmojiEvents,
+                            contentDescription = "Hall of Hunters",
+                            tint = Color(0xFFFFD700),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
                     // Room pulse button
                     IconButton(
                         onClick = { showPulseSheet = true },
@@ -1433,6 +1454,19 @@ fun CommunityScreen(
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------- Hall of Hunters Leaderboard Sheet
+    if (showLeaderboardSheet) {
+        com.nyyrox.aniverse.ui.components.CommunityLeaderboardSheet(
+            onDismiss = { showLeaderboardSheet = false },
+            onOpenUserProfile = { username ->
+                showLeaderboardSheet = false
+                onOpenUserProfile?.invoke(username)
+            },
+            myUserId = userProfile.id,
+            myUsername = myUsername
+        )
     }
 
     // ------------------------------------------------------------- Room Pulse Sheet

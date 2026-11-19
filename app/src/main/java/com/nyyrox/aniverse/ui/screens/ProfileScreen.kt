@@ -35,6 +35,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.text.font.FontFamily
 import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +55,15 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.CalendarToday
+import com.nyyrox.aniverse.data.ascension.*
+import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
@@ -508,8 +519,15 @@ fun ProfileScreen(
                 }
             }
 
-            // Continuous Profile Identity Section (Direct page content, no floating card box)
+            // Continuous Profile Identity Section (Direct page content, matching Webapp ProfileHero)
             item(key = "profile_identity_section") {
+                val effectiveXp = if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp
+                val progress = remember(effectiveXp, userProfile.level) { getLevelProgress(effectiveXp) }
+                val rank = remember(userProfile.level) { getHunterRank(userProfile.level) }
+                val completedCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("completed", true) } }
+                val watchingCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("watching", true) } }
+                val planningCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("planning", true) } }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -523,10 +541,10 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        // Avatar with animated APNG frame
+                        // Avatar with animated APNG frame & Overlapping Level badge
                         Box(
                             modifier = Modifier
-                                .size(92.dp)
+                                .size(96.dp)
                                 .clickable {
                                     initialEditTab = 1
                                     showEditSheet = true
@@ -537,13 +555,13 @@ fun ProfileScreen(
                                 model = avatarUrl,
                                 contentDescription = "Avatar",
                                 modifier = Modifier
-                                    .size(74.dp)
+                                    .size(76.dp)
                                     .clip(CircleShape)
-                                    .border(2.dp, pageBg, CircleShape),
+                                    .border(2.5.dp, pageBg, CircleShape),
                                 contentScale = ContentScale.Crop,
                                 loading = {
                                     ShimmerBox(
-                                        modifier = Modifier.size(74.dp),
+                                        modifier = Modifier.size(76.dp),
                                         shape = CircleShape
                                     )
                                 }
@@ -554,59 +572,122 @@ fun ProfileScreen(
                                     contentDescription = "Avatar Frame",
                                     modifier = Modifier
                                         .wrapContentSize(align = Alignment.Center, unbounded = true)
-                                        .requiredSize(96.dp)
+                                        .requiredSize(100.dp)
                                 )
                             }
-                            // Small edit camera badge
+                            // Overlapping Hex/Pill Level Badge centered at bottom edge
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .offset(x = (-4).dp, y = (-4).dp)
+                                    .align(Alignment.BottomCenter)
+                                    .offset(y = 8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF0B0C0F))
+                                    .border(1.dp, Color(0xFF242730), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "LV",
+                                        fontSize = 7.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF9298A4)
+                                    )
+                                    Text(
+                                        text = "${userProfile.level}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFF4F4F5)
+                                    )
+                                }
+                            }
+
+                            // Edit Avatar Pencil Button at top-right
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
                                     .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(colors.accent)
-                                    .border(1.5.dp, pageBg, CircleShape),
+                                    .background(Color.Black.copy(alpha = 0.75f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                    .clickable {
+                                        initialEditTab = 1
+                                        showEditSheet = true
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.CameraAlt,
-                                    contentDescription = null,
-                                    tint = colors.onAccent,
-                                    modifier = Modifier.size(13.dp)
+                                    Icons.Default.Edit,
+                                    contentDescription = "Edit Avatar",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
 
-                        // Right corner pencil button for customizing profile
-                        IconButton(
-                            onClick = {
-                                initialEditTab = 0
-                                showEditSheet = true
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(cardElevated)
-                                .border(1.dp, borderColor, CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = "Edit Profile",
-                                tint = textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        // Right action buttons: Customize & Edit Banner
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Customize Button
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable {
+                                        initialEditTab = 0
+                                        showEditSheet = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Palette,
+                                    contentDescription = null,
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Customize",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onAccent
+                                )
+                            }
+
+                            // Edit banner icon button
+                            IconButton(
+                                onClick = {
+                                    initialEditTab = 3
+                                    showEditSheet = true
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(cardElevated)
+                                    .border(1.dp, borderColor, CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Default.CameraAlt,
+                                    contentDescription = "Edit Banner",
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
 
                     // Negative spacer to recover from avatar offset
-                    Spacer(Modifier.height((-20).dp))
+                    Spacer(Modifier.height((-16).dp))
 
-                    // Display Name
-                    Text(
+                    // Display Name (Rendered with custom text effect, font, and color)
+                    TextEffectRenderer(
+                        effectId = userProfile.textEffectId,
                         text = if (!isLoggedIn && userProfile.displayName.isBlank()) "Guest User" else userProfile.displayName.ifBlank { "Zenkai User" },
+                        fontId = userProfile.equippedFontStyle,
+                        colorId = userProfile.nameColor,
                         fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                        color = textPrimary
+                        fontWeight = FontWeight.Black
                     )
 
                     if (!isLoggedIn) {
@@ -623,7 +704,7 @@ fun ProfileScreen(
                             )
                             Text(
                                 text = "Guest Mode • Not synced to cloud",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = textMuted
                             )
@@ -631,7 +712,7 @@ fun ProfileScreen(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Cloud Sync Login Banner (Top Guest Option for Cloud Sync)
+                        // Cloud Sync Login Banner
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -690,19 +771,20 @@ fun ProfileScreen(
                         Text(
                             text = "@${userProfile.username.removePrefix("@")}",
                             fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium,
                             color = textMuted
                         )
                     }
 
-                    // Direct Bio Section (Rendered naturally as part of profile, no cards)
+                    // Direct Bio Section
                     if (userProfile.bio.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = userProfile.bio,
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             color = textSecondary,
-                            lineHeight = 20.sp,
+                            lineHeight = 19.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -713,16 +795,179 @@ fun ProfileScreen(
                     } else {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "+ Add a bio",
-                            fontSize = 12.5.sp,
-                            color = textMuted,
+                            text = "+ Add your anime quote or bio...",
+                            fontSize = 12.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            color = colors.accent,
                             modifier = Modifier
                                 .clickable {
                                     initialEditTab = 0
                                     showEditSheet = true
                                 }
-                                .padding(vertical = 4.dp)
+                                .padding(vertical = 3.dp)
                         )
+                    }
+
+                    // Metadata Row: Joined date + Streak + Hunter/Otaku
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Joined 2026",
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = textMuted
+                        )
+                        Text(text = "•", fontSize = 10.sp, color = textMuted)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(text = "🔥", fontSize = 11.sp)
+                            Text(
+                                text = "${userProfile.streakCount}d streak",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF59E0B)
+                            )
+                        }
+                        Text(text = "•", fontSize = 10.sp, color = textMuted)
+                        Text(
+                            text = "${rank.name} (${rank.title})",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = rank.color
+                        )
+                    }
+
+                    // LEVEL Progress Bar HUD
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cardElevated)
+                            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "LEVEL ${userProfile.level}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary,
+                                letterSpacing = 1.sp
+                            )
+                            Text(
+                                text = "${progress.xpIntoCurrentLevel} / ${progress.xpNeededForThisLevel} XP",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = textMuted
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x22FFFFFF))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.percent / 100f)
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(colors.accent, Color(0xFFF43F5E), Color(0xFFF59E0B))
+                                        )
+                                    )
+                            )
+                        }
+                    }
+
+                    // 3 Stats Numbers Row (COMPLETED, WATCHING, PLANNING)
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cardElevated)
+                            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "$completedCount",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "COMPLETED",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = textMuted,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(24.dp)
+                                .background(borderColor)
+                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "$watchingCount",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "WATCHING",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = textMuted,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(24.dp)
+                                .background(borderColor)
+                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "$planningCount",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "PLANNING",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = textMuted,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -1739,6 +1984,25 @@ fun ProfileScreen(
                 var editBannerUrl by remember { mutableStateOf(userProfile.bannerUrl) }
                 var editFrameId by remember { mutableStateOf(userProfile.avatarDecorationId ?: userProfile.avatarFrameId ?: "none") }
 
+                var editColorId by remember { mutableStateOf(userProfile.nameColor ?: "default") }
+                var editFontId by remember { mutableStateOf(userProfile.equippedFontStyle ?: "default") }
+                var editEffectId by remember { mutableStateOf(userProfile.textEffectId ?: "none") }
+                var editTitle by remember { mutableStateOf(userProfile.equippedTitle ?: "Otaku") }
+
+                var ascensionSubTab by remember { mutableIntStateOf(0) }
+
+                val avatarPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                ) { uri: Uri? ->
+                    uri?.let { editAvatarUrl = it.toString() }
+                }
+
+                val bannerPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                ) { uri: Uri? ->
+                    uri?.let { editBannerUrl = it.toString() }
+                }
+
                 var avatarList by remember { mutableStateOf(ANILIST_TMDB_AVATARS) }
                 var avatarPage by remember { mutableIntStateOf(1) }
                 var isLoadingMoreAvatars by remember { mutableStateOf(false) }
@@ -1839,7 +2103,11 @@ fun ProfileScreen(
                                         avatarUrl = editAvatarUrl.trim(),
                                         bannerUrl = editBannerUrl.trim(),
                                         avatarDecorationId = if (editFrameId == "none") null else editFrameId,
-                                        avatarFrameId = if (editFrameId == "none") null else editFrameId
+                                        avatarFrameId = if (editFrameId == "none") null else editFrameId,
+                                        nameColor = if (editColorId == "default") null else editColorId,
+                                        equippedFontStyle = editFontId,
+                                        textEffectId = if (editEffectId == "none") null else editEffectId,
+                                        equippedTitle = editTitle
                                     )
                                     vm.updateUserProfile(updated)
                                     if (isLoggedIn) {
@@ -1851,7 +2119,7 @@ fun ProfileScreen(
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
                             ) {
-                                Text("Save", color = colors.onAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Done", color = colors.onAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1897,6 +2165,23 @@ fun ProfileScreen(
                                             )
                                         )
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.6f))
+                                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "LIVE PREVIEW",
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
 
                             // Mini Identity Info
@@ -1939,19 +2224,38 @@ fun ProfileScreen(
                                 Spacer(Modifier.width(12.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
+                                    TextEffectRenderer(
+                                        effectId = editEffectId,
                                         text = editName.ifBlank { "Your Name" },
+                                        fontId = editFontId,
+                                        colorId = editColorId,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "@${editUsername.ifBlank { "username" }}",
-                                        fontSize = 12.sp,
-                                        color = textMuted
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "@${editUsername.ifBlank { "username" }}",
+                                            fontSize = 11.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = textMuted
+                                        )
+                                        Text(
+                                            text = "•",
+                                            fontSize = 9.sp,
+                                            color = textMuted
+                                        )
+                                        Text(
+                                            text = "${getHunterRank(userProfile.level).name} · $editTitle",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = getHunterRank(userProfile.level).color
+                                        )
+                                    }
                                     if (editBio.isNotBlank()) {
                                         Spacer(Modifier.height(3.dp))
                                         Text(
@@ -1970,18 +2274,21 @@ fun ProfileScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Customizer Tab Row
-                    val customizerTabs = listOf("Bio & Info", "Avatar", "Frame", "Banner")
-                    TabRow(
+                    // Customizer 5-Tab Row
+                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension")
+                    ScrollableTabRow(
                         selectedTabIndex = editTab,
                         containerColor = Color.Transparent,
                         contentColor = textPrimary,
+                        edgePadding = 0.dp,
                         divider = {},
                         indicator = { tabPositions ->
-                            TabRowDefaults.SecondaryIndicator(
-                                Modifier.tabIndicatorOffset(tabPositions[editTab]),
-                                color = textPrimary
-                            )
+                            if (editTab < tabPositions.size) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    Modifier.tabIndicatorOffset(tabPositions[editTab]),
+                                    color = colors.accent
+                                )
+                            }
                         }
                     ) {
                         customizerTabs.forEachIndexed { index, title ->
@@ -1993,7 +2300,7 @@ fun ProfileScreen(
                                         text = title,
                                         fontSize = 12.5.sp,
                                         fontWeight = if (editTab == index) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (editTab == index) textPrimary else textMuted
+                                        color = if (editTab == index) colors.accent else textMuted
                                     )
                                 }
                             )
@@ -2003,7 +2310,7 @@ fun ProfileScreen(
                     Spacer(Modifier.height(14.dp))
 
                     when (editTab) {
-                        // 0: Bio & Identity
+                        // 0: Identity
                         0 -> {
                             val fieldColors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = textPrimary,
@@ -2029,7 +2336,7 @@ fun ProfileScreen(
                             ) {
                                 OutlinedTextField(
                                     value = editName,
-                                    onValueChange = { editName = it },
+                                    onValueChange = { if (it.length <= 24) editName = it },
                                     label = { Text("Display Name") },
                                     textStyle = inputStyle,
                                     modifier = Modifier.fillMaxWidth(),
@@ -2040,7 +2347,7 @@ fun ProfileScreen(
 
                                 OutlinedTextField(
                                     value = editUsername,
-                                    onValueChange = { editUsername = it },
+                                    onValueChange = { editUsername = it.lowercase().replace(" ", "_") },
                                     label = { Text("Username (@handle)") },
                                     textStyle = inputStyle,
                                     modifier = Modifier.fillMaxWidth(),
@@ -2052,9 +2359,9 @@ fun ProfileScreen(
                                 // Dedicated Bio Editor
                                 OutlinedTextField(
                                     value = editBio,
-                                    onValueChange = { if (it.length <= 160) editBio = it },
-                                    label = { Text("Bio") },
-                                    placeholder = { Text("Tell the world what you love...", color = Color(0xFF64748B)) },
+                                    onValueChange = { if (it.length <= 180) editBio = it },
+                                    label = { Text("Bio / Anime Quote") },
+                                    placeholder = { Text("Tell other otakus what you're watching...", color = Color(0xFF64748B)) },
                                     textStyle = inputStyle.copy(lineHeight = 20.sp),
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = fieldColors,
@@ -2069,27 +2376,27 @@ fun ProfileScreen(
                                     horizontalArrangement = Arrangement.End
                                 ) {
                                     Text(
-                                        text = "${editBio.length} / 160",
+                                        text = "${editBio.length} / 180",
                                         fontSize = 11.sp,
-                                        color = if (editBio.length > 150) Color(0xFFEF4444) else Color(0xFF94A3B8)
+                                        color = if (editBio.length > 170) Color(0xFFEF4444) else Color(0xFF94A3B8)
                                     )
                                 }
 
                                 // Quick Anime Quotes Preset Chips
                                 Text(
-                                    text = "Quick anime bios:",
+                                    text = "Quick anime quote ideas (tap to use):",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF888892)
                                 )
 
                                 val quotePresets = listOf(
-                                    "I'm gonna be King of the Pirates! \uD83C\uDFF4\u200D\u2620\uFE0F",
-                                    "Plus Ultra! \uD83D\uDCA5",
-                                    "Nothing happened. \uD83D\uDDE1\uFE0F",
-                                    "Believe it! Dattebayo! \uD83C\uDF65",
-                                    "Wandering the anime multiverse \uD83C\uDF0C",
-                                    "Domain Expansion. \uD83E\uDD1E"
+                                    "Watching the best seasonal anime 🍿",
+                                    "Shonen fan forever ⚔️",
+                                    "Binge watching is my cardio ⚡",
+                                    "Living in my own anime universe 🌸",
+                                    "Top tier anime lists & chill 🎌",
+                                    "Domain Expansion. 🤞"
                                 )
 
                                 LazyRow(
@@ -2100,7 +2407,7 @@ fun ProfileScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF1E1E22))
+                                                .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0))
                                                 .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(8.dp))
                                                 .clickable { editBio = quote }
                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -2108,7 +2415,7 @@ fun ProfileScreen(
                                             Text(
                                                 text = quote,
                                                 fontSize = 11.sp,
-                                                color = Color(0xFFCCCCCC)
+                                                color = textPrimary
                                             )
                                         }
                                     }
@@ -2116,18 +2423,90 @@ fun ProfileScreen(
                             }
                         }
 
-                        // 1: Avatar Presets (Smoothly scrollable, NO URL links, NO source text)
+                        // 1: Avatar
                         1 -> {
+                            val canAvatar = canUploadCustomAvatar(userProfile.level)
+
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                // Action row: Upload Custom + Remove
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (canAvatar) colors.accent else Color(0x28FFFFFF))
+                                            .clickable {
+                                                if (canAvatar) {
+                                                    avatarPickerLauncher.launch("image/*")
+                                                } else {
+                                                    Toast.makeText(context, "🔒 Custom Avatar upload unlocks at Level 5 (D-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            if (canAvatar) Icons.Default.Image else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (canAvatar) colors.onAccent else Color(0xFFF59E0B),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (canAvatar) "Upload custom photo" else "Upload photo (🔒 Lv 5)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (canAvatar) colors.onAccent else Color.White
+                                        )
+                                    }
+
+                                    if (editAvatarUrl.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x20EF4444))
+                                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f), CircleShape)
+                                            .clickable {
+                                                editAvatarUrl = ""
+                                                Toast.makeText(context, "Avatar removed", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Remove",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFEF4444)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "Or choose from popular anime presets:",
+                                    fontSize = 11.sp,
+                                    color = textMuted
+                                )
+
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(5),
                                     state = avatarGridState,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(340.dp)
+                                        .height(300.dp)
                                         .nestedScroll(blockSheetScroll),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2159,6 +2538,22 @@ fun ProfileScreen(
                                                     )
                                                 }
                                             )
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.accent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.onAccent,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (isLoadingMoreAvatars) {
@@ -2173,7 +2568,7 @@ fun ProfileScreen(
                             }
                         }
 
-                        // 2: Avatar Frame (Animated APNGs, NO URL links)
+                        // 2: Avatar Frame (with Level Gating)
                         2 -> {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2194,7 +2589,7 @@ fun ProfileScreen(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(if (isNone) Color(0xFF24242A) else Color.Transparent)
-                                                .border(1.dp, if (isNone) Color.White else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
+                                                .border(1.dp, if (isNone) colors.accent else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
                                                 .clickable { editFrameId = "none" }
                                                 .padding(6.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
@@ -2203,20 +2598,33 @@ fun ProfileScreen(
                                                 modifier = Modifier.size(46.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text("None", fontSize = 11.sp, color = Color(0xFF888892))
+                                                Text("None", fontSize = 11.sp, color = textMuted)
                                             }
-                                            Text("None", fontSize = 10.sp, color = Color(0xFF888892))
+                                            Text("None", fontSize = 10.sp, color = textMuted)
                                         }
                                     }
 
                                     items(PRESET_FRAMES) { frame ->
                                         val isSelected = editFrameId == frame.id
+                                        val isUnlocked = isFrameUnlocked(frame.id, userProfile.level)
+                                        val reqLvl = getRequiredLevelForFrame(frame.id)
+
                                         Column(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(if (isSelected) Color(0xFF24242A) else Color.Transparent)
-                                                .border(1.dp, if (isSelected) Color.White else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
-                                                .clickable { editFrameId = frame.id }
+                                                .border(
+                                                    1.dp,
+                                                    if (isSelected) colors.accent else if (!isUnlocked) Color(0x18FFFFFF) else Color(0x26FFFFFF),
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .clickable {
+                                                    if (!isUnlocked) {
+                                                        Toast.makeText(context, "🔒 Requires Hunter Level $reqLvl to unlock!", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        editFrameId = frame.id
+                                                    }
+                                                }
                                                 .padding(6.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
@@ -2228,13 +2636,7 @@ fun ProfileScreen(
                                                     model = editAvatarUrl.ifBlank { ANILIST_TMDB_AVATARS[0] },
                                                     contentDescription = null,
                                                     modifier = Modifier.size(36.dp).clip(CircleShape),
-                                                    contentScale = ContentScale.Crop,
-                                                    loading = {
-                                                        ShimmerBox(
-                                                            modifier = Modifier.size(36.dp),
-                                                            shape = CircleShape
-                                                        )
-                                                    }
+                                                    contentScale = ContentScale.Crop
                                                 )
                                                 ApngDecorationImage(
                                                     url = frame.url,
@@ -2243,12 +2645,37 @@ fun ProfileScreen(
                                                         .wrapContentSize(align = Alignment.Center, unbounded = true)
                                                         .requiredSize(48.dp)
                                                 )
+                                                if (!isUnlocked) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(Color.Black.copy(alpha = 0.65f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                            Icon(
+                                                                Icons.Default.Lock,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFFF59E0B),
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Lv $reqLvl",
+                                                                fontSize = 8.5.sp,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFFF59E0B)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                             Spacer(Modifier.height(3.dp))
                                             Text(
                                                 text = frame.name,
                                                 fontSize = 9.sp,
-                                                color = if (isSelected) Color.White else Color(0xFF888892),
+                                                color = if (isSelected) Color.White else textMuted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -2258,18 +2685,90 @@ fun ProfileScreen(
                             }
                         }
 
-                        // 3: Banner Presets (AniList & TMDB, NO URL links, NO source text)
+                        // 3: Banner
                         3 -> {
+                            val canBanner = canUploadCustomBanner(userProfile.level)
+
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                // Action row: Upload Custom + Remove
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (canBanner) colors.accent else Color(0x28FFFFFF))
+                                            .clickable {
+                                                if (canBanner) {
+                                                    bannerPickerLauncher.launch("image/*")
+                                                } else {
+                                                    Toast.makeText(context, "🔒 Custom Banner upload unlocks at Level 10 (C-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            if (canBanner) Icons.Default.Image else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (canBanner) colors.onAccent else Color(0xFFF59E0B),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (canBanner) "Upload banner" else "Upload banner (🔒 Lv 10)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (canBanner) colors.onAccent else Color.White
+                                        )
+                                    }
+
+                                    if (editBannerUrl.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x20EF4444))
+                                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f), CircleShape)
+                                                .clickable {
+                                                    editBannerUrl = ""
+                                                    Toast.makeText(context, "Banner removed", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Remove",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFEF4444)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "Or choose from high-res anime banners:",
+                                    fontSize = 11.sp,
+                                    color = textMuted
+                                )
+
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(2),
                                     state = bannerGridState,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(340.dp)
+                                        .height(300.dp)
                                         .nestedScroll(blockSheetScroll),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2301,6 +2800,24 @@ fun ProfileScreen(
                                                     )
                                                 }
                                             )
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(4.dp)
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.accent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.onAccent,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (isLoadingMoreBanners) {
@@ -2311,6 +2828,311 @@ fun ProfileScreen(
                                                     .height(68.dp),
                                                 shape = RoundedCornerShape(8.dp)
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4: Ascension Armory (Name Colors, Fonts, Text Effects, Titles)
+                        4 -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(340.dp)
+                                    .nestedScroll(blockSheetScroll)
+                            ) {
+                                // Armory Sub-tabs
+                                val armoryTabs = listOf("Colors", "Fonts", "Effects", "Titles")
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                                ) {
+                                    itemsIndexed(armoryTabs) { idx, tabTitle ->
+                                        val on = ascensionSubTab == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (on) colors.accent.copy(alpha = 0.2f) else Color(0x18FFFFFF))
+                                                .border(1.dp, if (on) colors.accent else Color(0x28FFFFFF), CircleShape)
+                                                .clickable { ascensionSubTab = idx }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = tabTitle,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (on) colors.accent else textPrimary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                when (ascensionSubTab) {
+                                    // Sub-tab 0: Name Colors & Gradients
+                                    0 -> {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(2),
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(NAME_COLORS) { col ->
+                                                val unlocked = isNameColorUnlocked(col.id, userProfile.level)
+                                                val isEquipped = editColorId == col.id
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                                        .border(
+                                                            1.dp,
+                                                            if (isEquipped) colors.accent else Color(0x24FFFFFF),
+                                                            RoundedCornerShape(12.dp)
+                                                        )
+                                                        .clickable {
+                                                            if (!unlocked) {
+                                                                Toast.makeText(context, "🔒 Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                editColorId = col.id
+                                                            }
+                                                        }
+                                                        .padding(10.dp)
+                                                ) {
+                                                    Column {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(16.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(
+                                                                        if (col.isGradient && col.gradientColors.isNotEmpty()) {
+                                                                            Brush.horizontalGradient(col.gradientColors)
+                                                                        } else {
+                                                                            Brush.horizontalGradient(listOf(col.color, col.color))
+                                                                        }
+                                                                    )
+                                                            )
+                                                            Text(
+                                                                text = col.name,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.height(6.dp))
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = if (col.minLevel > 1) "Lv ${col.minLevel}" else "Free",
+                                                                fontSize = 10.sp,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                color = if (unlocked) Color(0xFF38BDF8) else Color(0xFFF59E0B)
+                                                            )
+                                                            if (isEquipped) {
+                                                                Text("ACTIVE", fontSize = 9.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                                            } else if (!unlocked) {
+                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Sub-tab 1: Typography Font Styles
+                                    1 -> {
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            items(FONT_STYLES) { f ->
+                                                val unlocked = isFontUnlocked(f.id, userProfile.level)
+                                                val isEquipped = editFontId == f.id
+
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x10FFFFFF))
+                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x20FFFFFF), RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            if (!unlocked) {
+                                                                Toast.makeText(context, "🔒 Requires Hunter Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                editFontId = f.id
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = f.name,
+                                                            fontSize = 15.sp,
+                                                            fontFamily = f.fontFamily,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isEquipped) colors.accent else textPrimary
+                                                        )
+                                                        Text(
+                                                            text = f.description,
+                                                            fontSize = 10.5.sp,
+                                                            color = textMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(8.dp))
+                                                    if (isEquipped) {
+                                                        Text("ACTIVE", fontSize = 10.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                                    } else if (!unlocked) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                                            Text("Lv ${f.minLevel}", fontSize = 10.sp, color = Color(0xFFF59E0B))
+                                                        }
+                                                    } else {
+                                                        Text("Free", fontSize = 10.sp, color = textMuted)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Sub-tab 2: Name Text Effects
+                                    2 -> {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(2),
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(TEXT_EFFECTS) { eff ->
+                                                val unlocked = isEffectUnlocked(eff.id, userProfile.level)
+                                                val isEquipped = editEffectId == eff.id
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            if (!unlocked) {
+                                                                Toast.makeText(context, "🔒 Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                editEffectId = eff.id
+                                                            }
+                                                        }
+                                                        .padding(10.dp)
+                                                ) {
+                                                    Column {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = eff.name,
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            if (isEquipped) {
+                                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                                            } else if (!unlocked) {
+                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.height(8.dp))
+                                                        // Live Shader Preview of user name
+                                                        Box(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            TextEffectRenderer(
+                                                                effectId = eff.id,
+                                                                text = editName.ifBlank { "Zenkai" },
+                                                                fontId = editFontId,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Sub-tab 3: Hunter Titles
+                                    3 -> {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(2),
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(HUNTER_TITLES) { t ->
+                                                val unlocked = isTitleUnlocked(t.title, userProfile.level)
+                                                val isEquipped = editTitle == t.title
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            if (!unlocked) {
+                                                                Toast.makeText(context, "🔒 Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                editTitle = t.title
+                                                            }
+                                                        }
+                                                        .padding(10.dp)
+                                                ) {
+                                                    Column {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = "${t.badgeIcon} ${t.title}",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            if (isEquipped) {
+                                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                                            } else if (!unlocked) {
+                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.height(4.dp))
+                                                        Text(
+                                                            text = t.description,
+                                                            fontSize = 10.sp,
+                                                            color = textMuted,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

@@ -1229,7 +1229,11 @@ class StorageManager(context: Context) {
                 isWatchlistPrivate = obj.optBoolean("isWatchlistPrivate", false),
                 isWatchHistoryPrivate = obj.optBoolean("isWatchHistoryPrivate", false),
                 isMangaPrivate = obj.optBoolean("isMangaPrivate", false),
-                isNovelPrivate = obj.optBoolean("isNovelPrivate", false)
+                isNovelPrivate = obj.optBoolean("isNovelPrivate", false),
+                nameColor = obj.optNonEmptyString("nameColor"),
+                equippedFontStyle = obj.optNonEmptyString("equippedFontStyle") ?: "default",
+                equippedTitle = obj.optNonEmptyString("equippedTitle"),
+                totalXp = obj.optLong("totalXp", 0L).let { if (it <= 0L) obj.optLong("exp", 0L) else it }
             )
         } catch (_: Exception) {
             UserProfile()
@@ -1273,6 +1277,10 @@ class StorageManager(context: Context) {
             put("isWatchHistoryPrivate", profile.isWatchHistoryPrivate)
             put("isMangaPrivate", profile.isMangaPrivate)
             put("isNovelPrivate", profile.isNovelPrivate)
+            profile.nameColor?.takeIf { it.isNotBlank() && it != "null" }?.let { put("nameColor", it) }
+            put("equippedFontStyle", profile.equippedFontStyle ?: "default")
+            profile.equippedTitle?.takeIf { it.isNotBlank() && it != "null" }?.let { put("equippedTitle", it) }
+            put("totalXp", profile.totalXp)
         }
         prefs.edit().putString(KEY_USER_PROFILE, obj.toString()).apply()
     }

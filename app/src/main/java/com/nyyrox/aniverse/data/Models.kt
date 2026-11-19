@@ -393,7 +393,11 @@ data class UserProfile(
     val isWatchlistPrivate: Boolean = false,
     val isWatchHistoryPrivate: Boolean = false,
     val isMangaPrivate: Boolean = false,
-    val isNovelPrivate: Boolean = false
+    val isNovelPrivate: Boolean = false,
+    val nameColor: String? = null,
+    val equippedFontStyle: String? = "default",
+    val equippedTitle: String? = null,
+    val totalXp: Long = 0L
 )
 
 data class SubtitleCue(

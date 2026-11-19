@@ -538,6 +538,28 @@ object ZenkaiDecorationCatalog {
     val ALL_ITEMS = AVATAR_OVERLAYS + TEXT_EFFECTS
 
     fun findById(id: String): DecorationItem? {
-        return ALL_ITEMS.find { it.id == id }
+        val exact = ALL_ITEMS.find { it.id == id }
+        if (exact != null) return exact
+        val clean = id.removePrefix("te_").lowercase()
+        return when (clean) {
+            "glitch" -> TEXT_EFFECTS.find { it.id == "te_rgb_glitch" }
+            "shimmer" -> TEXT_EFFECTS.find { it.id == "te_shimmer" }
+            "bounce" -> TEXT_EFFECTS.find { it.id == "te_bounce" }
+            "pulse" -> TEXT_EFFECTS.find { it.id == "te_pulse" }
+            "heartbeat" -> TEXT_EFFECTS.find { it.id == "te_heartbeat" }
+            "frost", "frostbite" -> TEXT_EFFECTS.find { it.id == "te_frostbite" }
+            "inferno", "molten" -> TEXT_EFFECTS.find { it.id == "te_molten" }
+            "tokyo", "synthwave", "neon", "prism" -> TEXT_EFFECTS.find { it.id == "te_neon_prism" }
+            "matrix", "flicker" -> TEXT_EFFECTS.find { it.id == "te_flicker" }
+            "cyberwave", "flow" -> TEXT_EFFECTS.find { it.id == "te_flow" }
+            "fog", "mistveil", "phantom" -> TEXT_EFFECTS.find { it.id == "te_phantom" }
+            "electric" -> TEXT_EFFECTS.find { it.id == "te_electric" }
+            "thunderstorm" -> TEXT_EFFECTS.find { it.id == "te_thunderstorm" }
+            "starfall" -> TEXT_EFFECTS.find { it.id == "te_starfall" }
+            "aurora", "sunset" -> TEXT_EFFECTS.find { it.id == "te_aurora" }
+            "supernova" -> TEXT_EFFECTS.find { it.id == "te_supernova" }
+            "eclipse" -> TEXT_EFFECTS.find { it.id == "te_eclipse" }
+            else -> ALL_ITEMS.find { it.id.equals(id, ignoreCase = true) }
+        }
     }
 }

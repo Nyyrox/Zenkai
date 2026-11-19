@@ -6869,6 +6869,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     )
 
+                    try {
+                        supabaseRepo.updateProfile(
+                            userId = uid,
+                            displayName = userProfile.displayName,
+                            username = userProfile.username.takeIf { it.isNotBlank() },
+                            bio = userProfile.bio,
+                            avatarUrl = userProfile.avatarUrl.takeIf { it.isNotBlank() },
+                            bannerUrl = userProfile.bannerUrl.takeIf { it.isNotBlank() },
+                            avatarDecoration = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
+                            nameColor = userProfile.nameColor,
+                            equippedTextEffect = userProfile.textEffectId,
+                            equippedFontStyle = userProfile.equippedFontStyle,
+                            equippedTitle = userProfile.equippedTitle,
+                            totalXp = userProfile.totalXp
+                        )
+                    } catch (_: Exception) {}
+
                     if (ok) {
 
                         lastCloudSyncTime = System.currentTimeMillis()

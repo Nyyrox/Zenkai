@@ -326,31 +326,58 @@ fun TextEffectRenderer(
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 18.sp,
     fontWeight: FontWeight = FontWeight.Bold,
+    fontId: String? = null,
+    colorId: String? = null,
     maxLines: Int = 1,
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
+    val resolvedFont = remember(fontId) { com.nyyrox.aniverse.data.ascension.resolveFontFamily(fontId) }
+    val nameColor = remember(colorId) { com.nyyrox.aniverse.data.ascension.resolveNameColor(colorId) }
+    val nameBrush = remember(colorId) { com.nyyrox.aniverse.data.ascension.resolveNameColorBrush(colorId) }
+
     val item = remember(effectId) {
         effectId?.let { ZenkaiDecorationCatalog.findById(it) }
     }
     val theme = item?.textEffectTheme
 
     if (theme == null) {
-        Text(
-            text = text,
-            modifier = modifier,
-            fontSize = fontSize,
-            fontWeight = fontWeight,
-            color = Color.White,
-            maxLines = maxLines,
-            overflow = overflow,
-            style = TextStyle(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.5f),
-                    offset = Offset(1f, 2f),
-                    blurRadius = 4f
+        if (nameBrush != null) {
+            Text(
+                text = text,
+                modifier = modifier,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                fontFamily = resolvedFont,
+                maxLines = maxLines,
+                overflow = overflow,
+                style = TextStyle(
+                    brush = nameBrush,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.5f),
+                        offset = Offset(1f, 2f),
+                        blurRadius = 4f
+                    )
                 )
             )
-        )
+        } else {
+            Text(
+                text = text,
+                modifier = modifier,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                fontFamily = resolvedFont,
+                color = nameColor,
+                maxLines = maxLines,
+                overflow = overflow,
+                style = TextStyle(
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.5f),
+                        offset = Offset(1f, 2f),
+                        blurRadius = 4f
+                    )
+                )
+            )
+        }
         return
     }
 

@@ -31,7 +31,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.nyyrox.aniverse.data.ascension.getHunterRank
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -156,8 +158,11 @@ fun PublicProfileScreen(
             val avatarUrl = profile?.avatarUrl
             val bannerTheme = profile?.bannerTheme
             val avatarDeco = profile?.avatarDecoration
-            val avatarFrame = profile?.avatarFrame
-            val textEffect = profile?.textEffect
+            val avatarFrame = profile?.frame ?: profile?.avatarFrame
+            val textEffect = profile?.equippedTextEffect ?: profile?.textEffect
+            val fontStyle = profile?.equippedFontStyle
+            val nameColor = profile?.nameColor
+            val equippedTitle = profile?.equippedTitle
             val effect = profile?.profileEffect
             val nameplate = profile?.nameplate
             val nameplateEmoji = profile?.nameplateEmoji
@@ -306,6 +311,8 @@ fun PublicProfileScreen(
                         TextEffectRenderer(
                             effectId = textEffect,
                             text = displayName,
+                            fontId = fontStyle,
+                            colorId = nameColor,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -318,9 +325,32 @@ fun PublicProfileScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    if (!profile?.username.isNullOrBlank()) {
+                        Text(
+                            text = "@${profile?.username}",
+                            fontSize = 13.sp,
+                            color = textMuted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
 
                     val userLevel = profile?.level ?: 1
+                    val hunterRank = remember(userLevel) { getHunterRank(userLevel) }
+                    val effectiveTitle = equippedTitle ?: hunterRank.title
+
+                    if (!effectiveTitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = effectiveTitle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = hunterRank.color,
+                            maxLines = 1
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     val userExp = profile?.exp ?: 0L
                     val userStreak = profile?.streakCount ?: 1
                     val userLongest = profile?.longestStreak ?: userStreak
@@ -335,6 +365,27 @@ fun PublicProfileScreen(
                     ) {
                         // Level Badge with Escalating Kinetic Animations
                         AnimatedLevelThemeBadge(level = userLevel)
+
+                        // Hunter Rank Badge
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = hunterRank.color.copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, hunterRank.borderColor.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = hunterRank.badgeIcon, fontSize = 11.sp)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = hunterRank.name,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hunterRank.color
+                                )
+                            }
+                        }
 
                         // Level-Scaled Animated Tag (Only shown if equipped and valid)
                         if (effectiveTag != null) {
