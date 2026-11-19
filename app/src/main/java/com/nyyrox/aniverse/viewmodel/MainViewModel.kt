@@ -4480,7 +4480,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val finalExp = if (streakEval.isNewDay) cloudExp + streakEval.earnedExp else cloudExp
 
-                val finalLevel = com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(finalExp)
+                val calculatedLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(finalExp)
+
+                val finalLevel = maxOf(profile.level ?: 1, calculatedLevel)
 
                 val defaultRank = com.nyyrox.aniverse.data.LevelAndStreakSystem.getDefaultOtakuRank(finalLevel)
 
@@ -4942,6 +4944,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    fun equipNameColor(id: String?) {
+
+        userProfile = userProfile.copy(nameColor = id)
+
+        storage.saveUserProfile(userProfile)
+
+        syncDecorationsToCloud()
+
+    }
+
+    fun equipFontStyle(id: String?) {
+
+        userProfile = userProfile.copy(equippedFontStyle = id ?: "default")
+
+        storage.saveUserProfile(userProfile)
+
+        syncDecorationsToCloud()
+
+    }
+
+    fun equipTitle(title: String?) {
+
+        userProfile = userProfile.copy(equippedTitle = title)
+
+        storage.saveUserProfile(userProfile)
+
+        syncDecorationsToCloud()
+
+    }
+
     fun equipProfileEffect(id: String?) {
 
         userProfile = userProfile.copy(profileEffectId = id)
@@ -5059,6 +5091,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         bannerEffect = userProfile.bannerEffectId
 
                     )
+
+                    try {
+                        supabaseRepo.updateProfile(
+                            userId = state.userId,
+                            nameColor = userProfile.nameColor,
+                            equippedFontStyle = userProfile.equippedFontStyle,
+                            equippedTitle = userProfile.equippedTitle,
+                            equippedTextEffect = userProfile.textEffectId
+                        )
+                    } catch (_: Exception) {}
 
                 } catch (e: Throwable) {
 

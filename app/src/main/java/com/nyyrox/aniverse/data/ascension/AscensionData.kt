@@ -172,7 +172,10 @@ data class LevelProgress(
     val xpIntoCurrentLevel: Long,
     val xpNeededForThisLevel: Long,
     val percent: Int
-)
+) {
+    val xpRemaining: Long
+        get() = (xpNeededForThisLevel - xpIntoCurrentLevel).coerceAtLeast(0L)
+}
 
 fun getLevelProgress(totalXp: Long): LevelProgress {
     val level = calculateLevelFromXp(totalXp)

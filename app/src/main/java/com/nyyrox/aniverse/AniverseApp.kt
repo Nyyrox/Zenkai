@@ -704,7 +704,10 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     AscensionScreen(
                                         vm = vm,
                                         onBack = { pop() },
-                                        onOpenCustomize = { push("decorations") }
+                                        onOpenCustomize = {
+                                            pop()
+                                            switchTab("profile")
+                                        }
                                     )
                                 }
 

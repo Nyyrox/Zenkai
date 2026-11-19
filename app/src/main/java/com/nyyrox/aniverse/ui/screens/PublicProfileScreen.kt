@@ -342,7 +342,9 @@ fun PublicProfileScreen(
                         )
                     }
 
-                    val userLevel = profile?.level ?: 1
+                    val rawXp = maxOf(profile?.totalXp ?: 0L, profile?.exp ?: 0L)
+                    val calculatedLvl = if (rawXp > 0L) com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(rawXp) else 1
+                    val userLevel = maxOf(profile?.level ?: 1, calculatedLvl)
                     val hunterRank = remember(userLevel) { getHunterRank(userLevel) }
                     val effectiveTitle = equippedTitle ?: hunterRank.title
 

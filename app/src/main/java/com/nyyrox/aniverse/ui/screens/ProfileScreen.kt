@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.snapshotFlow
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -562,8 +563,9 @@ fun ProfileScreen(
             // Continuous Profile Identity Section (Direct page content, matching Webapp ProfileHero)
             item(key = "profile_identity_section") {
                 val effectiveXp = if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp
-                val progress = remember(effectiveXp, userProfile.level) { getLevelProgress(effectiveXp) }
-                val rank = remember(userProfile.level) { getHunterRank(userProfile.level) }
+                val progress = remember(effectiveXp) { getLevelProgress(effectiveXp) }
+                val effectiveLevel = maxOf(userProfile.level, progress.level)
+                val rank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
                 val completedCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("completed", true) } }
                 val watchingCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("watching", true) } }
                 val planningCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("planning", true) } }
@@ -578,7 +580,7 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .offset(y = (-36).dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.Start,
                         verticalAlignment = Alignment.Bottom
                     ) {
                         // Avatar with animated APNG frame & Overlapping Level badge
@@ -635,7 +637,7 @@ fun ProfileScreen(
                                         color = Color(0xFF9298A4)
                                     )
                                     Text(
-                                        text = "${userProfile.level}",
+                                        text = "$effectiveLevel",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Black,
                                         color = Color(0xFFF4F4F5)
@@ -662,56 +664,6 @@ fun ProfileScreen(
                                     contentDescription = "Edit Avatar",
                                     tint = Color.White,
                                     modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-
-                        // Right action buttons: Customize & Edit Banner
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Customize Button
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.accent)
-                                    .clickable {
-                                        initialEditTab = 0
-                                        showEditSheet = true
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Palette,
-                                    contentDescription = null,
-                                    tint = colors.onAccent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Customize",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.onAccent
-                                )
-                            }
-
-                            // Edit banner icon button
-                            IconButton(
-                                onClick = {
-                                    initialEditTab = 3
-                                    showEditSheet = true
-                                },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(cardElevated)
-                                    .border(1.dp, borderColor, CircleShape)
-                            ) {
-                                Icon(
-                                    Icons.Default.CameraAlt,
-                                    contentDescription = "Edit Banner",
-                                    tint = textPrimary,
-                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -906,7 +858,7 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "LEVEL ${userProfile.level}",
+                                text = "LEVEL $effectiveLevel",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Black,
@@ -1013,6 +965,42 @@ fun ProfileScreen(
                                 color = textMuted,
                                 letterSpacing = 1.sp
                             )
+                        }
+                    }
+
+                    // Web App Parity: Action buttons below stats (matching ProfileHero)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                initialEditTab = 0
+                                showEditSheet = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914)),
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Palette, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Customize", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                initialEditTab = 3
+                                showEditSheet = true
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, borderColor),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = cardElevated),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit banner", fontWeight = FontWeight.SemiBold, color = textPrimary, fontSize = 13.sp)
                         }
                     }
 
@@ -2038,6 +2026,7 @@ fun ProfileScreen(
                 var editTitle by remember { mutableStateOf(userProfile.equippedTitle ?: "Otaku") }
 
                 var ascensionSubTab by remember { mutableIntStateOf(0) }
+                val sheetEffectiveLevel = maxOf(userProfile.level, getLevelProgress(if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp).level)
 
                 val avatarPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                     contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
@@ -2298,10 +2287,10 @@ fun ProfileScreen(
                                             color = textMuted
                                         )
                                         Text(
-                                            text = "${getHunterRank(userProfile.level).name} · $editTitle",
+                                            text = "${getHunterRank(sheetEffectiveLevel).name} · $editTitle",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = getHunterRank(userProfile.level).color
+                                            color = getHunterRank(sheetEffectiveLevel).color
                                         )
                                     }
                                     if (editBio.isNotBlank()) {
@@ -2473,7 +2462,7 @@ fun ProfileScreen(
 
                         // 1: Avatar
                         1 -> {
-                            val canAvatar = canUploadCustomAvatar(userProfile.level)
+                            val canAvatar = canUploadCustomAvatar(sheetEffectiveLevel)
 
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2654,7 +2643,7 @@ fun ProfileScreen(
 
                                     items(PRESET_FRAMES) { frame ->
                                         val isSelected = editFrameId == frame.id
-                                        val isUnlocked = isFrameUnlocked(frame.id, userProfile.level)
+                                        val isUnlocked = isFrameUnlocked(frame.id, sheetEffectiveLevel)
                                         val reqLvl = getRequiredLevelForFrame(frame.id)
 
                                         Column(
@@ -2735,7 +2724,7 @@ fun ProfileScreen(
 
                         // 3: Banner
                         3 -> {
-                            val canBanner = canUploadCustomBanner(userProfile.level)
+                            val canBanner = canUploadCustomBanner(sheetEffectiveLevel)
 
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2926,7 +2915,7 @@ fun ProfileScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             items(NAME_COLORS) { col ->
-                                                val unlocked = isNameColorUnlocked(col.id, userProfile.level)
+                                                val unlocked = isNameColorUnlocked(col.id, sheetEffectiveLevel)
                                                 val isEquipped = editColorId == col.id
 
                                                 Box(
@@ -3004,7 +2993,7 @@ fun ProfileScreen(
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             items(FONT_STYLES) { f ->
-                                                val unlocked = isFontUnlocked(f.id, userProfile.level)
+                                                val unlocked = isFontUnlocked(f.id, sheetEffectiveLevel)
                                                 val isEquipped = editFontId == f.id
 
                                                 Row(
@@ -3065,7 +3054,7 @@ fun ProfileScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             items(TEXT_EFFECTS) { eff ->
-                                                val unlocked = isEffectUnlocked(eff.id, userProfile.level)
+                                                val unlocked = isEffectUnlocked(eff.id, sheetEffectiveLevel)
                                                 val isEquipped = editEffectId == eff.id
 
                                                 Box(
@@ -3132,7 +3121,7 @@ fun ProfileScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             items(HUNTER_TITLES) { t ->
-                                                val unlocked = isTitleUnlocked(t.title, userProfile.level)
+                                                val unlocked = isTitleUnlocked(t.title, sheetEffectiveLevel)
                                                 val isEquipped = editTitle == t.title
 
                                                 Box(

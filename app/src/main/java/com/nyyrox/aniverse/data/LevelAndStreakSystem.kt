@@ -53,37 +53,27 @@ object LevelAndStreakSystem {
     )
 
     /**
-     * Level calculation formula based on progressive quadratic curve:
+     * Level calculation formula unified with Web Zenkai Ascension system:
+     * 100 + 50 * (level - 1) XP needed per level.
      */
     fun calculateLevel(exp: Long): Int {
-        if (exp <= 0) return 1
-        var level = 1
-        while (expForLevel(level + 1) <= exp) {
-            level++
-        }
-        return level.coerceAtLeast(1)
+        return com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(exp)
     }
 
     fun expForLevel(level: Int): Long {
-        if (level <= 1) return 0L
-        // Quadratic curve: Lv 2 = 200, Lv 5 = 2,000, Lv 10 = 9,900, Lv 20 = 38,000, Lv 50 = 249,500, Lv 100 = ~1M
-        return (level - 1L) * level.toLong() * 100L
+        return com.nyyrox.aniverse.data.ascension.totalXpForLevel(level)
     }
 
     fun expForNextLevel(level: Int): Long {
-        return expForLevel(level + 1)
+        return com.nyyrox.aniverse.data.ascension.totalXpForLevel(level + 1)
     }
 
     /**
      * Progress towards the next level as a Float between 0.0f and 1.0f.
      */
     fun calculateLevelProgress(exp: Long): Float {
-        val currentLvl = calculateLevel(exp)
-        val currentBase = expForLevel(currentLvl)
-        val nextBase = expForNextLevel(currentLvl)
-        val needed = (nextBase - currentBase).coerceAtLeast(1L)
-        val gained = (exp - currentBase).coerceAtLeast(0L)
-        return (gained.toFloat() / needed.toFloat()).coerceIn(0f, 1f)
+        val p = com.nyyrox.aniverse.data.ascension.getLevelProgress(exp)
+        return (p.percent / 100f).coerceIn(0f, 1f)
     }
 
     /**
