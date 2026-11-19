@@ -1040,6 +1040,186 @@ fun TextEffectRenderer(
                 )
             )
         }
+
+        // ── New web-matching effects: gradient sweep / glow animations ──
+
+        TextEffectStyle.SAKURA, TextEffectStyle.BLOSSOM_STORM, TextEffectStyle.SAKURA_FREE -> {
+            val sakuraPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "SakuraPhase"
+            )
+            val pinkBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(sakuraPhase * 800f, 0f),
+                end = Offset(sakuraPhase * 800f + 400f, 200f)
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = pinkBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.6f + 0.3f * sin(sakuraPhase * 6.28f).toFloat()), blurRadius = theme.glowRadius)))
+        }
+
+        TextEffectStyle.FOG, TextEffectStyle.MIST_VEIL -> {
+            val fogPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "FogPhase"
+            )
+            val fogAlpha = 0.5f + 0.5f * sin(fogPhase * 6.28f).toFloat()
+            val fogBrush = Brush.horizontalGradient(
+                colors = theme.primaryColors.map { it.copy(alpha = fogAlpha) },
+                startX = fogPhase * 600f - 200f,
+                endX = fogPhase * 600f + 400f
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier.graphicsLayer { alpha = 0.7f + 0.3f * fogAlpha },
+                style = TextStyle(brush = fogBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = fogAlpha * 0.8f), blurRadius = theme.glowRadius)))
+        }
+
+        TextEffectStyle.CHROME, TextEffectStyle.GOLD -> {
+            val sweepPhase by infiniteTransition.animateFloat(
+                initialValue = -0.3f, targetValue = 1.3f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "ChromeSweep"
+            )
+            val metalBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(sweepPhase * 800f, 0f),
+                end = Offset(sweepPhase * 800f + 300f, 100f)
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = metalBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.7f), blurRadius = theme.glowRadius)))
+        }
+
+        TextEffectStyle.HOLOGRAPHIC, TextEffectStyle.PRISM -> {
+            val holoPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "HoloPhase"
+            )
+            val holoBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(holoPhase * 1000f - 300f, 0f),
+                end = Offset(holoPhase * 1000f + 200f, 150f)
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = holoBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.5f + 0.3f * sin(holoPhase * 6.28f).toFloat()), blurRadius = theme.glowRadius)))
+        }
+
+        TextEffectStyle.INFERNO -> {
+            val firePhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "FirePhase"
+            )
+            val fireBrush = Brush.verticalGradient(
+                colors = theme.primaryColors,
+                startY = -50f + firePhase * 60f,
+                endY = 100f + firePhase * 60f
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow,
+                modifier = modifier.graphicsLayer { translationY = sin(firePhase * 6.28f * 3f).toFloat() * 1.2f },
+                style = TextStyle(brush = fireBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.8f), blurRadius = theme.glowRadius + 4f * sin(firePhase * 6.28f).toFloat())))
+        }
+
+        TextEffectStyle.ACID, TextEffectStyle.MELT -> {
+            val meltPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "MeltPhase"
+            )
+            val meltBrush = Brush.verticalGradient(
+                colors = theme.primaryColors,
+                startY = -30f + sin(meltPhase * 6.28f).toFloat() * 40f,
+                endY = 120f
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow,
+                modifier = modifier.graphicsLayer {
+                    scaleY = 1f + sin(meltPhase * 6.28f).toFloat() * 0.03f
+                    translationY = sin(meltPhase * 6.28f * 2f).toFloat() * 1.5f
+                },
+                style = TextStyle(brush = meltBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.7f), blurRadius = theme.glowRadius)))
+        }
+
+        TextEffectStyle.SYNTHWAVE, TextEffectStyle.TOKYO, TextEffectStyle.CYBERWAVE -> {
+            val neonPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "NeonPhase"
+            )
+            val neonBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(neonPhase * 900f - 200f, 0f),
+                end = Offset(neonPhase * 900f + 300f, 80f)
+            )
+            val neonGlow = theme.glowRadius + 6f * sin(neonPhase * 6.28f * 2f).toFloat()
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = neonBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.85f), blurRadius = neonGlow)))
+        }
+
+        TextEffectStyle.MATRIX -> {
+            val matrixPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "MatrixPhase"
+            )
+            val matrixBrush = Brush.verticalGradient(
+                colors = theme.primaryColors,
+                startY = -200f + matrixPhase * 400f,
+                endY = matrixPhase * 400f
+            )
+            val matrixGlow = theme.glowRadius + 4f * sin(matrixPhase * 6.28f).toFloat()
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = matrixBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.8f), blurRadius = matrixGlow)))
+        }
+
+        TextEffectStyle.FROST, TextEffectStyle.HALO -> {
+            val frostPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Reverse),
+                label = "FrostPhase"
+            )
+            val frostBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(frostPhase * 600f, 0f),
+                end = Offset(frostPhase * 600f + 300f, 100f)
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = frostBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.5f + frostPhase * 0.4f), blurRadius = theme.glowRadius + frostPhase * 6f)))
+        }
+
+        TextEffectStyle.SUNSET -> {
+            val sunsetPhase by infiniteTransition.animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(theme.animationDurationMs, easing = LinearEasing), RepeatMode.Restart),
+                label = "SunsetPhase"
+            )
+            val sunsetBrush = Brush.linearGradient(
+                colors = theme.primaryColors,
+                start = Offset(sunsetPhase * 800f - 100f, 0f),
+                end = Offset(sunsetPhase * 800f + 400f, 150f)
+            )
+            Text(text = text, fontSize = fontSize, fontWeight = fontWeight, fontFamily = resolvedFont,
+                maxLines = maxLines, overflow = overflow, modifier = modifier,
+                style = TextStyle(brush = sunsetBrush,
+                    shadow = Shadow(color = theme.glowColor.copy(alpha = 0.6f), blurRadius = theme.glowRadius)))
+        }
     }
 }
 

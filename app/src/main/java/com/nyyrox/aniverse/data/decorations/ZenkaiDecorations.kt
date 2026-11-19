@@ -47,7 +47,27 @@ enum class TextEffectStyle {
     STARFALL,
     AURORA,
     SUPERNOVA,
-    ECLIPSE
+    ECLIPSE,
+    // New effects matching web
+    SAKURA,          // Imperial Kyoto Sakura Sheen - cherry blossom silk
+    BLOSSOM_STORM,   // Sakura Storm - pink silk + cherry petals
+    FOG,             // Spectral Phantom Mist - rolling ghost mist
+    MIST_VEIL,       // Mist Veil - moonlit fog
+    CHROME,          // Liquid Mercury Chrome - mirror-finish
+    GOLD,            // Imperial 24K Sovereign Gold
+    HOLOGRAPHIC,     // Prismatic Secret Rare Foil
+    INFERNO,         // Combustion Flame Inferno
+    ACID,            // Biohazard Toxic Slime
+    MELT,            // Viscous Blood Meltdown
+    SYNTHWAVE,       // 80s Miami Outrun Synthwave
+    MATRIX,          // Matrix Overclock CRT
+    CYBERWAVE,       // Cyber Wave - cyan-magenta neon
+    PRISM,           // Prism Shift - rainbow cycle
+    FROST,           // Frostglass - icy white-cyan glass
+    HALO,            // Soft Halo - moonlight glow
+    SAKURA_FREE,     // Cherry Blossom Fade - pink petal gradient
+    SUNSET,          // Neo-Tokyo Sunset - warm dusk gradient
+    TOKYO            // Tokyo Cyberpunk 2077 Neon
 }
 
 data class TextEffectTheme(
@@ -528,6 +548,161 @@ object ZenkaiDecorationCatalog {
                 animationDurationMs = 2800,
                 sampleSubtitle = "Solar Corona Halo"
             )
+        ),
+
+        // ── New effects matching web ──
+
+        DecorationItem(
+            id = "te_sakura", name = "Imperial Kyoto Sakura Sheen",
+            description = "Cherry blossom silk with floating petal particles",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Nature", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SAKURA,
+                primaryColors = listOf(Color(0xFFFCE7F3), Color(0xFFF9A8D4), Color(0xFFEC4899)),
+                glowColor = Color(0xFFF472B6), glowRadius = 14f, animationDurationMs = 3200, sampleSubtitle = "🌸 Cherry Blossom Silk")
+        ),
+        DecorationItem(
+            id = "te_blossom_storm", name = "Sakura Storm",
+            description = "Pink silk with cherry petal storm",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Nature", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.BLOSSOM_STORM,
+                primaryColors = listOf(Color(0xFFF9A8D4), Color(0xFFEC4899), Color(0xFFFBCFE8)),
+                glowColor = Color(0xFFEC4899), glowRadius = 12f, animationDurationMs = 2800, sampleSubtitle = "🌸 Petal Storm")
+        ),
+        DecorationItem(
+            id = "te_fog", name = "Spectral Phantom Mist",
+            description = "Rolling ghost mist with ethereal fog tendrils",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Ethereal", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.FOG,
+                primaryColors = listOf(Color(0xFFF1F5F9), Color(0xFF94A3B8), Color(0xFFCBD5E1)),
+                glowColor = Color(0xFF94A3B8), glowRadius = 18f, animationDurationMs = 4000, sampleSubtitle = "👻 Ghost Mist")
+        ),
+        DecorationItem(
+            id = "te_mist_veil", name = "Mist Veil",
+            description = "Moonlit fog with silver threads",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.RARE, category = "Ethereal", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.MIST_VEIL,
+                primaryColors = listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFFF8FAFC)),
+                glowColor = Color(0xFFCBD5E1), glowRadius = 16f, animationDurationMs = 3500, sampleSubtitle = "🌫️ Moonlit Fog")
+        ),
+        DecorationItem(
+            id = "te_chrome", name = "Liquid Mercury Chrome",
+            description = "Mirror-finish liquid chrome with specular sweep",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.RARE, category = "Metallic", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.CHROME,
+                primaryColors = listOf(Color(0xFFE2E8F0), Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0)),
+                glowColor = Color(0xFFE2E8F0), glowRadius = 10f, animationDurationMs = 2400, sampleSubtitle = "🪞 Mirror Chrome")
+        ),
+        DecorationItem(
+            id = "te_gold", name = "Imperial 24K Sovereign Gold",
+            description = "Gold luster with gleaming specular highlight",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Metallic", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.GOLD,
+                primaryColors = listOf(Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFFFDE68A)),
+                glowColor = Color(0xFFF59E0B), glowRadius = 12f, animationDurationMs = 2600, sampleSubtitle = "👑 24K Gold")
+        ),
+        DecorationItem(
+            id = "te_holographic", name = "Prismatic Secret Rare Foil",
+            description = "Rainbow metallic holographic foil",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Metallic", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.HOLOGRAPHIC,
+                primaryColors = listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFFDE68A), Color(0xFFF472B6)),
+                glowColor = Color(0xFFA78BFA), glowRadius = 14f, animationDurationMs = 3000, sampleSubtitle = "🌈 Holo Foil")
+        ),
+        DecorationItem(
+            id = "te_inferno", name = "Combustion Flame Inferno",
+            description = "Multi-stage fire combustion with ember particles",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Elemental", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.INFERNO,
+                primaryColors = listOf(Color(0xFFFDE68A), Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFDC2626)),
+                glowColor = Color(0xFFF97316), glowRadius = 16f, animationDurationMs = 1800, sampleSubtitle = "🔥 Inferno")
+        ),
+        DecorationItem(
+            id = "te_acid", name = "Biohazard Toxic Slime",
+            description = "Toxic lime green dripping slime displacement",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Elemental", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.ACID,
+                primaryColors = listOf(Color(0xFF4ADE80), Color(0xFF22C55E), Color(0xFFA3E635)),
+                glowColor = Color(0xFF4ADE80), glowRadius = 14f, animationDurationMs = 2200, sampleSubtitle = "☢️ Toxic Slime")
+        ),
+        DecorationItem(
+            id = "te_melt", name = "Viscous Blood Meltdown",
+            description = "Red viscous melting warp displacement",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Elemental", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.MELT,
+                primaryColors = listOf(Color(0xFFFCA5A5), Color(0xFFEF4444), Color(0xFFDC2626)),
+                glowColor = Color(0xFFEF4444), glowRadius = 14f, animationDurationMs = 2400, sampleSubtitle = "🩸 Blood Melt")
+        ),
+        DecorationItem(
+            id = "te_synthwave", name = "80s Miami Outrun Synthwave",
+            description = "Chrome + Miami pink retrowave grid",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Retro", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SYNTHWAVE,
+                primaryColors = listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFFF472B6)),
+                glowColor = Color(0xFFA78BFA), glowRadius = 12f, animationDurationMs = 2600, sampleSubtitle = "🌴 Synthwave")
+        ),
+        DecorationItem(
+            id = "te_matrix", name = "Matrix Overclock CRT",
+            description = "Green phosphor CRT matrix rain",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Cyber", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.MATRIX,
+                primaryColors = listOf(Color(0xFF22C55E), Color(0xFF4ADE80), Color(0xFF166534)),
+                glowColor = Color(0xFF22C55E), glowRadius = 14f, animationDurationMs = 2000, sampleSubtitle = "💻 Matrix CRT")
+        ),
+        DecorationItem(
+            id = "te_cyberwave", name = "Cyber Wave",
+            description = "Cyan-magenta neon glint wave",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.RARE, category = "Cyber", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.CYBERWAVE,
+                primaryColors = listOf(Color(0xFF06B6D4), Color(0xFF22D3EE), Color(0xFFEC4899)),
+                glowColor = Color(0xFF06B6D4), glowRadius = 12f, animationDurationMs = 2200, sampleSubtitle = "🌊 Cyber Wave")
+        ),
+        DecorationItem(
+            id = "te_prism", name = "Prism Shift",
+            description = "Smooth rainbow spectrum cycle",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Spectrum", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.PRISM,
+                primaryColors = listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFDE68A), Color(0xFF4ADE80), Color(0xFF38BDF8), Color(0xFFA78BFA), Color(0xFFEF4444)),
+                glowColor = Color(0xFFA78BFA), glowRadius = 10f, animationDurationMs = 3000, sampleSubtitle = "🌈 Rainbow Cycle")
+        ),
+        DecorationItem(
+            id = "te_frost", name = "Frostglass",
+            description = "Icy white-cyan frosted glass shimmer",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Elemental", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.FROST,
+                primaryColors = listOf(Color(0xFFF0F9FF), Color(0xFFBAE6FD), Color(0xFF7DD3FC), Color(0xFFF0F9FF)),
+                glowColor = Color(0xFFBAE6FD), glowRadius = 10f, animationDurationMs = 2800, sampleSubtitle = "❄️ Frost Glass")
+        ),
+        DecorationItem(
+            id = "te_halo", name = "Soft Halo",
+            description = "Moonlight glow soft luminescence",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Ethereal", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.HALO,
+                primaryColors = listOf(Color(0xFFFEF9C3), Color(0xFFFDE68A), Color(0xFFFEF9C3)),
+                glowColor = Color(0xFFFDE68A), glowRadius = 20f, animationDurationMs = 3000, sampleSubtitle = "🌙 Moonlight Halo")
+        ),
+        DecorationItem(
+            id = "te_sakura_free", name = "Cherry Blossom Fade",
+            description = "Pink petal gradient fade",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Nature", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SAKURA_FREE,
+                primaryColors = listOf(Color(0xFFFCE7F3), Color(0xFFF9A8D4), Color(0xFFFCE7F3)),
+                glowColor = Color(0xFFF9A8D4), glowRadius = 10f, animationDurationMs = 3000, sampleSubtitle = "🌸 Blossom Fade")
+        ),
+        DecorationItem(
+            id = "te_sunset", name = "Neo-Tokyo Sunset",
+            description = "Warm dusk gradient with amber-to-violet sweep",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Atmospheric", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SUNSET,
+                primaryColors = listOf(Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFA855F7), Color(0xFFF97316)),
+                glowColor = Color(0xFFF97316), glowRadius = 12f, animationDurationMs = 3200, sampleSubtitle = "🌅 Neo-Tokyo Dusk")
+        ),
+        DecorationItem(
+            id = "te_tokyo", name = "Tokyo Cyberpunk 2077 Neon",
+            description = "Magenta/cyan neon cyberpunk glow",
+            type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Cyber", isAnimated = true,
+            textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.TOKYO,
+                primaryColors = listOf(Color(0xFFEC4899), Color(0xFF06B6D4), Color(0xFFEC4899)),
+                glowColor = Color(0xFFEC4899), glowRadius = 14f, animationDurationMs = 2200, sampleSubtitle = "🏙️ Cyberpunk Neon")
         )
     )
 
@@ -547,18 +722,39 @@ object ZenkaiDecorationCatalog {
             "bounce" -> TEXT_EFFECTS.find { it.id == "te_bounce" }
             "pulse" -> TEXT_EFFECTS.find { it.id == "te_pulse" }
             "heartbeat" -> TEXT_EFFECTS.find { it.id == "te_heartbeat" }
-            "frost", "frostbite" -> TEXT_EFFECTS.find { it.id == "te_frostbite" }
-            "inferno", "molten" -> TEXT_EFFECTS.find { it.id == "te_molten" }
-            "tokyo", "synthwave", "neon", "prism" -> TEXT_EFFECTS.find { it.id == "te_neon_prism" }
-            "matrix", "flicker" -> TEXT_EFFECTS.find { it.id == "te_flicker" }
-            "cyberwave", "flow" -> TEXT_EFFECTS.find { it.id == "te_flow" }
-            "fog", "mistveil", "phantom" -> TEXT_EFFECTS.find { it.id == "te_phantom" }
+            "frostbite" -> TEXT_EFFECTS.find { it.id == "te_frostbite" }
+            "molten" -> TEXT_EFFECTS.find { it.id == "te_molten" }
+            "neon_prism" -> TEXT_EFFECTS.find { it.id == "te_neon_prism" }
+            "flicker" -> TEXT_EFFECTS.find { it.id == "te_flicker" }
+            "flow" -> TEXT_EFFECTS.find { it.id == "te_flow" }
+            "phantom" -> TEXT_EFFECTS.find { it.id == "te_phantom" }
             "electric" -> TEXT_EFFECTS.find { it.id == "te_electric" }
             "thunderstorm" -> TEXT_EFFECTS.find { it.id == "te_thunderstorm" }
             "starfall" -> TEXT_EFFECTS.find { it.id == "te_starfall" }
-            "aurora", "sunset" -> TEXT_EFFECTS.find { it.id == "te_aurora" }
+            "aurora" -> TEXT_EFFECTS.find { it.id == "te_aurora" }
             "supernova" -> TEXT_EFFECTS.find { it.id == "te_supernova" }
             "eclipse" -> TEXT_EFFECTS.find { it.id == "te_eclipse" }
+            // New web effect IDs → dedicated APK entries
+            "sakura" -> TEXT_EFFECTS.find { it.id == "te_sakura" }
+            "blossomstorm", "blossom_storm" -> TEXT_EFFECTS.find { it.id == "te_blossom_storm" }
+            "fog" -> TEXT_EFFECTS.find { it.id == "te_fog" }
+            "mistveil", "mist_veil" -> TEXT_EFFECTS.find { it.id == "te_mist_veil" }
+            "chrome" -> TEXT_EFFECTS.find { it.id == "te_chrome" }
+            "gold" -> TEXT_EFFECTS.find { it.id == "te_gold" }
+            "holographic" -> TEXT_EFFECTS.find { it.id == "te_holographic" }
+            "inferno" -> TEXT_EFFECTS.find { it.id == "te_inferno" }
+            "acid" -> TEXT_EFFECTS.find { it.id == "te_acid" }
+            "melt" -> TEXT_EFFECTS.find { it.id == "te_melt" }
+            "synthwave" -> TEXT_EFFECTS.find { it.id == "te_synthwave" }
+            "matrix" -> TEXT_EFFECTS.find { it.id == "te_matrix" }
+            "cyberwave" -> TEXT_EFFECTS.find { it.id == "te_cyberwave" }
+            "prism" -> TEXT_EFFECTS.find { it.id == "te_prism" }
+            "frost" -> TEXT_EFFECTS.find { it.id == "te_frost" }
+            "halo" -> TEXT_EFFECTS.find { it.id == "te_halo" }
+            "sakurafree", "sakura_free" -> TEXT_EFFECTS.find { it.id == "te_sakura_free" }
+            "sunset" -> TEXT_EFFECTS.find { it.id == "te_sunset" }
+            "tokyo" -> TEXT_EFFECTS.find { it.id == "te_tokyo" }
+            "neon" -> TEXT_EFFECTS.find { it.id == "te_neon_prism" }
             else -> ALL_ITEMS.find { it.id.equals(id, ignoreCase = true) }
         }
     }

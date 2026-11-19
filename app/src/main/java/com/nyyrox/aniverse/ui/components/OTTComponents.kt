@@ -734,7 +734,8 @@ private val DockTabs = listOf(
     NavTabItem("home", Icons.Default.Home, "Anime"),
     NavTabItem("movies", Icons.Default.Movie, "Movies"),
     NavTabItem("manga", Icons.Default.AutoStories, "Manga"),
-    NavTabItem("novel", Icons.AutoMirrored.Filled.MenuBook, "Novel")
+    NavTabItem("novel", Icons.AutoMirrored.Filled.MenuBook, "Novel"),
+    NavTabItem("community", Icons.Default.Explore, "Community")
 )
 
 @Composable

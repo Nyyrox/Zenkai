@@ -67,6 +67,9 @@ import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -514,6 +517,43 @@ fun ProfileScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        } else {
+                            // Logged-in action icons: Messages + Notifications
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onNavigate?.invoke("messages") },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
+                                        .border(1.dp, borderColor, CircleShape)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Email,
+                                        contentDescription = "Messages",
+                                        tint = textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onOpenNotifications?.invoke() },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
+                                        .border(1.dp, borderColor, CircleShape)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Notifications,
+                                        contentDescription = "Notifications",
+                                        tint = textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -826,7 +866,12 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(text = "🔥", fontSize = 11.sp)
+                            Icon(
+                                Icons.Default.Whatshot,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(13.dp)
+                            )
                             Text(
                                 text = "${userProfile.streakCount}d streak",
                                 fontSize = 11.5.sp,
@@ -852,6 +897,7 @@ fun ProfileScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(cardElevated)
                             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            .clickable { onNavigate?.invoke("ascension") }
                             .padding(10.dp)
                     ) {
                         Row(
@@ -992,6 +1038,8 @@ fun ProfileScreen(
                     Spacer(Modifier.height(8.dp))
 
                     val featureList = listOf(
+                        ProfileFeatureEntry("Ascension & Quests", "Level up, daily quests & hunter rank", Icons.Default.Star, "ascension"),
+                        ProfileFeatureEntry("Messages", "Direct messages & conversations", Icons.Default.Email, "messages"),
                         ProfileFeatureEntry("Airing & Schedule", "Release calendar & episode countdowns", Icons.Default.Schedule, "airing"),
                         ProfileFeatureEntry("Saved Library", "Your watchlist, bookmarks & history", Icons.Default.Bookmark, "library"),
                         ProfileFeatureEntry("Discord Rich Presence", "Live watch activity & profile status", Icons.Default.PlayArrow, "discord_rpc"),

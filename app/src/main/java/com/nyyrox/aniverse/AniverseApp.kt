@@ -85,6 +85,9 @@ import com.nyyrox.aniverse.ui.screens.AiringScreen
 import com.nyyrox.aniverse.ui.screens.AvatarPickerScreen
 import com.nyyrox.aniverse.ui.screens.BannerPickerScreen
 import com.nyyrox.aniverse.ui.screens.BrowseScreen
+import com.nyyrox.aniverse.ui.screens.AscensionScreen
+import com.nyyrox.aniverse.ui.screens.CommunityScreen
+import com.nyyrox.aniverse.ui.screens.MessagesInboxScreen
 import com.nyyrox.aniverse.ui.screens.MovieHomeScreen
 import com.nyyrox.aniverse.ui.screens.MovieDetailsScreen
 import com.nyyrox.aniverse.ui.screens.MoviePlayerScreen
@@ -176,7 +179,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val isDetailOverlayOpen = vm.activeDetailAnimeId != null || vm.activeDetailMangaId != null || vm.activeDetailNovelSlug != null
     val isDetailRoute = currentRoute.startsWith("detail:") || currentRoute.startsWith("manga_detail:") || currentRoute.startsWith("novel_detail:") || currentRoute.startsWith("movie_detail:")
     val isPlayerRoute = currentRoute.startsWith("player:") || currentRoute.startsWith("movie_player:") || currentRoute.startsWith("manga_reader:") || currentRoute.startsWith("novel_reader:")
-    val isRootRoute = listOf("home", "movies", "manga", "novel", "airing", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
+    val isRootRoute = listOf("home", "movies", "manga", "novel", "airing", "profile", "community").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
 
     val detailId = if (currentRoute.startsWith("detail:")) {
         currentRoute.removePrefix("detail:").toIntOrNull() ?: 0
@@ -643,6 +646,15 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
+                                screen == "community" -> {
+                                    CommunityScreen(
+                                        vm = vm,
+                                        onBack = { switchTab("home") },
+                                        onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
+                                        onOpenUserProfile = { uname -> push("public_profile:$uname") }
+                                    )
+                                }
+
                                 screen == "notifications" || screen.startsWith("notifications:") -> {
                                     val notifId = screen.removePrefix("notifications:").takeIf { it != "notifications" && it.isNotBlank() }
                                     NotificationScreen(
@@ -685,6 +697,23 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     DecorationClosetScreen(
                                         vm = vm,
                                         onBack = { pop() }
+                                    )
+                                }
+
+                                screen == "ascension" -> {
+                                    AscensionScreen(
+                                        vm = vm,
+                                        onBack = { pop() },
+                                        onOpenCustomize = { push("decorations") }
+                                    )
+                                }
+
+                                screen == "messages" -> {
+                                    MessagesInboxScreen(
+                                        vm = vm,
+                                        onBack = { pop() },
+                                        onOpenChat = { partnerId -> push("direct_chat:$partnerId") },
+                                        onOpenUserProfile = { uname -> push("public_profile:$uname") }
                                     )
                                 }
 

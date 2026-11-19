@@ -4466,7 +4466,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val cloudLastActive = profile.lastActiveDate ?: localLastActive
 
-                val cloudExp = maxOf(profile.exp ?: 0L, localExp)
+                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, localExp)
 
                 val streakEval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
 
@@ -4554,7 +4554,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     lastActiveDate = streakEval.todayStr,
 
-                    bannerEffectId = profile.bannerEffect ?: if (isSameUser) userProfile.bannerEffectId else "none"
+                    bannerEffectId = profile.bannerEffect ?: if (isSameUser) userProfile.bannerEffectId else "none",
+
+                    nameColor = profile.nameColor ?: if (isSameUser) userProfile.nameColor else null,
+
+                    equippedFontStyle = profile.equippedFontStyle ?: if (isSameUser) userProfile.equippedFontStyle else "default",
+
+                    equippedTitle = profile.equippedTitle ?: if (isSameUser) userProfile.equippedTitle else null,
+
+                    totalXp = finalExp
 
                 )
 

@@ -26,6 +26,13 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.nyyrox.aniverse.data.ascension.getHunterRank
+import com.nyyrox.aniverse.data.ascension.HunterRankTier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -376,7 +384,21 @@ fun PublicProfileScreen(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(text = hunterRank.badgeIcon, fontSize = 11.sp)
+                                val rankIcon = when (hunterRank.tier) {
+                                    HunterRankTier.E -> Icons.Default.Shield
+                                    HunterRankTier.D -> Icons.Default.Bolt
+                                    HunterRankTier.C -> Icons.Default.Security
+                                    HunterRankTier.B -> Icons.Default.Diamond
+                                    HunterRankTier.A -> Icons.Default.Whatshot
+                                    HunterRankTier.S -> Icons.Default.Star
+                                    HunterRankTier.SS -> Icons.Default.AutoAwesome
+                                }
+                                Icon(
+                                    imageVector = rankIcon,
+                                    contentDescription = null,
+                                    tint = hunterRank.color,
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = hunterRank.name,

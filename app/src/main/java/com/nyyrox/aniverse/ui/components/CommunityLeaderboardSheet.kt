@@ -347,7 +347,7 @@ private fun PodiumHighlightRow(
                 user = u2,
                 rankNumber = 2,
                 medalColor = Color(0xFFC0C0C0),
-                medalEmoji = "🥈",
+                medalEmoji = "#2",
                 badgeBorder = Color(0xFF94A3B8),
                 cardHeight = 160.dp,
                 avatarSize = 46.dp,
@@ -366,7 +366,7 @@ private fun PodiumHighlightRow(
                 user = u1,
                 rankNumber = 1,
                 medalColor = Color(0xFFFFD700),
-                medalEmoji = "👑",
+                medalEmoji = "#1",
                 badgeBorder = Color(0xFFFFD700),
                 cardHeight = 184.dp,
                 avatarSize = 54.dp,
@@ -383,7 +383,7 @@ private fun PodiumHighlightRow(
                 user = u3,
                 rankNumber = 3,
                 medalColor = Color(0xFFCD7F32),
-                medalEmoji = "🥉",
+                medalEmoji = "#3",
                 badgeBorder = Color(0xFFD97706),
                 cardHeight = 150.dp,
                 avatarSize = 44.dp,
@@ -457,10 +457,11 @@ private fun PodiumCard(
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = "$medalEmoji #$rankNumber",
-                    fontSize = 10.5.sp,
+                    text = "#$rankNumber",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
-                    color = medalColor
+                    color = medalColor,
+                    letterSpacing = 0.5.sp
                 )
             }
 
