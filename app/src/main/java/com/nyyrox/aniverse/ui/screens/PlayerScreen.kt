@@ -181,7 +181,9 @@ fun PlayerScreen(
     initialEpisode: Int,
     initialProviderId: String?,
     onBack: () -> Unit,
-    liquidGlass: Boolean = true // wire to your settings toggle; false = flat AMOLED cards
+    liquidGlass: Boolean = true, // wire to your settings toggle; false = flat AMOLED cards
+    partyRoomId: String? = null,
+    hostPartyOnStart: Boolean = false
 ) {
     val context = LocalContext.current
     val c = LocalAppColors.current
@@ -230,7 +232,17 @@ fun PlayerScreen(
             status = "FINISHED",
             format = "TV"
         )
-    }
+    } ?: if (animeId > 0) {
+        Anime(
+            id = animeId,
+            title = "Anime #$animeId",
+            cover = "",
+            banner = null,
+            episodes = maxOf(initialEpisode, 12),
+            status = "RELEASING",
+            format = "TV"
+        )
+    } else null
 
     if (anime == null) {
         Box(
@@ -360,8 +372,10 @@ fun PlayerScreen(
     var playInZenkaiPlayer by remember(currentEpisode) { mutableStateOf(false) }
     var isSniffingStream by remember(currentEpisode) { mutableStateOf(false) }
 
-    val availableDirectServers = remember(anime.id, isDubSelected) {
-        com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(if (isDubSelected) "dub" else "sub", anime.id)
+    var availableDirectServers by remember(anime.id, currentEpisode, isDubSelected) {
+        mutableStateOf(
+            com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(if (isDubSelected) "dub" else "sub", anime.id)
+        )
     }
 
 
@@ -377,15 +391,49 @@ fun PlayerScreen(
         )
     }
 
-    LaunchedEffect(anime.id, currentEpisode) {
+    LaunchedEffect(anime.id, currentEpisode, isDubSelected) {
         try {
-            val avail = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.checkEpisodeAudioAvailability(
+            val serversMap = com.nyyrox.aniverse.data.extractor.ZenkaiBackendResolver.getAvailableServers(
                 anilistId = anime.id,
                 episode = currentEpisode,
                 animeTitle = anime.title
             )
-            audioAvailability = avail
-            if (!avail.hasDub && isDubSelected) {
+            if (serversMap.isNotEmpty()) {
+                val hasDub = serversMap.values.any { it.dub }
+                val hasSub = serversMap.values.any { it.sub }
+                val hasAcdn = serversMap["acdn"]?.let { it.sub || it.dub || it.multi } == true
+
+                audioAvailability = com.nyyrox.aniverse.data.extractor.EpisodeAudioAvailability(
+                    hasSub = hasSub,
+                    hasDub = hasDub,
+                    hasAcdn = hasAcdn
+                )
+
+                val audioKey = if (isDubSelected) "dub" else "sub"
+                val valid = serversMap.filter { (_, info) ->
+                    if (isDubSelected) info.dub else info.sub
+                }.keys
+
+                val filtered = valid.mapNotNull { key ->
+                    com.nyyrox.aniverse.data.extractor.DirectStreamResolver.createProviderForDirectKey(
+                        key = key,
+                        audio = audioKey,
+                        anilistId = anime.id
+                    )
+                }
+                if (filtered.isNotEmpty()) {
+                    availableDirectServers = filtered
+                }
+            } else {
+                val avail = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.checkEpisodeAudioAvailability(
+                    anilistId = anime.id,
+                    episode = currentEpisode,
+                    animeTitle = anime.title
+                )
+                audioAvailability = avail
+            }
+
+            if (!audioAvailability.hasDub && isDubSelected) {
                 isDubSelected = false
                 android.widget.Toast.makeText(
                     context,
@@ -596,6 +644,116 @@ fun PlayerScreen(
             } finally {
                 isDirectStreamLoading = false
             }
+        }
+    }
+
+    var partyController by remember { mutableStateOf<com.nyyrox.aniverse.party.WatchPartyController?>(null) }
+    var isPartyBusy by remember { mutableStateOf(false) }
+    var showPartySheet by remember { mutableStateOf(false) }
+
+    val currentProfile = vm.userProfile
+    val myUserId = (vm.authState as? com.nyyrox.aniverse.data.supabase.AuthState.LoggedIn)?.userId
+        ?: currentProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+    val partyUser = remember(currentProfile, myUserId) {
+        val uname = currentProfile.username.ifBlank { "Otaku" }
+        val dname = currentProfile.displayName.ifBlank { uname }
+        com.nyyrox.aniverse.party.PartyUser(
+            id = myUserId,
+            username = uname,
+            displayName = dname,
+            avatar = currentProfile.avatarUrl.takeIf { it.isNotBlank() }
+        )
+    }
+
+    LaunchedEffect(partyRoomId) {
+        if (!partyRoomId.isNullOrBlank() && partyController == null) {
+            isPartyBusy = true
+            try {
+                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.join(
+                    scope = coroutineScope,
+                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                    user = partyUser,
+                    roomId = partyRoomId,
+                    animeId = anime.id,
+                    current = {
+                        com.nyyrox.aniverse.party.HostState(
+                            episode = currentEpisode,
+                            server = currentProvider.id,
+                            audio = if (currentProvider.isDub || selectedCategory == "DUB") "dub" else "sub"
+                        )
+                    }
+                )
+                partyController = ctrl
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerScreen", "Failed to join watch party", e)
+            } finally {
+                isPartyBusy = false
+            }
+        }
+    }
+
+    LaunchedEffect(hostPartyOnStart) {
+        if (hostPartyOnStart && partyController == null) {
+            isPartyBusy = true
+            try {
+                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
+                    scope = coroutineScope,
+                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                    user = partyUser,
+                    animeId = anime.id,
+                    animeTitle = anime.title,
+                    current = {
+                        com.nyyrox.aniverse.party.HostState(
+                            episode = currentEpisode,
+                            server = currentProvider.id,
+                            audio = if (currentProvider.isDub || selectedCategory == "DUB") "dub" else "sub"
+                        )
+                    }
+                )
+                partyController = ctrl
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
+            } finally {
+                isPartyBusy = false
+            }
+        }
+    }
+
+    LaunchedEffect(partyController) {
+        val ctrl = partyController ?: return@LaunchedEffect
+        ctrl.onEpisode = { ep ->
+            if (ep in 1..maxEpisode && ep != currentEpisode) {
+                currentEpisode = ep
+            }
+        }
+        ctrl.onServer = { srvId ->
+            val matching = availableDirectServers.firstOrNull { it.id.equals(srvId, ignoreCase = true) || it.name.equals(srvId, ignoreCase = true) }
+                ?: ALL_PROVIDERS.firstOrNull { it.id.equals(srvId, ignoreCase = true) || it.name.equals(srvId, ignoreCase = true) }
+            if (matching != null && matching.id != currentProvider.id) {
+                currentProvider = matching
+            }
+        }
+        ctrl.onDub = { dub ->
+            if (dub != (currentProvider.isDub || selectedCategory == "DUB")) {
+                onSwitchAudioStream(dub)
+            }
+        }
+    }
+
+    LaunchedEffect(currentEpisode) {
+        partyController?.localEpisode(currentEpisode)
+    }
+    LaunchedEffect(currentProvider.id) {
+        partyController?.localServer(currentProvider.id)
+    }
+    LaunchedEffect(currentProvider.isDub, selectedCategory) {
+        partyController?.localAudio(currentProvider.isDub || selectedCategory == "DUB")
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            partyController?.destroy()
+            partyController = null
         }
     }
 
@@ -1365,8 +1523,14 @@ fun PlayerScreen(
                         },
                         serverName = directStreamResult?.serverName?.ifBlank { currentProvider.name } ?: currentProvider.name,
                         hasDubAvailable = audioAvailability.hasDub,
-                        onSwitchAudioStream = onSwitchAudioStream
+                        onSwitchAudioStream = onSwitchAudioStream,
+                        watchPartyController = partyController,
+                        onWatchTogetherClick = { showPartySheet = true }
                         ),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    com.nyyrox.aniverse.party.PartyReactionsOverlay(
+                        party = partyController,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1452,6 +1616,13 @@ fun PlayerScreen(
                                 Spacer(Modifier.height(12.dp))
                                 FillerTag(isMixed = isCurrentMixed && !isCurrentFiller)
                             }
+
+                            Spacer(Modifier.height(14.dp))
+                            com.nyyrox.aniverse.party.PartyEntryChip(
+                                party = partyController,
+                                busy = isPartyBusy,
+                                onClick = { showPartySheet = true }
+                            )
 
 
                             // Embed mode Zenkai Player switch
@@ -1771,6 +1942,10 @@ fun PlayerScreen(
                                                         .background(if (isCurrent) activeBg else inactiveBg)
                                                         .border(if (isCurrent) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
                                                         .clickable {
+                                                            if (partyController?.isPartyGuest == true) {
+                                                                android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                                                                return@clickable
+                                                            }
                                                             com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                                             currentEpisode = epNum
                                                         },
@@ -1835,6 +2010,10 @@ fun PlayerScreen(
                                         }
                                     },
                                     onClick = {
+                                        if (partyController?.isPartyGuest == true) {
+                                            android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                                            return@PlayerEpisodeRow
+                                        }
                                         com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                         currentEpisode = epNum
                                     },
@@ -2006,6 +2185,51 @@ fun PlayerScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
+        )
+    }
+
+    if (showPartySheet) {
+        com.nyyrox.aniverse.party.PartySheet(
+            party = partyController,
+            busy = isPartyBusy,
+            onStart = {
+                isPartyBusy = true
+                coroutineScope.launch {
+                    try {
+                        val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
+                            scope = coroutineScope,
+                            cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                            user = partyUser,
+                            animeId = anime.id,
+                            animeTitle = anime.title,
+                            current = {
+                                com.nyyrox.aniverse.party.HostState(
+                                    episode = currentEpisode,
+                                    server = currentProvider.id,
+                                    audio = if (currentProvider.isDub || selectedCategory == "DUB") "dub" else "sub"
+                                )
+                            }
+                        )
+                        partyController = ctrl
+                    } catch (e: Exception) {
+                        android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
+                    } finally {
+                        isPartyBusy = false
+                    }
+                }
+            },
+            onLeave = {
+                val ctrl = partyController
+                if (ctrl != null && ctrl.isHost) {
+                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        com.nyyrox.aniverse.party.WatchRoomRepository.deleteWatchRoom(ctrl.roomId)
+                    }
+                }
+                partyController?.destroy()
+                partyController = null
+                showPartySheet = false
+            },
+            onDismiss = { showPartySheet = false }
         )
     }
 }
