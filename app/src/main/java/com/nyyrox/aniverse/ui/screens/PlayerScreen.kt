@@ -621,8 +621,13 @@ fun PlayerScreen(
         }
     }
 
+    var partyController by remember { mutableStateOf<com.nyyrox.aniverse.party.WatchPartyController?>(null) }
+    var isPartyBusy by remember { mutableStateOf(false) }
+    var showPartySheet by remember { mutableStateOf(false) }
+
     val onSwitchAudioStream: (Boolean) -> Unit = { targetDub ->
         isDubSelected = targetDub
+        partyController?.localAudio(targetDub)
         coroutineScope.launch {
             isDirectStreamLoading = true
             try {
@@ -646,10 +651,6 @@ fun PlayerScreen(
             }
         }
     }
-
-    var partyController by remember { mutableStateOf<com.nyyrox.aniverse.party.WatchPartyController?>(null) }
-    var isPartyBusy by remember { mutableStateOf(false) }
-    var showPartySheet by remember { mutableStateOf(false) }
 
     val currentProfile = vm.userProfile
     val myUserId = (vm.authState as? com.nyyrox.aniverse.data.supabase.AuthState.LoggedIn)?.userId
@@ -678,8 +679,8 @@ fun PlayerScreen(
                     current = {
                         com.nyyrox.aniverse.party.HostState(
                             episode = currentEpisode,
-                            server = currentProvider.id,
-                            audio = if (currentProvider.isDub || selectedCategory == "DUB") "dub" else "sub"
+                            server = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(currentServerType?.name ?: currentProvider.id),
+                            audio = if (isDubSelected) "dub" else "sub"
                         )
                     }
                 )
@@ -705,8 +706,8 @@ fun PlayerScreen(
                     current = {
                         com.nyyrox.aniverse.party.HostState(
                             episode = currentEpisode,
-                            server = currentProvider.id,
-                            audio = if (currentProvider.isDub || selectedCategory == "DUB") "dub" else "sub"
+                            server = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(currentServerType?.name ?: currentProvider.id),
+                            audio = if (isDubSelected) "dub" else "sub"
                         )
                     }
                 )
@@ -721,20 +722,91 @@ fun PlayerScreen(
 
     LaunchedEffect(partyController) {
         val ctrl = partyController ?: return@LaunchedEffect
+
+        // If joining as guest, immediately apply initial room state from the host record!
+        if (!ctrl.isHost) {
+            val initEp = ctrl.initialEpisode
+            if (initEp in 1..maxEpisode && initEp != currentEpisode) {
+                currentEpisode = initEp
+            }
+            val initAudio = ctrl.initialAudio
+            if (initAudio == "dub" && !isDubSelected) {
+                isDubSelected = true
+            } else if (initAudio == "sub" && isDubSelected) {
+                isDubSelected = false
+            }
+            val initServer = ctrl.initialServer
+            if (initServer.isNotBlank()) {
+                val targetType = when {
+                    initServer.contains("acdn") || initServer.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                    initServer.contains("flixcloud") -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                    initServer.contains("vidstream") -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                    initServer.contains("megaplay") -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                    else -> null
+                }
+                if (targetType != null && targetType != currentServerType) {
+                    currentServerType = targetType
+                    coroutineScope.launch {
+                        isDirectStreamLoading = true
+                        try {
+                            val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                                anilistId = anime.id,
+                                episode = currentEpisode,
+                                isDub = isDubSelected,
+                                animeTitle = anime.title,
+                                preferredServer = targetType
+                            )
+                            if (res != null) {
+                                currentServerType = res.serverType
+                                currentProvider = res.provider
+                                directStreamResult = res.result
+                                directStreamFailed = false
+                            }
+                        } catch (_: Exception) {}
+                        finally { isDirectStreamLoading = false }
+                    }
+                }
+            }
+        }
+
         ctrl.onEpisode = { ep ->
             if (ep in 1..maxEpisode && ep != currentEpisode) {
                 currentEpisode = ep
             }
         }
         ctrl.onServer = { srvId ->
-            val matching = availableDirectServers.firstOrNull { it.id.equals(srvId, ignoreCase = true) || it.name.equals(srvId, ignoreCase = true) }
-                ?: ALL_PROVIDERS.firstOrNull { it.id.equals(srvId, ignoreCase = true) || it.name.equals(srvId, ignoreCase = true) }
-            if (matching != null && matching.id != currentProvider.id) {
-                currentProvider = matching
+            val targetType = when {
+                srvId.contains("acdn") || srvId.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                srvId.contains("flixcloud") -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                srvId.contains("vidstream") -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                srvId.contains("megaplay") -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                else -> null
+            }
+            if (targetType != null && targetType != currentServerType) {
+                currentServerType = targetType
+                coroutineScope.launch {
+                    isDirectStreamLoading = true
+                    try {
+                        val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                            anilistId = anime.id,
+                            episode = currentEpisode,
+                            isDub = isDubSelected,
+                            animeTitle = anime.title,
+                            preferredServer = targetType
+                        )
+                        if (res != null) {
+                            currentServerType = res.serverType
+                            currentProvider = res.provider
+                            directStreamResult = res.result
+                            directStreamFailed = false
+                        }
+                    } catch (_: Exception) {}
+                    finally { isDirectStreamLoading = false }
+                }
             }
         }
         ctrl.onDub = { dub ->
-            if (dub != (currentProvider.isDub || selectedCategory == "DUB")) {
+            if (dub != isDubSelected) {
                 onSwitchAudioStream(dub)
             }
         }
@@ -743,11 +815,12 @@ fun PlayerScreen(
     LaunchedEffect(currentEpisode) {
         partyController?.localEpisode(currentEpisode)
     }
-    LaunchedEffect(currentProvider.id) {
-        partyController?.localServer(currentProvider.id)
+    LaunchedEffect(currentServerType, currentProvider.id) {
+        val srv = currentServerType?.name?.lowercase() ?: currentProvider.id
+        partyController?.localServer(srv)
     }
-    LaunchedEffect(currentProvider.isDub, selectedCategory) {
-        partyController?.localAudio(currentProvider.isDub || selectedCategory == "DUB")
+    LaunchedEffect(isDubSelected) {
+        partyController?.localAudio(isDubSelected)
     }
 
     DisposableEffect(Unit) {

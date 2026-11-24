@@ -357,6 +357,25 @@ object DirectStreamResolver {
             // Unmapped in anime-mapping.json -> ACDN stream unavailable
             return@withContext null
         }
+
+        // For ACDN / AnimeSalt, always extract on the client device so ravok.buzz MD5 token matches the device's IP!
+        if (isAnimeSalt) {
+            val localAcdn = resolveAnimeSaltDirect(anilistId, episode, animeTitle)
+            if (localAcdn != null && localAcdn.streamUrl.isNotBlank()) {
+                directStreamCache[cacheKey] = localAcdn
+                return@withContext localAcdn
+            }
+        }
+
+        // Fast-path: query the official web backend to resolve HLS in <1s with local APK proxying
+        try {
+            val backendResult = ZenkaiBackendResolver.fetchStream(anilistId, episode, providerId, isDub, animeTitle)
+            if (backendResult != null && backendResult.streamUrl.isNotBlank()) {
+                directStreamCache[cacheKey] = backendResult
+                return@withContext backendResult
+            }
+        } catch (_: Exception) {}
+
         val isVidstream = normId.contains("vidstream") || normId.contains("hd-3") || normId.contains("hd3")
         val isMegaPlay = normId.contains("megaplay") || (normId.contains("anikoto") && !normId.contains("vidstream")) || normId.contains("hd-2") || normId.contains("hd2")
         val isFlixCloud = normId.contains("flixcloud") || normId.contains("reanime") || normId.contains("hd-1") || normId.contains("hd1")
@@ -433,6 +452,32 @@ object DirectStreamResolver {
 
         // When a specific server is targeted (e.g. manual server selection or switching audio)
         if (preferredServer != null) {
+            // For ACDN, always resolve directly on the device using native Kotlin extractor!
+            if (preferredServer == ServerType.ACDN) {
+                if (isMapped) {
+                    val acdn = resolveAnimeSaltDirect(anilistId, episode, animeTitle)
+                    if (acdn != null && acdn.streamUrl.isNotBlank()) {
+                        val prov = Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
+                        return@withContext PriorityStreamResult(ServerType.ACDN, prov, acdn)
+                    }
+                }
+                return@withContext null
+            }
+
+            val serverKey = when (preferredServer) {
+                ServerType.ACDN -> "acdn"
+                ServerType.FLIXCLOUD -> "flixcloud"
+                ServerType.VIDSTREAM -> "vidstream"
+                ServerType.MEGAPLAY -> "megaplay"
+            }
+            try {
+                val backendRes = ZenkaiBackendResolver.fetchStream(anilistId, episode, serverKey, isDub, animeTitle)
+                if (backendRes != null && backendRes.streamUrl.isNotBlank()) {
+                    val prov = Provider(backendRes.serverId, backendRes.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
+                    return@withContext PriorityStreamResult(preferredServer, prov, backendRes)
+                }
+            } catch (_: Exception) {}
+
             when (preferredServer) {
                 ServerType.ACDN -> {
                     if (isMapped) {
@@ -479,6 +524,38 @@ object DirectStreamResolver {
             // User explicitly requested this server; do NOT fall through to ACDN!
             return@withContext null
         }
+
+        // Fast-path: query available servers from web backend first to select only verified working servers
+        try {
+            val avail = ZenkaiBackendResolver.getAvailableServers(anilistId, episode, animeTitle)
+            if (avail.isNotEmpty()) {
+                val candidateServers = mutableListOf<Pair<ServerType, String>>()
+                if (isMapped && avail["acdn"]?.let { it.sub || it.dub || it.multi } == true) {
+                    val acdn = resolveAnimeSaltDirect(anilistId, episode, animeTitle)
+                    if (acdn != null && acdn.streamUrl.isNotBlank()) {
+                        val prov = Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
+                        return@withContext PriorityStreamResult(ServerType.ACDN, prov, acdn)
+                    }
+                }
+                if (avail["flixcloud"]?.let { if (isDub) it.dub else it.sub } == true) {
+                    candidateServers.add(ServerType.FLIXCLOUD to "flixcloud")
+                }
+                if (avail["megaplay"]?.let { if (isDub) it.dub else it.sub } == true) {
+                    candidateServers.add(ServerType.MEGAPLAY to "megaplay")
+                }
+                if (avail["vidstream"]?.let { if (isDub) it.dub else it.sub } == true) {
+                    candidateServers.add(ServerType.VIDSTREAM to "vidstream")
+                }
+
+                for ((st, srvKey) in candidateServers) {
+                    val stream = ZenkaiBackendResolver.fetchStream(anilistId, episode, srvKey, isDub, animeTitle)
+                    if (stream != null && stream.streamUrl.isNotBlank()) {
+                        val prov = Provider(stream.serverId, stream.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
+                        return@withContext PriorityStreamResult(st, prov, stream)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
 
         // 1st: ACDN (if anime mapping json has the anime mapped, then try that; else fallback to FlixCloud)
         if (isMapped) {

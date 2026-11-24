@@ -116,6 +116,10 @@ class WatchPartyController private constructor(
         )
     }
 
+    val initialServer get() = canonicalServerKey(record.server)
+    val initialAudio get() = record.audio.lowercase()
+    val initialEpisode get() = record.episode
+
     // ── local changes made on this device (call from the screen) ──
 
     fun localEpisode(ep: Int) {
@@ -128,16 +132,17 @@ class WatchPartyController private constructor(
     }
 
     fun localServer(id: String) {
-        if (id == known.server) return
-        known = known.copy(server = id)
+        val canonical = canonicalServerKey(id)
+        if (canonical.isBlank() || canonical == canonicalServerKey(known.server)) return
+        known = known.copy(server = canonical)
         if (!canSend) return
-        room.sendSync(SyncPayload(SyncType.CHANGE_SERVER, server = id, senderId = room.peerId))
-        persist { WatchRoomRepository.updateWatchRoom(roomId, server = id) }
+        room.sendSync(SyncPayload(SyncType.CHANGE_SERVER, server = canonical, senderId = room.peerId))
+        persist { WatchRoomRepository.updateWatchRoom(roomId, server = canonical) }
     }
 
     fun localAudio(dub: Boolean) {
         val a = if (dub) "dub" else "sub"
-        if (a == known.audio) return
+        if (a == known.audio?.lowercase()) return
         known = known.copy(audio = a)
         if (!canSend) return
         room.sendSync(SyncPayload(SyncType.CHANGE_AUDIO, audio = a, senderId = room.peerId))
@@ -170,8 +175,14 @@ class WatchPartyController private constructor(
         scope.launch(Dispatchers.Main) {
             when (p.type) {
                 SyncType.CHANGE_EP -> p.episode?.let { if (it != known.episode) applyEpisode(it) }
-                SyncType.CHANGE_SERVER -> p.server?.let { if (it != known.server) applyServer(it) }
-                SyncType.CHANGE_AUDIO -> p.audio?.let { if (it != known.audio) applyAudio(it) }
+                SyncType.CHANGE_SERVER -> p.server?.let {
+                    val srv = canonicalServerKey(it)
+                    if (srv != canonicalServerKey(known.server)) applyServer(srv)
+                }
+                SyncType.CHANGE_AUDIO -> p.audio?.let {
+                    val aud = it.lowercase()
+                    if (aud != known.audio?.lowercase()) applyAudio(aud)
+                }
                 SyncType.CHANGE_SHOW, SyncType.CHANGE_AUDIO_TRACK -> Unit
                 SyncType.HEARTBEAT, SyncType.STATE -> {
                     if (!followState(p)) playback(p)
@@ -182,21 +193,31 @@ class WatchPartyController private constructor(
     }
 
     private fun applyEpisode(ep: Int) { known = known.copy(episode = ep); room.episodeForLink = ep; onEpisode(ep) }
-    private fun applyServer(id: String) { known = known.copy(server = id); onServer(id) }
-    private fun applyAudio(a: String) { known = known.copy(audio = a); onDub(a == "dub") }
+    private fun applyServer(id: String) { val canonical = canonicalServerKey(id); known = known.copy(server = canonical); onServer(canonical) }
+    private fun applyAudio(a: String) { val aud = a.lowercase(); known = known.copy(audio = aud); onDub(aud == "dub") }
 
     /** true while the host is on a different episode/server/audio, so position is not worth correcting yet */
     private fun followState(p: SyncPayload): Boolean {
-        val diff = when {
-            p.episode != null && p.episode != known.episode -> "e${p.episode}"
-            p.server != null && p.server != known.server -> "s${p.server}"
-            p.audio != null && p.audio != known.audio -> "a${p.audio}"
-            else -> ""
-        }
-        if (drift.check(diff)) {
-            if (p.episode != null && p.episode != known.episode) applyEpisode(p.episode)
-            else if (p.server != null && p.server != known.server) applyServer(p.server)
-            else if (p.audio != null) applyAudio(p.audio)
+        val pEp = p.episode
+        val pServer = canonicalServerKey(p.server)
+        val pAudio = p.audio?.lowercase()
+        val kServer = canonicalServerKey(known.server)
+        val kAudio = known.audio?.lowercase()
+
+        val epDiff = pEp != null && pEp != known.episode
+        val srvDiff = pServer.isNotBlank() && pServer != kServer
+        val audDiff = !pAudio.isNullOrBlank() && pAudio != kAudio
+
+        val diff = listOfNotNull(
+            if (epDiff) "e$pEp" else null,
+            if (srvDiff) "s$pServer" else null,
+            if (audDiff) "a$pAudio" else null
+        ).joinToString("|")
+
+        if (diff.isNotEmpty() && drift.check(diff)) {
+            if (epDiff) applyEpisode(pEp!!)
+            if (srvDiff) applyServer(pServer)
+            if (audDiff) applyAudio(pAudio!!)
         }
         return diff.isNotEmpty()
     }
@@ -227,6 +248,18 @@ class WatchPartyController private constructor(
     }
 
     companion object {
+        fun canonicalServerKey(server: String?): String {
+            if (server.isNullOrBlank()) return ""
+            val s = server.lowercase().trim()
+            return when {
+                s.contains("flixcloud") || s == "hd-1" -> "flixcloud"
+                s.contains("vidstream") || s == "hd-3" -> "vidstream"
+                s.contains("megaplay") || s == "hd-2" -> "megaplay"
+                s.contains("acdn") || s.contains("salt") -> "acdn"
+                else -> s
+            }
+        }
+
         /** guest: join an existing room with fallback */
         suspend fun join(
             scope: CoroutineScope,
