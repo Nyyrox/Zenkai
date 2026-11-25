@@ -50,6 +50,13 @@ class StorageManager(context: Context) {
         private const val KEY_LAST_DAILY_CLOUD_SYNC = "key_last_daily_cloud_sync"
         private const val KEY_VIDEO_FILTERS = "key_video_filters"
         private const val KEY_AUTO_SERVER_ENABLED = "key_auto_server_enabled"
+        private const val KEY_ANIME_ONLY_MODE = "key_anime_only_mode"
+    }
+
+    fun isAnimeOnlyMode(): Boolean = prefs.getBoolean(KEY_ANIME_ONLY_MODE, false)
+
+    fun setAnimeOnlyMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ANIME_ONLY_MODE, enabled).apply()
     }
 
     // --- Daily Cloud Sync Tracking ---

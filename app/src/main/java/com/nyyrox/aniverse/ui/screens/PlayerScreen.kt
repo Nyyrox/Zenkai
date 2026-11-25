@@ -2684,6 +2684,8 @@ fun PlayerScreen(
         )
     }
 
+    com.nyyrox.aniverse.party.WatchPartyVoiceBridge(partyController)
+
     if (showPartySheet) {
         com.nyyrox.aniverse.party.PartySheet(
             party = partyController,

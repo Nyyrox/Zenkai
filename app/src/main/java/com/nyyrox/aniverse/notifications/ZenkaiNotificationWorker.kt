@@ -24,10 +24,11 @@ class ZenkaiNotificationWorker(
 
     override suspend fun doWork(): Result {
         return try {
+            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.init(applicationContext)
             val client = SupabaseManager.client
             val currentUserId = client.auth.currentUserOrNull()?.id ?: return Result.success()
 
-            val notifications = repository.fetchNotifications(currentUserId)
+            val notifications = repository.fetchNotifications(currentUserId, forceRefresh = true)
             if (notifications.isEmpty()) {
                 return Result.success()
             }
@@ -64,8 +65,8 @@ class ZenkaiNotificationWorker(
                     .build()
 
                 val workRequest = PeriodicWorkRequestBuilder<ZenkaiNotificationWorker>(
-                    15, TimeUnit.MINUTES,
-                    5, TimeUnit.MINUTES
+                    60, TimeUnit.MINUTES,
+                    15, TimeUnit.MINUTES
                 )
                     .setConstraints(constraints)
                     .build()

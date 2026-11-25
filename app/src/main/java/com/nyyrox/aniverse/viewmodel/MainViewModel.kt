@@ -159,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var preferredServerId by mutableStateOf(storage.getPreferredServerId()); private set
 
+    var isAnimeOnlyMode by mutableStateOf(storage.isAnimeOnlyMode()); private set
+
     // Dynamic Providers & Server Configurations (from Supabase)
 
     var allProviders by mutableStateOf(com.nyyrox.aniverse.data.config.DynamicConfigManager.currentProviders); private set
@@ -628,6 +630,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var isAppInForeground by mutableStateOf(true); private set
 
+    @Volatile
+    private var lastBootCloudSyncUid: String? = null
+    @Volatile
+    private var lastBootCloudSyncMs: Long = 0L
+
     fun setAppForeground(isInForeground: Boolean) {
 
         if (isAppInForeground == isInForeground) return
@@ -637,7 +644,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!isInForeground) {
 
             syncDailyToCloudIfDue()
-            loadNotifications(isSilent = true)
+
         }
 
     }
@@ -727,7 +734,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checkExistingSession()
         loadNotifications()
 
-        // Listen for direct browser / deeplink auth callbacks
+        // Listen for direct browser / deeplink auth callbacks (deduped with checkExistingSession)
         viewModelScope.launch {
             try {
                 com.nyyrox.aniverse.data.supabase.SupabaseManager.client.pluginManager.getPlugin(io.github.jan.supabase.auth.Auth).sessionStatus.collect { status ->
@@ -736,9 +743,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!uid.isNullOrBlank()) {
                             val email = status.session.user?.email
                             authState = AuthState.LoggedIn(uid, email)
-                            loadCloudProfile(uid)
-                            syncFromCloud(uid)
-                            loadNotifications(isSilent = true)
+                            val now = System.currentTimeMillis()
+                            if (lastBootCloudSyncUid != uid || (now - lastBootCloudSyncMs) > 60_000L) {
+                                lastBootCloudSyncUid = uid
+                                lastBootCloudSyncMs = now
+                                loadCloudProfile(uid)
+                                syncFromCloud(uid)
+                                loadNotifications(isSilent = true)
+                            }
                         }
                     }
                 }
@@ -831,16 +843,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 }
 
-                // Every 2-3 minutes (15 ticks = 150s), poll for new notifications and post to status bar
+                // Every 15 minutes (90 ticks = 900s), poll for new notifications (cached by SupabaseLocalCache)
 
-                if (tickerCount % 15 == 0) {
+                if (tickerCount % 90 == 0) {
 
                     loadNotifications(isSilent = true)
 
                 }
 
-                // Realtime Web-to-APK Profile Sync: polls every 30 seconds (3 ticks) while app is in foreground
-                if (tickerCount % 3 == 0 && authState is AuthState.LoggedIn) {
+                // Low-frequency Web-to-APK Profile Sync: polls at most once every 15 minutes while app is in foreground
+                if (tickerCount % 90 == 0 && authState is AuthState.LoggedIn) {
                     val uid = (authState as? AuthState.LoggedIn)?.userId
                     if (uid != null) {
                         try {
@@ -869,7 +881,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: return
         viewModelScope.launch {
             try {
-                loadCloudProfile(uid)
+                loadCloudProfile(uid, forceRefresh = true)
             } catch (_: Exception) {}
         }
     }
@@ -2992,6 +3004,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    fun updateAnimeOnlyMode(enabled: Boolean) {
+
+        isAnimeOnlyMode = enabled
+
+        storage.setAnimeOnlyMode(enabled)
+
+    }
+
     fun setAutoPlayNext(enabled: Boolean) {
 
         _isAutoPlayNext.value = enabled
@@ -3908,6 +3928,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (state is AuthState.LoggedIn) {
 
+                    lastBootCloudSyncUid = state.userId
+
+                    lastBootCloudSyncMs = System.currentTimeMillis()
+
                     loadCloudProfile(state.userId)
 
                     syncFromCloud(state.userId)
@@ -4606,11 +4630,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
-    private suspend fun loadCloudProfile(userId: String) {
+    private suspend fun loadCloudProfile(userId: String, forceRefresh: Boolean = false) {
 
         try {
 
-            val profile = supabaseRepo.getProfile(userId)
+            val profile = supabaseRepo.getProfile(userId, forceRefresh = forceRefresh)
 
             cloudProfile = profile
 
@@ -4838,13 +4862,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 storage.saveUserProfile(userProfile)
 
-                if (streakEval.isNewDay || profile.exp != finalExp || profile.level != finalLevel) {
+                val remoteLvl = profile.level ?: 1
+                if (streakEval.isNewDay || (finalExp > cloudTotalXp && finalLevel > remoteLvl)) {
 
                     try {
 
                         supabaseRepo.updateProfile(
 
                             userId = userId,
+
+                            totalXp = finalExp,
 
                             exp = finalExp,
 
@@ -4943,8 +4970,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     syncTrackers()
 
                 }
-
-                loadWelcomeTemplate()
 
             }
 
@@ -5356,7 +5381,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun fetchPublicProfile(userId: String, onResult: (CloudProfile?) -> Unit) {
         val cached = getCachedProfile(userId)
+            ?: com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getProfile(userId)
         if (cached != null) {
+            cacheProfile(cached)
             onResult(cached)
             return
         }
@@ -6134,7 +6161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!isSilent) isNotificationsLoading = true
             try {
-                val fetched = supabaseRepo.fetchNotifications(currentUserId)
+                val fetched = supabaseRepo.fetchNotifications(currentUserId, forceRefresh = !isSilent)
                 notifications = fetched
 
                 // Post unnotified items to system status bar tray (shown strictly once)

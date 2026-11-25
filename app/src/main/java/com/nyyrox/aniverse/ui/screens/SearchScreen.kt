@@ -88,15 +88,24 @@ fun SearchScreen(
     onNovelClick: ((String, String?, String?) -> Unit)? = null
 ) {
     val p = rememberHomePalette()
-    var selectedTab by remember(initialTab) {
-        mutableStateOf(
-            when (initialTab.lowercase()) {
-                "movie", "movies", "tv", "series" -> SearchTab.MOVIES
-                "manga" -> SearchTab.MANGA
-                "novel", "novels" -> SearchTab.NOVEL
-                else -> SearchTab.ANIME
-            }
-        )
+    val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
+    val visibleTabs = remember(isAnimeOnly) {
+        if (isAnimeOnly) listOf(SearchTab.ANIME, SearchTab.MANGA, SearchTab.NOVEL)
+        else SearchTab.entries
+    }
+    var selectedTab by remember(initialTab, isAnimeOnly) {
+        val resolved = when (initialTab.lowercase()) {
+            "movie", "movies", "tv", "series" -> SearchTab.MOVIES
+            "manga" -> SearchTab.MANGA
+            "novel", "novels" -> SearchTab.NOVEL
+            else -> SearchTab.ANIME
+        }
+        mutableStateOf(if (isAnimeOnly && resolved !in visibleTabs) SearchTab.ANIME else resolved)
+    }
+    LaunchedEffect(isAnimeOnly) {
+        if (isAnimeOnly && selectedTab !in visibleTabs) {
+            selectedTab = SearchTab.ANIME
+        }
     }
 
     var query by remember { mutableStateOf("") }
@@ -264,7 +273,7 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SearchTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     val isSelected = tab == selectedTab
 
                     Box(

@@ -454,8 +454,21 @@ fun DiscoverScreen(
 ) {
     val p = rememberHomePalette()
     val c = rememberDiscoverColors(p)
+    val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
+    val visibleTabs = remember(isAnimeOnly) {
+        if (isAnimeOnly) listOf(DiscoverTab.ANIME, DiscoverTab.MANGA, DiscoverTab.NOVEL)
+        else DiscoverTab.entries
+    }
 
-    var tab by remember(initialTab) { mutableStateOf(tabFromArg(initialTab)) }
+    var tab by remember(initialTab, isAnimeOnly) {
+        val resolved = tabFromArg(initialTab)
+        mutableStateOf(if (isAnimeOnly && resolved !in visibleTabs) DiscoverTab.ANIME else resolved)
+    }
+    LaunchedEffect(isAnimeOnly) {
+        if (isAnimeOnly && tab !in visibleTabs) {
+            tab = DiscoverTab.ANIME
+        }
+    }
     var query by remember { mutableStateOf("") }
     val filterMap = remember { mutableStateMapOf<DiscoverTab, DiscoverFilters>() }
     val filters = filterMap[tab] ?: DiscoverFilters()
@@ -604,7 +617,7 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DiscoverTab.entries.forEach { t ->
+                visibleTabs.forEach { t ->
                     DiscoverTabPill(
                         label = t.label,
                         selected = t == tab,

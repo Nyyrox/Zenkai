@@ -619,9 +619,10 @@ fun AniverseSidebarDrawer(
 
                     Spacer(Modifier.height(8.dp))
 
-                    val navItems = listOf(
+                    val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current
+                    val navItems = listOfNotNull(
                         DrawerEntry(Icons.Default.Explore, "Home", "Featured & trending anime", "home"),
-                        DrawerEntry(Icons.Default.Movie, "Movies & TV", "Full anime film catalogue", "movies"),
+                        if (isAnimeOnly) null else DrawerEntry(Icons.Default.Movie, "Movies & TV", "Full movie & TV catalogue", "movies"),
                         DrawerEntry(Icons.Default.Explore, "Browse", "Filter by genres, season & year", "browse"),
                         DrawerEntry(Icons.Default.Schedule, "Schedule", "Upcoming & airing schedule", "airing"),
                         DrawerEntry(Icons.Default.Bookmark, "Library", "Saved watchlist & watch history", "library"),

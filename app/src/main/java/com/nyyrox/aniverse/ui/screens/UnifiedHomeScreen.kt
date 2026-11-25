@@ -92,7 +92,21 @@ fun HomeScreen(
 ) {
     val p = rememberHomePalette()
     val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
-    var category by rememberSaveable { mutableStateOf(HomeCategory.ALL) }
+    val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
+    val visibleCategories = androidx.compose.runtime.remember(isAnimeOnly) {
+        if (isAnimeOnly) listOf(HomeCategory.ANIME, HomeCategory.MANGA, HomeCategory.NOVEL)
+        else HomeCategory.entries
+    }
+    var category by rememberSaveable {
+        mutableStateOf(if (isAnimeOnly) HomeCategory.ANIME else HomeCategory.ALL)
+    }
+    val effectiveCategory = if (isAnimeOnly && category !in visibleCategories) HomeCategory.ANIME else category
+
+    LaunchedEffect(isAnimeOnly) {
+        if (isAnimeOnly && category !in visibleCategories) {
+            category = HomeCategory.ANIME
+        }
+    }
 
     // Cloud sync used to live in the anime home; it must run whichever category is open.
     LaunchedEffect(vm.authState) {
@@ -103,8 +117,8 @@ fun HomeScreen(
     }
 
     // "All" borrows anime shelves, so make sure the anime data is loaded. The Anime tab loads its own.
-    LaunchedEffect(category, isOnline) {
-        if (category == HomeCategory.ALL && isOnline && (vm.trending.isEmpty() || vm.homeError != null)) {
+    LaunchedEffect(effectiveCategory, isOnline) {
+        if ((effectiveCategory == HomeCategory.ALL || effectiveCategory == HomeCategory.ANIME) && isOnline && (vm.trending.isEmpty() || vm.homeError != null)) {
             vm.loadHome()
         }
     }
@@ -150,7 +164,7 @@ fun HomeScreen(
         }
 
         val chrome = LocalChromeScrollState.current
-        LaunchedEffect(category) { chrome?.reset() }
+        LaunchedEffect(effectiveCategory) { chrome?.reset() }
         val headerExpand by animateFloatAsState(
             targetValue = if (chrome?.topExpanded != false) 1f else 0f,
             animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
@@ -158,23 +172,30 @@ fun HomeScreen(
         )
 
         Column(Modifier.fillMaxSize()) {
-            HomeCategoryBar(selected = category, p = p, expandFraction = headerExpand, onSelect = { category = it }, onSearchClick = onSearchClick)
+            HomeCategoryBar(
+                selected = effectiveCategory,
+                categories = visibleCategories,
+                p = p,
+                expandFraction = headerExpand,
+                onSelect = { category = it },
+                onSearchClick = onSearchClick
+            )
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (category) {
+                when (effectiveCategory) {
                     // One call site for all three, so switching between them reuses the screen and just reloads.
                     HomeCategory.ALL, HomeCategory.MOVIES, HomeCategory.SERIES -> MovieHomeScreen(
                         vm = vm,
                         onMovieClick = onMovieClick,
                         onPlayMovie = onPlayMovie,
                         onSearchClick = onSearchClick,
-                        mediaType = when (category) {
+                        mediaType = when (effectiveCategory) {
                             HomeCategory.MOVIES -> "movie"
                             HomeCategory.SERIES -> "tv"
                             else -> "all"
                         },
-                        extraAfterContinue = if (category == HomeCategory.ALL) allAnimeContinue else null,
-                        extraAfterPopular = if (category == HomeCategory.ALL) allAnimeShelves else null
+                        extraAfterContinue = if (effectiveCategory == HomeCategory.ALL) allAnimeContinue else null,
+                        extraAfterPopular = if (effectiveCategory == HomeCategory.ALL) allAnimeShelves else null
                     )
 
                     HomeCategory.ANIME -> AnimeHomeContent(
@@ -230,6 +251,7 @@ private fun LazyListScope.animeShelf(
 @Composable
 internal fun HomeCategoryBar(
     selected: HomeCategory,
+    categories: List<HomeCategory> = HomeCategory.entries,
     p: HomePalette,
     expandFraction: Float = 1f,
     onSelect: (HomeCategory) -> Unit,
@@ -238,13 +260,14 @@ internal fun HomeCategoryBar(
     val listState = rememberLazyListState()
 
     // On narrow screens the row scrolls; keep the chosen pill in view.
-    LaunchedEffect(selected) {
+    LaunchedEffect(selected, categories) {
+        val selectedIdx = categories.indexOf(selected).coerceAtLeast(0)
         val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == selected.ordinal }
+        val item = info.visibleItemsInfo.firstOrNull { it.index == selectedIdx }
         val fullyVisible = item != null &&
             item.offset >= info.viewportStartOffset &&
             item.offset + item.size <= info.viewportEndOffset
-        if (!fullyVisible) listState.animateScrollToItem(selected.ordinal)
+        if (!fullyVisible) listState.animateScrollToItem(selectedIdx)
     }
 
     val clamped = expandFraction.coerceIn(0f, 1f)
@@ -318,7 +341,7 @@ internal fun HomeCategoryBar(
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(HomeCategory.entries, key = { it.name }) { cat ->
+                    items(categories, key = { it.name }) { cat ->
                         CategoryPill(
                             label = cat.label,
                             selected = cat == selected,

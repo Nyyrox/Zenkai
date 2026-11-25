@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -123,6 +124,8 @@ data class DeleteConfirmationTarget(
     val onConfirm: () -> Unit
 )
 
+private enum class DlCategoryTab { ANIME, MOVIES, MANGA, NOVELS }
+
 private val AnimeAccent = OttPrimary
 private val MovieAccent = Color(0xFFEC4899)
 private val MangaAccent = Color(0xFFF59E0B)
@@ -145,18 +148,33 @@ fun DownloadsScreen(
     onPlayMovie: (movieId: Int, type: String, season: Int, episode: Int) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Anime, 1 = Movies, 2 = Manga, 3 = Novels
+    val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
+    val visibleCategoryTabs = remember(isAnimeOnly) {
+        if (isAnimeOnly) listOf(DlCategoryTab.ANIME, DlCategoryTab.MANGA, DlCategoryTab.NOVELS)
+        else listOf(DlCategoryTab.ANIME, DlCategoryTab.MOVIES, DlCategoryTab.MANGA, DlCategoryTab.NOVELS)
+    }
+    var selectedCategory by remember { mutableStateOf(DlCategoryTab.ANIME) }
+    LaunchedEffect(isAnimeOnly) {
+        if (isAnimeOnly && selectedCategory == DlCategoryTab.MOVIES) {
+            selectedCategory = DlCategoryTab.ANIME
+        }
+    }
     val downloadedAnime by vm.downloadManager.downloadedAnime.collectAsState()
     val downloadedMovies by vm.downloadManager.downloadedMovies.collectAsState()
     val downloadedManga by vm.downloadManager.downloadedManga.collectAsState()
     val downloadedNovels by vm.downloadManager.downloadedNovels.collectAsState()
     val allTasks by vm.downloadManager.tasks.collectAsState()
-    val activeTasks = remember(allTasks) {
+    val activeTasks = remember(allTasks, isAnimeOnly) {
         allTasks.filter {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.PAUSED
+            (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.PAUSED) &&
+                (!isAnimeOnly || it.type != DownloadType.MOVIE)
         }
     }
-    val failedTasks = remember(allTasks) { allTasks.filter { it.status == DownloadStatus.FAILED } }
+    val failedTasks = remember(allTasks, isAnimeOnly) {
+        allTasks.filter {
+            it.status == DownloadStatus.FAILED && (!isAnimeOnly || it.type != DownloadType.MOVIE)
+        }
+    }
     var deleteConfirmation by remember { mutableStateOf<DeleteConfirmationTarget?>(null) }
     var isDownloadingExpanded by remember { mutableStateOf(true) }
     var isFailedExpanded by remember { mutableStateOf(false) }
@@ -167,7 +185,7 @@ fun DownloadsScreen(
     val movieBytes = remember(downloadedMovies) { downloadedMovies.sumOf { it.totalSizeBytes } }
     val mangaBytes = remember(downloadedManga) { downloadedManga.sumOf { it.totalSizeBytes } }
     val novelBytes = remember(downloadedNovels) { downloadedNovels.sumOf { it.totalSizeBytes } }
-    val totalItems = downloadedAnime.size + downloadedMovies.size + downloadedManga.size + downloadedNovels.size
+    val totalItems = downloadedAnime.size + (if (isAnimeOnly) 0 else downloadedMovies.size) + downloadedManga.size + downloadedNovels.size
 
     val glassOn = LocalThemeSettings.current.isGlassmorphismEnabled && Build.VERSION.SDK_INT >= 33
     val glassLayer = rememberPrismalGlassLayer()
@@ -190,14 +208,14 @@ fun DownloadsScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-    val ambient = when (selectedTab) {
-        0 -> downloadedAnime.firstOrNull()?.cover
-        1 -> downloadedMovies.firstOrNull()?.let {
+    val ambient = when (selectedCategory) {
+        DlCategoryTab.ANIME -> downloadedAnime.firstOrNull()?.cover
+        DlCategoryTab.MOVIES -> downloadedMovies.firstOrNull()?.let {
             val c = it.poster ?: it.backdrop
             com.nyyrox.aniverse.data.download.DownloadManager.normalizeTmdbImageUrl(c, isBackdrop = true)
         }
-        2 -> downloadedManga.firstOrNull()?.poster
-        else -> downloadedNovels.firstOrNull()?.cover
+        DlCategoryTab.MANGA -> downloadedManga.firstOrNull()?.poster
+        DlCategoryTab.NOVELS -> downloadedNovels.firstOrNull()?.cover
     }
 
     Box(
@@ -275,7 +293,15 @@ fun DownloadsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item(key = "storage") {
-                    StorageCard(glassOn, animeBytes, movieBytes, mangaBytes, novelBytes, ItemPad)
+                    StorageCard(
+                        glass = glassOn,
+                        anime = animeBytes,
+                        movies = if (isAnimeOnly) 0L else movieBytes,
+                        manga = mangaBytes,
+                        novels = novelBytes,
+                        includeMovies = !isAnimeOnly,
+                        modifier = ItemPad
+                    )
                 }
 
                 if (!isIgnoringBattery && !dismissedBatteryBanner) {
@@ -419,6 +445,15 @@ fun DownloadsScreen(
                 }
 
                 stickyHeader(key = "tabs") {
+                    val tabItems = visibleCategoryTabs.map { tab ->
+                        when (tab) {
+                            DlCategoryTab.ANIME -> Triple(Icons.Default.Tv, "Anime", downloadedAnime.size)
+                            DlCategoryTab.MOVIES -> Triple(Icons.Default.Movie, "Movies", downloadedMovies.size)
+                            DlCategoryTab.MANGA -> Triple(Icons.Default.Book, "Manga", downloadedManga.size)
+                            DlCategoryTab.NOVELS -> Triple(Icons.Default.MenuBook, "Novels", downloadedNovels.size)
+                        }
+                    }
+                    val selectedTabIndex = visibleCategoryTabs.indexOf(selectedCategory).coerceAtLeast(0)
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -427,24 +462,20 @@ fun DownloadsScreen(
                     ) {
                         DownloadTabs(
                             glass = glassOn,
-                            selected = selectedTab,
-                            tabs = listOf(
-                                Triple(Icons.Default.Tv, "Anime", downloadedAnime.size),
-                                Triple(Icons.Default.Movie, "Movies", downloadedMovies.size),
-                                Triple(Icons.Default.Book, "Manga", downloadedManga.size),
-                                Triple(Icons.Default.MenuBook, "Novels", downloadedNovels.size)
-                            ),
-                            onSelect = {
-                                if (it != selectedTab) com.nyyrox.aniverse.util.AppHaptics.tick(context)
-                                selectedTab = it
+                            selected = selectedTabIndex,
+                            tabs = tabItems,
+                            onSelect = { idx ->
+                                val picked = visibleCategoryTabs.getOrNull(idx) ?: DlCategoryTab.ANIME
+                                if (picked != selectedCategory) com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                                selectedCategory = picked
                             },
                             modifier = ItemPad
                         )
                     }
                 }
 
-                when (selectedTab) {
-                    0 -> if (downloadedAnime.isEmpty()) {
+                when (selectedCategory) {
+                    DlCategoryTab.ANIME -> if (downloadedAnime.isEmpty()) {
                         item(key = "empty_anime") { EmptyDownloadsView("anime", glassOn) }
                     } else {
                         items(downloadedAnime, key = { "anime_${it.animeId}" }) { anime ->
@@ -458,7 +489,7 @@ fun DownloadsScreen(
                             )
                         }
                     }
-                    1 -> if (downloadedMovies.isEmpty()) {
+                    DlCategoryTab.MOVIES -> if (downloadedMovies.isEmpty()) {
                         item(key = "empty_movies") { EmptyDownloadsView("movies", glassOn) }
                     } else {
                         items(downloadedMovies, key = { "movie_${it.movieId}" }) { movie ->
@@ -472,7 +503,7 @@ fun DownloadsScreen(
                             )
                         }
                     }
-                    2 -> if (downloadedManga.isEmpty()) {
+                    DlCategoryTab.MANGA -> if (downloadedManga.isEmpty()) {
                         item(key = "empty_manga") { EmptyDownloadsView("manga", glassOn) }
                     } else {
                         items(downloadedManga, key = { "manga_${it.mangaId}" }) { manga ->
@@ -486,7 +517,7 @@ fun DownloadsScreen(
                             )
                         }
                     }
-                    else -> if (downloadedNovels.isEmpty()) {
+                    DlCategoryTab.NOVELS -> if (downloadedNovels.isEmpty()) {
                         item(key = "empty_novels") { EmptyDownloadsView("novels", glassOn) }
                     } else {
                         items(downloadedNovels, key = { "novel_${it.novelSlug}" }) { novel ->
@@ -665,11 +696,19 @@ private fun BatteryOptimizationBanner(
 }
 
 @Composable
-private fun StorageCard(glass: Boolean, anime: Long, movies: Long, manga: Long, novels: Long, modifier: Modifier = Modifier) {
-    val total = anime + movies + manga + novels
-    val parts = listOf(
+private fun StorageCard(
+    glass: Boolean,
+    anime: Long,
+    movies: Long,
+    manga: Long,
+    novels: Long,
+    includeMovies: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val total = anime + (if (includeMovies) movies else 0L) + manga + novels
+    val parts = listOfNotNull(
         Triple("Anime", anime, AnimeAccent),
-        Triple("Movies", movies, MovieAccent),
+        if (includeMovies) Triple("Movies", movies, MovieAccent) else null,
         Triple("Manga", manga, MangaAccent),
         Triple("Novels", novels, NovelAccent)
     )

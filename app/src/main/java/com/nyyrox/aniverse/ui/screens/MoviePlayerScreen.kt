@@ -1833,6 +1833,8 @@ fun MoviePlayerScreen(
         )
     }
 
+    com.nyyrox.aniverse.party.WatchPartyVoiceBridge(partyController)
+
     if (showPartySheet) {
         PartySheet(
             party = partyController,

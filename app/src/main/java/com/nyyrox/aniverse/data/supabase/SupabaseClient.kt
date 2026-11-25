@@ -87,5 +87,6 @@ object SupabaseManager {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        SupabaseLocalCache.init(context)
     }
 }

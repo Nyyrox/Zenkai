@@ -305,6 +305,9 @@ private fun darkThemeColors(theme: AnimeTheme): ThemeColors {
 val LocalAppColors = staticCompositionLocalOf { DarkColors }
 val LocalIsDark = staticCompositionLocalOf { true }
 val LocalThemeSettings = staticCompositionLocalOf { ThemeSettings() }
+
+/** When enabled from Profile, only Anime, Manga & Novels are shown across the app (Movies & Series hidden). */
+val LocalAnimeOnlyMode = staticCompositionLocalOf { false }
 val LocalAnimeTheme = compositionLocalOf { AnimeTheme.GOJO_LIMITLESS }
 val LocalThemeColors = compositionLocalOf { getThemeColors(AnimeTheme.GOJO_LIMITLESS) }
 

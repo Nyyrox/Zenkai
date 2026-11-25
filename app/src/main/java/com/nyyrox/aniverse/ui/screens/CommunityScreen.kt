@@ -911,12 +911,47 @@ fun CommunityScreen(
         }
     }
 
-    // Load messages from Supabase
-    suspend fun fetchPosts(channelId: String): List<CommunityMessage> {
+    fun parseCommunityPostsArray(arr: JSONArray, channelId: String): List<CommunityMessage> {
+        val list = mutableListOf<CommunityMessage>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            list.add(
+                CommunityMessage(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    userId = obj.optNullableString("user_id"),
+                    username = obj.optString("username", "Otaku"),
+                    avatarUrl = obj.optNullableString("avatar_url"),
+                    frame = obj.optNullableString("frame"),
+                    category = obj.optString("category", channelId),
+                    title = obj.optString("title", ""),
+                    content = obj.optString("content", ""),
+                    animeId = obj.optNullableString("anime_id"),
+                    animeTitle = obj.optNullableString("anime_title"),
+                    animeImage = obj.optNullableString("anime_image"),
+                    likes = obj.optInt("likes", 0),
+                    isLikedByMe = likedMsgIds[obj.optString("id")] == true,
+                    pinned = obj.optBoolean("pinned", false),
+                    edited = obj.optBoolean("edited", false),
+                    createdAt = obj.optString("created_at", ""),
+                    replyTo = obj.optNullableString("reply_to"),
+                    replyName = obj.optJSONObject("reply_snap")?.optNullableString("name"),
+                    replyText = obj.optJSONObject("reply_snap")?.optNullableString("text")
+                )
+            )
+        }
+        return list
+    }
+
+    // Load messages from Supabase (full recent 80 on open, tiny delta gt created_at during polling)
+    suspend fun fetchPosts(channelId: String, afterCreatedAt: String? = null): List<CommunityMessage> {
         return withContext(Dispatchers.IO) {
             try {
-                val client = OkHttpClient()
-                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&select=*&order=created_at.asc&limit=150"
+                val baseSelect = "id,user_id,username,avatar_url,frame,category,title,content,anime_id,anime_title,anime_image,likes,pinned,edited,created_at,reply_to,reply_snap"
+                val url = if (!afterCreatedAt.isNullOrBlank()) {
+                    "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&created_at=gt.${Uri.encode(afterCreatedAt)}&select=$baseSelect&order=created_at.asc&limit=40"
+                } else {
+                    "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&select=$baseSelect&order=created_at.desc&limit=80"
+                }
                 val token = vm.supabaseRepo.getAuthToken()
                 val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                 val request = Request.Builder()
@@ -924,40 +959,21 @@ fun CommunityScreen(
                     .header("apikey", SupabaseManager.ANON_KEY)
                     .header("Authorization", authHeader)
                     .build()
-                val response = client.newCall(request).execute()
-                val body = response.body?.string() ?: ""
-                if (response.isSuccessful && body.isNotBlank()) {
-                    val arr = JSONArray(body)
-                    val list = mutableListOf<CommunityMessage>()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        list.add(
-                            CommunityMessage(
-                                id = obj.optString("id", UUID.randomUUID().toString()),
-                                userId = obj.optNullableString("user_id"),
-                                username = obj.optString("username", "Otaku"),
-                                avatarUrl = obj.optNullableString("avatar_url"),
-                                frame = obj.optNullableString("frame"),
-                                category = obj.optString("category", channelId),
-                                title = obj.optString("title", ""),
-                                content = obj.optString("content", ""),
-                                animeId = obj.optNullableString("anime_id"),
-                                animeTitle = obj.optNullableString("anime_title"),
-                                animeImage = obj.optNullableString("anime_image"),
-                                likes = obj.optInt("likes", 0),
-                                isLikedByMe = likedMsgIds[obj.optString("id")] == true,
-                                pinned = obj.optBoolean("pinned", false),
-                                edited = obj.optBoolean("edited", false),
-                                createdAt = obj.optString("created_at", ""),
-                                replyTo = obj.optNullableString("reply_to"),
-                                replyName = obj.optJSONObject("reply_snap")?.optNullableString("name"),
-                                replyText = obj.optJSONObject("reply_snap")?.optNullableString("text")
-                            )
-                        )
+                cmHttp.newCall(request).execute().use { response ->
+                    val body = response.body?.string() ?: ""
+                    if (response.isSuccessful && body.isNotBlank()) {
+                        val arr = JSONArray(body)
+                        val parsed = parseCommunityPostsArray(arr, channelId)
+                        if (afterCreatedAt.isNullOrBlank()) {
+                            val chronological = parsed.reversed()
+                            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.putRawJson("cm_posts_$channelId", body)
+                            chronological
+                        } else {
+                            parsed
+                        }
+                    } else {
+                        emptyList()
                     }
-                    list
-                } else {
-                    emptyList()
                 }
             } catch (_: Exception) {
                 emptyList()
@@ -996,13 +1012,29 @@ fun CommunityScreen(
         }
     }
 
-    // Initial channel load
+    // Initial channel load (instant APK cache warm-start + network refresh)
     LaunchedEffect(selectedChannelId) {
-        isLoading = true
+        val cachedPosts = withContext(Dispatchers.IO) {
+            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache
+                .getRawJson("cm_posts_$selectedChannelId", 6 * 3600_000L)
+                ?.let { raw ->
+                    try {
+                        parseCommunityPostsArray(JSONArray(raw), selectedChannelId).reversed()
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+        }
+        isLoading = cachedPosts.isNullOrEmpty()
+        if (!cachedPosts.isNullOrEmpty()) {
+            messages = cachedPosts
+        }
         reactions = emptyMap()
         replyTarget = null
         val initial = fetchPosts(selectedChannelId)
-        messages = initial
+        if (initial.isNotEmpty() || cachedPosts.isNullOrEmpty()) {
+            messages = initial
+        }
         isLoading = false
         fetchReactions(selectedChannelId)?.let { reactions = it }
     }
@@ -1017,17 +1049,18 @@ fun CommunityScreen(
         }
     }
 
-    // Polling effect every 4s - Diff checked to prevent list jitter & auto-scroll jumps
+    // Incremental delta polling every 12s (full reconcile every 60s, reactions every 24s)
     LaunchedEffect(selectedChannelId) {
+        var pollTick = 0
         while (isActive) {
-            delay(4000)
-            val updated = fetchPosts(selectedChannelId)
-            val rx = fetchReactions(selectedChannelId)
-            if (rx != null && reactBusy == 0) reactions = rx
-            if (updated.isNotEmpty()) {
-                val currentReal = messages.filter { !it.isPending }
-                val hasChanged = cmSig(updated) != cmSig(currentReal)
-                if (hasChanged) {
+            delay(12_000L)
+            pollTick++
+            val currentReal = messages.filter { !it.isPending }
+            val lastIso = currentReal.lastOrNull()?.createdAt?.takeIf { it.isNotBlank() }
+
+            if (pollTick % 5 == 0 || lastIso == null) {
+                val updated = fetchPosts(selectedChannelId)
+                if (updated.isNotEmpty() && cmSig(updated) != cmSig(currentReal)) {
                     val wasAtBottom = !listState.canScrollForward
                     val pending = messages.filter { it.isPending && updated.none { u -> u.id == it.id } }
                     messages = updated + pending
@@ -1039,6 +1072,30 @@ fun CommunityScreen(
                         }
                     }
                 }
+            } else {
+                val delta = fetchPosts(selectedChannelId, afterCreatedAt = lastIso)
+                if (delta.isNotEmpty()) {
+                    val wasAtBottom = !listState.canScrollForward
+                    val existingIds = currentReal.map { it.id }.toSet()
+                    val freshMsgs = delta.filter { it.id !in existingIds }
+                    if (freshMsgs.isNotEmpty()) {
+                        val merged = currentReal + freshMsgs
+                        val pending = messages.filter { it.isPending && merged.none { u -> u.id == it.id } }
+                        messages = merged + pending
+                        if (wasAtBottom) {
+                            delay(60)
+                            val newRows = buildRows(messages)
+                            if (newRows.isNotEmpty()) {
+                                listState.animateScrollToItem(newRows.size - 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pollTick % 2 == 0) {
+                val rx = fetchReactions(selectedChannelId)
+                if (rx != null && reactBusy == 0) reactions = rx
             }
         }
     }

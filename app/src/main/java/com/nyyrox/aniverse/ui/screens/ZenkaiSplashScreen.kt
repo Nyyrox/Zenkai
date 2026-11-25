@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -21,35 +22,51 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,20 +78,23 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.nyyrox.aniverse.BuildConfig
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.data.update.GithubReleaseExtractor
 import com.nyyrox.aniverse.ui.theme.ZenkaiFontFamily
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.URL
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
 
 data class ZenkaiRelease(
     val tag: String,
     val name: String,
     val body: String,
     val date: String,
-    val downloadUrl: String?
+    val downloadUrl: String?,
+    val htmlUrl: String? = null,
+    val assetName: String? = "ZENKAI.apk",
+    val assetSizeBytes: Long = 0L,
 )
 
 fun isNewerVersion(latest: String, current: String): Boolean {
@@ -174,9 +194,165 @@ fun ZenkaiSplashScreen(
     }
 }
 
+private val MonoObsidian = Color(0xFF09090B)
+private val MonoSurface = Color(0xFF111114)
+private val MonoRecessed = Color(0xFF0C0C0F)
+private val MonoBorder = Color(0x28FFFFFF)
+private val MonoBorderSubtle = Color(0x16FFFFFF)
+private val MonoMuted = Color(0xFF8E8E98)
+private val MonoSilver = Color(0xFFD4D4DC)
+
 /**
- * Startup Update Notification Dialog.
- * Shown when current installed version is lower than the latest GitHub release.
+ * Formats inline GitHub markdown bold (`**...**`) and inline code (`` `...` ``) into clean monochrome spans.
+ */
+private fun formatReleaseInlineMarkdown(raw: String, baseColor: Color = MonoSilver): AnnotatedString =
+    buildAnnotatedString {
+        var i = 0
+        while (i < raw.length) {
+            when {
+                raw.startsWith("**", i) -> {
+                    val end = raw.indexOf("**", i + 2)
+                    if (end > i + 2) {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                            append(raw.substring(i + 2, end))
+                        }
+                        i = end + 2
+                    } else {
+                        withStyle(SpanStyle(color = baseColor)) { append("**") }
+                        i += 2
+                    }
+                }
+                raw[i] == '`' -> {
+                    val end = raw.indexOf('`', i + 1)
+                    if (end > i + 1) {
+                        withStyle(
+                            SpanStyle(
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                background = Color(0x1EFFFFFF)
+                            )
+                        ) {
+                            append(" ${raw.substring(i + 1, end)} ")
+                        }
+                        i = end + 1
+                    } else {
+                        withStyle(SpanStyle(color = baseColor)) { append('`') }
+                        i++
+                    }
+                }
+                else -> {
+                    val nextBold = raw.indexOf("**", i).let { if (it < 0) raw.length else it }
+                    val nextCode = raw.indexOf('`', i).let { if (it < 0) raw.length else it }
+                    val nextSpecial = minOf(nextBold, nextCode).coerceAtLeast(i + 1)
+                    withStyle(SpanStyle(color = baseColor)) {
+                        append(raw.substring(i, nextSpecial))
+                    }
+                    i = nextSpecial
+                }
+            }
+        }
+    }
+
+/**
+ * Structured, scannable Markdown release notes renderer for pure monochrome update UI.
+ */
+@Composable
+private fun ReleaseNotesMarkdownView(
+    rawNotes: String,
+    modifier: Modifier = Modifier,
+) {
+    val lines = remember(rawNotes) {
+        val text = rawNotes.ifBlank { "New performance improvements, stability fixes, and streaming upgrades." }
+        text.lines().map { it.trimEnd() }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            when {
+                trimmed.isEmpty() -> {
+                    Spacer(Modifier.height(2.dp))
+                }
+                trimmed == "---" || trimmed == "***" -> {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .height(0.7.dp)
+                            .background(MonoBorderSubtle)
+                    )
+                }
+                trimmed.startsWith("#") -> {
+                    val hashes = trimmed.takeWhile { it == '#' }.length
+                    val heading = trimmed.drop(hashes).trim()
+                    if (heading.isNotBlank()) {
+                        Spacer(Modifier.height(if (hashes <= 2) 2.dp else 4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(if (hashes <= 2) 3.dp else 6.dp)
+                                    .height(if (hashes <= 2) 13.dp else 2.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White)
+                            )
+                            Text(
+                                text = formatReleaseInlineMarkdown(heading, Color.White),
+                                fontSize = if (hashes <= 2) 13.sp else 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") -> {
+                    val bulletBody = trimmed.drop(2).trim()
+                    if (bulletBody.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(top = 6.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF9F9FA9))
+                            )
+                            Text(
+                                text = formatReleaseInlineMarkdown(bulletBody, MonoSilver),
+                                fontSize = 11.8.sp,
+                                lineHeight = 16.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Text(
+                        text = formatReleaseInlineMarkdown(trimmed, MonoSilver),
+                        fontSize = 11.8.sp,
+                        lineHeight = 16.5.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Startup Update Notification Dialog — Minimalist Monochrome Design with GitHub APK Extractor.
+ * Offers direct in-app APK download + auto package installer ("Download Now") and browser fallback ("Download via Web").
  */
 @Composable
 fun ZenkaiUpdateDialog(
@@ -184,112 +360,439 @@ fun ZenkaiUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var cachedApkFile by remember(release.tag) {
+        mutableStateOf(GithubReleaseExtractor.getCachedApkFile(context, release))
+    }
+    var isDownloading by remember(release.tag) { mutableStateOf(false) }
+    var downloadedBytes by remember(release.tag) { mutableLongStateOf(0L) }
+    var totalBytes by remember(release.tag) { mutableLongStateOf(release.assetSizeBytes) }
+    var errorMessage by remember(release.tag) { mutableStateOf<String?>(null) }
+    var activeDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var needsInstallPerm by remember { mutableStateOf(false) }
+
+    val progressFraction = remember(downloadedBytes, totalBytes) {
+        if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+    val apkSizeLabel = remember(release.assetSizeBytes, totalBytes) {
+        GithubReleaseExtractor.formatBytes(if (totalBytes > 0L) totalBytes else release.assetSizeBytes)
+    }
+
+    fun installOrRequestPermission(file: File) {
+        if (!GithubReleaseExtractor.canInstallPackages(context)) {
+            needsInstallPerm = true
+            GithubReleaseExtractor.openUnknownAppsSettings(context)
+            Toast.makeText(context, "Allow 'Install unknown apps' for Zenkai, then tap Install APK", Toast.LENGTH_LONG).show()
+            return
+        }
+        needsInstallPerm = false
+        val launched = GithubReleaseExtractor.launchApkInstaller(context, file)
+        if (!launched) {
+            errorMessage = "Could not open package installer. Try Download via Web."
+        }
+    }
+
+    fun startDirectApkDownload() {
+        cachedApkFile?.let { ready ->
+            installOrRequestPermission(ready)
+            return
+        }
+        if (isDownloading) return
+        errorMessage = null
+        needsInstallPerm = false
+        isDownloading = true
+        downloadedBytes = 0L
+        activeDownloadJob = scope.launch {
+            val result = GithubReleaseExtractor.downloadApk(
+                context = context,
+                release = release,
+                onProgress = { dl, tot ->
+                    downloadedBytes = dl
+                    if (tot > 0L) totalBytes = tot
+                }
+            )
+            isDownloading = false
+            result.onSuccess { apkFile ->
+                cachedApkFile = apkFile
+                installOrRequestPermission(apkFile)
+            }.onFailure { err ->
+                if (err.message?.contains("cancel", ignoreCase = true) != true) {
+                    errorMessage = err.message ?: "Direct APK download failed"
+                }
+            }
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+        onDismissRequest = {
+            if (!isDownloading) onDismiss()
+        },
+        properties = DialogProperties(
+            dismissOnBackPress = !isDownloading,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF141720))
-                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
-                .padding(20.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MonoObsidian)
+                .border(1.dp, MonoBorder, RoundedCornerShape(24.dp))
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Subtle monochrome top metallic accent line
                 Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x1CE50914)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = null,
-                        tint = Color(0xFFE50914),
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = "Update Available",
-                    fontFamily = ZenkaiFontFamily,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x33E50914))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = release.tag,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF5252)
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    text = if (release.body.isNotBlank()) release.body else "A new version of ZENKAI is ready with new features and improvements!",
-                    fontSize = 13.sp,
-                    color = Color(0xFFCBD5E1),
-                    lineHeight = 18.sp,
-                    maxLines = 6,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = 0.45f), Color.Transparent)
+                            )
+                        )
                 )
 
-                Spacer(Modifier.height(20.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF94A3B8))
+                    // ── Header Row ──
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Later", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MonoSurface)
+                                .border(1.dp, MonoBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (cachedApkFile != null) Icons.Default.CheckCircle else Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "UPDATE AVAILABLE",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.4.sp,
+                                color = MonoMuted
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = release.name.ifBlank { "Zenkai ${release.tag}" },
+                                fontFamily = ZenkaiFontFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (!isDownloading) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(MonoSurface)
+                                    .border(0.7.dp, MonoBorderSubtle, CircleShape)
+                                    .clickable { onDismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MonoMuted,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
                     }
 
-                    Button(
-                        onClick = {
-                            val downloadUrl = release.downloadUrl 
-                                ?: "https://github.com/Nyyrox/Zenkai/releases/latest"
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))
-                            context.startActivity(intent)
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                    Spacer(Modifier.height(14.dp))
+
+                    // ── Version & APK Asset Metadata Strip ──
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MonoSurface)
+                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                color = MonoMuted
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = MonoMuted,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = release.tag,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoObsidian
+                                )
+                            }
+                        }
+
+                        val metaParts = buildList {
+                            if (apkSizeLabel.isNotBlank()) add(apkSizeLabel)
+                            if (release.date.isNotBlank()) add(release.date)
+                        }.joinToString(" · ")
+                        if (metaParts.isNotBlank()) {
+                            Text(
+                                text = metaParts,
+                                fontSize = 11.sp,
+                                color = MonoMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Text(
+                        text = "WHAT'S NEW",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        color = MonoMuted
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // ── Scrollable Cleanly Formatted Release Notes ──
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 110.dp, max = 260.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MonoRecessed)
+                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 13.dp, vertical = 12.dp)
+                    ) {
+                        ReleaseNotesMarkdownView(
+                            rawNotes = release.body,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Download", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // ── Live Direct APK Download Progress Card ──
+                    if (isDownloading) {
+                        Spacer(Modifier.height(12.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MonoSurface)
+                                .border(0.7.dp, MonoBorder, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Extracting ${release.assetName ?: "ZENKAI.apk"}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val dlLabel = buildString {
+                                    if (totalBytes > 0L) {
+                                        append("${(progressFraction * 100).toInt()}% · ")
+                                        append("${GithubReleaseExtractor.formatBytes(downloadedBytes)} / ${GithubReleaseExtractor.formatBytes(totalBytes)}")
+                                    } else {
+                                        append(GithubReleaseExtractor.formatBytes(downloadedBytes).ifBlank { "Connecting..." })
+                                    }
+                                }
+                                Text(
+                                    text = dlLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    color = MonoSilver
+                                )
+                            }
+                            if (totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = Color.White,
+                                    trackColor = Color(0x22FFFFFF),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = Color.White,
+                                    trackColor = Color(0x22FFFFFF),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            }
+                        }
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MonoSurface)
+                                .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = errorMessage!!,
+                                fontSize = 11.5.sp,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    // ── Primary Action: Download Now (Direct APK) or Cancel ──
+                    if (isDownloading) {
+                        OutlinedButton(
+                            onClick = {
+                                activeDownloadJob?.cancel()
+                                activeDownloadJob = null
+                                isDownloading = false
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) {
+                            Text("Cancel Download", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { startDirectApkDownload() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = MonoObsidian
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (cachedApkFile != null) Icons.Default.SystemUpdate else Icons.Default.Download,
+                                contentDescription = null,
+                                tint = MonoObsidian,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    needsInstallPerm && cachedApkFile != null -> "Install APK Now"
+                                    cachedApkFile != null -> "Install Now"
+                                    else -> "Download Now"
+                                },
+                                color = MonoObsidian,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // ── Secondary Row: Download via Web & Later ──
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    GithubReleaseExtractor.openWebDownload(context, release)
+                                },
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MonoSurface,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = null,
+                                    tint = MonoSilver,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Download via Web",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .weight(0.7f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorderSubtle),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MonoMuted)
+                            ) {
+                                Text("Later", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
                     }
                 }
             }
@@ -298,8 +801,7 @@ fun ZenkaiUpdateDialog(
 }
 
 /**
- * In-App Changelogs Overlay modal.
- * Preserved for Profile / Settings screen.
+ * In-App Changelogs Overlay modal — Aligned Minimalist Monochrome Design & GitHub APK Extractor.
  */
 @Composable
 fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
@@ -308,44 +810,21 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            try {
-                val json = URL("https://api.github.com/repos/Nyyrox/Zenkai/releases").readText()
-                val array = JSONArray(json)
-                val list = mutableListOf<ZenkaiRelease>()
-                for (i in 0 until minOf(array.length(), 6)) {
-                    val obj = array.getJSONObject(i)
-                    val tag = obj.optString("tag_name", "v1.0")
-                    val name = obj.optString("name", tag)
-                    val body = obj.optString("body", "Bug fixes and performance improvements.")
-                    val publishedAt = obj.optString("published_at", "")
-                    val date = if (publishedAt.length >= 10) publishedAt.substring(0, 10) else ""
-                    val assets = obj.optJSONArray("assets")
-                    var dlUrl: String? = null
-                    if (assets != null && assets.length() > 0) {
-                        dlUrl = assets.getJSONObject(0).optString("browser_download_url").ifBlank { null }
-                    }
-                    list.add(ZenkaiRelease(tag, name, body, date, dlUrl))
-                }
-                releases = list
-            } catch (_: Exception) {
-            } finally {
-                isLoading = false
-            }
-        }
+        releases = GithubReleaseExtractor.fetchRecentReleases(6)
+        isLoading = false
     }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxSize(0.85f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF0F1117))
-                .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
+                .fillMaxWidth(0.94f)
+                .fillMaxSize(0.84f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(MonoObsidian)
+                .border(1.dp, MonoBorder, RoundedCornerShape(22.dp))
                 .padding(18.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -364,17 +843,18 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                             letterSpacing = 1.sp
                         )
                         Text(
-                            "Latest release notes & build history",
+                            "Release history & direct APK builds",
                             fontSize = 11.sp,
-                            color = Color(0x70FFFFFF)
+                            color = MonoMuted
                         )
                     }
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x18FFFFFF))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MonoSurface)
+                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -386,16 +866,16 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x20FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(MonoBorderSubtle))
                 Spacer(Modifier.height(10.dp))
 
                 if (isLoading) {
                     Box(modifier = Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("Loading releases...", color = Color(0x80FFFFFF), fontSize = 13.sp)
+                        Text("Loading releases...", color = MonoMuted, fontSize = 13.sp)
                     }
                 } else if (releases.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("No release history available offline.", color = Color(0x60FFFFFF), fontSize = 13.sp)
+                        Text("No release history available offline.", color = MonoMuted, fontSize = 13.sp)
                     }
                 } else {
                     Column(
@@ -408,10 +888,10 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0x0EFFFFFF))
-                                    .border(0.7.dp, Color(0x1CFFFFFF), RoundedCornerShape(12.dp))
-                                    .padding(12.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
+                                    .padding(14.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -420,47 +900,46 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Color(0x33E50914))
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White)
                                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                                         ) {
                                             Text(
                                                 rel.tag,
-                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFFF5252)
+                                                color = MonoObsidian
                                             )
                                         }
                                         Text(
                                             rel.name,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (rel.date.isNotBlank()) {
-                                        Text(rel.date, fontSize = 10.5.sp, color = Color(0x70FFFFFF))
+                                        Text(rel.date, fontSize = 10.5.sp, color = MonoMuted)
                                     }
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    rel.body,
-                                    fontSize = 12.sp,
-                                    color = Color(0xCCFFFFFF),
-                                    lineHeight = 18.sp
-                                )
+                                Spacer(Modifier.height(10.dp))
+                                ReleaseNotesMarkdownView(rawNotes = rel.body)
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x30FFFFFF)))
                 Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(MonoBorderSubtle))
+                Spacer(Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -468,24 +947,29 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "🌐  GitHub Releases",
+                        "GitHub Releases",
                         fontFamily = ZenkaiFontFamily,
                         fontSize = 11.5.sp,
-                        color = Color(0x99FFFFFF),
+                        color = MonoMuted,
                         modifier = Modifier.clickable {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Nyyrox/Zenkai/releases"))
                             context.startActivity(intent)
                         }
                     )
                     Text(
-                        "⬇  Download APK",
+                        "Download Latest APK",
                         fontFamily = ZenkaiFontFamily,
                         fontSize = 11.5.sp,
-                        color = Color(0xFFE50914),
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Nyyrox/Zenkai/releases/latest/download/ZENKAI.apk"))
-                            context.startActivity(intent)
+                            val latest = releases.firstOrNull()
+                            if (latest != null) {
+                                GithubReleaseExtractor.openWebDownload(context, latest)
+                            } else {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Nyyrox/Zenkai/releases/latest/download/ZENKAI.apk"))
+                                context.startActivity(intent)
+                            }
                         }
                     )
                 }

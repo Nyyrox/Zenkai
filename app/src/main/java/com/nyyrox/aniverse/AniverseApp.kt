@@ -128,6 +128,7 @@ import com.nyyrox.aniverse.ui.animation.SharedPosterOverlay
 import com.nyyrox.aniverse.ui.animation.SharedTransitionPhase
 import com.nyyrox.aniverse.ui.animation.rememberSharedPosterCoordinator
 import com.nyyrox.aniverse.ui.theme.AniverseTheme
+import com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode
 import com.nyyrox.aniverse.ui.theme.ThemeEngineProvider
 import com.nyyrox.aniverse.ui.theme.getThemeColors
 import com.nyyrox.aniverse.viewmodel.MainViewModel
@@ -332,26 +333,13 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
     LaunchedEffect(Unit) {
         vm.loadInitial()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                val json = java.net.URL("https://api.github.com/repos/Nyyrox/Zenkai/releases/latest").readText()
-                val obj = org.json.JSONObject(json)
-                val tag = obj.optString("tag_name", "")
-                val name = obj.optString("name", tag)
-                val body = obj.optString("body", "")
-                val publishedAt = obj.optString("published_at", "")
-                val date = if (publishedAt.length >= 10) publishedAt.substring(0, 10) else ""
-                val assets = obj.optJSONArray("assets")
-                var dlUrl: String? = null
-                if (assets != null && assets.length() > 0) {
-                    dlUrl = assets.getJSONObject(0).optString("browser_download_url").ifBlank { null }
-                }
-                val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
-                if (tag.isNotBlank() && isNewerVersion(tag, currentVer)) {
-                    pendingUpdateRelease = ZenkaiRelease(tag, name, body, date, dlUrl)
-                }
-            } catch (_: Exception) {}
-        }
+        try {
+            val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context)
+            val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+            if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
+                pendingUpdateRelease = latest
+            }
+        } catch (_: Exception) {}
     }
 
     LaunchedEffect(deepLinkUri) {
@@ -580,7 +568,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             LocalSharedPosterCoordinator provides sharedPosterCoordinator,
             com.styropyr0.prismal.LocalPrismalBackdrop provides appBackdropLayer,
             LocalAppHazeState provides appHazeState,
-            LocalChromeScrollState provides chrome
+            LocalChromeScrollState provides chrome,
+            LocalAnimeOnlyMode provides vm.isAnimeOnlyMode
         ) {
             AniverseTheme {
                 Surface(
@@ -639,15 +628,19 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                 }
 
                                 screen == "movies" -> {
-                                    MovieHomeScreen(
-                                        vm = vm,
-                                        onMovieClick = { id, type, title, poster ->
-                                            vm.openMovieDetail(id, type, title, poster)
-                                            push("movie_detail:$id:$type")
-                                        },
-                                        onPlayMovie = { id, type, season, episode -> push("movie_player:$id:$type:$season:$episode") },
-                                        onSearchClick = { push("search:movies") }
-                                    )
+                                    if (vm.isAnimeOnlyMode) {
+                                        LaunchedEffect(Unit) { switchTab("home") }
+                                    } else {
+                                        MovieHomeScreen(
+                                            vm = vm,
+                                            onMovieClick = { id, type, title, poster ->
+                                                vm.openMovieDetail(id, type, title, poster)
+                                                push("movie_detail:$id:$type")
+                                            },
+                                            onPlayMovie = { id, type, season, episode -> push("movie_player:$id:$type:$season:$episode") },
+                                            onSearchClick = { push("search:movies") }
+                                        )
+                                    }
                                 }
 
                                 screen == "manga" -> {
@@ -692,8 +685,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     val initialTab = when {
                                         screen.endsWith(":manga") -> "manga"
                                         screen.endsWith(":novel") -> "novel"
-                                        screen.endsWith(":movie") || screen.endsWith(":movies") -> "movies"
-                                        screen.endsWith(":tv") || screen.endsWith(":series") -> "series"
+                                        !vm.isAnimeOnlyMode && (screen.endsWith(":movie") || screen.endsWith(":movies")) -> "movies"
+                                        !vm.isAnimeOnlyMode && (screen.endsWith(":tv") || screen.endsWith(":series")) -> "series"
                                         else -> "anime"
                                     }
                                     DiscoverScreen(
@@ -821,8 +814,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                 }
 
                                 screen == "party" || screen == "watch_together" -> {
-                                    LaunchedEffect(Unit) { vm.loadMovieHistory() }
-                                    val combinedRecent = remember(vm.history, vm.movieHistory) {
+                                    LaunchedEffect(Unit) { if (!vm.isAnimeOnlyMode) vm.loadMovieHistory() }
+                                    val combinedRecent = remember(vm.history, vm.movieHistory, vm.isAnimeOnlyMode) {
                                         val animeEntries = vm.history.map { item ->
                                             item.timestamp to com.nyyrox.aniverse.party.PartyHostItem(
                                                 animeId = item.animeId,
@@ -833,7 +826,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                                 season = 1
                                             )
                                         }
-                                        val movieEntries = vm.movieHistory.map { m ->
+                                        val movieEntries = if (vm.isAnimeOnlyMode) emptyList() else vm.movieHistory.map { m ->
                                             m.timestamp to com.nyyrox.aniverse.party.PartyHostItem(
                                                 animeId = m.id,
                                                 title = m.title,

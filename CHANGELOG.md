@@ -1,5 +1,23 @@
 # Zenkai Changelog
 
+## v1.7.2
+
+### Fixes
+- **Request & Egress Reduction**: Added local APK caching for profiles, sync state, notifications, rankings, direct messages, and community chat; replaced 30s polling and redundant writes with delta queries and longer intervals across Android and Web.
+- **WatchTogether Heartbeat & Sync**: Changed active room database heartbeat from 3 seconds to 1 minute and fixed WatchTogether audio selection sync across peers.
+- **P2P + WebSocket Messaging**: Sent WatchTogether chat, reactions, and sync messages over WebRTC `RTCDataChannel` first with automatic fallback to Supabase WebSocket Broadcast.
+
+### Updates
+- **WatchTogether Voice Mic**: Added live WebRTC microphone support and per-peer mute controls in Android WatchTogether rooms.
+- **In-Player Live Chat**: Added Live Chat and quick Mic controls inside the player during WatchTogether sessions.
+- **Anime Mode**: Added Anime Mode toggle in Profile Preferences to show only Anime, Manga, and Light Novels and hide Movies & TV Series across the app.
+- **GitHub Release APK Extractor & Updater**: Added direct GitHub release `.apk` extraction, in-app APK download/install, and browser download fallback.
+
+**Version:** `1.7.2`
+**Build:** `172`
+
+---
+
 ## v1.1.1
 
 ### ✨ What's New

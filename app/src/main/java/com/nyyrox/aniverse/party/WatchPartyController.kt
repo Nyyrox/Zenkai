@@ -77,11 +77,22 @@ class WatchPartyController private constructor(
             }
         }
         scope.launch {
+            var lastTouchMs = System.currentTimeMillis()
+            var beatTick = 0
             while (isActive) {
                 delay(WtProtocol.HEARTBEAT_MS)
+                beatTick++
                 if (isHost) {
-                    send(SyncType.HEARTBEAT, withState = true)
-                    launch(Dispatchers.IO) { WatchRoomRepository.touchWatchRoom(roomId) }
+                    // When P2P DataChannels cover all peers, 3s heartbeats are free;
+                    // when using Supabase Broadcast fallback, send heartbeat every 9s to save Realtime egress.
+                    if (room.hasAllPeersP2P() || beatTick % 3 == 0) {
+                        send(SyncType.HEARTBEAT, withState = true)
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastTouchMs >= WtProtocol.TOUCH_ROOM_MS) {
+                        lastTouchMs = now
+                        launch(Dispatchers.IO) { WatchRoomRepository.touchWatchRoom(roomId) }
+                    }
                 }
             }
         }
@@ -181,6 +192,12 @@ class WatchPartyController private constructor(
     fun sendReaction(emoji: String) {
         reactions.tryEmit(room.sendReaction(emoji))
     }
+
+    fun toggleMic(): Boolean = room.toggleMic()
+
+    fun setMicEnabled(enabled: Boolean) = room.setMicEnabled(enabled)
+
+    fun toggleMutePeer(peerId: String): Boolean = room.toggleMutePeer(peerId)
 
     // ── remote packets ──
 

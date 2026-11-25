@@ -120,11 +120,11 @@ fun DirectChatScreen(
         }
     }
 
-    // Periodic poll for DM conversation updates every 5 seconds
+    // Periodic poll for DM conversation updates every 12 seconds (delta query + APK cache)
     LaunchedEffect(partnerUserId) {
         vm.loadDirectChatMessages(partnerUserId)
         while (true) {
-            delay(5000)
+            delay(12_000L)
             vm.loadDirectChatMessages(partnerUserId)
         }
     }

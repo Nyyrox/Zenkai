@@ -1445,6 +1445,34 @@ fun ProfileScreen(
 
                         HorizontalDivider(color = borderColor, thickness = 1.dp)
 
+                        // Anime Mode (for pure Anime, Manga & Light Novel fans)
+                        SettingRow(
+                            title = "Anime Mode",
+                            hint = "Hide Movies & TV Series — show only Anime, Manga & Light Novels"
+                        ) {
+                            Switch(
+                                checked = vm.isAnimeOnlyMode,
+                                onCheckedChange = { enabled ->
+                                    vm.updateAnimeOnlyMode(enabled)
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "Anime Mode on — Anime, Manga & Novels only"
+                                        else "Anime Mode off — All categories visible",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = pageBg,
+                                    checkedTrackColor = textPrimary,
+                                    uncheckedThumbColor = textMuted,
+                                    uncheckedTrackColor = if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0),
+                                    uncheckedBorderColor = borderColor
+                                )
+                            )
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
                         // Watchlist Visibility (Public / Private)
                         SettingRow(
                             title = "Watchlist visibility",

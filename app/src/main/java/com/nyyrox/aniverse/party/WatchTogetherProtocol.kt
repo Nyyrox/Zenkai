@@ -42,8 +42,11 @@ object WtProtocol {
     const val KIND_REACTION = "REACTION"
     const val KIND_VOICE_STATUS = "VOICE_STATUS"
 
-    /** host heartbeat period */
+    /** host playback sync heartbeat period */
     const val HEARTBEAT_MS = 3_000L
+
+    /** Supabase REST keep-alive interval for watch_rooms active check (1 minute) */
+    const val TOUCH_ROOM_MS = 60_000L
 
     /** a guest only corrects playback when drift is above this (seconds) or play/pause differs */
     const val DRIFT_THRESHOLD_SEC = 1.4

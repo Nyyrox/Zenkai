@@ -150,7 +150,7 @@ object WatchRoomRepository {
         return request("PATCH", "id=eq.${enc(roomId)}", patch.toString()) != null
     }
 
-    /** keep-alive, the host calls this every 3s */
+    /** keep-alive, the host calls this once every 1 minute to refresh the 30-min TTL */
     suspend fun touchWatchRoom(roomId: String) {
         val patch = JSONObject().put("updated_at", nowIso())
         request("PATCH", "id=eq.${enc(roomId)}", patch.toString())

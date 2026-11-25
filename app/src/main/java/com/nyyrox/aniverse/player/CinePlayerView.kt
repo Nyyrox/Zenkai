@@ -1,6 +1,15 @@
 package com.nyyrox.aniverse.player
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,6 +44,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -702,6 +712,27 @@ fun CinePlayerView(
     val imdbId = props.imdbId
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var isLiveChatOpen by remember(props.watchPartyController) { mutableStateOf(false) }
+    val partyChatList = props.watchPartyController?.chat?.collectAsState()?.value.orEmpty()
+    val partyMicActive = props.watchPartyController?.room?.micActive?.collectAsState()?.value ?: false
+    var lastSeenChatCount by remember(props.watchPartyController) { mutableIntStateOf(0) }
+    LaunchedEffect(isLiveChatOpen, partyChatList.size) {
+        if (isLiveChatOpen) {
+            lastSeenChatCount = partyChatList.size
+        }
+    }
+    val unreadLiveChatCount = if (isLiveChatOpen) 0 else (partyChatList.size - lastSeenChatCount).coerceAtLeast(0)
+
+    val liveMicPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            props.watchPartyController?.setMicEnabled(true)
+        } else {
+            android.widget.Toast.makeText(context, "Microphone permission is required for voice chat", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val storageManager = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     var playerCustomization by remember { mutableStateOf(storageManager.getCinePlayerCustomization()) }
     val currentGestureSettings by rememberUpdatedState(playerCustomization.gestures)
@@ -2268,8 +2299,28 @@ fun CinePlayerView(
             }
 
             PlayerEngineMode.NATIVE_EXO -> {
+                val partyCtrl = props.watchPartyController
+                val showLiveChatSplit = partyCtrl != null && isLiveChatOpen && !isInPip && !isTrailerMode
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val targetSplitWidth = when {
+                        !showLiveChatSplit -> 0.dp
+                        maxWidth >= 700.dp -> (maxWidth * 0.36f).coerceIn(290.dp, 368.dp)
+                        maxWidth >= 500.dp -> (maxWidth * 0.42f).coerceIn(255.dp, 320.dp)
+                        else -> (maxWidth * 0.56f).coerceIn(220.dp, 270.dp)
+                    }
+                    val animatedSplitWidth by animateDpAsState(
+                        targetValue = targetSplitWidth,
+                        animationSpec = tween(220),
+                        label = "liveChatSplitWidth"
+                    )
+                    // Left Video + Controls Pane (inside BoxScope — no RowScope leakage)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(end = animatedSplitWidth)
+                    ) {
                 var exoSurfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                // ExoPlayer Surface Container
+                // ExoPlayer Surface Container (splits cleanly beside YouTube-style Live Chat when open)
                 Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3476,6 +3527,51 @@ fun CinePlayerView(
                                                 onClick = { onWatchTogetherClick.invoke() }
                                             )
                                         }
+                                        if (props.watchPartyController != null) {
+                                            val liveCtrl = props.watchPartyController
+                                            Box {
+                                                CxPillIcon(
+                                                    icon = if (isLiveChatOpen) Icons.Default.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                                    contentDescription = "Live Chat",
+                                                    tint = if (isLiveChatOpen) Color(0xFFE11D48) else Color.White,
+                                                    onClick = {
+                                                        isLiveChatOpen = !isLiveChatOpen
+                                                        controlsTimeoutKey++
+                                                    }
+                                                )
+                                                if (unreadLiveChatCount > 0) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(top = 2.dp, end = 2.dp)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFE11D48))
+                                                    )
+                                                }
+                                            }
+                                            CxPillIcon(
+                                                icon = if (partyMicActive) Icons.Default.Mic else Icons.Default.MicOff,
+                                                contentDescription = if (partyMicActive) "Mute Mic" else "Turn On Mic",
+                                                tint = if (partyMicActive) Color(0xFF34D399) else Color.White.copy(alpha = 0.85f),
+                                                onClick = {
+                                                    controlsTimeoutKey++
+                                                    if (partyMicActive) {
+                                                        liveCtrl.setMicEnabled(false)
+                                                    } else {
+                                                        val granted = ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            Manifest.permission.RECORD_AUDIO
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        if (granted) {
+                                                            liveCtrl.setMicEnabled(true)
+                                                        } else {
+                                                            liveMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
                                         CxPillIcon(
                                             icon = Icons.Outlined.Settings,
                                             contentDescription = "Settings",
@@ -4073,6 +4169,21 @@ CxPillIcon(
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
                         YtBottomLoadingBar(accentColor = playerCustomization.accentColor.color)
+                    }
+                }
+                }
+
+                    if (animatedSplitWidth > 1.dp && partyCtrl != null) {
+                        com.nyyrox.aniverse.party.LiveStreamChatPanel(
+                            party = partyCtrl,
+                            onOpenRoomSheet = onWatchTogetherClick,
+                            onClose = { isLiveChatOpen = false },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(animatedSplitWidth)
+                                .fillMaxHeight()
+                                .padding(top = 8.dp, bottom = 8.dp, end = 8.dp)
+                        )
                     }
                 }
             }

@@ -29,7 +29,8 @@ object RankingRepository {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private const val TTL_MS = 5 * 60 * 1000L // 5 minutes
+    private const val TTL_MS = 10 * 60 * 1000L // 10 minutes
+    private const val DISK_CACHE_KEY = "ranking_leaderboard_v1"
     private var cachedRows: List<RankedUser>? = null
     private var lastFetchTime: Long = 0L
 
@@ -37,6 +38,16 @@ object RankingRepository {
         val now = System.currentTimeMillis()
         if (!forceRefresh && cachedRows != null && (now - lastFetchTime) < TTL_MS) {
             return@withContext cachedRows!!
+        }
+        if (!forceRefresh) {
+            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getRawJson(DISK_CACHE_KEY, TTL_MS)?.let { diskJson ->
+                val diskList = parseRankedUsers(diskJson)
+                if (diskList.isNotEmpty()) {
+                    cachedRows = diskList
+                    lastFetchTime = now
+                    return@withContext diskList
+                }
+            }
         }
 
         try {
@@ -49,10 +60,12 @@ object RankingRepository {
                 .header("Accept", "application/json")
                 .build()
 
-            val resp1 = httpClient.newCall(req1).execute()
-            val body1 = resp1.body?.string() ?: ""
-
-            var list = parseRankedUsers(body1)
+            var rawSaved = ""
+            var list = httpClient.newCall(req1).execute().use { resp1 ->
+                val body1 = resp1.body?.string() ?: ""
+                rawSaved = body1
+                parseRankedUsers(body1)
+            }
 
             // If empty (e.g. if database has exp instead of total_xp), fallback to level.desc
             if (list.isEmpty()) {
@@ -63,18 +76,26 @@ object RankingRepository {
                     .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
                     .header("Accept", "application/json")
                     .build()
-                val resp2 = httpClient.newCall(req2).execute()
-                val body2 = resp2.body?.string() ?: ""
-                list = parseRankedUsers(body2)
+                list = httpClient.newCall(req2).execute().use { resp2 ->
+                    val body2 = resp2.body?.string() ?: ""
+                    rawSaved = body2
+                    parseRankedUsers(body2)
+                }
             }
 
             if (list.isNotEmpty()) {
                 cachedRows = list
                 lastFetchTime = now
+                if (rawSaved.startsWith("[")) {
+                    com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.putRawJson(DISK_CACHE_KEY, rawSaved)
+                }
             }
             list
         } catch (_: Exception) {
-            cachedRows ?: emptyList()
+            cachedRows ?: com.nyyrox.aniverse.data.supabase.SupabaseLocalCache
+                .getRawJson(DISK_CACHE_KEY, Long.MAX_VALUE / 2)
+                ?.let { parseRankedUsers(it) }
+                ?: emptyList()
         }
     }
 
