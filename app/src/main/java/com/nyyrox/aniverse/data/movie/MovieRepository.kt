@@ -194,7 +194,7 @@ object MovieRepository {
         val cacheKey = "details:$type:$id"
         (cache[cacheKey] as? MovieDetails)?.let { return@withContext it }
 
-        val query = "append_to_response=credits,videos,similar,external_ids,images&include_image_language=en,null"
+        val query = "append_to_response=credits,videos,similar,external_ids,images&include_image_language=en,null&include_video_language=en,ja,null"
         val res = TmdbRepository.executeTmdbGet("/$type/$id", query) ?: return@withContext null
 
         try {
@@ -223,9 +223,23 @@ object MovieRepository {
                 }
             }
 
-            // Logo
-            var logoPath: String? = null
+            // Backdrops & Logo
+            val backdrops = mutableListOf<String>()
+            backdrop?.let { backdrops.add("https://image.tmdb.org/t/p/w1280$it") }
             val imagesObj = root.optJSONObject("images")
+            val backdropsArr = imagesObj?.optJSONArray("backdrops")
+            if (backdropsArr != null && backdropsArr.length() > 0) {
+                for (i in 0 until backdropsArr.length()) {
+                    val bObj = backdropsArr.optJSONObject(i) ?: continue
+                    val fp = bObj.optString("file_path")
+                    if (fp.isNotBlank()) {
+                        val url = "https://image.tmdb.org/t/p/w1280$fp"
+                        if (!backdrops.contains(url)) backdrops.add(url)
+                    }
+                }
+            }
+
+            var logoPath: String? = null
             val logosArr = imagesObj?.optJSONArray("logos")
             if (logosArr != null && logosArr.length() > 0) {
                 for (i in 0 until logosArr.length()) {
@@ -238,21 +252,10 @@ object MovieRepository {
                 }
             }
 
-            // Trailer
-            var trailerKey: String? = null
-            val vidsObj = root.optJSONObject("videos")
-            val vidsArr = vidsObj?.optJSONArray("results")
-            if (vidsArr != null) {
-                for (i in 0 until vidsArr.length()) {
-                    val vObj = vidsArr.optJSONObject(i) ?: continue
-                    if (vObj.optString("site").equals("YouTube", ignoreCase = true) &&
-                        vObj.optString("type").equals("Trailer", ignoreCase = true)
-                    ) {
-                        trailerKey = vObj.optString("key")
-                        break
-                    }
-                }
-            }
+            // Videos & Trailers (Trailers -> Teasers -> Clips, official/English first)
+            val sortedVideos = TmdbRepository.parseSortedYouTubeVideos(root.optJSONObject("videos"))
+            val trailerKeys = sortedVideos.map { it.key }
+            val trailerKey = trailerKeys.firstOrNull()
 
             // Seasons (for TV)
             val seasons = mutableListOf<MovieSeason>()
@@ -338,6 +341,9 @@ object MovieRepository {
                 genres = genres,
                 logo = logoPath,
                 trailerKey = trailerKey,
+                trailerKeys = trailerKeys,
+                videos = sortedVideos,
+                backdrops = backdrops,
                 seasons = seasons,
                 cast = cast,
                 similar = similar,
@@ -376,6 +382,38 @@ object MovieRepository {
         eps
     }
 
+    data class AnimeTmdbTarget(
+        val tmdbId: Int,
+        val tmdbType: String,
+        val season: Int,
+        val episode: Int,
+        val imdbId: String?
+    )
+
+    val ANIME_TMDB_DIRECT_SERVERS: List<Pair<String, String>> = listOf(
+        "moviebox" to "MovieBox",
+        "hdhub4u" to "HDHub4u",
+        "moviesdrive" to "MoviesDrive",
+        "bollyflix" to "Bollyflix",
+        "rogmovies" to "RogMovies"
+    )
+
+    fun isTmdbDirectServerId(serverId: String?): Boolean {
+        val norm = serverId?.lowercase()?.trim().orEmpty()
+        return norm in setOf("moviebox", "hdhub4u", "moviesdrive", "bollyflix", "rogmovies")
+    }
+
+    suspend fun resolveAnimeTmdbTarget(
+        anilistId: Int,
+        episode: Int,
+        title: String,
+        year: Int? = null,
+        format: String? = null
+    ): AnimeTmdbTarget? {
+        val res = CloudStreamMovieProviders.resolveAnimeTmdbImdb(anilistId, episode, title, year, format) ?: return null
+        return AnimeTmdbTarget(res.tmdbId, res.tmdbType, res.season, res.episode, res.imdbId)
+    }
+
     fun getMovieServers(id: Int, type: String, season: Int = 1, episode: Int = 1): List<MovieServerOption> {
         val isTv = type.equals("tv", ignoreCase = true)
         return listOf(
@@ -383,6 +421,30 @@ object MovieRepository {
                 id = "moviebox",
                 label = "MovieBox",
                 tags = listOf("Direct", "Multi audio"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "hdhub4u",
+                label = "HDHub4u",
+                tags = listOf("IMDb", "Dual Audio", "4K"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "moviesdrive",
+                label = "MoviesDrive",
+                tags = listOf("IMDb", "4K", "Series"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "bollyflix",
+                label = "Bollyflix",
+                tags = listOf("Hindi", "Dual Audio"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "rogmovies",
+                label = "RogMovies",
+                tags = listOf("Bollywood", "Hindi", "CDN"),
                 isDirect = true
             ),
             MovieServerOption(
@@ -452,8 +514,9 @@ object MovieRepository {
     }
 
     /**
-     * Resolves MovieBox direct stream with multi-audio dubs, qualities, and subtitles.
-     * Uses native on-device MovieBoxResolver first for instant playback without external proxies.
+     * Resolves direct movie/series streams across native providers:
+     * - "moviebox": MovieBoxResolver -> zenkaii worker -> IMDb JSON cascade fallback (HDHub4u / MoviesDrive / Bollyflix / RogMovies)
+     * - "hdhub4u", "moviesdrive", "bollyflix", "rogmovies": dedicated IMDb-verified CloudStream resolvers.
      */
     suspend fun fetchMovieStream(
         id: Int,
@@ -463,8 +526,32 @@ object MovieRepository {
         title: String? = null,
         year: String? = null,
         dubId: String? = null,
-        imdbId: String? = null
+        imdbId: String? = null,
+        serverId: String = "moviebox"
     ): MovieStreamResult = withContext(Dispatchers.IO) {
+        val targetServer = serverId.lowercase()
+        if (targetServer in setOf("hdhub4u", "moviesdrive", "bollyflix", "rogmovies")) {
+            val direct = runCatching {
+                CloudStreamMovieProviders.resolveByServer(
+                    serverId = targetServer,
+                    tmdbId = id,
+                    type = type,
+                    season = season,
+                    episode = episode,
+                    title = title,
+                    imdbId = imdbId
+                )
+            }.getOrNull()
+            return@withContext direct ?: MovieStreamResult(
+                success = false,
+                server = targetServer,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "Auto",
+                error = "$targetServer stream unavailable for this title. Try another server."
+            )
+        }
+
         // 1. Native on-device MovieBox resolver
         try {
             val nativeRes = MovieBoxResolver.resolveStream(
@@ -508,38 +595,61 @@ object MovieRepository {
 
             quickClient.newCall(req).execute().use { resp ->
                 val bodyStr = resp.body.string()
-                if (!resp.isSuccessful) {
-                    return@withContext MovieStreamResult(
-                        success = false,
-                        server = "moviebox",
-                        title = title ?: "",
-                        streamUrl = "",
-                        quality = "Auto",
-                        error = "MovieBox stream not available for this title. Try Iron Man, Captain America, or another server."
-                    )
+                if (resp.isSuccessful) {
+                    val json = JSONObject(bodyStr)
+                    if (json.optBoolean("success", false)) {
+                        return@withContext parseWorkerStreamJson(json, title)
+                    }
                 }
+            }
+        } catch (_: Exception) {
+        }
 
-                val json = JSONObject(bodyStr)
-                if (!json.optBoolean("success", false)) {
-                    return@withContext MovieStreamResult(
-                        success = false,
-                        server = json.optString("server", "moviebox"),
-                        title = title ?: "",
-                        streamUrl = "",
-                        quality = "Auto",
-                        error = json.optString("error", "Stream not available")
-                    )
-                }
+        // 3. Easiest IMDb JSON cascade fallback (HDHub4u -> MoviesDrive -> Bollyflix -> RogMovies)
+        val easyFallback = runCatching {
+            CloudStreamMovieProviders.resolveEasyFallback(
+                tmdbId = id,
+                type = type,
+                season = season,
+                episode = episode,
+                title = title,
+                imdbId = imdbId
+            )
+        }.getOrNull()
+        if (easyFallback != null && easyFallback.success && easyFallback.streamUrl.isNotBlank()) {
+            return@withContext easyFallback
+        }
+
+        MovieStreamResult(
+            success = false,
+            server = "moviebox",
+            title = title ?: "",
+            streamUrl = "",
+            quality = "Auto",
+            error = "Direct streams unavailable for this title. Switching server..."
+        )
+    }
+
+    private fun parseWorkerStreamJson(json: JSONObject, title: String?): MovieStreamResult {
 
                 fun fixUrl(u: String?): String {
                     if (u.isNullOrBlank()) return ""
-                    return if (u.startsWith("http://") || u.startsWith("https://")) u else "$STREAM_WORKER_BASE$u"
+                    var clean = if (u.startsWith("http://") || u.startsWith("https://")) u else "$STREAM_WORKER_BASE$u"
+                    if (clean.contains("/proxy?url=")) {
+                        try {
+                            val encodedParam = clean.substringAfter("/proxy?url=").substringBefore("&")
+                            val decoded = java.net.URLDecoder.decode(encodedParam, "UTF-8")
+                            if (decoded.startsWith("http")) clean = decoded
+                        } catch (_: Exception) {}
+                    }
+                    return clean
                 }
 
                 val server = json.optString("server", "moviebox")
                 val streamTitle = json.optString("title", title ?: "")
-                val streamUrl = fixUrl(json.optString("streamUrl"))
-                val downloadUrl = fixUrl(json.optString("downloadUrl")).takeIf { it.isNotBlank() }
+                val rawBestUrl = json.optString("rawStreamUrl")
+                val streamUrl = if (rawBestUrl.startsWith("http")) rawBestUrl else fixUrl(json.optString("streamUrl"))
+                val downloadUrl = if (rawBestUrl.startsWith("http")) rawBestUrl else fixUrl(json.optString("downloadUrl")).takeIf { it.isNotBlank() }
                 val quality = json.optString("quality", "1080p")
                 val format = json.optString("format", "mp4")
                 val duration = json.optDouble("duration", 0.0).takeIf { it > 0.0 }
@@ -571,8 +681,9 @@ object MovieRepository {
                         val sSize = sObj.optLong("size", 0L).takeIf { it > 0L }
                         val sSizeLabel = sObj.optString("sizeLabel").takeIf { it.isNotBlank() }
                         val sDur = sObj.optDouble("duration", 0.0).takeIf { it > 0.0 }
-                        val sUrl = fixUrl(sObj.optString("streamUrl"))
-                        val sDlUrl = fixUrl(sObj.optString("downloadUrl"))
+                        val rawUrl = sObj.optString("url")
+                        val sUrl = if (rawUrl.startsWith("http")) rawUrl else fixUrl(sObj.optString("streamUrl"))
+                        val sDlUrl = if (rawUrl.startsWith("http")) rawUrl else fixUrl(sObj.optString("downloadUrl"))
                         val sDlName = sObj.optString("downloadFileName").takeIf { it.isNotBlank() }
 
                         if (sUrl.isNotBlank()) {
@@ -604,15 +715,15 @@ object MovieRepository {
                         val subLang = subObj.optString("language").ifBlank { subObj.optString("lang", "en") }
                         val subUrl = fixUrl(subObj.optString("url"))
                         if (subUrl.isNotBlank()) {
-                            subtitles.add(MovieSubtitle(subId, subLabel, subLang, subUrl))
+                            val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(subLang.ifBlank { subLabel })
+                            subtitles.add(MovieSubtitle(subId, subLabel, normLang, subUrl))
                         }
                     }
                 }
 
-                MovieStreamResult(
-                    success = true,
+                return parseWorkerStreamJsonOutcome(
                     server = server,
-                    title = streamTitle,
+                    streamTitle = streamTitle,
                     streamUrl = streamUrl,
                     downloadUrl = downloadUrl,
                     quality = quality,
@@ -622,16 +733,30 @@ object MovieRepository {
                     streams = streams,
                     subtitles = subtitles
                 )
-            }
-        } catch (e: Exception) {
-            MovieStreamResult(
-                success = false,
-                server = "moviebox",
-                title = title ?: "",
-                streamUrl = "",
-                quality = "Auto",
-                error = "MovieBox stream not available for this title. Try Iron Man, Captain America, or another server."
-            )
-        }
     }
+
+    private fun parseWorkerStreamJsonOutcome(
+        server: String,
+        streamTitle: String,
+        streamUrl: String,
+        downloadUrl: String?,
+        quality: String,
+        format: String,
+        duration: Double?,
+        dubs: List<MovieDub>,
+        streams: List<MovieStream>,
+        subtitles: List<MovieSubtitle>
+    ): MovieStreamResult = MovieStreamResult(
+        success = true,
+        server = server,
+        title = streamTitle,
+        streamUrl = streamUrl,
+        downloadUrl = downloadUrl,
+        quality = quality,
+        format = format,
+        duration = duration,
+        dubs = dubs,
+        streams = streams,
+        subtitles = subtitles
+    )
 }

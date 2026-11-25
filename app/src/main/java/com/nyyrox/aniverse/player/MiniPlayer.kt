@@ -262,7 +262,11 @@ fun MiniPlayerHost() {
                     MiniPlayerManager.handoffUntil = SystemClock.elapsedRealtime() + 8000L
                     MiniPlayerManager.expanding = true
                     try {
-                        MiniPlayerManager.onExpand?.invoke(parked.routeAnimeId, parked.episode, parked.providerId)
+                        if (!parked.movieType.isNullOrBlank()) {
+                            MiniPlayerManager.onExpandMovie?.invoke(parked.routeAnimeId, parked.movieType, parked.season, parked.episode)
+                        } else {
+                            MiniPlayerManager.onExpand?.invoke(parked.routeAnimeId, parked.episode, parked.providerId)
+                        }
                         val ok = withTimeoutOrNull(600) { while (MiniPlayerManager.videoSlot == null) delay(16) }
                         if (ok != null) {
                             t.animateTo(1f, tween(320, easing = FastOutSlowInEasing))

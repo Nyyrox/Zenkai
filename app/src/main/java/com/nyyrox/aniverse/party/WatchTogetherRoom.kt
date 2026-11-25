@@ -73,7 +73,7 @@ class WatchTogetherRoom(
         status.value = ConnectionStatus.CONNECTING
         val base = cfg.url.trimEnd('/').replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         val req = Request.Builder()
-            .url("$base/realtime/v1/websocket?apikey=${cfg.anonKey}&vsn=1.0.0")
+            .url("$base/realtime/v1/websocket?apikey=${cfg.anonKey}&vsn=2.0.0")
             .build()
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -109,13 +109,12 @@ class WatchTogetherRoom(
 
     private fun push(event: String, payload: JSONObject, topicName: String = topic) {
         val ref = (++refN).toString()
-        val frame = JSONObject()
-            .put("topic", topicName)
-            .put("event", event)
-            .put("payload", payload)
-            .put("ref", ref)
-        if (topicName == topic && joinRef != null) {
-            frame.put("join_ref", joinRef)
+        val frame = org.json.JSONArray().apply {
+            put(if (topicName == topic) (joinRef ?: org.json.JSONObject.NULL) else org.json.JSONObject.NULL)
+            put(ref)
+            put(topicName)
+            put(event)
+            put(payload)
         }
         ws?.send(frame.toString())
     }
@@ -131,12 +130,13 @@ class WatchTogetherRoom(
         val ref = (++refN).toString()
         joinRef = ref
 
-        val frame = JSONObject()
-            .put("topic", topic)
-            .put("event", "phx_join")
-            .put("payload", JSONObject().put("config", cfgJson).put("access_token", cfg.anonKey))
-            .put("ref", ref)
-            .put("join_ref", ref)
+        val frame = org.json.JSONArray().apply {
+            put(ref)
+            put(ref)
+            put(topic)
+            put("phx_join")
+            put(JSONObject().put("config", cfgJson).put("access_token", cfg.anonKey))
+        }
 
         ws?.send(frame.toString())
 
@@ -145,12 +145,14 @@ class WatchTogetherRoom(
             while (isActive) {
                 delay(25_000)
                 val hbRef = (++refN).toString()
-                ws?.send(JSONObject()
-                    .put("topic", "phoenix")
-                    .put("event", "heartbeat")
-                    .put("payload", JSONObject())
-                    .put("ref", hbRef)
-                    .toString())
+                val hbFrame = org.json.JSONArray().apply {
+                    put(org.json.JSONObject.NULL)
+                    put(hbRef)
+                    put("phoenix")
+                    put("heartbeat")
+                    put(JSONObject())
+                }
+                ws?.send(hbFrame.toString())
             }
         }
     }
@@ -162,22 +164,25 @@ class WatchTogetherRoom(
     }
 
     private fun handle(text: String) {
-        val m = try { JSONObject(text) } catch (_: Exception) { return }
-        if (m.optString("topic") != topic) return
-        val payload = m.optJSONObject("payload") ?: JSONObject()
-        val event = m.optString("event")
-        val ref = m.optString("ref")
+        val arr = try { org.json.JSONArray(text) } catch (_: Exception) { return }
+        if (arr.length() < 5) return
+        val refReceived = if (arr.isNull(1)) null else arr.optString(1)
+        val msgTopic = arr.optString(2)
+        val event = arr.optString(3)
+        val payload = arr.optJSONObject(4) ?: JSONObject()
+
+        if (msgTopic != topic) return
 
         when (event) {
             "phx_reply" -> {
                 val st = payload.optString("status")
                 if (st == "ok") {
-                    if (ref == joinRef && !hasTracked) {
+                    if (refReceived == joinRef && !hasTracked) {
                         hasTracked = true
                         status.value = ConnectionStatus.CONNECTED
                         trackPresence()
                     }
-                } else if (st == "error" && ref == joinRef) {
+                } else if (st == "error" && refReceived == joinRef) {
                     android.util.Log.e("WatchTogetherRoom", "Join rejected: $payload")
                     status.value = ConnectionStatus.DISCONNECTED
                 }
@@ -200,8 +205,9 @@ class WatchTogetherRoom(
             }
 
             "broadcast" -> {
+                val ev = payload.optString("event")
                 val body = payload.optJSONObject("payload") ?: return
-                when (payload.optString("event")) {
+                when (ev) {
                     WtProtocol.EV_SYNC -> WtWire.parseIncomingSync(body)?.let { accept(it) }
                     WtProtocol.EV_CHAT -> onChat?.invoke(WatchChatMessage.fromJson(body))
                     WtProtocol.EV_REACTION -> onReaction?.invoke(WatchReaction.fromJson(body))
@@ -235,7 +241,9 @@ class WatchTogetherRoom(
         val others = presence.filterKeys { it != peerId }.map { (k, v) -> WtWire.peerFromPresence(k, v) }
         val me = PeerMember(
             peerId = peerId, userId = user.id, username = user.username,
-            displayName = user.displayName, avatar = user.avatar, isHost = isHost, p2pConnected = true,
+            displayName = user.displayName, avatar = user.avatar,
+            effectId = user.effectId, fontId = user.fontId, colorId = user.colorId,
+            isHost = isHost, p2pConnected = true,
         )
         peers.value = listOf(me) + others
     }
@@ -276,7 +284,10 @@ class WatchTogetherRoom(
     }
 
     fun sendChat(text: String): WatchChatMessage {
-        val msg = WatchChatMessage.create(peerId, user.displayName, user.avatar, text)
+        val msg = WatchChatMessage.create(
+            peerId, user.displayName, user.avatar, text,
+            user.effectId, user.fontId, user.colorId
+        )
         broadcast(WtProtocol.EV_CHAT, msg.toJson())
         return msg
     }

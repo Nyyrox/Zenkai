@@ -239,9 +239,32 @@ object AnikotoResolver {
                 resp.body.string()
             }
 
-            val slugMatch = Regex("""<a\s+class="name d-title"\s+href="https?://anikototv\.to/watch/([^"/]+)""").find(searchHtml)
-                ?: Regex("""<a\s+href="https?://anikototv\.to/watch/([^"/]+)""").find(searchHtml)
-            val slug = slugMatch?.groupValues?.get(1) ?: return@withContext null
+            val candRegex = Regex("""<a\s+class="name d-title"\s+href="https?://anikototv\.to/watch/([^"/]+)"[^>]*>([^<]*)</a>""")
+            val fallbackRegex = Regex("""<a\s+href="https?://anikototv\.to/watch/([^"/]+)"[^>]*>([^<]*)</a>""")
+            val matches = candRegex.findAll(searchHtml).toList().ifEmpty { fallbackRegex.findAll(searchHtml).toList() }
+
+            fun normTokens(s: String) = s.lowercase(java.util.Locale.US)
+                .replace(Regex("[^a-z0-9 ]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.length >= 2 }
+                .toSet()
+
+            val targetNorm = animeTitle.lowercase(java.util.Locale.US).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+            val targetTokens = normTokens(animeTitle)
+            val slug = matches.mapNotNull { m ->
+                val s = m.groupValues[1]
+                val candTitle = m.groupValues[2].trim()
+                val candNorm = candTitle.lowercase(java.util.Locale.US).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                val candTokens = normTokens(candTitle)
+                val overlap = targetTokens.count { it in candTokens }
+                val score = when {
+                    candNorm == targetNorm -> 100
+                    candNorm.startsWith(targetNorm) || targetNorm.startsWith(candNorm) -> 75
+                    targetTokens.isNotEmpty() -> (overlap * 65) / ((targetTokens + candTokens).size.coerceAtLeast(1))
+                    else -> 0
+                }
+                if (score >= 35) s to score else null
+            }.maxByOrNull { it.second }?.first ?: return@withContext null
 
             val watchUrl = "https://anikototv.to/watch/$slug"
             val watchReq = Request.Builder()
@@ -381,24 +404,20 @@ object AnikotoResolver {
             val relList: List<MediaRelation> = details?.relations ?: emptyList()
             val relations = relList.filter { rel ->
                 rel.relationType.equals("PREQUEL", ignoreCase = true) ||
-                rel.relationType.equals("PARENT", ignoreCase = true) ||
-                rel.relationType.equals("SEQUEL", ignoreCase = true)
+                rel.relationType.equals("PARENT", ignoreCase = true)
             }
 
             for (rel in relations) {
-                val res1 = resolveDirectMegaPlayWithServer(rel.id, episode, audio, server)
-                if (res1 != null) return@withContext res1
-
                 if (rel.relationType.equals("PREQUEL", ignoreCase = true) && rel.episodes != null && rel.episodes > 0) {
                     val cumulativeEp = rel.episodes + episode
                     val resOffset = resolveDirectMegaPlayWithServer(rel.id, cumulativeEp, audio, server)
                     if (resOffset != null) return@withContext resOffset
-                }
-
-                val relTitle = if (rel.title.isNotBlank()) rel.title else (rel.romajiTitle ?: "")
-                if (relTitle.isNotBlank()) {
-                    val resTitle = resolveFromAnikotoSite(relTitle, episode, audio, server)
-                    if (resTitle != null) return@withContext resTitle
+                } else if (rel.relationType.equals("PARENT", ignoreCase = true)) {
+                    val relTitle = if (rel.title.isNotBlank()) rel.title else (rel.romajiTitle ?: "")
+                    if (relTitle.isNotBlank()) {
+                        val resTitle = resolveFromAnikotoSite(relTitle, episode, audio, server)
+                        if (resTitle != null) return@withContext resTitle
+                    }
                 }
             }
         } catch (_: Exception) {}

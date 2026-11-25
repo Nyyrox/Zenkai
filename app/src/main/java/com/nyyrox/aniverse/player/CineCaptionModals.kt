@@ -436,7 +436,7 @@ fun SubtitlesModal(
                         .fillMaxWidth()
                         .height(42.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1B1E26))
+                        .background(Color(0xFF141417))
                         .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart
@@ -701,7 +701,7 @@ private fun CaptionLivePreviewBox(
             .clip(RoundedCornerShape(14.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF0A0D14), Color(0xFF141924))
+                    listOf(Color(0xD9070709), Color(0xEB101013))
                 )
             )
             .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
@@ -1173,14 +1173,14 @@ private fun PresetCardItem(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        if (isSelected) Color(0xFF263348) else Color(0xFF1D222E),
-                        if (isSelected) Color(0xFF17202F) else Color(0xFF13161F)
+                        if (isSelected) Color(0xFF222226) else Color(0xFF161619),
+                        if (isSelected) Color(0xFF141417) else Color(0xFF0D0D10)
                     )
                 )
             )
             .border(
                 width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) Color(0xFF38BDF8) else Color(0x22FFFFFF),
+                color = if (isSelected) Color.White else Color(0x22FFFFFF),
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
@@ -1193,7 +1193,7 @@ private fun PresetCardItem(
                 .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF090B10), Color(0xFF141822))
+                        listOf(Color(0xFF060607), Color(0xFF121215))
                     )
                 )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1452,7 +1452,7 @@ private fun TextTabContent(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) Color.White else Color(0xFF1B1E26))
+                            .background(if (isSelected) Color.White else Color(0xFF141417))
                             .border(1.dp, if (isSelected) Color(0x40FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
                             .clickable {
                                 onConfigChange(captionConfig.copy(fontSizeSp = spVal, sizePreset = label))
@@ -1462,7 +1462,7 @@ private fun TextTabContent(
                     ) {
                         Text(
                             text = label,
-                            color = if (isSelected) Color(0xFF0F1117) else Color.White,
+                            color = if (isSelected) Color(0xFF09090B) else Color.White,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1507,7 +1507,7 @@ private fun TextTabContent(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) Color.White else Color(0xFF1B1E26))
+                            .background(if (isSelected) Color.White else Color(0xFF141417))
                             .border(1.dp, if (isSelected) Color(0x40FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
                             .clickable {
                                 onConfigChange(
@@ -1522,7 +1522,7 @@ private fun TextTabContent(
                     ) {
                         Text(
                             text = w,
-                            color = if (isSelected) Color(0xFF0F1117) else Color.White,
+                            color = if (isSelected) Color(0xFF09090B) else Color.White,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1542,7 +1542,7 @@ private fun TextTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (captionConfig.isItalic) Color.White else Color(0xFF1B1E26))
+                        .background(if (captionConfig.isItalic) Color.White else Color(0xFF141417))
                         .border(1.dp, if (captionConfig.isItalic) Color.White else Color(0x22FFFFFF), RoundedCornerShape(8.dp))
                         .clickable { onConfigChange(captionConfig.copy(isItalic = !captionConfig.isItalic)) }
                         .padding(vertical = 8.dp),
@@ -1551,7 +1551,7 @@ private fun TextTabContent(
                     Text(
                         text = "Italic",
                         fontStyle = FontStyle.Italic,
-                        color = if (captionConfig.isItalic) Color(0xFF0F1117) else Color.White,
+                        color = if (captionConfig.isItalic) Color(0xFF09090B) else Color.White,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1561,7 +1561,7 @@ private fun TextTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (captionConfig.isUppercase) Color.White else Color(0xFF1B1E26))
+                        .background(if (captionConfig.isUppercase) Color.White else Color(0xFF141417))
                         .border(1.dp, if (captionConfig.isUppercase) Color.White else Color(0x22FFFFFF), RoundedCornerShape(8.dp))
                         .clickable { onConfigChange(captionConfig.copy(isUppercase = !captionConfig.isUppercase)) }
                         .padding(vertical = 8.dp),
@@ -1569,7 +1569,7 @@ private fun TextTabContent(
                 ) {
                     Text(
                         text = "UPPERCASE",
-                        color = if (captionConfig.isUppercase) Color(0xFF0F1117) else Color.White,
+                        color = if (captionConfig.isUppercase) Color(0xFF09090B) else Color.White,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1594,7 +1594,7 @@ private fun TextTabContent(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) Color.White else Color(0xFF1B1E26))
+                            .background(if (isSelected) Color.White else Color(0xFF141417))
                             .border(1.dp, if (isSelected) Color(0x40FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
                             .clickable { onConfigChange(captionConfig.copy(letterSpacingSp = spVal)) }
                             .padding(vertical = 8.dp),
@@ -1602,7 +1602,7 @@ private fun TextTabContent(
                     ) {
                         Text(
                             text = label,
-                            color = if (isSelected) Color(0xFF0F1117) else Color.White,
+                            color = if (isSelected) Color(0xFF09090B) else Color.White,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1745,7 +1745,7 @@ private fun BoxTabContent(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) Color.White else Color(0xFF1B1E26))
+                            .background(if (isSelected) Color.White else Color(0xFF141417))
                             .border(1.dp, if (isSelected) Color(0x40FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
                             .clickable { onConfigChange(captionConfig.copy(boxCornerRadiusDp = r)) }
                             .padding(vertical = 8.dp),
@@ -1753,7 +1753,7 @@ private fun BoxTabContent(
                     ) {
                         Text(
                             text = label,
-                            color = if (isSelected) Color(0xFF0F1117) else Color.White,
+                            color = if (isSelected) Color(0xFF09090B) else Color.White,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1802,7 +1802,7 @@ private fun SyncTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1B1E26))
+                .background(Color(0xFF141417))
                 .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
@@ -1838,7 +1838,7 @@ private fun SyncTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (label == "Reset") Color.White else Color(0xFF1B1E26))
+                        .background(if (label == "Reset") Color.White else Color(0xFF141417))
                         .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(8.dp))
                         .clickable {
                             if (label == "Reset") onResetSync() else onAdjustSync(delta)
@@ -1848,7 +1848,7 @@ private fun SyncTabContent(
                 ) {
                     Text(
                         text = label,
-                        color = if (label == "Reset") Color(0xFF0F1117) else Color.White,
+                        color = if (label == "Reset") Color(0xFF09090B) else Color.White,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )

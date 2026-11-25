@@ -140,7 +140,9 @@ import kotlin.math.abs
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  Self-contained Home. No Ott* / Ani* components, no cards.
-//  Public API is unchanged: HomeScreen, YouTubeStyleEpisodeCard, OfflineHomeScreenContent.
+//  This file now holds the ANIME tab (AnimeHomeContent) plus the shared building blocks.
+//  The single home entry point (category pills + All/Anime/Movies/Series/Manga/Novel)
+//  is HomeScreen in UnifiedHomeScreen.kt.
 // ═════════════════════════════════════════════════════════════════════════════
 
 // ── Palette: every colour is chosen separately for dark and light ────────────
@@ -482,48 +484,6 @@ internal fun Top10Row(list: List<Anime>, p: HomePalette, onAnimeClick: (Int) -> 
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MangaRow(list: List<com.nyyrox.aniverse.data.manga.MangaCard>, p: HomePalette, onMangaClick: (String, String?, String?) -> Unit) {
-    val st = rememberLazyListState()
-    LazyRow(
-        state = st,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        itemsIndexed(list, key = { i, m -> "manga_${m.id}_$i" }) { i, manga ->
-            PosterTile(
-                modifier = Modifier.rowTilt(st, i),
-                title = manga.title,
-                image = manga.poster,
-                meta = manga.chapter?.takeIf { it.isNotBlank() } ?: (manga.type ?: "Manga"),
-                p = p,
-                onClick = { onMangaClick(manga.id, manga.title, manga.poster) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun NovelRow(list: List<com.nyyrox.aniverse.data.novel.NovelItem>, p: HomePalette, onNovelClick: (String, String?, String?) -> Unit) {
-    val st = rememberLazyListState()
-    LazyRow(
-        state = st,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        itemsIndexed(list, key = { i, n -> "novel_${n.slug}_$i" }) { i, novel ->
-            PosterTile(
-                modifier = Modifier.rowTilt(st, i),
-                title = novel.title,
-                image = novel.cover,
-                meta = novel.rating?.takeIf { it.isNotBlank() } ?: (novel.stats?.takeIf { it.isNotBlank() } ?: novel.source),
-                p = p,
-                onClick = { onNovelClick(novel.slug, novel.title, novel.cover) }
-            )
         }
     }
 }
@@ -1041,7 +1001,9 @@ internal fun ContinueRow(
     onReadNovel: (String, String) -> Unit,
     onRemoveAnime: (Int) -> Unit,
     onRemoveManga: (String) -> Unit,
-    onRemoveNovel: (String) -> Unit
+    onRemoveNovel: (String) -> Unit,
+    title: String = "Continue Watching",
+    subtitle: String? = "Pick up where you left off"
 ) {
     var pendingRemoveEntry by remember { mutableStateOf<ContinueEntry?>(null) }
 
@@ -1128,7 +1090,7 @@ internal fun ContinueRow(
     if (entries.isEmpty()) return
 
     Column(Modifier.fillMaxWidth()) {
-        SectionTitle("Continue Watching", p, "Pick up where you left off")
+        SectionTitle(title, p, subtitle)
         val st = rememberLazyListState()
         LazyRow(
             state = st,
@@ -1243,14 +1205,15 @@ private fun LazyListScope.episodeBreak(
 // ── Loading skeleton ─────────────────────────────────────────────────────────
 
 @Composable
-internal fun HomeSkeleton(p: HomePalette) {
+internal fun HomeSkeleton(p: HomePalette, embedded: Boolean = false) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(88.dp))
+                if (embedded) Spacer(Modifier.height(12.dp))
+                else Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(88.dp))
                 Box(Modifier.width(HeroCardW).height(HeroCardH).clip(RoundedCornerShape(24.dp)).shimmer(p))
             }
         }
@@ -1272,8 +1235,9 @@ internal fun HomeSkeleton(p: HomePalette) {
 //  HomeScreen
 // ═════════════════════════════════════════════════════════════════════════════
 
+/** Anime tab. Rendered below the category pills, so it adds no status-bar / top-bar clearance of its own. */
 @Composable
-fun HomeScreen(
+fun AnimeHomeContent(
     vm: MainViewModel,
     onAnimeClick: (Int) -> Unit,
     onPlayClick: (animeId: Int, episode: Int) -> Unit,
@@ -1291,30 +1255,11 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (vm.authState is AuthState.LoggedIn) {
-            vm.pullFromCloud()
-        }
-        if (vm.mangaHome.trending.isEmpty() && vm.mangaHome.latest.isEmpty()) {
-            vm.loadMangaHome()
-        }
-        if (vm.novelPopular.isEmpty() && vm.novelRankings.isEmpty()) {
-            vm.loadNovelHome()
-        }
-    }
-
-    LaunchedEffect(vm.authState) {
-        if (vm.authState is AuthState.LoggedIn) {
-            vm.pullFromCloud()
-            vm.loadNotifications(isSilent = true)
-        }
-    }
-
     val p = rememberHomePalette()
 
     Box(Modifier.fillMaxSize().background(p.pageBrush)) {
         if (vm.homeLoading && vm.trending.isEmpty()) {
-            HomeSkeleton(p)
+            HomeSkeleton(p, embedded = true)
             return@Box
         }
 
@@ -1327,7 +1272,8 @@ fun HomeScreen(
                 onMangaReadClick = onMangaReadClick,
                 onNovelClick = onNovelClick,
                 onNovelReadClick = onNovelReadClick,
-                onDownloadsClick = onDownloadsClick
+                onDownloadsClick = onDownloadsClick,
+                embedded = true
             )
             return@Box
         }
@@ -1354,14 +1300,14 @@ fun HomeScreen(
             ) {
                 HomeFeed(
                     vm, p, heroShows, lazyListState,
-                    onAnimeClick, onPlayClick, onMangaClick, onMangaReadClick, onNovelClick, onNovelReadClick
+                    onAnimeClick, onPlayClick
                 )
             }
         } else {
             HomeBackdrop(p)
             HomeFeed(
                 vm, p, heroShows, lazyListState,
-                onAnimeClick, onPlayClick, onMangaClick, onMangaReadClick, onNovelClick, onNovelReadClick
+                onAnimeClick, onPlayClick
             )
         }
     }
@@ -1374,11 +1320,7 @@ private fun HomeFeed(
     heroShows: List<Anime>,
     lazyListState: LazyListState,
     onAnimeClick: (Int) -> Unit,
-    onPlayClick: (animeId: Int, episode: Int) -> Unit,
-    onMangaClick: (String, String?, String?) -> Unit,
-    onMangaReadClick: (mangaId: String, chapterId: String) -> Unit,
-    onNovelClick: (String, String?, String?) -> Unit,
-    onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit
+    onPlayClick: (animeId: Int, episode: Int) -> Unit
 ) {
     val exploreList = vm.homeExplore.ifEmpty { vm.popular }
     val trendingTopEpisodes = remember(vm.trending, vm.popular) { (vm.trending.ifEmpty { vm.popular }).take(2) }
@@ -1463,17 +1405,16 @@ private fun HomeFeed(
             }
         }
 
-        if (vm.history.isNotEmpty() || vm.mangaHistory.isNotEmpty() || vm.novelHistoryList.isNotEmpty()) {
+        if (vm.history.isNotEmpty()) {
             item(key = "home_continue_watching") {
                 ContinueRow(
-                    animeHistory = vm.history, mangaHistory = vm.mangaHistory, novelHistory = vm.novelHistoryList,
+                    animeHistory = vm.history, mangaHistory = emptyList(), novelHistory = emptyList(),
                     p = p,
                     stillFor = { id, ep -> vm.tmdbEpisodeStills["${id}_$ep"] },
                     onLoadEpisodeStill = { id, ep -> vm.loadHistoryEpisodeStill(id, ep) },
-                    onPlayAnime = onPlayClick, onReadManga = onMangaReadClick, onReadNovel = onNovelReadClick,
+                    onPlayAnime = onPlayClick, onReadManga = { _, _ -> }, onReadNovel = { _, _ -> },
                     onRemoveAnime = { vm.removeHistory(it) },
-                    onRemoveManga = { vm.removeMangaHistory(it) },
-                    onRemoveNovel = { vm.removeNovelHistory(it) }
+                    onRemoveManga = { }, onRemoveNovel = { }
                 )
             }
         }
@@ -1532,7 +1473,7 @@ private fun HomeFeed(
             }
         }
 
-        shelf("home_popular_series", "Popular Series", vm.popular)
+        shelf("home_popular_series", "Popular Anime", vm.popular)
 
         val spotlight1 = vm.popular.getOrNull(1) ?: vm.trending.getOrNull(2)
         spotlight("spotlight_popular_${spotlight1?.id}", "Must Watch Spotlight", "MUST WATCH", spotlight1)
@@ -1561,26 +1502,6 @@ private fun HomeFeed(
 
         shelf("home_romance_anime", "Romance & Slice of Life", vm.romanceAnime)
         if ("romance" in breakSlots) episodeBreak("romance", breakPool, 5, vm, p, onAnimeClick, onPlayClick)
-
-        val mangaList = vm.mangaHome.trending.ifEmpty { vm.mangaHome.latest }
-        if (mangaList.isNotEmpty()) {
-            item(key = "home_popular_manga") {
-                Column {
-                    SectionTitle("Popular Manga", p)
-                    MangaRow(mangaList, p, onMangaClick)
-                }
-            }
-        }
-
-        val novelList = vm.novelPopular.ifEmpty { vm.novelLightNovels }
-        if (novelList.isNotEmpty()) {
-            item(key = "home_popular_novels") {
-                Column {
-                    SectionTitle("Top Light Novels", p)
-                    NovelRow(novelList, p, onNovelClick)
-                }
-            }
-        }
 
         val featureSpotlight = vm.scifiAnime.firstOrNull() ?: vm.fantasyAnime.firstOrNull()
         if (featureSpotlight != null && featureSpotlight.id != spotlight1?.id && featureSpotlight.id != actionSpotlight?.id) {
@@ -1658,7 +1579,8 @@ fun OfflineHomeScreenContent(
     onMangaReadClick: (mangaId: String, chapterId: String) -> Unit,
     onNovelClick: (String, String?, String?) -> Unit,
     onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit,
-    onDownloadsClick: () -> Unit
+    onDownloadsClick: () -> Unit,
+    embedded: Boolean = false
 ) {
     val p = rememberHomePalette()
     val downloadedAnime by vm.downloadManager.downloadedAnime.collectAsState()
@@ -1679,7 +1601,8 @@ fun OfflineHomeScreenContent(
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             item(key = "offline_top_spacer") {
-                Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(56.dp))
+                if (embedded) Spacer(Modifier.height(4.dp))
+                else Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(56.dp))
             }
 
             item(key = "offline_status") {

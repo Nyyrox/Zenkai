@@ -7,4 +7,10 @@
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+
+    <style name="Theme.Aniverse.Capacitor" parent="Theme.Aniverse">
+        <item name="android:windowBackground">#0a0a0c</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
 </resources>

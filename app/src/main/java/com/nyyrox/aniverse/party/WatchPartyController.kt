@@ -38,6 +38,7 @@ class WatchPartyController private constructor(
     var onEpisode: (Int) -> Unit = {}
     var onServer: (String) -> Unit = {}
     var onDub: (Boolean) -> Unit = {}
+    var onDubId: ((String) -> Unit)? = null
 
     private var player: ExoPlayer? = null
     private var externalUntil = 0L
@@ -110,7 +111,7 @@ class WatchPartyController private constructor(
                 type = type,
                 currentTime = p.currentPosition / 1000.0,
                 paused = !p.playWhenReady,
-                episode = s?.episode, server = s?.server, audio = s?.audio,
+                episode = s?.episode, server = s?.server, audio = s?.audio, dub = s?.dub,
                 senderId = room.peerId,
             )
         )
@@ -119,6 +120,10 @@ class WatchPartyController private constructor(
     val initialServer get() = canonicalServerKey(record.server)
     val initialAudio get() = record.audio.lowercase()
     val initialEpisode get() = record.episode
+    val movieRef: MovieRoomRef?
+        get() = MovieRooms.of(record.server, record.animeId, known.episode ?: record.episode)
+            ?: MovieRooms.of(known.server, record.animeId, known.episode ?: record.episode)
+    val currentPackedEpisode: Int get() = known.episode ?: record.episode
 
     // ── local changes made on this device (call from the screen) ──
 
@@ -147,6 +152,14 @@ class WatchPartyController private constructor(
         if (!canSend) return
         room.sendSync(SyncPayload(SyncType.CHANGE_AUDIO, audio = a, senderId = room.peerId))
         persist { WatchRoomRepository.updateWatchRoom(roomId, audio = a) }
+    }
+
+    fun localDub(dubId: String?) {
+        val clean = dubId?.trim()?.takeIf { it.isNotBlank() } ?: return
+        if (clean == known.dub) return
+        known = known.copy(dub = clean)
+        if (!canSend) return
+        room.sendSync(SyncPayload(SyncType.CHANGE_AUDIO, audio = known.audio ?: "dub", dub = clean, senderId = room.peerId))
     }
 
     fun setHostOnly(v: Boolean) {
@@ -179,9 +192,14 @@ class WatchPartyController private constructor(
                     val srv = canonicalServerKey(it)
                     if (srv != canonicalServerKey(known.server)) applyServer(srv)
                 }
-                SyncType.CHANGE_AUDIO -> p.audio?.let {
-                    val aud = it.lowercase()
-                    if (aud != known.audio?.lowercase()) applyAudio(aud)
+                SyncType.CHANGE_AUDIO -> {
+                    p.audio?.let {
+                        val aud = it.lowercase()
+                        if (aud != known.audio?.lowercase()) applyAudio(aud)
+                    }
+                    p.dub?.takeIf { it.isNotBlank() }?.let { d ->
+                        if (d != known.dub) applyDubId(d)
+                    }
                 }
                 SyncType.CHANGE_SHOW, SyncType.CHANGE_AUDIO_TRACK -> Unit
                 SyncType.HEARTBEAT, SyncType.STATE -> {
@@ -195,36 +213,43 @@ class WatchPartyController private constructor(
     private fun applyEpisode(ep: Int) { known = known.copy(episode = ep); room.episodeForLink = ep; onEpisode(ep) }
     private fun applyServer(id: String) { val canonical = canonicalServerKey(id); known = known.copy(server = canonical); onServer(canonical) }
     private fun applyAudio(a: String) { val aud = a.lowercase(); known = known.copy(audio = aud); onDub(aud == "dub") }
+    private fun applyDubId(d: String) { known = known.copy(dub = d); onDubId?.invoke(d) }
 
     /** true while the host is on a different episode/server/audio, so position is not worth correcting yet */
     private fun followState(p: SyncPayload): Boolean {
         val pEp = p.episode
         val pServer = canonicalServerKey(p.server)
         val pAudio = p.audio?.lowercase()
+        val pDub = p.dub?.takeIf { it.isNotBlank() }
         val kServer = canonicalServerKey(known.server)
         val kAudio = known.audio?.lowercase()
 
         val epDiff = pEp != null && pEp != known.episode
         val srvDiff = pServer.isNotBlank() && pServer != kServer
         val audDiff = !pAudio.isNullOrBlank() && pAudio != kAudio
+        val dubDiff = pDub != null && pDub != known.dub
 
         val diff = listOfNotNull(
             if (epDiff) "e$pEp" else null,
             if (srvDiff) "s$pServer" else null,
-            if (audDiff) "a$pAudio" else null
+            if (audDiff) "a$pAudio" else null,
+            if (dubDiff) "d$pDub" else null
         ).joinToString("|")
 
         if (diff.isNotEmpty() && drift.check(diff)) {
             if (epDiff) applyEpisode(pEp!!)
             if (srvDiff) applyServer(pServer)
             if (audDiff) applyAudio(pAudio!!)
+            if (dubDiff) applyDubId(pDub!!)
         }
-        return diff.isNotEmpty()
+        // ONLY block playback sync while host is loading a different episode!
+        // Server or audio differences must NEVER prevent time/playback synchronization.
+        return epDiff
     }
 
     private fun playback(p: SyncPayload) {
         val pl = player ?: return
-        if (p.type == SyncType.STATE) return
+        if (p.type == SyncType.STATE && p.currentTime <= 0.0) return
         val hostPaused = p.paused ?: (p.type == SyncType.PAUSE)
         val expected = PartySync.expectedPosition(p.copy(paused = hostPaused))
         val local = pl.currentPosition / 1000.0

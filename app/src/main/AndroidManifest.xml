@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -14,6 +16,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Android TV & Hardware Features -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
     <application
         android:largeHeap="true"
         android:theme="@style/Theme.Aniverse" 
@@ -26,7 +32,7 @@
         android:hardwareAccelerated="true">
         <activity 
             android:name=".MainActivity" 
-            android:screenOrientation="portrait" 
+            android:screenOrientation="user" 
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:supportsPictureInPicture="true"
@@ -35,6 +41,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
             <!-- Custom URI Scheme: zenkai://, aniverse://anime/{id}, aniverse://manga/{id} -->
@@ -73,6 +80,28 @@
                 <data android:scheme="zenkai" android:host="auth" android:pathPrefix="/anilist" />
             </intent-filter>
 
+            <!-- Watch Together & Web Links: https://zenkai.cfd, https://zenkaii.pages.dev, https://zenkai.pages.dev, zenkai://watch -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/party" />
+                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/party" />
+                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/party" />
+                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/movies" />
+                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/movies" />
+                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/movies" />
+                <data android:scheme="zenkai" android:host="watch" />
+                <data android:scheme="aniverse" android:host="watch" />
+                <data android:scheme="zenkai" android:host="party" />
+                <data android:scheme="aniverse" android:host="party" />
+                <data android:scheme="zenkai" android:host="movies" />
+                <data android:scheme="aniverse" android:host="movies" />
+            </intent-filter>
+
             <!-- Universal App Opener Links: https://aniverse-kt.vercel.app, https://aniverse.app -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
@@ -102,6 +131,23 @@
                 <data
                     android:scheme="aniverse"
                     android:host="s" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ProfileActivity"
+            android:screenOrientation="user"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+            android:supportsPictureInPicture="false"
+            android:launchMode="singleTop"
+            android:exported="false"
+            android:theme="@style/Theme.Aniverse.Capacitor">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="zenkai" android:host="profile" />
             </intent-filter>
         </activity>
 

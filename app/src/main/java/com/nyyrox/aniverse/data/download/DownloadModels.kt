@@ -147,7 +147,8 @@ data class DownloadedMovieEpisode(
     val localUri: String = filePath,
     val sizeBytes: Long = 0L,
     val downloadedAt: Long = System.currentTimeMillis(),
-    val quality: String = "Auto HD"
+    val quality: String = "Auto HD",
+    val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
 )
 
 data class DownloadedNovel(

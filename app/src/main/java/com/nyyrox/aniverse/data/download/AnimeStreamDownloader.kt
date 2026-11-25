@@ -104,12 +104,10 @@ class AnimeStreamDownloader(
         if (!outputDir.exists()) outputDir.mkdirs()
 
         val cleanUrl = streamUrl.trim()
-        val isDirectMp4 = cleanUrl.endsWith(".mp4", ignoreCase = true) ||
-                cleanUrl.contains(".mp4?", ignoreCase = true) ||
-                cleanUrl.endsWith(".mkv", ignoreCase = true)
+        val (isHlsStream, directExt) = sniffStreamKind(cleanUrl, headers)
 
-        if (isDirectMp4) {
-            val destFile = File(outputDir, "video.mp4")
+        if (!isHlsStream) {
+            val destFile = File(outputDir, "video.$directExt")
             downloadDirectFile(cleanUrl, destFile, headers, isCancelled, onProgress)
             return@withContext destFile
         }
@@ -118,7 +116,7 @@ class AnimeStreamDownloader(
         val mediaInfo = parseHlsPlaylist(cleanUrl, headers, preferredQuality, preferredAudio)
         if (mediaInfo.segments.isEmpty()) {
             // Fallback: If it's not a valid HLS manifest, attempt direct progressive download
-            val destFile = File(outputDir, "video.mp4")
+            val destFile = File(outputDir, "video.$directExt")
             downloadDirectFile(cleanUrl, destFile, headers, isCancelled, onProgress)
             return@withContext destFile
         }
@@ -866,6 +864,52 @@ class AnimeStreamDownloader(
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} from $url")
             resp.body?.bytes() ?: ByteArray(0)
         }
+    }
+
+    private fun sniffStreamKind(url: String, headers: Map<String, String>): Pair<Boolean, String> {
+        val cleanPath = url.substringBefore("?").lowercase()
+        if (cleanPath.endsWith(".m3u8")) return true to "mp4"
+        if (cleanPath.endsWith(".mkv")) return false to "mkv"
+        if (cleanPath.endsWith(".mp4")) return false to "mp4"
+
+        // Quick byte-range peek so extensionless CDNs (R2, Google CDN, Pixeldrain) and proxy HLS URLs are detected accurately
+        val peeked = runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
+                .header("Range", "bytes=0-511")
+                .apply {
+                    headers.forEach { (k, v) ->
+                        if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                            header(k, v)
+                        }
+                    }
+                }
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) return@runCatching null
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                val disp = resp.header("Content-Disposition").orEmpty().lowercase()
+                val buf = ByteArray(64)
+                val n = resp.body.byteStream().read(buf)
+                val headText = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart() else ""
+                val isEbmlMkv = n >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
+                when {
+                    ct.contains("mpegurl") || headText.startsWith("#EXTM3U") -> true to "mp4"
+                    ct.contains("matroska") || ct.contains("webm") || disp.contains(".mkv") || isEbmlMkv -> false to "mkv"
+                    ct.contains("video/") || ct.contains("octet-stream") -> false to "mp4"
+                    else -> null
+                }
+            }
+        }.getOrNull()
+
+        if (peeked != null) return peeked
+
+        val low = url.lowercase()
+        val isLikelyBinary = low.contains("googleusercontent") || low.contains("r2.dev") ||
+            low.contains("r2.cloudflarestorage") || low.contains("pixeldrain") ||
+            low.contains("hakunaymatata") || low.contains("aoneroom")
+        return if (isLikelyBinary) (false to if (low.contains(".mkv")) "mkv" else "mp4") else (true to "mp4")
     }
 
     private fun resolveUrl(baseUrl: String, relativeUrl: String): String {

@@ -954,4 +954,82 @@ object DirectStreamResolver {
             originalUrl
         }
     }
+
+    data class ScannedQuality(
+        val id: String,
+        val label: String,
+        val resolution: String,
+        val approxSize: String
+    )
+
+    /**
+     * Downloads and inspects the HLS master playlist (or stream) to extract
+     * true available resolutions and bandwidths from the server.
+     */
+    suspend fun scanAvailableQualities(
+        streamUrl: String,
+        headers: Map<String, String> = emptyMap()
+    ): List<ScannedQuality> = withContext(Dispatchers.IO) {
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+
+            val reqBuilder = Request.Builder().url(streamUrl)
+            headers.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+            val resp = client.newCall(reqBuilder.build()).execute()
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val body = resp.body?.string().orEmpty()
+            val lines = body.lines().map { it.trim() }.filter { it.isNotBlank() }
+
+            val isMaster = lines.any { it.startsWith("#EXT-X-STREAM-INF") }
+            if (!isMaster) return@withContext emptyList()
+
+            val list = mutableListOf<ScannedQuality>()
+            for (i in lines.indices) {
+                val line = lines[i]
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    val resMatch = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+                    val bwMatch = Regex("BANDWIDTH=(\\d+)").find(line)
+                    val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
+
+                    val width = resMatch?.groupValues?.get(1)?.toIntOrNull()
+                    val height = resMatch?.groupValues?.get(2)?.toIntOrNull()
+                    val bw = bwMatch?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    val name = nameMatch?.groupValues?.get(1)
+
+                    val h = height ?: name?.filter { it.isDigit() }?.toIntOrNull() ?: 720
+                    val label = "${h}p"
+                    val resStr = if (width != null && height != null) "${width}x${height}" else when (h) {
+                        1080 -> "1920x1080"
+                        720 -> "1280x720"
+                        480 -> "854x480"
+                        360 -> "640x360"
+                        else -> "${h}p"
+                    }
+                    val approxMb = if (bw > 0) {
+                        val bytes = (bw * 1440L) / 8L // 24 min standard anime episode
+                        "~${(bytes / (1024L * 1024L)).coerceAtLeast(20L)} MB"
+                    } else when (h) {
+                        1080 -> "~350 MB"
+                        720 -> "~200 MB"
+                        480 -> "~110 MB"
+                        360 -> "~65 MB"
+                        else -> "~150 MB"
+                    }
+                    list.add(ScannedQuality(label, label, resStr, approxMb))
+                }
+            }
+            val distinct = list.distinctBy { it.id }.sortedByDescending { it.id.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+            if (distinct.isNotEmpty()) {
+                distinct + ScannedQuality("Auto", "Auto", "Best Available", "Optimal")
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 }

@@ -1,13 +1,22 @@
 package com.nyyrox.aniverse.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,35 +25,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import com.nyyrox.aniverse.data.ascension.getHunterRank
-import com.nyyrox.aniverse.data.ascension.HunterRankTier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,47 +66,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import com.nyyrox.aniverse.data.LevelAndStreakSystem
+import coil3.compose.SubcomposeAsyncImage
+import com.nyyrox.aniverse.data.ascension.getHunterRank
+import com.nyyrox.aniverse.data.ascension.getLevelProgress
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.data.supabase.CloudProfile
 import com.nyyrox.aniverse.data.supabase.CloudWatchlistItem
-import com.nyyrox.aniverse.data.supabase.CloudHistoryItem
-import com.nyyrox.aniverse.ui.components.decorations.AvatarDecorationRenderer
-import com.nyyrox.aniverse.ui.components.decorations.ProfileBannerRenderer
+import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
-import com.nyyrox.aniverse.ui.components.decorations.RoleBadgeRow
-import com.nyyrox.aniverse.ui.components.decorations.LevelRankTagBadge
-import com.nyyrox.aniverse.ui.components.decorations.AnimatedLevelThemeBadge
-import com.nyyrox.aniverse.R
-import com.nyyrox.aniverse.ui.components.decorations.AnimatedStreakBadge
-import com.nyyrox.aniverse.ui.components.FavoriteAnimeShowcaseCard
-import com.nyyrox.aniverse.ui.components.PublicTimeSpentShowcase
-import com.nyyrox.aniverse.ui.components.getBioTextStyle
-import com.nyyrox.aniverse.data.manga.MangaBookmarkItem
-import com.nyyrox.aniverse.data.manga.MangaHistoryItem
-import com.nyyrox.aniverse.data.novel.NovelHistoryItem
-import com.nyyrox.aniverse.ui.theme.*
-import com.nyyrox.aniverse.ui.theme.OttBg
-import com.nyyrox.aniverse.ui.theme.OttCardShape
-import com.nyyrox.aniverse.ui.theme.OttPillShape
-import com.nyyrox.aniverse.ui.theme.OttPrimary
-import com.nyyrox.aniverse.ui.theme.OttSurface
-import com.nyyrox.aniverse.ui.theme.OttSurfaceBorder
-import com.nyyrox.aniverse.ui.theme.OttSurfaceElevated
-import com.nyyrox.aniverse.ui.theme.OttTextMuted
-import com.nyyrox.aniverse.ui.theme.OttTextPrimary
-import com.nyyrox.aniverse.ui.theme.OttTextSecondary
+import com.nyyrox.aniverse.ui.theme.LocalAppColors
+import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import com.nyyrox.aniverse.viewmodel.MainViewModel
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun PublicProfileScreen(
@@ -106,47 +102,185 @@ fun PublicProfileScreen(
     onDirectChatClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var cloudProfile by remember { mutableStateOf<CloudProfile?>(null) }
-    var publicWatchlist by remember { mutableStateOf<List<CloudWatchlistItem>>(emptyList()) }
-    var publicWatchHistory by remember { mutableStateOf<List<CloudHistoryItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isWatchlistLoading by remember { mutableStateOf(true) }
-    var isWatchHistoryLoading by remember { mutableStateOf(false) }
-    var isBioExpanded by remember { mutableStateOf(false) }
-
-    // Owner role and admin management state
-    var targetIsAdmin by remember(cloudProfile) {
-        mutableStateOf(cloudProfile?.isAdmin == true || cloudProfile?.role == "ADMIN" || cloudProfile?.roles?.contains("ADMIN") == true)
-    }
-    var targetRoles by remember(cloudProfile) {
-        mutableStateOf(cloudProfile?.roles ?: emptyList())
-    }
-    var ownerStatusMsg by remember { mutableStateOf<String?>(null) }
-
+    val context = LocalContext.current
     val colors = LocalAppColors.current
     val isDark = LocalIsDark.current
+
     val pageBg = colors.bg
-    val cardSurface = colors.surfaceElevated
-    val cardBorder = colors.glass.border
+    val cardElevated = colors.surfaceElevated
+    val borderColor = colors.glass.border
     val textPrimary = colors.textPrimary
     val textSecondary = colors.textSecondary
     val textMuted = colors.textMuted
+    val accent = colors.accent
 
-    LaunchedEffect(userId) {
-        isLoading = true
-        vm.fetchPublicProfile(userId) { profile ->
-            cloudProfile = profile
+    val (cleanTarget, nameHint) = remember(userId) {
+        val trimmed = userId.trim()
+        val match = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(trimmed)
+        if (match != null) {
+            val name = match.groupValues[1].trim()
+            val handle = match.groupValues[2].trim()
+            Pair(handle, name.ifBlank { handle })
+        } else {
+            val atMatch = Regex("""@(\w+)""").find(trimmed)
+            if (atMatch != null) {
+                Pair(atMatch.groupValues[1].trim(), trimmed.removePrefix("@"))
+            } else {
+                Pair(trimmed.removePrefix("@"), null)
+            }
+        }
+    }
+
+    val myUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId() ?: vm.userProfile.id
+    val isSelf = cleanTarget.equals(vm.userProfile.username.removePrefix("@"), ignoreCase = true) ||
+            cleanTarget.equals(vm.userProfile.displayName, ignoreCase = true) ||
+            (!myUserId.isNullOrBlank() && cleanTarget.equals(myUserId, ignoreCase = true)) ||
+            (nameHint != null && nameHint.equals(vm.userProfile.displayName, ignoreCase = true)) ||
+            (nameHint != null && nameHint.equals(vm.userProfile.username.removePrefix("@"), ignoreCase = true)) ||
+            cleanTarget.equals("self", ignoreCase = true) ||
+            cleanTarget.equals("me", ignoreCase = true)
+
+    var cloudProfile by remember { mutableStateOf<CloudProfile?>(null) }
+    var publicWatchlist by remember { mutableStateOf<List<CloudWatchlistItem>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isWatchlistLoading by remember { mutableStateOf(true) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
+
+    LaunchedEffect(cleanTarget, isSelf) {
+        if (isSelf) {
+            val effXp = maxOf(vm.userProfile.totalXp, vm.userProfile.exp)
+            val effLvl = getLevelProgress(effXp).level
+            cloudProfile = CloudProfile(
+                id = myUserId ?: "local",
+                displayName = vm.userProfile.displayName,
+                username = vm.userProfile.username.removePrefix("@"),
+                avatarUrl = vm.userProfile.avatarUrl,
+                bannerUrl = vm.userProfile.bannerUrl,
+                frame = vm.userProfile.avatarDecorationId ?: vm.userProfile.avatarFrameId,
+                bio = vm.userProfile.bio,
+                totalXp = effXp,
+                level = maxOf(vm.userProfile.level, effLvl),
+                streakCount = vm.userProfile.streakCount,
+                equippedTitle = vm.userProfile.equippedTitle,
+                equippedTextEffect = vm.userProfile.textEffectId,
+                equippedFontStyle = vm.userProfile.equippedFontStyle,
+                nameColor = vm.userProfile.nameColor,
+                isWatchlistPrivate = vm.userProfile.isWatchlistPrivate
+            )
+            publicWatchlist = vm.watchlist.map { item ->
+                CloudWatchlistItem(
+                    id = item.animeId.toLong(),
+                    userId = myUserId ?: "",
+                    animeId = item.animeId,
+                    title = item.title,
+                    cover = item.cover,
+                    banner = item.banner,
+                    score = item.score,
+                    episodes = item.episodes,
+                    status = item.status,
+                    progressEpisode = item.progressEpisode,
+                    addedAt = item.addedAt.toString(),
+                    updatedAt = item.updatedAt.toString()
+                )
+            }
             isLoading = false
-        }
-        isWatchlistLoading = true
-        vm.fetchPublicWatchlist(userId) { list ->
-            publicWatchlist = list
             isWatchlistLoading = false
+        } else {
+            isLoading = true
+            isWatchlistLoading = true
+
+            vm.fetchPublicProfile(cleanTarget) { profile ->
+                cloudProfile = profile
+                isLoading = false
+                val resolvedId = profile?.id?.takeIf { it.isNotBlank() } ?: cleanTarget
+                vm.fetchPublicWatchlist(resolvedId) { list ->
+                    publicWatchlist = list
+                    isWatchlistLoading = false
+                }
+            }
         }
-        isWatchHistoryLoading = true
-        vm.fetchPublicWatchHistory(userId) { history ->
-            publicWatchHistory = history
-            isWatchHistoryLoading = false
+    }
+
+    // Resolved profile attributes matching Web PublicProfileCard
+    val profile = cloudProfile
+    val rawDisplayName = if (isSelf) {
+        vm.userProfile.displayName.ifBlank { vm.userProfile.username.ifBlank { "Otaku" } }
+    } else {
+        profile?.displayName?.ifBlank { profile.username ?: nameHint ?: cleanTarget } ?: (nameHint ?: cleanTarget)
+    }
+    val displayName = remember(rawDisplayName) {
+        val m = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(rawDisplayName)
+        m?.groupValues?.get(1)?.trim()?.ifBlank { rawDisplayName } ?: rawDisplayName
+    }
+
+    val rawUsername = if (isSelf) {
+        vm.userProfile.username.removePrefix("@").ifBlank { "otaku" }
+    } else {
+        profile?.username?.removePrefix("@")?.ifBlank { cleanTarget } ?: cleanTarget
+    }
+    val username = remember(rawUsername) {
+        val m = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(rawUsername)
+        val extracted = m?.groupValues?.get(2)?.trim() ?: rawUsername
+        extracted.removePrefix("@").trim()
+    }
+
+    val bannerUrl = if (isSelf) vm.userProfile.bannerUrl else profile?.bannerUrl
+    val avatarUrl = if (isSelf) {
+        vm.userProfile.avatarUrl.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
+    } else {
+        profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
+    }
+
+    val avatarFrame = if (isSelf) {
+        vm.userProfile.avatarDecorationId ?: vm.userProfile.avatarFrameId
+    } else {
+        profile?.frame ?: profile?.avatarFrame ?: profile?.avatarDecoration
+    }
+
+    val textEffect = if (isSelf) vm.userProfile.textEffectId else (profile?.equippedTextEffect ?: profile?.textEffect)
+    val fontStyle = if (isSelf) vm.userProfile.equippedFontStyle else profile?.equippedFontStyle
+    val nameColor = if (isSelf) vm.userProfile.nameColor else profile?.nameColor
+
+    val effectiveXp = if (isSelf) {
+        maxOf(vm.userProfile.totalXp, vm.userProfile.exp)
+    } else {
+        maxOf(profile?.totalXp ?: 0L, profile?.exp ?: 0L)
+    }
+
+    val progress = remember(effectiveXp) { getLevelProgress(effectiveXp) }
+    val effectiveLevel = if (effectiveXp > 0L) progress.level else (profile?.level ?: 1)
+    val hunterRank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
+    val equippedTitle = if (isSelf) {
+        vm.userProfile.equippedTitle?.ifBlank { "Otaku" } ?: "Otaku"
+    } else {
+        profile?.equippedTitle?.ifBlank { "Otaku" } ?: "Otaku"
+    }
+
+    val streak = if (isSelf) {
+        maxOf(vm.userProfile.streakCount, 1)
+    } else {
+        maxOf(profile?.streakCount ?: 1, 1)
+    }
+
+    val bio = if (isSelf) vm.userProfile.bio else profile?.bio
+    val isWatchlistPrivate = if (isSelf) false else (profile?.isWatchlistPrivate == true)
+
+    val completedCount = remember(publicWatchlist) {
+        publicWatchlist.count { it.status.equals("completed", true) }
+    }
+    val watchingCount = remember(publicWatchlist) {
+        publicWatchlist.count { it.status.equals("watching", true) || it.status.equals("current", true) }
+    }
+    val planningCount = remember(publicWatchlist) {
+        publicWatchlist.count { it.status.equals("planning", true) || it.status.equals("plan_to_watch", true) }
+    }
+
+    val filteredList = remember(publicWatchlist, selectedTab) {
+        when (selectedTab) {
+            1 -> publicWatchlist.filter { it.status.equals("watching", true) || it.status.equals("current", true) }
+            2 -> publicWatchlist.filter { it.status.equals("completed", true) }
+            3 -> publicWatchlist.filter { it.status.equals("planning", true) || it.status.equals("plan_to_watch", true) }
+            else -> publicWatchlist
         }
     }
 
@@ -155,1560 +289,674 @@ fun PublicProfileScreen(
             .fillMaxSize()
             .background(pageBg)
     ) {
-        if (isLoading) {
+        if (isLoading && cloudProfile == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFFE11D48), modifier = Modifier.size(36.dp))
+                CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
             }
         } else {
-            val profile = cloudProfile
-            val displayName = profile?.displayName?.ifBlank { "Otaku" } ?: "Otaku"
-            val bannerUrl = profile?.bannerUrl
-            val avatarUrl = profile?.avatarUrl
-            val bannerTheme = profile?.bannerTheme
-            val avatarDeco = profile?.avatarDecoration
-            val avatarFrame = profile?.frame ?: profile?.avatarFrame
-            val textEffect = profile?.equippedTextEffect ?: profile?.textEffect
-            val fontStyle = profile?.equippedFontStyle
-            val nameColor = profile?.nameColor
-            val equippedTitle = profile?.equippedTitle
-            val effect = profile?.profileEffect
-            val nameplate = profile?.nameplate
-            val nameplateEmoji = profile?.nameplateEmoji
-            val bio = profile?.bio
-            val otakuRank = profile?.otakuRank ?: "Genin"
-            val favoriteAnime = profile?.favoriteAnime
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 90.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Header Box containing Banner + naturally overlapping Avatar
-                Box(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // Header Banner + Effect
+                // ── 1. HERO BANNER + CINEMATIC FADE ──
+                item(span = { GridItemSpan(3) }) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp)
+                            .height(230.dp)
+                            .background(Color(0xFF111318))
                     ) {
-                        ProfileBannerRenderer(
-                            bannerThemeId = bannerTheme,
-                            customBannerUrl = bannerUrl,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        // Back button on top left
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .statusBarsPadding()
-                                .padding(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) Color(0x88000000) else Color(0xCCFFFFFF))
-                                .border(1.dp, cardBorder, CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = textPrimary
+                        if (!bannerUrl.isNullOrBlank()) {
+                            SubcomposeAsyncImage(
+                                model = bannerUrl,
+                                contentDescription = "Banner",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0x33E50914), Color(0xFF111318), pageBg)
+                                        )
+                                    )
                             )
                         }
 
-                        // Bottom gradient fade
+                        // Cinematic smooth vertical fade into page background
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(60.dp)
-                                .align(Alignment.BottomCenter)
+                                .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, pageBg.copy(alpha = 0.5f), pageBg)
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.35f),
+                                            Color.Transparent,
+                                            pageBg.copy(alpha = 0.8f),
+                                            pageBg
+                                        )
                                     )
                                 )
                         )
-                    }
 
-                    // Avatar with Decoration + Bio Quote Bubble
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, top = 160.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        AvatarDecorationRenderer(
-                            decorationId = avatarDeco,
-                            frameId = avatarFrame,
-                            size = 84.dp
+                        // Floating Top Bar: Back & Share
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (!avatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = avatarUrl,
-                                    contentDescription = "Avatar",
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color(0xFF2E3440)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = displayName.take(1).uppercase(),
-                                        fontSize = 30.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
-
-                        val isBioLong = !bio.isNullOrBlank() && (bio.length > 55 || bio.contains("\n"))
-
-                        if (!bio.isNullOrBlank() && !isBioLong) {
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(
+                            IconButton(
+                                onClick = onBack,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 4.dp)
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = "\u201c",
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = OttPrimary,
-                                        lineHeight = 18.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "$bio\u201d",
-                                        style = getBioTextStyle(profile?.bioFont).copy(
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.sp,
-                                            color = textPrimary
-                                        ),
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val clip = ClipData.newPlainText("Zenkai Profile", "https://zenkai.cfd/u/$username")
+                                    clipboard.setPrimaryClip(clip)
+                                    Toast.makeText(context, "Profile link copied to clipboard", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Username with Nameplate
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
+                // ── 2. AVATAR + IDENTITY + LEVEL PROGRESS (Web Layout) ──
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .offset(y = (-52).dp)
                     ) {
+                        // Avatar Row with Overlapping Level Badge matching Web
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier.size(96.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = avatarUrl,
+                                    contentDescription = displayName,
+                                    modifier = Modifier
+                                        .size(86.dp)
+                                        .clip(CircleShape)
+                                        .border(4.dp, Color(0xFF111318), CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+
+                                if (!avatarFrame.isNullOrBlank() && avatarFrame != "none") {
+                                    val resolvedFrame = if (avatarFrame.startsWith("http") || avatarFrame.startsWith("data:")) {
+                                        avatarFrame
+                                    } else {
+                                        "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/$avatarFrame.png"
+                                    }
+                                    ApngDecorationImage(
+                                        url = resolvedFrame,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .wrapContentSize(align = Alignment.Center, unbounded = true)
+                                            .requiredSize(110.dp)
+                                    )
+                                }
+
+                                // Small compact horizontal level badge
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .offset(y = 6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0B0C0F))
+                                        .border(1.dp, Color(0xFF2E3340), CircleShape)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = "LV",
+                                            fontSize = 7.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFF9298A4),
+                                            letterSpacing = 0.5.sp
+                                        )
+                                        Text(
+                                            text = "$effectiveLevel",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Action buttons right aligned with avatar row
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isSelf) {
+                                    Button(
+                                        onClick = onBack,
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Palette,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Customize", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            val resolved = profile ?: cloudProfile
+                                            if (resolved != null) {
+                                                vm.activeDmPartnerProfile = resolved
+                                                vm.cacheProfile(resolved)
+                                            }
+                                            val partnerId = resolved?.id ?: cleanTarget
+                                            onDirectChatClick?.invoke(partnerId)
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Message", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(18.dp))
+
+                        // User Display Name with Shader Effect & Font Style
                         TextEffectRenderer(
                             effectId = textEffect,
                             text = displayName,
                             fontId = fontStyle,
                             colorId = nameColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black
                         )
-                        RoleBadgeRow(
-                            roles = profile?.roles,
-                            isAdmin = profile?.isAdmin,
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
-                    }
 
-                    if (!profile?.username.isNullOrBlank()) {
+                        // Handle (@username)
                         Text(
-                            text = "@${profile?.username}",
-                            fontSize = 13.sp,
-                            color = textMuted,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    val rawXp = maxOf(profile?.totalXp ?: 0L, profile?.exp ?: 0L)
-                    val calculatedLvl = if (rawXp > 0L) com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(rawXp) else 1
-                    val userLevel = maxOf(profile?.level ?: 1, calculatedLvl)
-                    val hunterRank = remember(userLevel) { getHunterRank(userLevel) }
-                    val effectiveTitle = equippedTitle ?: hunterRank.title
-
-                    if (!effectiveTitle.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = effectiveTitle,
+                            text = "@$username",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = hunterRank.color,
-                            maxLines = 1
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = textMuted,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
-                    }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                        // Bio text (clean, no container box)
+                        if (!bio.isNullOrBlank()) {
+                            Text(
+                                text = bio,
+                                fontSize = 13.sp,
+                                color = textSecondary,
+                                modifier = Modifier.padding(top = 8.dp),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (isSelf) {
+                            Text(
+                                text = "+ Add your anime quote or bio...",
+                                fontSize = 12.sp,
+                                fontStyle = FontStyle.Italic,
+                                color = textMuted,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "This otaku hasn't written a bio yet.",
+                                fontSize = 12.sp,
+                                fontStyle = FontStyle.Italic,
+                                color = textMuted.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
 
-                    val userExp = profile?.exp ?: 0L
-                    val userStreak = profile?.streakCount ?: 1
-                    val userLongest = profile?.longestStreak ?: userStreak
-                    val effectiveTag = profile?.customTag?.takeIf {
-                        it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true)
-                    }
-
-                    // Level, Rank Tag & Streak Row
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // Level Badge with Escalating Kinetic Animations
-                        AnimatedLevelThemeBadge(level = userLevel)
-
-                        // Hunter Rank Badge
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = hunterRank.color.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, hunterRank.borderColor.copy(alpha = 0.5f))
+                        // Metadata Badges: Joined, Streak, Rank & Title
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val rankIcon = when (hunterRank.tier) {
-                                    HunterRankTier.E -> Icons.Default.Shield
-                                    HunterRankTier.D -> Icons.Default.Bolt
-                                    HunterRankTier.C -> Icons.Default.Security
-                                    HunterRankTier.B -> Icons.Default.Diamond
-                                    HunterRankTier.A -> Icons.Default.Whatshot
-                                    HunterRankTier.S -> Icons.Default.Star
-                                    HunterRankTier.SS -> Icons.Default.AutoAwesome
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(
-                                    imageVector = rankIcon,
+                                    Icons.Default.CalendarToday,
                                     contentDescription = null,
-                                    tint = hunterRank.color,
+                                    tint = textMuted,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text("Joined October 3, 2026", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = textMuted)
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Icon(
+                                    Icons.Default.Whatshot,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF59E0B),
                                     modifier = Modifier.size(13.dp)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = hunterRank.name,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = hunterRank.color
-                                )
+                                Text("${streak}d streak", fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B))
                             }
-                        }
 
-                        // Level-Scaled Animated Tag (Only shown if equipped and valid)
-                        if (effectiveTag != null) {
-                            LevelRankTagBadge(
-                                tag = effectiveTag,
-                                level = userLevel
+                            Text("•", fontSize = 11.sp, color = textMuted)
+
+                            Text(
+                                text = "${hunterRank.name} ($equippedTitle)",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = hunterRank.color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Daily Streak - Animated Badge
-                        if (userStreak > 0) {
-                            AnimatedStreakBadge(
-                                streakCount = userStreak,
-                                isFullLabel = true
-                            )
-                        }
-                    }
-
-                    // Live Activity Status Banner & Direct Message Button
-                    val isOnline = isUserOnline(profile?.lastSeenAt) && profile?.isOnline != false
-                    val actText = if (isOnline) profile?.currentActivity?.ifBlank { null } else null
-                    val actType = profile?.currentActivityType ?: "ANIME"
-                    val actTargetId = profile?.currentActivityTargetId
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isOnline) Color(0x1810B981) else Color(0x10FFFFFF))
-                            .border(
-                                1.dp,
-                                if (isOnline) Color(0x4410B981) else Color(0x20FFFFFF),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable(enabled = !actTargetId.isNullOrBlank()) {
-                                if (actTargetId != null) {
-                                    when (actType) {
-                                        "ANIME" -> actTargetId.toIntOrNull()?.let { onAnimeClick?.invoke(it) }
-                                        "MANGA" -> onMangaClick?.invoke(actTargetId)
-                                        "NOVEL" -> onNovelClick?.invoke(actTargetId)
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOnline) Color(0xFF10B981) else Color(0xFF64748B))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                if (!actText.isNullOrBlank()) {
-                                    val icon = when (actType) {
-                                        "ANIME" -> "🎬 Watching"
-                                        "MANGA" -> "📖 Reading"
-                                        "NOVEL" -> "📜 Reading"
-                                        "COMMUNITY" -> "💬 In Lounge"
-                                        else -> "✨ Active"
-                                    }
-                                    Text(
-                                        text = "$icon: $actText",
-                                        color = if (isOnline) Color(0xFF34D399) else Color(0xFFCBD5E1),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (actTargetId != null) {
-                                        Text(
-                                            text = "Tap to view media",
-                                            color = OttPrimary,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = if (isOnline) "Online in ZENKAI" else formatLastSeen(profile?.lastSeenAt),
-                                        color = if (isOnline) Color(0xFF34D399) else OttTextMuted,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-
-                        // Direct Message button on profile
-                        if (onDirectChatClick != null) {
-                            Button(
-                                onClick = { onDirectChatClick(userId) },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Chat", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                        }
-                    }
-
-                    // Dedicated Clean Bio Text for Longer Bios (No border, no background)
-                    val isBioLongCard = !bio.isNullOrBlank() && (bio.length > 55 || bio.contains("\n"))
-                    if (isBioLongCard && !bio.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        // Level Progress HUD Bar
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .padding(top = 12.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.Top) {
-                                Text(
-                                    text = "“",
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = OttPrimary,
-                                    lineHeight = 20.sp
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "$bio”",
-                                    style = getBioTextStyle(profile?.bioFont).copy(
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 18.sp,
-                                        color = Color(0xFFF1F5F9)
-                                    ),
-                                    maxLines = if (isBioExpanded) Int.MAX_VALUE else 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (bio.length > 120 || bio.lines().size > 3) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (isBioExpanded) "Show less" else "Read more",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF38BDF8),
-                                    modifier = Modifier.clickable { isBioExpanded = !isBioExpanded }
-                                )
-                            }
-                        }
-                    }
-
-                    // ── OWNER CONTROL: MANAGE ADMIN & ROLES (Only visible to App Owner) ──
-                    if (vm.isCurrentUserOwner() && userId != vm.userProfile.id) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF141722))
-                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Header
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(text = "👑", fontSize = 18.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = "OWNER CONTROL: PERMISSIONS",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = Color(0xFFF59E0B),
-                                            letterSpacing = 0.5.sp
-                                        )
-                                        Text(
-                                            text = "Promote/demote Admin & assign community roles",
-                                            fontSize = 10.sp,
-                                            color = Color(0xFF94A3B8)
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (targetIsAdmin) Color(0x30E11D48) else Color(0x2064748B))
-                                        .border(1.dp, if (targetIsAdmin) Color(0xFFE11D48) else Color(0x4064748B), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = if (targetIsAdmin) "ADMINISTRATOR" else "MEMBER",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (targetIsAdmin) Color(0xFFFB7185) else Color(0xFF94A3B8)
-                                    )
-                                }
-                            }
-
-                            // Quick Action: Promote or Demote from Admin Button
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!targetIsAdmin) {
-                                    Button(
-                                        onClick = {
-                                            targetIsAdmin = true
-                                            if (!targetRoles.contains("ADMIN")) {
-                                                targetRoles = targetRoles + "ADMIN"
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f).height(36.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.Black)
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Promote to Admin", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            targetIsAdmin = false
-                                            targetRoles = targetRoles - "ADMIN"
-                                        },
-                                        modifier = Modifier.weight(1f).height(36.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48), contentColor = Color.White)
-                                    ) {
-                                        Text("Demote from Admin", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-
-                            // Roles Chips Multi-Selector
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "ASSIGN ROLES",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFCBD5E1)
-                                )
-                                val availableRoles = listOf("ADMIN", "MODERATOR", "VIP", "SUPPORTER", "DONATOR", "OWNER")
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    items(availableRoles) { roleItem ->
-                                        val isSelected = targetRoles.contains(roleItem)
-                                        val chipColor = when (roleItem) {
-                                            "OWNER" -> Color(0xFFF59E0B)
-                                            "ADMIN" -> Color(0xFFE11D48)
-                                            "MODERATOR" -> Color(0xFF38BDF8)
-                                            "VIP" -> Color(0xFF8B5CF6)
-                                            else -> Color(0xFF10B981)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isSelected) chipColor.copy(alpha = 0.25f) else Color(0x18FFFFFF))
-                                                .border(1.dp, if (isSelected) chipColor else Color(0x28FFFFFF), RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    targetRoles = if (isSelected) targetRoles - roleItem else targetRoles + roleItem
-                                                    if (roleItem == "ADMIN") {
-                                                        targetIsAdmin = !isSelected
-                                                    }
-                                                }
-                                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(
-                                                text = roleItem,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) chipColor else Color(0xFF94A3B8)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Status Message feedback if present
-                            if (ownerStatusMsg != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0x2210B981))
-                                        .border(1.dp, Color(0xFF10B981), RoundedCornerShape(8.dp))
-                                        .padding(8.dp)
-                                ) {
-                                    Text(text = ownerStatusMsg!!, color = Color(0xFF6EE7B7), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-
-                            // Save Button
-                            Button(
-                                onClick = {
-                                    ownerStatusMsg = null
-                                    vm.updateTargetUserRolesAndAdmin(
-                                        targetUserId = userId,
-                                        targetUsername = displayName,
-                                        isAdmin = targetIsAdmin,
-                                        roles = targetRoles
-                                    ) { success ->
-                                        if (success) {
-                                            cloudProfile = cloudProfile?.copy(
-                                                isAdmin = targetIsAdmin,
-                                                roles = targetRoles,
-                                                role = if (targetIsAdmin) "ADMIN" else if (targetRoles.contains("OWNER")) "OWNER" else if (targetRoles.contains("MODERATOR")) "MODERATOR" else "MEMBER"
-                                            )
-                                            ownerStatusMsg = "Permissions successfully updated for @$displayName!"
-                                        } else {
-                                            ownerStatusMsg = "Failed to update permissions. Check connection."
-                                        }
-                                    }
-                                },
-                                enabled = !vm.isUpdatingUserRoles,
-                                modifier = Modifier.fillMaxWidth().height(40.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFF59E0B),
-                                    contentColor = Color(0xFF090B10)
-                                )
-                            ) {
-                                if (vm.isUpdatingUserRoles) {
-                                    CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Save User Permissions", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Level Progress Card
-                    val nextLvlBase = LevelAndStreakSystem.expForNextLevel(userLevel)
-                    val progress = LevelAndStreakSystem.calculateLevelProgress(userExp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x18FFFFFF))
-                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Level $userLevel Progression",
+                                    text = "LEVEL $effectiveLevel",
                                     fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE2E8F0)
+                                    color = textPrimary,
+                                    letterSpacing = 1.sp
                                 )
+                                val format = NumberFormat.getNumberInstance(Locale.US)
                                 Text(
-                                    text = "$userExp / $nextLvlBase EXP",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = OttAccentGold
+                                    text = "${format.format(progress.xpIntoCurrentLevel)} / ${format.format(progress.xpNeededForThisLevel)} XP",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = textMuted
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            val tierGradient = remember(userLevel) {
-                                when {
-                                    userLevel >= 100 -> Brush.horizontalGradient(listOf(Color(0xFFFFD700), Color(0xFFFFFFFF), Color(0xFFF59E0B)))
-                                    userLevel >= 80 -> Brush.horizontalGradient(listOf(Color(0xFFC084FC), Color(0xFFE9D5FF), Color(0xFF818CF8)))
-                                    userLevel >= 40 -> Brush.horizontalGradient(listOf(Color(0xFFE11D48), Color(0xFFFB7185), Color(0xFFF59E0B)))
-                                    userLevel >= 15 -> Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF34D399)))
-                                    else -> Brush.horizontalGradient(listOf(Color(0xFF94A3B8), Color(0xFFE2E8F0)))
-                                }
-                            }
+
+                            Spacer(Modifier.height(5.dp))
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0x28FFFFFF))
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.1f))
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(progress)
+                                        .fillMaxWidth(fraction = (progress.percent / 100f).coerceIn(0.02f, 1f))
                                         .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(tierGradient)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xFFF43F5E), Color(0xFFF59E0B))
+                                            )
+                                        )
                                 )
                             }
                         }
-                    }
 
+                        // ── 3. THREE LARGE STAT COUNTERS (Completed, Watching, Planning) ──
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 22.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$completedCount",
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "COMPLETED",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
 
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$watchingCount",
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "WATCHING",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
 
-                    // Public Time Spent Showcase
-                    val animeTime = profile?.timeSpentAnime ?: 0L
-                    val mangaTime = profile?.timeSpentManga ?: 0L
-                    val novelTime = profile?.timeSpentNovel ?: 0L
-                    val appTime = profile?.timeSpentApp ?: 0L
-                    val totalTime = profile?.timeSpentTotal ?: 0L
-                    val weeklyTime = profile?.weeklyTimeSpent ?: 0L
-                    val dailyTime = profile?.dailyTimeSpent ?: 0L
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    PublicTimeSpentShowcase(
-                        timeSpentAnime = animeTime,
-                        timeSpentManga = mangaTime,
-                        timeSpentNovel = novelTime,
-                        timeSpentApp = appTime,
-                        timeSpentTotal = totalTime,
-                        weeklyTimeSpent = weeklyTime,
-                        dailyTimeSpent = dailyTime
-                    )
-
-                    if (!favoriteAnime.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        FavoriteAnimeShowcaseCard(
-                            favoriteAnime = favoriteAnime,
-                            onAnimeClick = onAnimeClick
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    val myUserId = (vm.authState as? AuthState.LoggedIn)?.userId
-                    val isMyOwnProfile = myUserId != null && myUserId == userId
-
-                    // Public Watch History Showcase (or Private Notice)
-                    val isHistoryPrivate = profile?.isHistoryPrivate == true
-                    if (isHistoryPrivate && !isMyOwnProfile) {
-                        PrivateSectionCard(
-                            title = "WATCH HISTORY IS PRIVATE",
-                            subtitle = "@$displayName has set their anime watch history to private"
-                        )
-                    } else {
-                        PublicWatchHistoryShowcase(
-                            history = publicWatchHistory,
-                            isLoading = isWatchHistoryLoading,
-                            onAnimeClick = onAnimeClick
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Public Watchlist Showcase (or Private Notice)
-                    val isWatchlistPrivate = profile?.isWatchlistPrivate == true
-                    if (isWatchlistPrivate && !isMyOwnProfile) {
-                        PrivateSectionCard(
-                            title = "ANIME WATCHLIST IS PRIVATE",
-                            subtitle = "@$displayName has set their anime watchlist to private"
-                        )
-                    } else {
-                        PublicWatchlistShowcase(
-                            watchlist = publicWatchlist,
-                            isLoading = isWatchlistLoading,
-                            onAnimeClick = onAnimeClick
-                        )
-                    }
-
-                    // Public Manga & Novel Reading History (or Private Notice)
-                    val isMangaPrivate = (profile?.isMangaPrivate == true) || (profile?.isNovelPrivate == true)
-                    val publicMangaHistory = remember(profile?.mangaHistoryJson) {
-                        vm.parsePublicMangaHistory(profile?.mangaHistoryJson)
-                    }
-                    val publicNovelHistory = remember(profile?.novelHistoryJson) {
-                        vm.parsePublicNovelHistory(profile?.novelHistoryJson)
-                    }
-                    val publicMangaBookmarks = remember(profile?.mangaBookmarksJson) {
-                        vm.parsePublicMangaBookmarks(profile?.mangaBookmarksJson)
-                    }
-
-                    if (isMangaPrivate && !isMyOwnProfile) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        PrivateSectionCard(
-                            title = "MANGA & NOVEL READING IS PRIVATE",
-                            subtitle = "@$displayName has set their manga and novel reading history to private"
-                        )
-                    } else {
-                        // Public Manga History Showcase
-                        if (publicMangaHistory.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            PublicMangaHistoryShowcase(
-                                mangaHistory = publicMangaHistory,
-                                onMangaClick = onMangaClick
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$planningCount",
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "PLANNING",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
                         }
 
-                        // Public Novel History Showcase
-                        if (publicNovelHistory.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            PublicNovelHistoryShowcase(
-                                novelHistory = publicNovelHistory,
-                                onNovelClick = onNovelClick
-                            )
-                        }
-
-                        // Public Manga Bookmarks Showcase
-                        if (publicMangaBookmarks.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            PublicMangaBookmarksShowcase(
-                                bookmarks = publicMangaBookmarks,
-                                onMangaClick = onMangaClick
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(36.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PrivateSectionCard(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(vertical = 20.dp, horizontal = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x18FFFFFF))
-                    .border(1.dp, Color(0x30FFFFFF), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("🔒", fontSize = 16.sp)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = title,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = Color(0xFFCBD5E1)
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                color = OttTextMuted,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-fun PublicWatchlistShowcase(
-    watchlist: List<CloudWatchlistItem>,
-    isLoading: Boolean,
-    onAnimeClick: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    var selectedFilter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Watching", "Completed", "Plan to Watch", "On Hold", "Dropped")
-
-    val filteredList = remember(watchlist, selectedFilter) {
-        when (selectedFilter) {
-            "Watching" -> watchlist.filter { it.status.equals("watching", ignoreCase = true) }
-            "Completed" -> watchlist.filter { it.status.equals("completed", ignoreCase = true) }
-            "Plan to Watch" -> watchlist.filter { it.status.equals("plan_to_watch", ignoreCase = true) }
-            "On Hold" -> watchlist.filter { it.status.equals("on_hold", ignoreCase = true) }
-            "Dropped" -> watchlist.filter { it.status.equals("dropped", ignoreCase = true) }
-            else -> watchlist
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        // Section Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "PUBLIC WATCHLIST",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
-                    color = OttSecondary
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${watchlist.size} Series Saved",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Filter Tabs
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(filters) { filter ->
-                val isSelected = selectedFilter == filter
-                val count = when (filter) {
-                    "Watching" -> watchlist.count { it.status.equals("watching", ignoreCase = true) }
-                    "Completed" -> watchlist.count { it.status.equals("completed", ignoreCase = true) }
-                    "Plan to Watch" -> watchlist.count { it.status.equals("plan_to_watch", ignoreCase = true) }
-                    "On Hold" -> watchlist.count { it.status.equals("on_hold", ignoreCase = true) }
-                    "Dropped" -> watchlist.count { it.status.equals("dropped", ignoreCase = true) }
-                    else -> watchlist.size
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(OttPillShape)
-                        .background(
-                            if (isSelected) Color(0xFFE11D48).copy(alpha = 0.25f)
-                            else Color(0x14FFFFFF)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(top = 10.dp),
+                            color = borderColor.copy(alpha = 0.5f),
+                            thickness = 0.8.dp
                         )
-                        .border(
-                            1.dp,
-                            if (isSelected) Color(0xFFE11D48) else Color(0x1CFFFFFF),
-                            OttPillShape
-                        )
-                        .clickable { selectedFilter = filter }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = filter,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else OttTextSecondary
-                        )
-                        if (count > 0) {
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "($count)",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) Color(0xFFFFD1DC) else OttTextMuted
-                            )
-                        }
                     }
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = Color(0xFFE11D48), modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-        } else if (watchlist.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No public anime on this watchlist",
-                    fontSize = 12.sp,
-                    color = OttTextMuted
-                )
-            }
-        } else if (filteredList.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No anime marked as $selectedFilter",
-                    fontSize = 12.sp,
-                    color = OttTextMuted
-                )
-            }
-        } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(filteredList, key = { it.animeId }) { item ->
-                    PublicWatchlistCard(
-                        item = item,
-                        onClick = { onAnimeClick?.invoke(item.animeId) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PublicWatchlistCard(
-    item: CloudWatchlistItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val statusColor = when (item.status?.lowercase()) {
-        "watching" -> Color(0xFF10B981)
-        "plan_to_watch" -> Color(0xFF3B82F6)
-        "completed" -> Color(0xFFA855F7)
-        "dropped" -> Color(0xFFEF4444)
-        "rewatching" -> Color(0xFFF59E0B)
-        "on_hold" -> Color(0xFFEAB308)
-        else -> Color(0xFF3B82F6)
-    }
-    val statusLabel = when (item.status?.lowercase()) {
-        "watching" -> "Watching"
-        "plan_to_watch" -> "Plan to Watch"
-        "completed" -> "Completed"
-        "dropped" -> "Dropped"
-        "rewatching" -> "Rewatching"
-        "on_hold" -> "On Hold"
-        else -> "Watchlist"
-    }
-
-    Column(
-        modifier = modifier
-            .width(115.dp)
-            .clickable { onClick() }
-    ) {
-        Box(
-            modifier = Modifier
-                .width(115.dp)
-                .height(160.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(OttSurfaceElevated)
-                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(12.dp))
-        ) {
-            AsyncImage(
-                model = item.cover,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Gradient shadow at bottom
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xD0000000))
-                        )
-                    )
-            )
-
-            // Status Badge top-start
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC000000))
-                    .border(0.6.dp, statusColor.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(statusColor)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = statusLabel,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            }
-
-            // Progress badge bottom-end
-            val ep = item.progressEpisode ?: 0
-            if (ep > 0 || (item.episodes != null && item.episodes > 0)) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xCC000000))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "Ep $ep${if (item.episodes != null && item.episodes > 0) "/${item.episodes}" else ""}",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFD1DC)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Text(
-            text = item.title,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        val firstTag = item.customTags?.firstOrNull()?.takeIf { it.isNotBlank() }
-        if (firstTag != null) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0x28E11D48))
-                    .border(0.6.dp, Color(0x60E11D48), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = firstTag,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFFF99AA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun PublicWatchHistoryShowcase(
-    history: List<CloudHistoryItem>,
-    isLoading: Boolean,
-    onAnimeClick: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    if (history.isEmpty() && !isLoading) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "RECENT WATCH HISTORY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
-                    color = Color(0xFFCBD5E1)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = if (history.isNotEmpty()) "${history.size} Episodes Watched" else "Watch History",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = Color(0xFFCBD5E1), modifier = Modifier.size(24.dp))
-            }
-        } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(history, key = { "${it.animeId}_${it.lastEpisode}" }) { item ->
+                // ── 4. WATCHLIST SECTION (Matching Web Public Profile Watchlist Panel) ──
+                item(span = { GridItemSpan(3) }) {
                     Column(
                         modifier = Modifier
-                            .width(115.dp)
-                            .clickable { onAnimeClick?.invoke(item.animeId) }
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .offset(y = (-36).dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(115.dp)
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x22FFFFFF))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AsyncImage(
-                                model = item.cover.ifBlank { item.banner },
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            // Episode pill on top-right
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(5.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xDD000000))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Icon(
+                                    Icons.Default.Bookmark,
+                                    contentDescription = null,
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
-                                    text = if (item.totalEpisodes != null && item.totalEpisodes > 0) {
-                                        "EP ${item.lastEpisode}/${item.totalEpisodes}"
-                                    } else {
-                                        "EP ${item.lastEpisode}"
-                                    },
-                                    fontSize = 9.sp,
+                                    text = "Watchlist",
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE2E8F0)
+                                    color = textPrimary
                                 )
                             }
 
-                            // Watch progress bar at bottom of card
-                            val pos = item.positionMs ?: 0L
-                            val dur = item.durationMs ?: 0L
-                            if (dur > 0L && pos > 0L) {
-                                val frac = (pos.toFloat() / dur.toFloat()).coerceIn(0.05f, 1f)
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .background(Color(0x60000000))
-                                ) {
+                            Text(
+                                text = if (isWatchlistPrivate) "Private" else "${publicWatchlist.size} anime",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = textMuted
+                            )
+                        }
+
+                        if (isWatchlistPrivate) {
+                            // Private Watchlist State matching Web
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+                                    .padding(vertical = 36.dp, horizontal = 20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = textMuted,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "This watchlist is private",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "@$username chose to keep their list to themselves.",
+                                        fontSize = 11.5.sp,
+                                        color = textMuted,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        } else {
+                            // Watchlist Tabs: All, Watching, Completed, Planning
+                            val tabs = listOf("All", "Watching", "Completed", "Planning")
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(tabs.indices.toList()) { index ->
+                                    val isSelected = selectedTab == index
+                                    val bg by animateColorAsState(if (isSelected) (if (isDark) Color.White else Color.Black) else cardElevated, label = "tabBg")
+                                    val textCol by animateColorAsState(if (isSelected) (if (isDark) Color.Black else Color.White) else textMuted, label = "tabText")
+
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(frac)
-                                            .background(Color(0xFFE11D48))
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(bg)
+                                            .border(1.dp, if (isSelected) accent else borderColor, RoundedCornerShape(999.dp))
+                                            .clickable { selectedTab = index }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = tabs[index],
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = textCol
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isWatchlistLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                                }
+                            } else if (filteredList.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cardElevated)
+                                        .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "@$username has no anime in this list.",
+                                        fontSize = 12.sp,
+                                        color = textMuted,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = item.title,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE2E8F0),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
-            }
-        }
-    }
-}
 
-@Composable
-fun PublicMangaHistoryShowcase(
-    mangaHistory: List<MangaHistoryItem>,
-    onMangaClick: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    if (mangaHistory.isEmpty()) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "RECENT MANGA HISTORY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
-                    color = Color(0xFFCBD5E1)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${mangaHistory.size} Chapters Read",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(mangaHistory, key = { it.mangaId }) { item ->
-                Column(
-                    modifier = Modifier
-                        .width(115.dp)
-                        .clickable { onMangaClick?.invoke(item.mangaId) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(115.dp)
-                            .height(160.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x22FFFFFF))
-                    ) {
-                        AsyncImage(
-                            model = item.poster ?: "",
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (item.chapterNumber.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(5.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xDD000000))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "CH ${item.chapterNumber}",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE2E8F0)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = item.title,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE2E8F0),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PublicNovelHistoryShowcase(
-    novelHistory: List<NovelHistoryItem>,
-    onNovelClick: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    if (novelHistory.isEmpty()) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "RECENT NOVEL HISTORY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
-                    color = Color(0xFFCBD5E1)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${novelHistory.size} Novels Read",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(novelHistory, key = { it.slug }) { item ->
-                Column(
-                    modifier = Modifier
-                        .width(115.dp)
-                        .clickable { onNovelClick?.invoke(item.slug) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(115.dp)
-                            .height(160.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x22FFFFFF))
-                    ) {
-                        AsyncImage(
-                            model = item.cover,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (item.lastChapterTitle.isNotBlank() || item.lastChapterSlug.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(5.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xDD000000))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = item.lastChapterTitle.ifBlank { item.lastChapterSlug },
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE2E8F0),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = item.title,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE2E8F0),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PublicMangaBookmarksShowcase(
-    bookmarks: List<MangaBookmarkItem>,
-    onMangaClick: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    if (bookmarks.isEmpty()) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "SAVED MANGA BOOKMARKS",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
-                    color = Color(0xFFA78BFA)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${bookmarks.size} Titles Bookmarked",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val uniqueBookmarks = bookmarks.distinctBy { "${it.bookmarkType.name}:${it.mangaId}" }
-            items(uniqueBookmarks, key = { "${it.bookmarkType.name}:${it.mangaId}:${it.chapterId.orEmpty()}:${it.pageIndex ?: 0}" }) { item ->
-                Column(
-                    modifier = Modifier
-                        .width(115.dp)
-                        .clickable { onMangaClick?.invoke(item.mangaId) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(115.dp)
-                            .height(160.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x22FFFFFF))
-                    ) {
-                        AsyncImage(
-                            model = item.poster ?: "",
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        Box(
+                // ── 5. WATCHLIST POSTER GRID ITEMS ──
+                if (!isWatchlistPrivate && !isWatchlistLoading) {
+                    items(filteredList, key = { "${it.animeId}-${it.id}" }) { item ->
+                        Column(
                             modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(5.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xDD000000))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .padding(horizontal = 4.dp)
+                                .offset(y = (-36).dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onAnimeClick?.invoke(item.animeId)
+                                }
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.7f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cardElevated)
+                            ) {
+                                AsyncImage(
+                                    model = item.cover,
+                                    contentDescription = item.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+
+                                if (item.score != null && item.score > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.75f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Icon(
+                                                Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = Color(0xFFFFD700),
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Text(
+                                                text = "${item.score}",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val statusPill = when {
+                                    item.status.equals("completed", true) -> "Completed"
+                                    item.progressEpisode != null && item.progressEpisode > 0 -> "Ep ${item.progressEpisode}"
+                                    item.status.equals("watching", true) -> "Watching"
+                                    else -> null
+                                }
+
+                                if (statusPill != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.Black.copy(alpha = 0.8f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = statusPill,
+                                            fontSize = 8.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+
                             Text(
-                                text = item.type?.ifBlank { "Manga" } ?: "Manga",
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFA78BFA)
+                                text = item.title,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = item.title,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE2E8F0),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

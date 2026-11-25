@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.supabase.CloudProfile
+import com.nyyrox.aniverse.ui.components.decorations.AvatarDecorationRenderer
+import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import com.nyyrox.aniverse.viewmodel.MainViewModel
@@ -183,7 +185,11 @@ fun MessagesInboxScreen(
                             textSecondary = textSecondary,
                             textMuted = textMuted,
                             isDark = isDark,
-                            onClick = { onOpenChat(partner.id) },
+                            onClick = {
+                                vm.activeDmPartnerProfile = partner
+                                vm.cacheProfile(partner)
+                                onOpenChat(partner.id)
+                            },
                             onLongClick = { onOpenUserProfile(partner.username ?: partner.id) }
                         )
                     }
@@ -223,36 +229,43 @@ private fun DmPartnerRow(
             contentAlignment = Alignment.Center
         ) {
             val avatarUrl = partner.avatarUrl
-            if (!avatarUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = avatarUrl,
-                    contentDescription = "Avatar",
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, borderColor, CircleShape),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(accent.copy(alpha = 0.5f), accent.copy(alpha = 0.3f))
-                            )
-                        )
-                        .border(1.5.dp, borderColor, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = (partner.displayName ?: partner.username ?: "?")
-                            .take(1).uppercase(),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+            AvatarDecorationRenderer(
+                decorationId = partner.avatarDecoration,
+                frameId = partner.avatarFrame ?: partner.frame,
+                size = 46.dp,
+                modifier = Modifier.size(46.dp)
+            ) {
+                if (!avatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = "Avatar",
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, borderColor, CircleShape),
+                        contentScale = ContentScale.Crop
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(accent.copy(alpha = 0.5f), accent.copy(alpha = 0.3f))
+                                )
+                            )
+                            .border(1.5.dp, borderColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = (partner.displayName ?: partner.username ?: "?")
+                                .take(1).uppercase(),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
 
@@ -273,13 +286,15 @@ private fun DmPartnerRow(
 
         Spacer(Modifier.width(12.dp))
 
-        // Name & username
+        // Name & username with custom font and text effect
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            TextEffectRenderer(
                 text = partner.displayName ?: partner.username ?: "Unknown",
+                effectId = partner.equippedTextEffect ?: partner.textEffect,
+                fontId = partner.equippedFontStyle,
+                colorId = partner.nameColor,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

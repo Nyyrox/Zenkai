@@ -137,6 +137,10 @@ import androidx.compose.material3.Slider
 import android.os.Build
 import android.os.HandlerThread
 import android.view.WindowManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
@@ -1373,19 +1377,19 @@ fun GlassBackdropCapture(backdrop: GlassBackdrop, playerView: PlayerView?, enabl
  */
 fun Modifier.glassSurface(
     shape: Shape,
-    tint: Color = Color(0xB310141D), // Elegant dark translucent background matching APK UI
+    tint: Color = Color(0xBD060608), // Pure translucent black YouTube-frosted surface
     wash: Color = Color.Transparent,
     elevation: Dp = 0.dp,
     pressed: Boolean = false,
-    borderWidth: Dp = 1.dp,
-    borderColor: Color = Color(0x28FFFFFF),
+    borderWidth: Dp = 0.75.dp,
+    borderColor: Color = Color(0x26FFFFFF),
     useBackdrop: Boolean = true
 ): Modifier = composed {
     this
         .clip(shape)
-        .background(if (pressed) Color(0xD91E232E) else tint)
+        .background(if (pressed) Color(0xDF141417) else tint)
         .then(if (wash != Color.Transparent) Modifier.background(wash) else Modifier)
-        .drawBehind { if (pressed) drawRect(Color(0x20FFFFFF)) }
+        .drawBehind { if (pressed) drawRect(Color(0x1EFFFFFF)) }
         .border(borderWidth, if (pressed) Color(0x44FFFFFF) else borderColor, shape)
 }
 
@@ -1414,12 +1418,12 @@ fun CineButtonContainer(
             .scale(pressScale)
             .glassSurface(
                 shape = shape,
-                tint = Color(0x280D111A),
+                tint = Color(0x36050506),
                 wash = Color(0x06FFFFFF),
                 elevation = 0.dp,
                 pressed = isPressed,
                 borderWidth = 0.75.dp,
-                borderColor = Color(0x18FFFFFF)
+                borderColor = Color(0x1AFFFFFF)
             )
             .then(if (isSelected && !isHero) Modifier.background(accentColor.copy(alpha = 0.25f)) else Modifier),
         contentAlignment = Alignment.Center
@@ -1574,20 +1578,9 @@ fun GlassDialog(
 
     Dialog(
         onDismissRequest = { onDismissRequest(close) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val blur = rememberCrossWindowBlur()
-        SideEffect {
-            window?.let { w ->
-                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setDimAmount(if (blur) 0.18f else 0.5f)
-                if (blur && Build.VERSION.SDK_INT >= 31) {
-                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    w.attributes = w.attributes.apply { blurBehindRadius = 80 }
-                }
-            }
-        }
+        ApplyCineDialogBlurAndInsets(blurRadiusPx = 16)
         val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
         val currentClose by rememberUpdatedState(close)
         BoxWithConstraints(
@@ -1651,24 +1644,70 @@ fun GlassDialog(
     }
 }
 
-/** True when the OS will really blur windows behind a dialog (API 31+, not disabled by battery saver/GPU). */
+/** True when the OS will blur behind a dialog window cleanly in hardware (API 31+, disabled on low-end/battery saver). */
 @Composable
 fun rememberCrossWindowBlur(): Boolean {
     val ctx = LocalContext.current
     return remember {
         Build.VERSION.SDK_INT >= 31 &&
-            ctx.getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled
+            ctx.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
     }
 }
 
-/** Frosted panel matching the APK UI design tokens. */
+/** Applies lightweight SurfaceFlinger blur on API 31+ (zero Compose GPU re-draw overhead on low-end) and preserves immersive bars. */
+@Composable
+fun ApplyCineDialogBlurAndInsets(blurRadiusPx: Int = 16) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    val blur = rememberCrossWindowBlur()
+    val cfg = LocalConfiguration.current
+    val isLandscape = cfg.screenWidthDp > cfg.screenHeightDp
+    SideEffect {
+        window?.let { w ->
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.setDimAmount(if (blur) 0.20f else 0.44f)
+            if (blur && Build.VERSION.SDK_INT >= 31) {
+                w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                w.attributes = w.attributes.apply { blurBehindRadius = blurRadiusPx }
+            }
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+            if (isLandscape) {
+                WindowInsetsControllerCompat(w, w.decorView).apply {
+                    hide(WindowInsetsCompat.Type.systemBars())
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+        }
+    }
+}
+
+/** YouTube-inspired pure translucent black frosted container (lightweight on low-end devices). */
+fun Modifier.cineFrostedSurface(
+    shape: Shape = RoundedCornerShape(22.dp),
+    isBlurBehindActive: Boolean = false
+): Modifier = this
+    .clip(shape)
+    .background(
+        Brush.verticalGradient(
+            if (isBlurBehindActive) {
+                listOf(Color(0xC9060607), Color(0xDF020203))
+            } else {
+                listOf(Color(0xDF070708), Color(0xEE030304))
+            }
+        )
+    )
+    .border(
+        0.75.dp,
+        Brush.verticalGradient(listOf(Color(0x2BFFFFFF), Color(0x10FFFFFF))),
+        shape
+    )
+
+/** Frosted panel matching pure black translucent surface with zero blue cast. */
 fun Modifier.glassPanel(radius: Dp = 24.dp): Modifier = composed {
     val shape = RoundedCornerShape(radius)
+    val blur = rememberCrossWindowBlur()
     this
         .shadow(16.dp, shape, clip = false)
-        .clip(shape)
-        .background(Color(0xFA12151B))
-        .border(1.dp, Color(0x22FFFFFF), shape)
+        .cineFrostedSurface(shape = shape, isBlurBehindActive = blur)
 }
 
 

@@ -558,6 +558,140 @@ class DownloadManager(private val context: Context) {
         return false
     }
 
+    private fun parseOfflineSubtitles(
+        metaJson: JSONObject?,
+        folder: File
+    ): List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> {
+        val parsed = mutableListOf<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>()
+        val subArray = metaJson?.optJSONArray("subtitles")
+        if (subArray != null) {
+            for (i in 0 until subArray.length()) {
+                val sObj = subArray.optJSONObject(i) ?: continue
+                val sPath = sObj.optString("filePath", "")
+                val sFile = File(sPath)
+                if (sFile.exists() && sFile.length() > 0) {
+                    val rawLang = sObj.optString("language", "English")
+                    val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(rawLang)
+                    parsed.add(
+                        com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                            id = sObj.optString("id", sFile.nameWithoutExtension),
+                            label = sObj.optString("label", normLang),
+                            language = normLang,
+                            url = sFile.absolutePath,
+                            isDefault = sObj.optBoolean("isDefault", false),
+                            source = "Downloaded"
+                        )
+                    )
+                }
+            }
+        }
+        if (parsed.isEmpty() && folder.exists()) {
+            val subFiles = folder.listFiles { f ->
+                f.isFile && (f.name.endsWith(".vtt", ignoreCase = true) ||
+                    f.name.endsWith(".srt", ignoreCase = true) ||
+                    f.name.endsWith(".ass", ignoreCase = true))
+            } ?: emptyArray()
+            subFiles.forEachIndexed { idx, f ->
+                val rawName = f.nameWithoutExtension.removePrefix("sub_").replace(Regex("_\\d+$"), "").replace("_", " ").ifBlank { "English" }
+                val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(rawName)
+                parsed.add(
+                    com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                        id = f.nameWithoutExtension,
+                        label = if (idx > 0 && parsed.any { it.language.equals(normLang, ignoreCase = true) }) "$normLang #${idx + 1}" else normLang,
+                        language = normLang,
+                        url = f.absolutePath,
+                        isDefault = normLang.equals("English", ignoreCase = true) && idx == 0,
+                        source = "Downloaded"
+                    )
+                )
+            }
+        }
+        return parsed
+    }
+
+    private suspend fun saveSelectedOfflineSubtitles(
+        targetFolder: File,
+        candidateSubs: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>,
+        selectedLanguages: Set<String>?,
+        defaultPreferredLang: String
+    ): List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> {
+        if (selectedLanguages != null && selectedLanguages.isEmpty()) return emptyList()
+        val uniqueCandidates = candidateSubs.distinctBy { it.url }
+        if (uniqueCandidates.isEmpty()) return emptyList()
+
+        val targetLangs = if (!selectedLanguages.isNullOrEmpty()) {
+            selectedLanguages.map { com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(it).lowercase(java.util.Locale.US) }.toSet()
+        } else {
+            setOf(
+                com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(defaultPreferredLang).lowercase(java.util.Locale.US),
+                "english"
+            )
+        }
+
+        val matchingTracks = uniqueCandidates.filter { track ->
+            val tLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(track.language).lowercase(java.util.Locale.US)
+            val lLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(track.label).lowercase(java.util.Locale.US)
+            tLang in targetLangs || lLang in targetLangs
+        }.ifEmpty {
+            // If user accepted automatic default (selectedLanguages == null), still preserve English/first track if preferred didn't exist
+            if (selectedLanguages == null) uniqueCandidates.take(4) else emptyList()
+        }
+
+        val downloaded = mutableListOf<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>()
+        val perLangIdx = mutableMapOf<String, Int>()
+        for (subTrack in matchingTracks) {
+            try {
+                val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(
+                    subTrack.language.ifBlank { subTrack.label }
+                )
+                val safeLang = normLang.replace(Regex("[^a-zA-Z0-9_]"), "_")
+                val idx = (perLangIdx[safeLang] ?: 0) + 1
+                perLangIdx[safeLang] = idx
+                val isAss = subTrack.url.contains(".ass", ignoreCase = true) || subTrack.url.contains(".ssa", ignoreCase = true)
+                val isSrt = subTrack.url.contains(".srt", ignoreCase = true)
+                val ext = when {
+                    isAss -> ".ass"
+                    isSrt -> ".srt"
+                    else -> ".vtt"
+                }
+                val suffix = if (idx == 1) "" else "_$idx"
+                val subDestFile = File(targetFolder, "sub_${safeLang}$suffix$ext")
+                val dlResult = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.downloadSubtitleFile(context, subTrack)
+                dlResult.onSuccess { dlFile ->
+                    if (dlFile.exists() && dlFile.length() > 0) {
+                        dlFile.copyTo(subDestFile, overwrite = true)
+                        downloaded.add(
+                            subTrack.copy(
+                                language = normLang,
+                                url = subDestFile.absolutePath,
+                                source = "Downloaded"
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("DownloadManager", "Failed to download subtitle track ${subTrack.label}: ${e.message}")
+            }
+        }
+        return downloaded
+    }
+
+    private fun writeSubtitlesToMeta(json: JSONObject, subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>) {
+        val subJsonArray = JSONArray()
+        subtitles.forEach { st ->
+            subJsonArray.put(
+                JSONObject().apply {
+                    put("id", st.id)
+                    put("label", st.label)
+                    put("language", st.language)
+                    put("filePath", st.url)
+                    put("isDefault", st.isDefault)
+                }
+            )
+        }
+        json.put("subtitles", subJsonArray)
+    }
+
     fun getDownloadedAnimeEpisode(animeId: Int, episode: Int): DownloadedAnimeEpisode? {
         for (baseDir in allAnimeDirs) {
             val epDir = File(baseDir, "$animeId/$episode")
@@ -578,11 +712,12 @@ class DownloadManager(private val context: Context) {
             var epStill: String? = File(epDir, "thumbnail.jpg").takeIf { it.exists() && it.length() > 0 }?.absolutePath
             var epOverview: String? = null
             var epAudio: String? = null
+            var parsedMetaJson: JSONObject? = null
 
-            val parsedSubtitles = mutableListOf<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>()
             if (metaFile.exists()) {
                 try {
                     val json = JSONObject(metaFile.readText())
+                    parsedMetaJson = json
                     epTitle = json.optString("episodeTitle").takeIf { it.isNotBlank() }
                     animeTitle = json.optString("animeTitle", "")
                     animeCover = json.optString("animeCover", "")
@@ -596,49 +731,10 @@ class DownloadManager(private val context: Context) {
                         ?: if (provId.contains("dub", ignoreCase = true) || provName.contains("dub", ignoreCase = true)) "DUB" else if (provId.contains("multi", ignoreCase = true)) "MULTI" else "SUB"
                     downloadedAt = json.optLong("downloadedAt", downloadedAt)
                     metaFileSize = json.optLong("fileSize", 0L)
-
-                    val subArray = json.optJSONArray("subtitles")
-                    if (subArray != null) {
-                        for (i in 0 until subArray.length()) {
-                            val sObj = subArray.optJSONObject(i) ?: continue
-                            val sPath = sObj.optString("filePath", "")
-                            val sFile = File(sPath)
-                            if (sFile.exists() && sFile.length() > 0) {
-                                parsedSubtitles.add(
-                                    com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
-                                        id = sObj.optString("id", sFile.nameWithoutExtension),
-                                        label = sObj.optString("label", "English"),
-                                        language = sObj.optString("language", "English"),
-                                        url = sFile.absolutePath,
-                                        isDefault = sObj.optBoolean("isDefault", false),
-                                        source = "Downloaded"
-                                    )
-                                )
-                            }
-                        }
-                    }
                 } catch (_: Exception) {}
             }
 
-            // Fallback: If no subtitles parsed from meta, scan epDir for existing .vtt, .srt, .ass files
-            if (parsedSubtitles.isEmpty()) {
-                val subFiles = epDir.listFiles { f ->
-                    f.isFile && (f.name.endsWith(".vtt", ignoreCase = true) || f.name.endsWith(".srt", ignoreCase = true) || f.name.endsWith(".ass", ignoreCase = true))
-                } ?: emptyArray()
-                subFiles.forEach { f ->
-                    val lang = f.nameWithoutExtension.removePrefix("sub_").replace("_", " ").ifBlank { "English" }
-                    parsedSubtitles.add(
-                        com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
-                            id = f.nameWithoutExtension,
-                            label = lang,
-                            language = lang,
-                            url = f.absolutePath,
-                            isDefault = lang.contains("English", ignoreCase = true),
-                            source = "Downloaded"
-                        )
-                    )
-                }
-            }
+            val parsedSubtitles = parseOfflineSubtitles(parsedMetaJson, epDir)
 
             // Calculate actual total size on disk for this episode (manifest + all segments + video files + subtitles)
             val directorySize = try {
@@ -719,7 +815,8 @@ class DownloadManager(private val context: Context) {
         episodeOverview: String? = null,
         quality: String = "Auto HD",
         audio: String = "Default",
-        exportTo: Uri? = null
+        exportTo: Uri? = null,
+        selectedSubtitleLanguages: Set<String>? = null
     ) {
         val taskKey = "${anime.id}:$episode"
         if (exportTo != null) exportTargets[taskKey] = exportTo
@@ -865,27 +962,84 @@ class DownloadManager(private val context: Context) {
                         var streamHeaders: Map<String, String> = emptyMap()
                         var streamSubtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
 
-                        // Try priority stream resolver first
-                        val priorityResult = try {
-                            DirectStreamResolver.resolvePriorityStream(
+                        val isTmdbDirect = com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(activeProvider.id)
+                        if (isTmdbDirect) {
+                            val target = com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
                                 anilistId = anime.id,
                                 episode = episode,
-                                isDub = isDub,
-                                animeTitle = anime.title,
-                                preferredServer = priorityServerTarget
+                                title = anime.title,
+                                year = anime.seasonYear,
+                                format = anime.format
                             )
-                        } catch (e: Exception) {
-                            Log.w("DownloadManager", "Priority resolver error on attempt $attempt: ${e.message}")
-                            null
-                        }
-
-                        if (priorityResult != null && !priorityResult.result.streamUrl.isNullOrBlank()) {
-                            activeProvider = priorityResult.provider
-                            streamUrl = priorityResult.result.streamUrl
-                            streamHeaders = priorityResult.result.headers
-                            streamSubtitles = priorityResult.result.subtitles
+                            if (target != null) {
+                                val resolvedDubId = if (activeProvider.id.equals("moviebox", ignoreCase = true)) {
+                                    audio.takeIf {
+                                        it.isNotBlank() &&
+                                            !it.equals("Original", ignoreCase = true) &&
+                                            !it.equals("Default", ignoreCase = true) &&
+                                            !it.equals("SUB", ignoreCase = true) &&
+                                            !it.equals("DUB", ignoreCase = true) &&
+                                            !it.equals("MULTI", ignoreCase = true) &&
+                                            !it.equals("Multi-Audio", ignoreCase = true)
+                                    }
+                                } else null
+                                val res = com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                                    id = target.tmdbId,
+                                    type = target.tmdbType,
+                                    season = target.season,
+                                    episode = target.episode,
+                                    title = anime.title,
+                                    year = anime.seasonYear?.toString(),
+                                    dubId = resolvedDubId,
+                                    serverId = activeProvider.id,
+                                    imdbId = target.imdbId
+                                )
+                                if (res.success && res.streamUrl.isNotBlank()) {
+                                    val streams = res.streams
+                                    val reqNum = quality.filter { it.isDigit() }.toIntOrNull()
+                                    val picked = streams.find {
+                                        it.quality.equals(quality, ignoreCase = true) ||
+                                            (reqNum != null && (it.resolutionNum == reqNum || it.quality.contains("$reqNum")))
+                                    } ?: if (quality.contains("Auto", ignoreCase = true)) {
+                                        streams.maxByOrNull { it.resolutionNum ?: 0 } ?: streams.firstOrNull()
+                                    } else {
+                                        streams.firstOrNull()
+                                    }
+                                    streamUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
+                                    streamHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
+                                    streamSubtitles = res.subtitles.map { s ->
+                                        com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                                            id = s.id,
+                                            label = s.label,
+                                            language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
+                                            url = s.url,
+                                            isDefault = s.language.equals("English", ignoreCase = true),
+                                            source = activeProvider.name
+                                        )
+                                    }
+                                }
+                            }
                         } else {
-                            if (activeProvider.isDirectStream) {
+                            // Try priority stream resolver first
+                            val priorityResult = try {
+                                DirectStreamResolver.resolvePriorityStream(
+                                    anilistId = anime.id,
+                                    episode = episode,
+                                    isDub = isDub,
+                                    animeTitle = anime.title,
+                                    preferredServer = priorityServerTarget
+                                )
+                            } catch (e: Exception) {
+                                Log.w("DownloadManager", "Priority resolver error on attempt $attempt: ${e.message}")
+                                null
+                            }
+
+                            if (priorityResult != null && !priorityResult.result.streamUrl.isNullOrBlank()) {
+                                activeProvider = priorityResult.provider
+                                streamUrl = priorityResult.result.streamUrl
+                                streamHeaders = priorityResult.result.headers
+                                streamSubtitles = priorityResult.result.subtitles
+                            } else if (activeProvider.isDirectStream) {
                                 val directResolved = DirectStreamResolver.resolveDirectStream(
                                     anilistId = anime.id,
                                     episode = episode,
@@ -999,71 +1153,35 @@ class DownloadManager(private val context: Context) {
                             }
                         )
 
-                    // Download subtitles/captions alongside the video file for offline playback
-                    val downloadedSubtitles = mutableListOf<com.nyyrox.aniverse.data.subtitles.SubtitleTrack>()
-                    try {
+                    // Download ALL matching subtitles/captions for selected languages alongside the video
+                    val downloadedSubtitles = try {
                         val preferredSubLang = com.nyyrox.aniverse.util.UserPreferences.getSubLanguageSync(context)
-                        val candidateSubs = if (streamSubtitles.isNotEmpty()) {
-                            streamSubtitles
-                        } else {
-                            val fetched = try {
-                                com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchOpenSubtitles(
-                                    anilistId = anime.id,
-                                    title = anime.title,
-                                    episode = episode,
-                                    season = 1
-                                )
-                            } catch (_: Exception) { emptyList() }
-                            if (fetched.isNotEmpty()) fetched else {
-                                try {
-                                    com.nyyrox.aniverse.data.subtitles.SubtitleRepository.searchSubtitlesByTitle(
-                                        title = anime.title,
-                                        season = 1,
-                                        episode = episode
-                                    )
-                                } catch (_: Exception) { emptyList() }
-                            }
+                        val isMovieAnime = anime.format?.equals("MOVIE", ignoreCase = true) == true
+                        val resolvedSeason = com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(anime.title, anime.romajiTitle)
+                        val fetchedAll = try {
+                            com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchAllSubtitles(
+                                anilistId = anime.id,
+                                title = anime.title,
+                                episode = episode,
+                                season = resolvedSeason,
+                                isMovie = isMovieAnime,
+                                audio = if (isDub) "dub" else "sub",
+                                activeServerName = activeProvider.name,
+                                romajiTitle = anime.romajiTitle
+                            )
+                        } catch (_: Exception) {
+                            emptyList()
                         }
-
-                        if (candidateSubs.isNotEmpty()) {
-                            val prioritized = candidateSubs.sortedWith(
-                                compareByDescending<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> {
-                                    it.language.equals(preferredSubLang, ignoreCase = true) || it.label.contains(preferredSubLang, ignoreCase = true)
-                                }.thenByDescending {
-                                    it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)
-                                }.thenByDescending { it.isDefault }
-                            ).distinctBy { it.language.lowercase(java.util.Locale.US) }.take(6)
-
-                            for (subTrack in prioritized) {
-                                try {
-                                    val safeLang = subTrack.language.ifBlank { subTrack.label }.replace(Regex("[^a-zA-Z0-9_]"), "_")
-                                    val isAss = subTrack.url.contains(".ass", ignoreCase = true) || subTrack.url.contains(".ssa", ignoreCase = true)
-                                    val isSrt = subTrack.url.contains(".srt", ignoreCase = true)
-                                    val ext = when {
-                                        isAss -> ".ass"
-                                        isSrt -> ".srt"
-                                        else -> ".vtt"
-                                    }
-                                    val subDestFile = File(epFolder, "sub_${safeLang}$ext")
-                                    val dlResult = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.downloadSubtitleFile(context, subTrack)
-                                    dlResult.onSuccess { dlFile ->
-                                        if (dlFile.exists() && dlFile.length() > 0) {
-                                            dlFile.copyTo(subDestFile, overwrite = true)
-                                            downloadedSubtitles.add(
-                                                subTrack.copy(
-                                                    url = subDestFile.absolutePath,
-                                                    source = "Downloaded"
-                                                )
-                                            )
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    Log.w("DownloadManager", "Failed to download subtitle track ${subTrack.label}: ${e.message}")
-                                }
-                            }
-                        }
+                        val combinedCandidates = (streamSubtitles + fetchedAll).distinctBy { it.url }
+                        saveSelectedOfflineSubtitles(
+                            targetFolder = epFolder,
+                            candidateSubs = combinedCandidates,
+                            selectedLanguages = selectedSubtitleLanguages,
+                            defaultPreferredLang = preferredSubLang
+                        )
                     } catch (e: Exception) {
                         Log.w("DownloadManager", "Error resolving subtitles for download: ${e.message}")
+                        emptyList()
                     }
 
                     // Save episode-level meta.json
@@ -1087,19 +1205,7 @@ class DownloadManager(private val context: Context) {
                         put("filePath", finalFile.absolutePath)
                         put("fileSize", if (actualEpSize > 0L) actualEpSize else finalFile.length())
                         put("downloadedAt", System.currentTimeMillis())
-
-                        val subJsonArray = org.json.JSONArray()
-                        downloadedSubtitles.forEach { st ->
-                            val obj = JSONObject().apply {
-                                put("id", st.id)
-                                put("label", st.label)
-                                put("language", st.language)
-                                put("filePath", st.url)
-                                put("isDefault", st.isDefault)
-                            }
-                            subJsonArray.put(obj)
-                        }
-                        put("subtitles", subJsonArray)
+                        writeSubtitlesToMeta(this, downloadedSubtitles)
                     }
                     epMeta.writeText(epJson.toString())
 
@@ -1184,7 +1290,8 @@ class DownloadManager(private val context: Context) {
         episodes: List<Int>,
         provider: Provider? = null,
         quality: String = "Auto HD",
-        audio: String = "Default"
+        audio: String = "Default",
+        selectedSubtitleLanguages: Set<String>? = null
     ) {
         episodes.forEach { ep ->
             downloadAnimeEpisode(
@@ -1193,7 +1300,8 @@ class DownloadManager(private val context: Context) {
                 provider = provider,
                 episodeTitle = "Episode $ep",
                 quality = quality,
-                audio = audio
+                audio = audio,
+                selectedSubtitleLanguages = selectedSubtitleLanguages
             )
         }
     }
@@ -2057,6 +2165,7 @@ class DownloadManager(private val context: Context) {
         for (dir in candidateDirs) {
             if (!dir.exists()) continue
             val videoFile = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(dir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
                 ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
                 ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
             if (videoFile != null) return true
@@ -2077,6 +2186,7 @@ class DownloadManager(private val context: Context) {
         for (dir in candidateDirs) {
             if (!dir.exists() || !dir.isDirectory) continue
             val videoFile = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(dir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
                 ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
                 ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
                 ?: continue
@@ -2088,10 +2198,12 @@ class DownloadManager(private val context: Context) {
             var overview: String? = null
             var epTitle: String? = null
             var quality = "Auto HD"
+            var metaJson: JSONObject? = null
 
             if (metaFile.exists()) {
                 try {
                     val j = JSONObject(metaFile.readText())
+                    metaJson = j
                     title = j.optString("movieTitle", j.optString("title", title))
                     if (poster == null) {
                         poster = normalizeTmdbImageUrl(j.optString("poster"), isBackdrop = false)
@@ -2104,6 +2216,8 @@ class DownloadManager(private val context: Context) {
                     quality = j.optString("quality", quality)
                 } catch (_: Exception) {}
             }
+
+            val parsedSubtitles = parseOfflineSubtitles(metaJson, dir)
 
             return DownloadedMovieEpisode(
                 movieId = movieId,
@@ -2118,7 +2232,8 @@ class DownloadManager(private val context: Context) {
                 localUri = videoFile.absolutePath,
                 sizeBytes = videoFile.length(),
                 downloadedAt = videoFile.lastModified(),
-                quality = quality
+                quality = quality,
+                subtitles = parsedSubtitles
             )
         }
         return null
@@ -2149,10 +2264,12 @@ class DownloadManager(private val context: Context) {
             var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var overview: String? = null
             var quality = "Auto HD"
+            var metaJson: JSONObject? = null
 
             if (metaFile.exists()) {
                 try {
                     val j = JSONObject(metaFile.readText())
+                    metaJson = j
                     epTitle = j.optString("title", epTitle)
                     movieTitle = j.optString("movieTitle", movieTitle)
                     if (poster == null) {
@@ -2165,6 +2282,8 @@ class DownloadManager(private val context: Context) {
                     quality = j.optString("quality", quality)
                 } catch (_: Exception) {}
             }
+
+            val parsedSubtitles = parseOfflineSubtitles(metaJson, dir)
 
             list.add(
                 DownloadedMovieEpisode(
@@ -2180,7 +2299,8 @@ class DownloadManager(private val context: Context) {
                     localUri = videoFile.absolutePath,
                     sizeBytes = videoFile.length(),
                     downloadedAt = videoFile.lastModified(),
-                    quality = quality
+                    quality = quality,
+                    subtitles = parsedSubtitles
                 )
             )
         }
@@ -2350,7 +2470,10 @@ class DownloadManager(private val context: Context) {
         episode: Int = 1,
         episodeTitle: String? = null,
         quality: String = "Auto HD",
-        dubId: String? = null
+        dubId: String? = null,
+        selectedSubtitleLanguages: Set<String>? = null,
+        serverId: String = "moviebox",
+        imdbId: String? = null
     ) {
         val taskKey = if (type == "tv") "$id:s${season}_e$episode" else "$id:movie"
         if (isMovieEpisodeDownloaded(id, season, episode)) return
@@ -2432,33 +2555,45 @@ class DownloadManager(private val context: Context) {
                     episode = episode,
                     title = title,
                     year = year,
-                    dubId = dubId
+                    dubId = dubId,
+                    imdbId = imdbId,
+                    serverId = serverId
                 )
 
-                val matchedStream = streamRes.streams.find {
+                fun isValidDownloadUrl(u: String?): Boolean {
+                    if (u.isNullOrBlank()) return false
+                    val low = u.lowercase()
+                    if (low.contains("fzmovies") || low.contains("ailok.pe") || low.contains(".cms") || low.contains("fake")) return false
+                    return low.startsWith("http://") || low.startsWith("https://")
+                }
+
+                val validStreams = streamRes.streams.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
+
+                val matchedStream = validStreams.find {
                     it.quality.equals(quality, ignoreCase = true) ||
                     (quality.contains("4k", ignoreCase = true) && (it.quality.contains("4k", ignoreCase = true) || (it.resolutionNum ?: 0) >= 2160)) ||
                     (quality.contains("2160") && ((it.resolutionNum ?: 0) >= 2160 || it.quality.contains("2160")))
                 } ?: if (quality.equals("Auto HD", ignoreCase = true)) {
-                    streamRes.streams.maxByOrNull { it.resolutionNum ?: 0 } ?: streamRes.streams.firstOrNull()
+                    validStreams.maxByOrNull { it.resolutionNum ?: 0 } ?: validStreams.firstOrNull()
                 } else {
                     val reqNum = quality.filter { it.isDigit() }.toIntOrNull()
                     if (reqNum != null) {
-                        streamRes.streams.find { it.resolutionNum == reqNum || it.quality.contains("$reqNum") }
-                            ?: streamRes.streams.firstOrNull()
+                        validStreams.find { it.resolutionNum == reqNum || it.quality.contains("$reqNum") }
+                            ?: validStreams.firstOrNull()
                     } else {
-                        streamRes.streams.firstOrNull()
+                        validStreams.firstOrNull()
                     }
                 }
 
-                val targetUrl = (matchedStream?.downloadUrl?.takeIf { it.isNotBlank() }
-                    ?: streamRes.downloadUrl?.takeIf { it.isNotBlank() }
-                    ?: matchedStream?.streamUrl?.takeIf { it.isNotBlank() && !it.startsWith("http://127.0.0.1") }
-                    ?: streamRes.streamUrl.takeIf { it.isNotBlank() && !it.startsWith("http://127.0.0.1") })
+                val targetUrl = (matchedStream?.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                    ?: matchedStream?.streamUrl?.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
+                    ?: streamRes.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                    ?: streamRes.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") })
                     ?: throw IllegalStateException(streamRes.error ?: "Stream not available for download")
 
+                val srvDisplay = streamRes.server.ifBlank { serverId }
                 _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
-                    speedFormatted = "Downloading from MovieBox...",
+                    speedFormatted = "Downloading from $srvDisplay...",
                     status = DownloadStatus.DOWNLOADING
                 ))
 
@@ -2467,6 +2602,7 @@ class DownloadManager(private val context: Context) {
 
                 // Native MovieBox CDN returns HTTP 428 (Precondition Required) if a browser User-Agent or Referer is sent.
                 // It requires ExoPlayer UA and NO Referer. Web CDN (series) requires browser UA + Referer.
+                val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() } ?: streamRes.headers
                 val headers = mutableMapOf<String, String>()
                 if (isNativeMb) {
                     headers["User-Agent"] = "ExoPlayerLib/2.19.1"
@@ -2475,8 +2611,11 @@ class DownloadManager(private val context: Context) {
                     headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                     headers["Referer"] = "https://123moviesfree.club/"
                     headers["Accept"] = "*/*"
+                } else if (resolvedStreamHeaders.isNotEmpty()) {
+                    headers.putAll(resolvedStreamHeaders)
+                    headers.putIfAbsent("Accept", "*/*")
                 } else {
-                    headers["User-Agent"] = "ExoPlayerLib/2.19.1"
+                    headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
                     headers["Accept"] = "*/*"
                 }
 
@@ -2502,6 +2641,42 @@ class DownloadManager(private val context: Context) {
                     }
                 )
 
+                // Download all captions matching the user's chosen language(s) alongside the movie/episode
+                val downloadedSubtitles = try {
+                    val preferredSubLang = com.nyyrox.aniverse.util.UserPreferences.getSubLanguageSync(context)
+                    val mbSubs = streamRes.subtitles.mapIndexed { idx, s ->
+                        com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                            id = s.id,
+                            label = s.label,
+                            language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
+                            url = s.url,
+                            isDefault = s.language.equals("English", ignoreCase = true) && idx == 0,
+                            source = "MovieBox"
+                        )
+                    }
+                    val osSubs = try {
+                        com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchOpenSubtitlesByTmdb(
+                            tmdbId = id,
+                            type = type,
+                            title = title,
+                            season = season,
+                            episode = episode,
+                            imdbId = imdbId
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    saveSelectedOfflineSubtitles(
+                        targetFolder = targetFolder,
+                        candidateSubs = (mbSubs + osSubs).distinctBy { it.url },
+                        selectedLanguages = selectedSubtitleLanguages,
+                        defaultPreferredLang = preferredSubLang
+                    )
+                } catch (e: Exception) {
+                    Log.w("DownloadManager", "Movie subtitle download error: ${e.message}")
+                    emptyList()
+                }
+
                 val itemMeta = File(targetFolder, "meta.json")
                 val iJson = JSONObject().apply {
                     put("movieId", id)
@@ -2517,6 +2692,7 @@ class DownloadManager(private val context: Context) {
                     put("fileSize", finalFile.length())
                     put("downloadedAt", System.currentTimeMillis())
                     put("quality", quality)
+                    writeSubtitlesToMeta(this, downloadedSubtitles)
                 }
                 itemMeta.writeText(iJson.toString(2), Charsets.UTF_8)
 
@@ -2529,6 +2705,92 @@ class DownloadManager(private val context: Context) {
                 ))
 
                 refreshDownloadedLists()
+            }
+        }
+    }
+
+    fun downloadMovieEpisodes(
+        id: Int,
+        title: String,
+        poster: String? = null,
+        backdrop: String? = null,
+        overview: String? = null,
+        year: String? = null,
+        season: Int,
+        episodes: List<Int>,
+        episodeTitles: Map<Int, String> = emptyMap(),
+        quality: String = "Auto HD",
+        dubId: String? = null,
+        selectedSubtitleLanguages: Set<String>? = null,
+        serverId: String = "moviebox",
+        imdbId: String? = null
+    ) {
+        episodes.forEach { ep ->
+            val epName = episodeTitles[ep]?.takeIf { it.isNotBlank() }
+            val formattedTitle = if (epName != null) "S$season E$ep · $epName" else "S$season E$ep"
+            downloadMovie(
+                id = id,
+                title = title,
+                poster = poster,
+                backdrop = backdrop,
+                overview = overview,
+                year = year,
+                type = "tv",
+                season = season,
+                episode = ep,
+                episodeTitle = formattedTitle,
+                quality = quality,
+                dubId = dubId,
+                selectedSubtitleLanguages = selectedSubtitleLanguages,
+                serverId = serverId,
+                imdbId = imdbId
+            )
+        }
+    }
+
+    fun downloadMovieSeries(
+        id: Int,
+        title: String,
+        poster: String? = null,
+        backdrop: String? = null,
+        overview: String? = null,
+        year: String? = null,
+        seasons: List<com.nyyrox.aniverse.data.movie.MovieSeason>,
+        quality: String = "Auto HD",
+        dubId: String? = null,
+        selectedSubtitleLanguages: Set<String>? = null,
+        serverId: String = "moviebox",
+        imdbId: String? = null
+    ) {
+        scope.launch {
+            seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.forEach { s ->
+                val epMetaList = try {
+                    MovieRepository.getEpisodes(id, s.seasonNumber)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val titlesMap = epMetaList.associate { it.episodeNumber to it.name }
+                val epNums = if (epMetaList.isNotEmpty()) {
+                    epMetaList.map { it.episodeNumber }.distinct().sorted()
+                } else {
+                    (1..s.episodeCount).toList()
+                }
+                downloadMovieEpisodes(
+                    id = id,
+                    title = title,
+                    poster = poster,
+                    backdrop = backdrop,
+                    overview = overview,
+                    year = year,
+                    season = s.seasonNumber,
+                    episodes = epNums,
+                    episodeTitles = titlesMap,
+                    quality = quality,
+                    dubId = dubId,
+                    selectedSubtitleLanguages = selectedSubtitleLanguages,
+                    serverId = serverId,
+                    imdbId = imdbId
+                )
             }
         }
     }

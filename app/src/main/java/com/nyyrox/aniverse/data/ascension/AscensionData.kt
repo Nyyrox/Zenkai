@@ -3,17 +3,33 @@ package com.nyyrox.aniverse.data.ascension
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import com.nyyrox.aniverse.ui.theme.BangersFontFamily
+import com.nyyrox.aniverse.ui.theme.BebasNeueFontFamily
 import com.nyyrox.aniverse.ui.theme.CaveatFontFamily
+import com.nyyrox.aniverse.ui.theme.ChakraPetchFontFamily
 import com.nyyrox.aniverse.ui.theme.CinzelFontFamily
+import com.nyyrox.aniverse.ui.theme.DelaGothicFontFamily
+import com.nyyrox.aniverse.ui.theme.JetBrainsMonoFontFamily
 import com.nyyrox.aniverse.ui.theme.KaushanFontFamily
+import com.nyyrox.aniverse.ui.theme.LacquerFontFamily
 import com.nyyrox.aniverse.ui.theme.MainAppFontFamily
+import com.nyyrox.aniverse.ui.theme.NosiferFontFamily
 import com.nyyrox.aniverse.ui.theme.OrbitronFontFamily
 import com.nyyrox.aniverse.ui.theme.OutfitFontFamily
+import com.nyyrox.aniverse.ui.theme.PermanentMarkerFontFamily
 import com.nyyrox.aniverse.ui.theme.PlayfairFontFamily
 import com.nyyrox.aniverse.ui.theme.PressStartFontFamily
+import com.nyyrox.aniverse.ui.theme.RampartOneFontFamily
+import com.nyyrox.aniverse.ui.theme.ReggaeOneFontFamily
 import com.nyyrox.aniverse.ui.theme.RighteousFontFamily
+import com.nyyrox.aniverse.ui.theme.RubikGlitchFontFamily
 import com.nyyrox.aniverse.ui.theme.RussoOneFontFamily
+import com.nyyrox.aniverse.ui.theme.ShojumaruFontFamily
+import com.nyyrox.aniverse.ui.theme.SilkscreenFontFamily
+import com.nyyrox.aniverse.ui.theme.SyneFontFamily
+import com.nyyrox.aniverse.ui.theme.UnboundedFontFamily
 
 // ============================================================================
 // HUNTER RANKS & PROGRESSION
@@ -208,53 +224,93 @@ data class FontStyleDef(
     val minLevel: Int,
     val fontFamily: FontFamily,
     val description: String,
-    val previewText: String = "Zenkai"
+    val previewText: String = "Zenkai",
+    val letterSpacing: TextUnit = 0.01.em
 )
 
 val FONT_STYLES: List<FontStyleDef> = listOf(
-    FontStyleDef("default", "Outfit (Modern Zenkai)", 1, OutfitFontFamily, "Crisp contemporary sans-serif with ultra-clean obsidian geometry"),
-    FontStyleDef("unbounded", "Unbounded (Wide Futurist)", 1, MainAppFontFamily, "Wide, high-impact display face with modern feel"),
-    FontStyleDef("bricolage", "Bricolage (Quirky Editorial)", 1, MainAppFontFamily, "Characterful ink-trap grotesque with an editorial edge"),
-    FontStyleDef("fraunces", "Fraunces (Soft Wonk Serif)", 1, PlayfairFontFamily, "Chunky, soft-edged old-style serif with warm personality"),
-    FontStyleDef("spacegrotesk", "Space Grotesk (Cosmic)", 1, OrbitronFontFamily, "Geometric sans with quirky techno proportions and sharp details"),
-    FontStyleDef("zenantique", "Zen Antique (Japanese Mincho)", 1, PlayfairFontFamily, "Elegant calligraphic Mincho serif inspired by classic Japanese print"),
-    FontStyleDef("bebas", "Bebas Neue (Anime Shonen)", 3, RussoOneFontFamily, "Tall, condensed, all-caps anime title card typography"),
-    FontStyleDef("chakra", "Chakra Petch (Mecha Tactical)", 7, OrbitronFontFamily, "Squared-off mecha combat HUD interface and tactical typography"),
-    FontStyleDef("jetbrains", "JetBrains Mono (Cyber Matrix)", 10, OrbitronFontFamily, "High-tech developer monospaced font with cyber matrix feel"),
-    FontStyleDef("nosifer", "Nosifer (Dripping Meltdown)", 12, KaushanFontFamily, "Authentic dripping liquid and bleeding typography"),
-    FontStyleDef("orbitron", "Orbitron (Cyberpunk 2077 HUD)", 14, OrbitronFontFamily, "Angular sci-fi spaceframe HUD typography with futuristic cuts"),
-    FontStyleDef("silkscreen", "Silkscreen (Arcade 8-Bit Pixel)", 18, PressStartFontFamily, "Crisp retro 8-bit / 16-bit JRPG arcade pixel gamer typography"),
-    FontStyleDef("marker", "Permanent Marker (Manga Ink)", 22, CaveatFontFamily, "Dynamic raw ink street brush strokes with action energy"),
-    FontStyleDef("lacquer", "Lacquer (Wet Enamel Drip)", 24, KaushanFontFamily, "Raw wet paint-pen display font with organic dripping enamel accents"),
-    FontStyleDef("reggae", "Reggae One (Shonen Jump Slash)", 26, BangersFontFamily, "Sharpened dynamic blade terminals inspired by Japanese boys manga"),
-    FontStyleDef("syne", "Syne (Avant-Garde Cyber)", 30, RighteousFontFamily, "Ultra-wide dramatic high-fashion futuristic anime branding font"),
-    FontStyleDef("cinzel", "Cinzel Sovereign (Shadow Monarch)", 35, CinzelFontFamily, "Imperial regal fantasy serif with sharp sovereign flourishes"),
-    FontStyleDef("rampart", "Rampart One (3D Anime Pop)", 40, BangersFontFamily, "Playful 3D stacked block outline font with high-energy pop rhythm"),
-    FontStyleDef("shojumaru", "Shojumaru (Demon Slayer Folklore)", 44, KaushanFontFamily, "Martial arts demon hunter brush typography with feudal mystique"),
-    FontStyleDef("glitch_font", "Rubik Glitch (Signal Breach)", 47, PressStartFontFamily, "Raw signal disruption and corrupted digital glitch typeface"),
-    FontStyleDef("dela", "Dela Gothic (Manga Titan)", 50, RussoOneFontFamily, "Legendary ultra-heavy Japanese anime/manga poster block gothic")
+    FontStyleDef("default", "Outfit (Modern Zenkai)", 1, OutfitFontFamily, "Crisp contemporary sans-serif with ultra-clean obsidian geometry", "Zenkai", 0.01.em),
+    FontStyleDef("unbounded", "Unbounded (Wide Futurist)", 1, UnboundedFontFamily, "Wide, high-impact display face with modern feel", "UNBOUNDED", 0.02.em),
+    FontStyleDef("bricolage", "Bricolage (Quirky Editorial)", 1, MainAppFontFamily, "Characterful ink-trap grotesque with an editorial edge", "Bricolage", 0.em),
+    FontStyleDef("fraunces", "Fraunces (Soft Wonk Serif)", 1, PlayfairFontFamily, "Chunky, soft-edged old-style serif with warm personality", "Fraunces", 0.em),
+    FontStyleDef("spacegrotesk", "Space Grotesk (Cosmic)", 1, OrbitronFontFamily, "Geometric sans with quirky techno proportions and sharp details", "COSMOS", 0.01.em),
+    FontStyleDef("zenantique", "Zen Antique (Japanese Mincho)", 1, PlayfairFontFamily, "Elegant calligraphic Mincho serif inspired by classic Japanese print", "Zenkai", 0.03.em),
+    FontStyleDef("bebas", "Bebas Neue (Anime Shonen)", 3, BebasNeueFontFamily, "Tall, condensed, all-caps anime title card typography", "SHONEN", 0.08.em),
+    FontStyleDef("chakra", "Chakra Petch (Mecha Tactical)", 7, ChakraPetchFontFamily, "Squared-off mecha combat HUD interface and tactical typography", "TACTICAL", 0.04.em),
+    FontStyleDef("jetbrains", "JetBrains Mono (Cyber Matrix)", 10, JetBrainsMonoFontFamily, "High-tech developer monospaced font with cyber matrix feel", "[01_CYBER]", (-0.02).em),
+    FontStyleDef("nosifer", "Nosifer (Dripping Meltdown)", 12, NosiferFontFamily, "Authentic dripping liquid and bleeding typography", "DRIP", 0.05.em),
+    FontStyleDef("orbitron", "Orbitron (Cyberpunk 2077 HUD)", 14, OrbitronFontFamily, "Angular sci-fi spaceframe HUD typography with futuristic cuts", "CYBERPUNK", 0.06.em),
+    FontStyleDef("silkscreen", "Silkscreen (Arcade 8-Bit Pixel)", 18, SilkscreenFontFamily, "Crisp retro 8-bit / 16-bit JRPG arcade pixel gamer typography", "ARCADE", 0.02.em),
+    FontStyleDef("marker", "Permanent Marker (Manga Ink)", 22, PermanentMarkerFontFamily, "Dynamic raw ink street brush strokes with action energy", "SLASH!", 0.03.em),
+    FontStyleDef("lacquer", "Lacquer (Wet Enamel Drip)", 24, LacquerFontFamily, "Raw wet paint-pen display font with organic dripping enamel accents", "LIQUID", 0.04.em),
+    FontStyleDef("reggae", "Reggae One (Shonen Jump Slash)", 26, ReggaeOneFontFamily, "Sharpened dynamic blade terminals inspired by Japanese boys manga", "ZENKAI", 0.03.em),
+    FontStyleDef("syne", "Syne (Avant-Garde Cyber)", 30, SyneFontFamily, "Ultra-wide dramatic high-fashion futuristic anime branding font", "AVANT", 0.06.em),
+    FontStyleDef("cinzel", "Cinzel Sovereign (Shadow Monarch)", 35, CinzelFontFamily, "Imperial regal fantasy serif with sharp sovereign flourishes", "SOVEREIGN", 0.04.em),
+    FontStyleDef("rampart", "Rampart One (3D Anime Pop)", 40, RampartOneFontFamily, "Playful 3D stacked block outline font with high-energy pop rhythm", "LEVELING", 0.05.em),
+    FontStyleDef("shojumaru", "Shojumaru (Demon Slayer Folklore)", 44, ShojumaruFontFamily, "Martial arts demon hunter brush typography with feudal mystique", "DEMON", 0.03.em),
+    FontStyleDef("glitch_font", "Rubik Glitch (Signal Breach)", 47, RubikGlitchFontFamily, "Raw signal disruption and corrupted digital glitch typeface", "CORRUPTED", 0.02.em),
+    FontStyleDef("dela", "Dela Gothic (Manga Titan)", 50, DelaGothicFontFamily, "Legendary ultra-heavy Japanese anime/manga poster block gothic", "TITAN", 0.04.em)
 )
 
 fun resolveFontFamily(fontId: String?): FontFamily {
     if (fontId.isNullOrBlank() || fontId == "default") return OutfitFontFamily
     val match = FONT_STYLES.find { it.id.equals(fontId, ignoreCase = true) }
     return match?.fontFamily ?: when (fontId.lowercase()) {
-        "cyber", "orbitron" -> OrbitronFontFamily
+        "jetbrains" -> JetBrainsMonoFontFamily
+        "chakra" -> ChakraPetchFontFamily
+        "orbitron", "cyber", "spacegrotesk" -> OrbitronFontFamily
         "gothic", "cinzel" -> CinzelFontFamily
         "manga", "shonen", "bangers" -> BangersFontFamily
+        "reggae" -> ReggaeOneFontFamily
+        "shojumaru" -> ShojumaruFontFamily
         "brush", "kaushan" -> KaushanFontFamily
-        "neon", "righteous" -> RighteousFontFamily
-        "aesthetic", "playfair" -> PlayfairFontFamily
-        "retro", "pressstart", "silkscreen" -> PressStartFontFamily
+        "nosifer" -> NosiferFontFamily
+        "lacquer" -> LacquerFontFamily
+        "neon", "syne" -> SyneFontFamily
+        "righteous" -> RighteousFontFamily
+        "unbounded" -> UnboundedFontFamily
+        "aesthetic", "playfair", "fraunces", "zenantique" -> PlayfairFontFamily
+        "retro", "pressstart" -> PressStartFontFamily
+        "silkscreen" -> SilkscreenFontFamily
+        "glitch_font" -> RubikGlitchFontFamily
+        "marker" -> PermanentMarkerFontFamily
         "cursive", "caveat" -> CaveatFontFamily
-        "russo", "dela" -> RussoOneFontFamily
+        "rampart" -> RampartOneFontFamily
+        "dela" -> DelaGothicFontFamily
+        "bebas" -> BebasNeueFontFamily
+        "russo" -> RussoOneFontFamily
         else -> OutfitFontFamily
+    }
+}
+
+fun resolveFontLetterSpacing(fontId: String?): TextUnit {
+    if (fontId.isNullOrBlank() || fontId == "default") return 0.01.em
+    val match = FONT_STYLES.find { it.id.equals(fontId, ignoreCase = true) }
+    return match?.letterSpacing ?: when (fontId.lowercase()) {
+        "bebas" -> 0.08.em
+        "orbitron", "syne" -> 0.06.em
+        "nosifer", "rampart" -> 0.05.em
+        "chakra", "lacquer", "cinzel", "dela" -> 0.04.em
+        "zenantique", "marker", "reggae", "shojumaru" -> 0.03.em
+        "unbounded", "silkscreen", "glitch_font" -> 0.02.em
+        "default", "spacegrotesk" -> 0.01.em
+        "jetbrains" -> (-0.02).em
+        else -> 0.01.em
     }
 }
 
 fun isFontUnlocked(fontId: String, level: Int): Boolean {
     val f = FONT_STYLES.find { it.id.equals(fontId, ignoreCase = true) } ?: return true
     return level >= f.minLevel
+}
+
+fun resolveFontUppercase(fontId: String?): Boolean {
+    if (fontId.isNullOrBlank()) return false
+    return when (fontId.lowercase()) {
+        "bebas", "dela", "shojumaru", "rampart", "silkscreen", "cinzel",
+        "rubik_glitch", "glitch_font", "orbitron", "syne", "chakra" -> true
+        else -> false
+    }
 }
 
 // ============================================================================
@@ -355,6 +411,10 @@ val TEXT_EFFECTS: List<TextEffectDef> = listOf(
     TextEffectDef("none", "Clean Solid", 1, "Crisp, unadorned typography", Color.Transparent),
     TextEffectDef("prism", "Prism Shift", 1, "Rainbow spectrum cycling through hues", Color(0xFFA77BFF)),
     TextEffectDef("cyberwave", "Cyber Wave", 4, "Cyan-to-magenta data wave with neon glint", Color(0xFF22D3EE)),
+    TextEffectDef("blossomstorm", "Sakura Storm", 38, "Pink silk lettering with cherry blossom petals", Color(0xFFFF8FB8)),
+    TextEffectDef("mistveil", "Mist Veil", 42, "Pale moonlit lettering wrapped in rolling fog", Color(0xFFCBD5E1)),
+    TextEffectDef("eclipse", "Black Sun Eclipse", 46, "Void-black sun ringed by breathing golden corona", Color(0xFFFBBF24)),
+    TextEffectDef("starfall", "Starfall Veil", 48, "Deep night-sky gradient with twinkling stars", Color(0xFF818CF8)),
     TextEffectDef("aurora", "Aurora Drift", 1, "Slow-flowing northern-lights gradient", Color(0xFF2DD4BF)),
     TextEffectDef("sunset", "Neo-Tokyo Sunset", 1, "Warm dusk gradient into deep violet", Color(0xFFFB7185)),
     TextEffectDef("frost", "Frostglass", 1, "Icy glass sheen with moving glint", Color(0xFF7DD3FC)),
@@ -373,13 +433,9 @@ val TEXT_EFFECTS: List<TextEffectDef> = listOf(
     TextEffectDef("shimmer", "Diamond Shimmer", 30, "Razor-sharp diagonal beam of white diamond light", Color(0xFFFFFFFF)),
     TextEffectDef("matrix", "Matrix Overclock CRT", 33, "Green phosphor cathode-ray tube terminal glow", Color(0xFF22C55E)),
     TextEffectDef("synthwave", "Miami Outrun Synthwave", 36, "Chrome reflection with Miami pink & cyan sunset", Color(0xFFFF1177)),
-    TextEffectDef("blossomstorm", "Sakura Storm", 38, "Pink silk lettering with cherry blossom petals", Color(0xFFFF8FB8)),
     TextEffectDef("sakura", "Imperial Kyoto Sakura", 40, "Pearlescent rose luster and gentle blushing", Color(0xFFF472B6)),
-    TextEffectDef("mistveil", "Mist Veil", 42, "Pale moonlit lettering wrapped in rolling fog", Color(0xFFCBD5E1)),
     TextEffectDef("fog", "Spectral Phantom Mist", 43, "Cursed domain mist rolling through ghost-silver", Color(0xFF94A3B8)),
-    TextEffectDef("eclipse", "Black Sun Eclipse", 46, "Void-black sun ringed by breathing golden corona", Color(0xFFFBBF24)),
     TextEffectDef("glitch", "RGB Cyber Glitch (APK Max)", 46, "Real red/cyan chromatic aberration & scanlines", Color(0xFFFF0055)),
-    TextEffectDef("starfall", "Starfall Veil", 48, "Deep night-sky gradient with twinkling stars", Color(0xFF818CF8)),
     TextEffectDef("supernova", "Cosmic God Supernova", 50, "Ultraviolet, solar gold, and cyan stellar plasma", Color(0xFFFFD700))
 )
 

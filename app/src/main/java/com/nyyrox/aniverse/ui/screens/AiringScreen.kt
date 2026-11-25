@@ -1,15 +1,23 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,10 +33,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -68,10 +81,6 @@ data class ScheduleDay(
     val isToday: Boolean
 )
 
-/**
- * Uses the same palette, page gradient and glass toggle as the Home screen
- * (rememberHomePalette / HomeBackdrop / homeGlass), so light, dark and glass all follow one setting.
- */
 @Composable
 fun AiringScreen(
     vm: MainViewModel,
@@ -104,22 +113,87 @@ fun AiringScreen(
 }
 
 @Composable
+private fun Modifier.airingShimmer(p: HomePalette): Modifier {
+    val transition = rememberInfiniteTransition(label = "airing_shimmer")
+    val translateAnim by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "airing_shimmer_offset"
+    )
+    val base = p.skeleton
+    val highlight = p.skeletonHi
+    val brush = Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translateAnim - 450f, translateAnim - 450f),
+        end = Offset(translateAnim, translateAnim)
+    )
+    return this.background(brush)
+}
+
+@Composable
 private fun AiringSkeleton(p: HomePalette) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        // Header placeholder
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Box(Modifier.width(130.dp).height(24.dp).clip(RoundedCornerShape(6.dp)).airingShimmer(p))
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.width(180.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).airingShimmer(p))
+            }
+            Box(Modifier.size(38.dp).clip(CircleShape).airingShimmer(p))
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Days row placeholder
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             repeat(5) {
-                Box(Modifier.width(68.dp).height(60.dp).clip(RoundedCornerShape(16.dp)).shimmer(p))
+                Box(
+                    modifier = Modifier
+                        .width(64.dp)
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .airingShimmer(p)
+                )
             }
         }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Cards placeholders
         Column(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            repeat(5) {
-                Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(18.dp)).shimmer(p))
+            repeat(4) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(106.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .airingShimmer(p)
+                )
             }
         }
     }
@@ -128,35 +202,58 @@ private fun AiringSkeleton(p: HomePalette) {
 @Composable
 private fun AiringError(vm: MainViewModel, p: HomePalette) {
     Box(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(if (p.dark) Color(0x22FFFFFF) else Color(0x14000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = p.textSub,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             Text(
-                text = "Airing Schedule Unavailable",
+                text = "Schedule Unavailable",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = p.text
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = vm.airingError ?: "Unable to fetch schedule.",
+                text = vm.airingError ?: "Unable to fetch the latest anime broadcast timetable.",
                 fontSize = 13.sp,
-                color = p.textSub,
-                textAlign = TextAlign.Center
+                color = p.textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = { vm.loadAiring() },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = p.accentA,
                     contentColor = p.onAccent
                 ),
-                shape = OttPillShape
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, tint = p.onAccent)
-                Spacer(Modifier.width(6.dp))
-                Text("Retry", color = p.onAccent, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = p.onAccent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Retry", color = p.onAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     }
@@ -168,7 +265,7 @@ private fun AiringContent(
     p: HomePalette,
     onAnimeClick: (Int) -> Unit
 ) {
-    // 5 days in the past + Today + 8 days upcoming
+    // 5 days in past + Today + 8 days upcoming
     val days = remember {
         val list = mutableListOf<ScheduleDay>()
         val cal = Calendar.getInstance()
@@ -183,12 +280,12 @@ private fun AiringContent(
         val dayFormat = SimpleDateFormat("EEE", Locale.US)
         val numFormat = SimpleDateFormat("dd", Locale.US)
         val monthFormat = SimpleDateFormat("MMM", Locale.US)
-        val fullDateFormat = SimpleDateFormat("MMM dd", Locale.US)
-        val headerFormat = SimpleDateFormat("EEEE, MMM d", Locale.US)
+        val fullDateFormat = SimpleDateFormat("MMM d", Locale.US)
+        val headerFormat = SimpleDateFormat("EEEE, MMMM d", Locale.US)
 
         for (i in -5..8) {
             val startSec = cal.timeInMillis / 1000
-            val dayName = dayFormat.format(cal.time)
+            val dayName = dayFormat.format(cal.time).uppercase()
             val dateNumber = numFormat.format(cal.time)
             val monthFormatted = monthFormat.format(cal.time)
             val fullDate = fullDateFormat.format(cal.time)
@@ -227,7 +324,7 @@ private fun AiringContent(
         }
     }
 
-    // Filter airing anime for selected day - never fall back to other days
+    // Filter airing anime for selected day
     val dayAiring = remember(vm.airing, selectedDay) {
         if (selectedDay == null) emptyList()
         else {
@@ -249,48 +346,128 @@ private fun AiringContent(
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        // Horizontal Day Selector Tabs
+        // ── Clean Proper Header ──────────────────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Schedule",
+                    color = p.text,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                )
+                Text(
+                    text = selectedDay?.displayHeader ?: "Broadcast Timetable",
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(if (p.dark) Color(0x1FFFFFFF) else Color(0x10000000))
+                    .clickable { vm.loadAiring() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "Refresh timetable",
+                    tint = p.text,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        // ── Sleek Day Selector Pills ─────────────────────────────────────────
         LazyRow(
             state = rowListState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             itemsIndexed(days) { index, day ->
                 val isSelected = index == selectedDayIndex
+                val pillBg by animateColorAsState(
+                    if (isSelected) p.accentA else if (p.dark) Color(0x16FFFFFF) else Color(0x0C000000),
+                    label = "pill_bg"
+                )
+                val pillBorder = if (isSelected) Color.Transparent else if (p.dark) Color(0x1AFFFFFF) else Color(0x12000000)
+                val textPrimary = if (isSelected) p.onAccent else p.text
+                val textSecondary = if (isSelected) p.onAccent.copy(alpha = 0.75f) else p.textMuted
+
                 Box(
                     modifier = Modifier
-                        .width(68.dp)
-                        .height(60.dp)
-                        .then(
-                            if (isSelected) Modifier.clip(RoundedCornerShape(16.dp)).background(p.accentBrush)
-                            else Modifier.homeGlass(p, 16.dp)
-                        )
+                        .width(66.dp)
+                        .height(72.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(pillBg)
+                        .border(1.dp, pillBorder, RoundedCornerShape(16.dp))
                         .clickable { selectedDayIndex = index }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxSize()
                     ) {
+                        if (day.isToday) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (isSelected) p.onAccent.copy(alpha = 0.2f) else Color(0xFFDC143C))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "TODAY",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isSelected) p.onAccent else Color.White
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = day.dayName,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textSecondary
+                            )
+                        }
+
                         Text(
-                            text = day.dayName,
-                            fontSize = 14.sp,
+                            text = day.dateNumber,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) p.onAccent else p.text
+                            color = textPrimary,
+                            lineHeight = 22.sp
                         )
-                        Spacer(Modifier.height(2.dp))
+
                         Text(
-                            text = day.fullDateFormatted,
-                            fontSize = 11.sp,
+                            text = day.monthFormatted.uppercase(),
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (isSelected) p.onAccent.copy(alpha = 0.7f) else p.textMuted
+                            color = textSecondary
                         )
                     }
                 }
             }
         }
 
+        Spacer(Modifier.height(10.dp))
+
+        // ── Timetable Broadcast List ─────────────────────────────────────────
         if (dayAiring.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -298,16 +475,34 @@ private fun AiringContent(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(if (p.dark) Color(0x1AFFFFFF) else Color(0x10000000)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = p.textMuted,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "No Scheduled Broadcasts",
+                        text = "No Broadcasts Scheduled",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = p.text
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "No anime scheduled to air on ${selectedDay?.displayHeader ?: "this date"}.",
+                        text = "No episodes airing on ${selectedDay?.displayHeader ?: "this day"}.",
                         color = p.textMuted,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
@@ -315,63 +510,41 @@ private fun AiringContent(
                 }
             }
         } else {
-            // Timeline Content List
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 groupedByHour.forEach { (hourKey, itemsForHour) ->
                     item(key = "hour_header_$hourKey") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(p.text)
+                            Text(
+                                text = hourKey,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.textMuted
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "> $hourKey",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = p.text
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(if (p.dark) Color(0x1AFFFFFF) else Color(0x14000000))
                             )
                         }
                     }
 
                     items(itemsForHour, key = { "airing_${it.anime.id}_${it.episode}_${it.at}" }) { airing ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(9.dp)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.5.dp)
-                                        .fillMaxHeight()
-                                        .background(p.text.copy(alpha = 0.18f))
-                                )
-                            }
-
-                            Spacer(Modifier.width(10.dp))
-
-                            TimelineAiringCard(
-                                airing = airing,
-                                p = p,
-                                onClick = { onAnimeClick(airing.anime.id) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        AiringCard(
+                            airing = airing,
+                            p = p,
+                            onClick = { onAnimeClick(airing.anime.id) }
+                        )
                     }
                 }
             }
@@ -380,11 +553,10 @@ private fun AiringContent(
 }
 
 @Composable
-private fun TimelineAiringCard(
+private fun AiringCard(
     airing: Airing,
     p: HomePalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val anime = airing.anime
     val now = System.currentTimeMillis() / 1000
@@ -393,13 +565,37 @@ private fun TimelineAiringCard(
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(airing.at * 1000))
     }
 
-    val yearText = anime.seasonYear?.toString() ?: remember(airing.at) {
-        SimpleDateFormat("yyyy", Locale.getDefault()).format(Date(airing.at * 1000))
+    val isAiringNow = diffSeconds in 0..3600
+    val isAired = diffSeconds < 0
+
+    val countdownText = remember(diffSeconds) {
+        when {
+            diffSeconds < 0 -> "Aired"
+            diffSeconds in 0..3600 -> "Airing Now"
+            diffSeconds < 86400 -> {
+                val hours = diffSeconds / 3600
+                val mins = (diffSeconds % 3600) / 60
+                "in ${hours}h ${mins}m"
+            }
+            else -> {
+                val days = diffSeconds / 86400
+                "in ${days}d"
+            }
+        }
     }
 
+    val cardShape = RoundedCornerShape(16.dp)
+
     Box(
-        modifier = modifier
-            .homeGlass(p, 18.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(if (p.dark) Color(0xFF141418) else Color(0xFFF7F5F6))
+            .border(
+                width = 1.dp,
+                color = if (isAiringNow) Color(0x55DC143C) else if (p.dark) Color(0x1AFFFFFF) else Color(0x12000000),
+                shape = cardShape
+            )
             .clickable(onClick = onClick)
             .padding(12.dp)
     ) {
@@ -407,17 +603,19 @@ private fun TimelineAiringCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Poster thumbnail
             AsyncImage(
                 model = anime.cover,
                 contentDescription = anime.title,
                 modifier = Modifier
-                    .size(width = 68.dp, height = 86.dp)
+                    .size(width = 66.dp, height = 88.dp)
                     .clip(RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Crop
             )
 
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
 
+            // Info column
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
@@ -427,63 +625,55 @@ private fun TimelineAiringCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = p.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 19.sp
                 )
 
-                Spacer(Modifier.height(3.dp))
-
-                Text(
-                    text = "Episode ${airing.episode}",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.textMuted
-                )
-
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Episode Pill
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(p.accentBrush)
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFFDC143C))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = if (anime.isMovie) "Movie" else anime.displayFormat,
-                            fontSize = 10.5.sp,
+                            text = "EP ${airing.episode}",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = p.onAccent
+                            color = Color.White
                         )
                     }
 
-                    if (yearText.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(p.text.copy(alpha = 0.10f))
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = yearText,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = p.text
-                            )
-                        }
+                    // Format Pill
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (p.dark) Color(0x22FFFFFF) else Color(0x14000000))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (anime.isMovie) "MOVIE" else anime.displayFormat.uppercase(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.textSub
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
 
+            // Time & Countdown column
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxHeight()
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = timeFormatted,
@@ -492,26 +682,42 @@ private fun TimelineAiringCard(
                     color = p.text
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(6.dp))
 
-                val statusLabel = when {
-                    diffSeconds <= 0 -> "AIRED"
-                    diffSeconds in 1..3600 -> "AIRING"
-                    else -> "UPCOMING"
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            when {
+                                isAiringNow -> Color(0x22DC143C)
+                                isAired -> if (p.dark) Color(0x16FFFFFF) else Color(0x0E000000)
+                                else -> if (p.dark) Color(0x26FFFFFF) else Color(0x18000000)
+                            }
+                        )
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isAiringNow) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDC143C))
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = countdownText,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isAiringNow) FontWeight.Bold else FontWeight.Medium,
+                            color = when {
+                                isAiringNow -> Color(0xFFDC143C)
+                                isAired -> p.textMuted
+                                else -> p.textSub
+                            }
+                        )
+                    }
                 }
-
-                val statusColor = when (statusLabel) {
-                    "AIRED" -> p.textMuted
-                    "AIRING" -> if (p.dark) OttAccentGold else Color(0xFFB07A00)
-                    else -> p.textSub
-                }
-
-                Text(
-                    text = statusLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = statusColor
-                )
             }
         }
     }

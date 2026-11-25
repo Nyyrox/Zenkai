@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +51,11 @@ import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.toAnime
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.viewmodel.MainViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,13 +63,18 @@ fun MovieHomeScreen(
     vm: MainViewModel,
     onMovieClick: (id: Int, type: String, title: String?, poster: String?) -> Unit,
     onPlayMovie: (id: Int, type: String, season: Int, episode: Int) -> Unit,
-    onSearchClick: () -> Unit
+    onSearchClick: () -> Unit,
+    /** "all" = movies + series, "movie" = movies only, "tv" = series only. Driven by the home category pills. */
+    mediaType: String = "all",
+    /** Optional rows injected right after Continue Watching (used by the "All" tab for anime). */
+    extraAfterContinue: (LazyListScope.() -> Unit)? = null,
+    /** Optional rows injected after the Popular rows (used by the "All" tab for anime shelves). */
+    extraAfterPopular: (LazyListScope.() -> Unit)? = null
 ) {
     val p = rememberHomePalette()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var mediaType by remember { mutableStateOf("all") } // "all", "movie", "tv"
     var selectedGenre by remember { mutableStateOf<MovieGenre?>(null) }
     var pendingRemoveMovie by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem?>(null) }
 
@@ -85,40 +96,83 @@ fun MovieHomeScreen(
         vm.loadMovieHistory()
     }
 
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+
     fun loadData() {
-        scope.launch {
+        loadJob?.cancel()
+        loadJob = scope.launch {
             isLoadingHome = true
             hasError = false
             try {
                 val tType = if (mediaType == "all") "all" else mediaType
-                val trending = MovieRepository.getTrending(tType, 1)
-                heroItems = trending.filter { !it.backdrop.isNullOrBlank() }.take(6)
-                heroItems.forEach { item ->
-                    vm.loadMovieArtwork(item.id, item.type)
-                }
-                trending.forEach { idTypeMap[it.id] = it.type }
-
-                popularMovies = MovieRepository.getPopular("movie", 1)
-                popularMovies.forEach { idTypeMap[it.id] = "movie" }
-
-                popularTv = MovieRepository.getPopular("tv", 1)
-                popularTv.forEach { idTypeMap[it.id] = "tv" }
-
                 val currentType = if (mediaType == "tv") "tv" else "movie"
-                nowPlayingItems = MovieRepository.getNowPlaying(currentType, 1)
-                nowPlayingItems.forEach { idTypeMap[it.id] = it.type }
 
-                topRatedItems = MovieRepository.getTopRated(currentType, 1)
-                topRatedItems.forEach { idTypeMap[it.id] = it.type }
+                coroutineScope {
+                    val trendingDef = async { runCatching { MovieRepository.getTrending(tType, 1) }.getOrDefault(emptyList()) }
+                    val popularMoviesDef = async { runCatching { MovieRepository.getPopular("movie", 1) }.getOrDefault(emptyList()) }
+                    val popularTvDef = async { runCatching { MovieRepository.getPopular("tv", 1) }.getOrDefault(emptyList()) }
+                    val nowPlayingDef = async { runCatching { MovieRepository.getNowPlaying(currentType, 1) }.getOrDefault(emptyList()) }
+                    val topRatedDef = async { runCatching { MovieRepository.getTopRated(currentType, 1) }.getOrDefault(emptyList()) }
+
+                    val trending = trendingDef.await()
+                    val popM = popularMoviesDef.await()
+                    val popT = popularTvDef.await()
+                    val nowP = nowPlayingDef.await()
+                    val topR = topRatedDef.await()
+
+                    trending.forEach { idTypeMap[it.id] = it.type }
+                    popM.forEach { idTypeMap[it.id] = "movie" }
+                    popT.forEach { idTypeMap[it.id] = "tv" }
+                    nowP.forEach { idTypeMap[it.id] = it.type }
+                    topR.forEach { idTypeMap[it.id] = it.type }
+
+                    popularMovies = popM
+                    popularTv = popT
+                    nowPlayingItems = nowP
+                    topRatedItems = topR
+
+                    // Choose hero items: prefer items with backdrops, otherwise posters
+                    val withBackdrops = (trending + popM + popT + nowP).filter { !it.backdrop.isNullOrBlank() }.distinctBy { it.id }
+                    heroItems = if (withBackdrops.isNotEmpty()) {
+                        withBackdrops.take(6)
+                    } else {
+                        (trending.ifEmpty { popM + popT + nowP }).take(6)
+                    }
+
+                    heroItems.forEach { item ->
+                        vm.loadMovieArtwork(item.id, item.type)
+                    }
+
+                    if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty()) {
+                        if (mediaType != "all" || vm.trending.isEmpty()) {
+                            hasError = true
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                hasError = true
+                if (mediaType != "all" || vm.trending.isEmpty()) {
+                    hasError = true
+                }
             } finally {
-                isLoadingHome = false
+                if (isActive) isLoadingHome = false
             }
         }
     }
 
     LaunchedEffect(mediaType) {
+        // New category: drop stale data and reload
+        isLoadingHome = true
+        hasError = false
+        selectedGenre = null
+        genreDiscoverItems = emptyList()
+        heroItems = emptyList()
+        popularMovies = emptyList()
+        popularTv = emptyList()
+        nowPlayingItems = emptyList()
+        topRatedItems = emptyList()
+        runCatching { listState.scrollToItem(0) }
         loadData()
     }
 
@@ -146,8 +200,13 @@ fun MovieHomeScreen(
 
     // Convert lists to Anime data models for complete parity with anime components
     val heroShows = remember(heroItems) { heroItems.map { it.toAnime() } }
-    val top10Shows = remember(heroItems, popularMovies, popularTv) {
-        (heroItems + popularMovies + popularTv).distinctBy { it.id }.take(10).map { it.toAnime() }
+    val top10Shows = remember(heroItems, popularMovies, popularTv, mediaType) {
+        val pool = when (mediaType) {
+            "movie" -> heroItems + popularMovies
+            "tv" -> heroItems + popularTv
+            else -> heroItems + popularMovies + popularTv
+        }
+        pool.distinctBy { it.id }.take(10).map { it.toAnime() }
     }
     val popularMoviesShows = remember(popularMovies) { popularMovies.map { it.toAnime() } }
     val popularTvShows = remember(popularTv) { popularTv.map { it.toAnime() } }
@@ -168,16 +227,19 @@ fun MovieHomeScreen(
             ?: genreDiscoverItems.find { it.id == animeId }
     }
 
+    val hasContent = heroShows.isNotEmpty() || popularMovies.isNotEmpty() || popularTv.isNotEmpty() ||
+        nowPlayingItems.isNotEmpty() || topRatedItems.isNotEmpty() || (mediaType == "all" && vm.trending.isNotEmpty())
+
     GlassBackdropHost(
         background = { HomeBackdrop(p) }
     ) {
         Box(modifier = Modifier.fillMaxSize().background(p.pageBrush)) {
-            if (isLoadingHome && heroShows.isEmpty()) {
-                HomeSkeleton(p)
+            if (isLoadingHome && !hasContent) {
+                HomeSkeleton(p, embedded = true)
                 return@Box
             }
 
-            if (hasError && heroShows.isEmpty()) {
+            if (hasError && !hasContent) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -227,9 +289,9 @@ fun MovieHomeScreen(
                         }
                     }
 
-                    // 2. CONTINUE WATCHING (Unified ContinueTile design)
-                    if (vm.movieHistory.isNotEmpty()) {
-                        val historyList = vm.movieHistory
+                    // 2. CONTINUE WATCHING (Unified ContinueTile design) - only the selected type
+                    val historyList = vm.movieHistory.filter { mediaType == "all" || it.type == mediaType }
+                    if (historyList.isNotEmpty()) {
                         item(key = "movie_continue_section") {
                             Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 SectionTitle("Continue Watching", p, "Pick up where you left off")
@@ -262,11 +324,20 @@ fun MovieHomeScreen(
                         }
                     }
 
+                    extraAfterContinue?.invoke(this)
+
                     // 3. TOP 10 TODAY (Numbered giant 1-10 anime card row with rowTilt)
                     if (top10Shows.isNotEmpty()) {
                         item(key = "movie_top10") {
                             Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                SectionTitle("Top 10 Today", p, "Most popular movies & shows")
+                                SectionTitle(
+                                    "Top 10 Today", p,
+                                    when (mediaType) {
+                                        "movie" -> "Most popular movies"
+                                        "tv" -> "Most popular series"
+                                        else -> "Most popular movies & shows"
+                                    }
+                                )
                                 Top10Row(
                                     list = top10Shows,
                                     p = p,
@@ -312,6 +383,8 @@ fun MovieHomeScreen(
                             }
                         }
                     }
+
+                    extraAfterPopular?.invoke(this)
 
                     // 6. NOW PLAYING & IN THEATERS
                     if (nowPlayingShows.isNotEmpty()) {

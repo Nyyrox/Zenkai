@@ -117,7 +117,7 @@ object ReAnimeResolver {
             val serverOptions = mutableListOf<StreamServerOption>()
 
             for (server in sortedServers) {
-                val res = resolveSingleFlixServer(server, audio)
+                val res = resolveSingleFlixServer(server, audio, anilistId, episode)
                 if (res != null) {
                     val sName = if (server.optString("serverName").contains("2")) "FlixCloud-2" else "FlixCloud"
                     val optionId = "flixcloud-$audio"
@@ -144,7 +144,9 @@ object ReAnimeResolver {
 
     private suspend fun resolveSingleFlixServer(
         serverObj: JSONObject,
-        audio: String
+        audio: String,
+        anilistId: Int = 0,
+        episode: Int = 0
     ): DirectStreamResult? = withContext(Dispatchers.IO) {
         try {
             val serverLabel = serverObj.optString("serverName", "FlixCloud")
@@ -237,11 +239,12 @@ object ReAnimeResolver {
                     val subUrl = s.optString("url")
                     val subLabel = s.optString("language", "English")
                     if (subUrl.isNotBlank()) {
+                        val urlHash = subUrl.hashCode().toUInt().toString(16)
                         subtitles.add(
                             SubtitleTrack(
-                                id = "reanime-sub-$i",
+                                id = "reanime-$anilistId-$episode-$urlHash-$i",
                                 label = subLabel,
-                                language = subLabel.take(3).lowercase(),
+                                language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(subLabel),
                                 url = subUrl,
                                 isDefault = s.optBoolean("default", i == 0),
                                 source = "FlixCloud"

@@ -395,6 +395,25 @@ data class CloudWatchlistUpsertDto(
 )
 
 @Serializable
+data class CommunityPostItem(
+    val id: String = "",
+    @SerialName("user_id") val userId: String? = null,
+    val username: String = "",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val frame: String? = null,
+    val title: String = "",
+    val content: String = "",
+    val category: String = "General",
+    @SerialName("anime_title") val animeTitle: String? = null,
+    @SerialName("anime_id") val animeId: String? = null,
+    @SerialName("anime_image") val animeImage: String? = null,
+    val likes: Int = 0,
+    val pinned: Boolean = false,
+    val edited: Boolean? = false,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
 
 data class CommunityMessage(
 
@@ -438,7 +457,9 @@ data class CommunityMessage(
 
     @SerialName("is_mention") val isMention: Boolean? = false,
 
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+
+    val isPending: Boolean = false
 
 )
 
@@ -772,7 +793,117 @@ class SupabaseRepository {
 
     }
 
-    suspend fun getPublicProfile(userId: String): CloudProfile? = getProfile(userId)
+    private fun cleanJsonString(obj: org.json.JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val s = obj.optString(key).trim()
+        return if (s.isBlank() || s.equals("null", true) || s.equals("undefined", true)) null else s
+    }
+
+    fun parseCloudProfileFromJson(obj: org.json.JSONObject): CloudProfile {
+        val id = obj.optString("id").ifBlank { obj.optString("user_id", "") }
+        val username = cleanJsonString(obj, "username")
+        val displayName = cleanJsonString(obj, "display_name") ?: username ?: "Otaku"
+        val avatarUrl = cleanJsonString(obj, "avatar_url")
+        val bannerUrl = cleanJsonString(obj, "banner_url")
+        val frame = cleanJsonString(obj, "frame") ?: cleanJsonString(obj, "equipped_frame") ?: cleanJsonString(obj, "avatar_frame")
+        val bio = cleanJsonString(obj, "bio")
+        val totalXp = obj.optLong("total_xp", obj.optLong("exp", 0L))
+        val level = obj.optInt("level", 1)
+        val streakCount = obj.optInt("login_streak", obj.optInt("streak_count", 0))
+        val equippedTitle = cleanJsonString(obj, "equipped_title")
+        val equippedTextEffect = cleanJsonString(obj, "equipped_text_effect") ?: cleanJsonString(obj, "text_effect")
+        val equippedFontStyle = cleanJsonString(obj, "equipped_font_style")
+        val nameColor = cleanJsonString(obj, "name_color")
+        val isWatchlistPrivate = obj.optBoolean("watchlist_private", obj.optBoolean("is_watchlist_private", false))
+        val createdAt = cleanJsonString(obj, "created_at")
+        val updatedAt = cleanJsonString(obj, "updated_at")
+
+        return CloudProfile(
+            id = id,
+            displayName = displayName,
+            username = username,
+            bio = bio,
+            avatarUrl = avatarUrl,
+            bannerUrl = bannerUrl,
+            avatarFrame = frame,
+            frame = frame,
+            totalXp = totalXp,
+            level = level,
+            streakCount = streakCount,
+            equippedTitle = equippedTitle,
+            equippedTextEffect = equippedTextEffect,
+            equippedFontStyle = equippedFontStyle,
+            nameColor = nameColor,
+            isWatchlistPrivate = isWatchlistPrivate,
+            createdAt = createdAt,
+            updatedAt = updatedAt
+        )
+    }
+
+    suspend fun getPublicProfile(userId: String): CloudProfile? = withContext(Dispatchers.IO) {
+        val raw = userId.trim()
+        val match = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(raw)
+        val extractedName = match?.groupValues?.get(1)?.trim()
+        val extractedHandle = match?.groupValues?.get(2)?.trim()
+        val clean = (extractedHandle ?: raw).removePrefix("@").trim()
+        if (clean.isBlank()) return@withContext null
+        try {
+            val isUuid = clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+            val okClient = okhttp3.OkHttpClient()
+
+            // 1. Direct OkHttp query on profiles (handles base64 avatar, full fields safely)
+            val queryUrl = if (isUuid) {
+                "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?id=eq.$clean&select=*&limit=1"
+            } else if (!extractedName.isNullOrBlank() && extractedName != clean) {
+                "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?or=(username.ilike.${android.net.Uri.encode(clean)},display_name.ilike.${android.net.Uri.encode(clean)},display_name.ilike.${android.net.Uri.encode(extractedName)},username.ilike.${android.net.Uri.encode(extractedName)})&select=*&limit=1"
+            } else {
+                "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?or=(username.ilike.${android.net.Uri.encode(clean)},display_name.ilike.${android.net.Uri.encode(clean)})&select=*&limit=1"
+            }
+            val req = okhttp3.Request.Builder()
+                .url(queryUrl)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                .build()
+            val resp = okClient.newCall(req).execute()
+            val body = resp.body?.string() ?: ""
+            if (resp.isSuccessful && body.isNotBlank()) {
+                val arr = org.json.JSONArray(body)
+                if (arr.length() > 0) {
+                    return@withContext parseCloudProfileFromJson(arr.getJSONObject(0))
+                }
+            }
+
+            // Fallback to user_sync
+            val syncUrl = if (isUuid) {
+                "${SupabaseManager.SUPABASE_URL}/rest/v1/user_sync?user_id=eq.$clean&select=*&limit=1"
+            } else {
+                "${SupabaseManager.SUPABASE_URL}/rest/v1/user_sync?username=ilike.${android.net.Uri.encode(clean)}&select=*&limit=1"
+            }
+            val syncReq = okhttp3.Request.Builder()
+                .url(syncUrl)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                .build()
+            val syncResp = okClient.newCall(syncReq).execute()
+            val syncBody = syncResp.body?.string() ?: ""
+            if (syncResp.isSuccessful && syncBody.isNotBlank()) {
+                val syncArr = org.json.JSONArray(syncBody)
+                if (syncArr.length() > 0) {
+                    val syncObj = syncArr.getJSONObject(0)
+                    val profObj = syncObj.optJSONObject("profile")
+                    if (profObj != null) {
+                        return@withContext parseCloudProfileFromJson(profObj).copy(
+                            id = syncObj.optString("user_id", clean),
+                            username = cleanJsonString(syncObj, "username") ?: clean
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        null
+    }
 
     suspend fun isUsernameAvailable(username: String, currentUserId: String? = null): Boolean = withContext(Dispatchers.IO) {
 
@@ -815,37 +946,103 @@ class SupabaseRepository {
     }
 
     suspend fun getProfilesByIds(userIds: List<String>): Map<String, CloudProfile> = withContext(Dispatchers.IO) {
-
         val cleanIds = userIds.filter { it.isNotBlank() }.distinct()
-
         if (cleanIds.isEmpty()) return@withContext emptyMap()
-
+        val result = mutableMapOf<String, CloudProfile>()
         try {
-
-            client.postgrest.from("profiles")
-
+            val list = client.postgrest.from("profiles")
                 .select {
-
                     filter {
-
                         isIn("id", cleanIds)
-
                     }
-
                 }
-
                 .decodeList<CloudProfile>()
-
-                .associateBy { it.id }
-
+            list.forEach { p ->
+                result[p.id] = p
+                p.username?.takeIf { it.isNotBlank() }?.let { u ->
+                    result[u.lowercase().removePrefix("@")] = p
+                }
+            }
         } catch (e: Exception) {
-
             e.printStackTrace()
-
-            emptyMap()
-
         }
 
+        if (result.size < cleanIds.size) {
+            try {
+                val okClient = okhttp3.OkHttpClient()
+                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?id=in.(${cleanIds.joinToString(",")})&select=*"
+                val req = okhttp3.Request.Builder()
+                    .url(url)
+                    .header("apikey", SupabaseManager.ANON_KEY)
+                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .build()
+                val resp = okClient.newCall(req).execute()
+                val body = resp.body?.string() ?: ""
+                if (resp.isSuccessful && body.isNotBlank()) {
+                    val arr = org.json.JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val p = parseCloudProfileFromJson(arr.getJSONObject(i))
+                        result[p.id] = p
+                        p.username?.takeIf { it.isNotBlank() }?.let { u ->
+                            result[u.lowercase().removePrefix("@")] = p
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        result
+    }
+
+    suspend fun getProfilesByUsernames(usernames: List<String>): Map<String, CloudProfile> = withContext(Dispatchers.IO) {
+        val cleanUsernames = usernames.map { it.trim().lowercase().removePrefix("@") }.filter { it.isNotBlank() }.distinct()
+        if (cleanUsernames.isEmpty()) return@withContext emptyMap()
+        val result = mutableMapOf<String, CloudProfile>()
+        try {
+            val list = client.postgrest.from("profiles")
+                .select {
+                    filter {
+                        isIn("username", cleanUsernames)
+                    }
+                }
+                .decodeList<CloudProfile>()
+            list.forEach { p ->
+                result[p.id] = p
+                p.username?.takeIf { it.isNotBlank() }?.let { u ->
+                    result[u.lowercase().removePrefix("@")] = p
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        if (result.size < cleanUsernames.size) {
+            try {
+                val okClient = okhttp3.OkHttpClient()
+                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?username=in.(${cleanUsernames.joinToString(",")})&select=*"
+                val req = okhttp3.Request.Builder()
+                    .url(url)
+                    .header("apikey", SupabaseManager.ANON_KEY)
+                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .build()
+                val resp = okClient.newCall(req).execute()
+                val body = resp.body?.string() ?: ""
+                if (resp.isSuccessful && body.isNotBlank()) {
+                    val arr = org.json.JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val p = parseCloudProfileFromJson(arr.getJSONObject(i))
+                        result[p.id] = p
+                        p.username?.takeIf { it.isNotBlank() }?.let { u ->
+                            result[u.lowercase().removePrefix("@")] = p
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        result
+    }
+
+    fun getAuthToken(): String? {
+        return client.auth.currentSessionOrNull()?.accessToken
     }
 
     suspend fun updateProfile(
@@ -953,53 +1150,70 @@ class SupabaseRepository {
             val effFrame = avatarDecoration
 
             val mapOfChanges = buildJsonObject {
-
                 displayName?.let { put("display_name", it) }
-
                 username?.let { put("username", it.trim().lowercase().removePrefix("@")) }
-
                 bio?.let { put("bio", it) }
-
                 avatarUrl?.let { put("avatar_url", it) }
-
                 bannerUrl?.let { put("banner_url", it) }
-
-                effFrame?.let { put("frame", it) }
-
+                effFrame?.let {
+                    put("frame", it)
+                    put("equipped_frame", it)
+                }
                 nameColor?.let { put("name_color", if (it == "default") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
-
-                equippedTextEffect?.let { put("equipped_text_effect", if (it == "none") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
-
+                equippedTextEffect?.let {
+                    put("equipped_text_effect", if (it == "none") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it))
+                }
                 equippedFontStyle?.let { put("equipped_font_style", if (it == "default") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
-
                 equippedTitle?.let { put("equipped_title", if (it == "Otaku") kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(it)) }
-
-                totalXp?.let { put("total_xp", it) }
-
+                totalXp?.let {
+                    put("total_xp", it)
+                    val lvl = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(it)
+                    put("level", lvl)
+                }
+                isWatchlistPrivate?.let {
+                    put("watchlist_private", it)
+                }
                 put("updated_at", nowIso)
-
             }
 
             if (mapOfChanges.isNotEmpty()) {
+                val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
 
-                client.postgrest.from("profiles")
+                // 1. Primary: Direct OkHttp PATCH to Supabase REST endpoint with User Bearer JWT
+                try {
+                    val mediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
+                    val reqBuilder = okhttp3.Request.Builder()
+                        .url("${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?id=eq.$userId")
+                        .patch(mapOfChanges.toString().toRequestBody(mediaType))
+                        .header("apikey", SupabaseManager.ANON_KEY)
+                        .header("Prefer", "return=minimal")
+                    if (token.isNotBlank()) {
+                        reqBuilder.header("Authorization", "Bearer $token")
+                    } else {
+                        reqBuilder.header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    }
+                    val okClient = okhttp3.OkHttpClient()
+                    val resp = okClient.newCall(reqBuilder.build()).execute()
+                    resp.close()
+                } catch (e: Exception) {
+                    // Fallback to client.postgrest
+                    try {
+                        client.postgrest.from("profiles")
+                            .update(mapOfChanges) { filter { eq("id", userId) } }
+                    } catch (_: Exception) {}
+                }
 
-                    .update(mapOfChanges) { filter { eq("id", userId) } }
-
-                // Keep user_sync profile field aligned
-
+                // 2. Keep user_sync profile field aligned
                 val syncProfile = buildJsonObject {
-
                     displayName?.let { put("name", it) }
-
                     avatarUrl?.let { put("avatar", it) }
-
                     bannerUrl?.let { put("banner", it) }
-
                     effFrame?.let { put("frame", it) }
-
                     bio?.let { put("bio", it) }
-
+                    nameColor?.let { put("nameColor", it) }
+                    equippedTextEffect?.let { put("textEffect", it) }
+                    equippedFontStyle?.let { put("fontStyle", it) }
+                    equippedTitle?.let { put("equippedTitle", it) }
                 }
 
                 try {
@@ -1202,52 +1416,147 @@ class SupabaseRepository {
         }
     }
 
-    suspend fun fetchWatchlist(userId: String): List<CloudWatchlistItem> {
+    suspend fun fetchWatchlist(userId: String): List<CloudWatchlistItem> = withContext(Dispatchers.IO) {
+        val raw = userId.trim()
+        val match = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(raw)
+        val extractedHandle = match?.groupValues?.get(2)?.trim()
+        val cleanId = (extractedHandle ?: raw).removePrefix("@").trim()
+        if (cleanId.isBlank() || cleanId == "guest") return@withContext emptyList()
+        try {
+            val currentUserId = SupabaseManager.client.auth.currentSessionOrNull()?.user?.id
+            val isUuid = cleanId.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+            val targetProfile = getPublicProfile(cleanId)
+            val resolvedUid = if (isUuid) cleanId else targetProfile?.id?.takeIf { it.isNotBlank() }
 
-        return try {
+            if (!resolvedUid.isNullOrBlank()) {
+                val isSelf = currentUserId != null && currentUserId == resolvedUid
+                val isPrivate = targetProfile?.isWatchlistPrivate == true
 
-            val sync = fetchUserSync(userId)
+                // Strictly enforce privacy: if another user's watchlist is private, NEVER query or return watchlist data
+                if (!isSelf && isPrivate) {
+                    return@withContext emptyList()
+                }
 
-            sync?.watchlist?.map { item ->
+                val okClient = okhttp3.OkHttpClient()
 
-                CloudWatchlistItem(
+                // 1. Primary: Web app public_watchlists table (JSON array in 'watchlist' column)
+                try {
+                    val pwUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/public_watchlists?user_id=eq.$resolvedUid&select=watchlist,is_private,custom_lists"
+                    val req = okhttp3.Request.Builder()
+                        .url(pwUrl)
+                        .header("apikey", SupabaseManager.ANON_KEY)
+                        .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                        .build()
+                    val resp = okClient.newCall(req).execute()
+                    val body = resp.body?.string() ?: ""
+                    if (resp.isSuccessful && body.isNotBlank()) {
+                        val arr = org.json.JSONArray(body)
+                        if (arr.length() > 0) {
+                            val row = arr.getJSONObject(0)
+                            val rowIsPrivate = row.optBoolean("is_private", false)
+                            if (!isSelf && rowIsPrivate) {
+                                return@withContext emptyList()
+                            }
+                            val wlArr = row.optJSONArray("watchlist")
+                            if (wlArr != null && wlArr.length() > 0) {
+                                val list = mutableListOf<CloudWatchlistItem>()
+                                for (i in 0 until wlArr.length()) {
+                                    val item = wlArr.getJSONObject(i)
+                                    val animeId = item.optInt("id", item.optInt("animeId", 0))
+                                    if (animeId > 0) {
+                                        list.add(
+                                            CloudWatchlistItem(
+                                                id = animeId.toLong(),
+                                                userId = resolvedUid,
+                                                animeId = animeId,
+                                                title = item.optString("title", ""),
+                                                cover = item.optString("image", item.optString("cover", "")),
+                                                banner = cleanJsonString(item, "banner"),
+                                                score = if (item.has("score") && !item.isNull("score")) item.optInt("score") else null,
+                                                episodes = if (item.has("episodes") && !item.isNull("episodes")) item.optInt("episodes") else null,
+                                                status = cleanJsonString(item, "status") ?: "watching",
+                                                progressEpisode = if (item.has("progress") && !item.isNull("progress")) item.optInt("progress") else null,
+                                                addedAt = cleanJsonString(item, "addedAt") ?: System.currentTimeMillis().toString(),
+                                                updatedAt = cleanJsonString(item, "updatedAt") ?: System.currentTimeMillis().toString()
+                                            )
+                                        )
+                                    }
+                                }
+                                if (list.isNotEmpty()) return@withContext list
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("SupabaseRepo", "public_watchlists fetch error", e)
+                }
 
-                    userId = userId,
+                // 2. Fallback: user_sync table with resolved UUID (ONLY accessible by authenticated account owner)
+                if (isSelf) {
+                    try {
+                        val sync = fetchUserSync(resolvedUid)
+                        if (sync?.watchlist != null && sync.watchlist.isNotEmpty()) {
+                            return@withContext sync.watchlist.map { item ->
+                                CloudWatchlistItem(
+                                    userId = resolvedUid,
+                                    animeId = item.id,
+                                    title = item.title,
+                                    cover = item.image,
+                                    banner = item.banner,
+                                    score = item.score,
+                                    genres = emptyList(),
+                                    episodes = item.episodes,
+                                    status = item.status,
+                                    progressEpisode = item.progress,
+                                    addedAt = item.addedAt.toString(),
+                                    updatedAt = item.updatedAt.toString()
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
 
-                    animeId = item.id,
-
-                    title = item.title,
-
-                    cover = item.image,
-
-                    banner = item.banner,
-
-                    score = item.score,
-
-                    genres = emptyList(),
-
-                    episodes = item.episodes,
-
-                    status = item.status,
-
-                    progressEpisode = item.progress,
-
-                    addedAt = item.addedAt.toString(),
-
-                    updatedAt = item.updatedAt.toString()
-
-                )
-
-            } ?: emptyList()
-
+                // 3. Fallback: individual rows in public.watchlist table (ONLY accessible by authenticated account owner)
+                if (isSelf) {
+                    try {
+                    val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/watchlist?user_id=eq.$resolvedUid&select=*&order=updated_at.desc&limit=250"
+                    val req = okhttp3.Request.Builder()
+                        .url(url)
+                        .header("apikey", SupabaseManager.ANON_KEY)
+                        .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                        .build()
+                    val resp = okClient.newCall(req).execute()
+                    val body = resp.body?.string() ?: ""
+                    if (resp.isSuccessful && body.isNotBlank()) {
+                        val arr = org.json.JSONArray(body)
+                        val list = mutableListOf<CloudWatchlistItem>()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            list.add(
+                                CloudWatchlistItem(
+                                    id = o.optLong("id", 0L),
+                                    userId = o.optString("user_id", resolvedUid),
+                                    animeId = o.optInt("anime_id", 0),
+                                    title = o.optString("title", ""),
+                                    cover = o.optString("cover", ""),
+                                    banner = cleanJsonString(o, "banner"),
+                                    score = if (o.has("score") && !o.isNull("score")) o.optInt("score") else null,
+                                    episodes = if (o.has("episodes") && !o.isNull("episodes")) o.optInt("episodes") else null,
+                                    status = cleanJsonString(o, "status"),
+                                    progressEpisode = if (o.has("progress_episode") && !o.isNull("progress_episode")) o.optInt("progress_episode") else null,
+                                    addedAt = cleanJsonString(o, "added_at"),
+                                    updatedAt = cleanJsonString(o, "updated_at")
+                                )
+                            )
+                        }
+                        if (list.isNotEmpty()) return@withContext list
+                    }
+                } catch (_: Exception) {}
+            }
+            }
         } catch (e: Exception) {
-
             e.printStackTrace()
-
-            emptyList()
-
         }
-
+        emptyList()
     }
 
     suspend fun upsertWatchlistItem(userId: String, item: CloudWatchlistItem) {
@@ -1514,34 +1823,62 @@ class SupabaseRepository {
 
     }
 
+    fun channelToCategory(channel: String): String = when (channel.lowercase().trim()) {
+        "general" -> "General"
+        "episode-talk", "episodetalk" -> "Episode Talk"
+        "recommendations" -> "Recommendations"
+        "theories" -> "Theories"
+        else -> channel.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
     suspend fun fetchCommunityMessages(channel: String = "general", limitCount: Long = 80): List<CommunityMessage> {
-
-        return try {
-
-            val msgs = client.postgrest.from("community_messages")
-
+        val cat = channelToCategory(channel)
+        // 1. First try web-aligned community_posts table
+        try {
+            val posts = client.postgrest.from("community_posts")
                 .select {
-
-                    filter { eq("channel", channel) }
-
+                    filter { eq("category", cat) }
                     order("created_at", Order.DESCENDING)
-
                     limit(limitCount)
-
                 }
+                .decodeList<CommunityPostItem>()
 
+            if (posts.isNotEmpty()) {
+                return posts.reversed().map { p ->
+                    CommunityMessage(
+                        id = p.id,
+                        userId = p.userId ?: "",
+                        channel = channel,
+                        message = p.content,
+                        displayName = p.username,
+                        username = p.username,
+                        avatarUrl = p.avatarUrl,
+                        avatarDecoration = p.frame,
+                        avatarFrame = p.frame,
+                        reactions = if (p.likes > 0) mapOf("❤️" to p.likes) else emptyMap(),
+                        createdAt = p.createdAt
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            // Fallback to legacy community_messages below
+        }
+
+        // 2. Fallback to community_messages
+        return try {
+            val msgs = client.postgrest.from("community_messages")
+                .select {
+                    filter { eq("channel", channel) }
+                    order("created_at", Order.DESCENDING)
+                    limit(limitCount)
+                }
                 .decodeList<CommunityMessage>()
 
             msgs.reversed()
-
         } catch (e: Exception) {
-
             e.printStackTrace()
-
             emptyList()
-
         }
-
     }
 
     private fun isValidUuid(str: String?): Boolean {
@@ -1690,6 +2027,30 @@ class SupabaseRepository {
 
                 client.postgrest.from("community_messages").insert(basicPayload)
 
+            }
+
+            // Also mirror post to web-aligned community_posts table so web users see it immediately
+            try {
+                val postPayload = buildJsonObject {
+                    put("user_id", currentUserId)
+                    put("title", "Chat")
+                    put("content", messageText.trim())
+                    val formattedAuthor = if (!profile.username.isNullOrBlank()) {
+                        "${profile.displayName.ifBlank { "Otaku" }} (@${profile.username.removePrefix("@")})"
+                    } else {
+                        profile.displayName.ifBlank { "Otaku" }
+                    }
+                    put("username", formattedAuthor)
+                    profile.avatarUrl?.let { put("avatar_url", it) }
+                    (profile.avatarDecorationId ?: profile.avatarFrameId)?.let { put("frame", it) }
+                    put("category", channelToCategory(channel))
+                    put("likes", 0)
+                    put("pinned", false)
+                    put("edited", false)
+                }
+                client.postgrest.from("community_posts").insert(postPayload)
+            } catch (_: Exception) {
+                // Ignore if community_posts table has RLS policy restriction or schema mismatch
             }
 
             // If mention is enabled, dispatch in-app/push notification to the mentioned user
@@ -2738,38 +3099,100 @@ class SupabaseRepository {
 
     }
 
-    suspend fun loadDirectMessages(dmChannel: String, limit: Int = 100): List<CommunityMessage> {
-
+    suspend fun fetchXpLeaderboard(limit: Int = 100): List<CloudProfile> {
         return try {
-
-            val msgs = client.postgrest.from("community_messages")
-
-                .select {
-
-                    filter {
-
-                        eq("channel", dmChannel)
-
-                    }
-
-                    order("created_at", Order.DESCENDING)
-
-                    limit(limit.toLong())
-
+            val profiles = client.postgrest.from("profiles")
+                .select()
+                .decodeList<CloudProfile>()
+            profiles
+                .filter { p ->
+                    val hasName = !p.username.isNullOrBlank()
+                    val xp = p.totalXp ?: p.exp ?: 0L
+                    hasName && xp > 0L
                 }
-
-                .decodeList<CommunityMessage>()
-
-            msgs.reversed()
-
+                .sortedByDescending { it.totalXp ?: it.exp ?: 0L }
+                .take(limit)
         } catch (e: Exception) {
-
             e.printStackTrace()
-
             emptyList()
+        }
+    }
 
+    suspend fun loadDirectMessages(dmChannel: String, limit: Int = 100): List<CommunityMessage> {
+        return try {
+            val msgs = client.postgrest.from("community_messages")
+                .select {
+                    filter {
+                        eq("channel", dmChannel)
+                    }
+                    order("created_at", Order.DESCENDING)
+                    limit(limit.toLong())
+                }
+                .decodeList<CommunityMessage>()
+            msgs.reversed()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
+        }
+    }
+
+    suspend fun loadDirectMessagesForUsers(myUserId: String, partnerUserId: String, limit: Int = 100): List<CommunityMessage> = withContext(Dispatchers.IO) {
+        val resolvedPartnerUid = if (partnerUserId.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) {
+            partnerUserId
+        } else {
+            getPublicProfile(partnerUserId)?.id ?: partnerUserId
         }
 
+        val list = mutableListOf<CommunityMessage>()
+
+        // 1. Primary: direct_messages table (Web app standard)
+        try {
+            val okClient = okhttp3.OkHttpClient()
+            val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
+            val filter = "or=(and(sender_id.eq.$myUserId,receiver_id.eq.$resolvedPartnerUid),and(sender_id.eq.$resolvedPartnerUid,receiver_id.eq.$myUserId))"
+            val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/direct_messages?$filter&order=created_at.asc&limit=$limit"
+            val req = okhttp3.Request.Builder()
+                .url(url)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer $token")
+                .build()
+            val resp = okClient.newCall(req).execute()
+            val body = resp.body?.string() ?: ""
+            if (resp.isSuccessful && body.isNotBlank()) {
+                val arr = org.json.JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val sId = o.optString("sender_id")
+                    list.add(
+                        CommunityMessage(
+                            id = o.optString("id", o.optLong("id", 0L).toString()),
+                            userId = sId,
+                            channel = "dm",
+                            message = o.optString("content", ""),
+                            createdAt = cleanJsonString(o, "created_at")
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        // 2. Also check community_messages channel dm_... for legacy messages
+        try {
+            val dmChannel = getDmChannelId(myUserId, resolvedPartnerUid)
+            val legacy = loadDirectMessages(dmChannel, limit)
+            if (list.isEmpty()) {
+                return@withContext legacy
+            } else if (legacy.isNotEmpty()) {
+                val existingMessages = list.map { it.message.trim() }.toSet()
+                val additional = legacy.filter { it.message.trim() !in existingMessages }
+                list.addAll(additional)
+                list.sortBy { it.createdAt }
+            }
+        } catch (_: Exception) {}
+
+        list
     }
 
     private fun formatNotificationPreview(text: String): String {
@@ -2833,187 +3256,184 @@ class SupabaseRepository {
     }
 
     suspend fun sendDirectMessage(
-
         targetUserId: String,
-
         text: String,
-
         replyToId: String? = null,
-
         replyToUsername: String? = null,
-
         replyToText: String? = null,
-
         senderProfile: com.nyyrox.aniverse.data.UserProfile
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val currentUserId = client.auth.currentUserOrNull()?.id
+                ?: senderProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+                ?: return@withContext Result.failure(IllegalStateException("Please sign in to send direct messages"))
 
-    ): Result<Unit> {
-
-        return try {
-
-            val currentUserId = client.auth.currentUserOrNull()?.id ?: senderProfile.id?.takeIf { it.isNotBlank() }
-
-                ?: return Result.failure(IllegalStateException("Please sign in to send direct messages"))
-
-            
-
-            val dmChannel = getDmChannelId(currentUserId, targetUserId)
-
-            val cleanText = text.trim()
-
-            if (cleanText.isBlank()) return Result.failure(IllegalArgumentException("Message cannot be empty"))
-
-            val msgPayload = buildJsonObject {
-
-                put("user_id", currentUserId)
-
-                put("channel", dmChannel)
-
-                put("message", cleanText)
-
-                put("display_name", senderProfile.displayName.ifBlank { "Otaku" })
-
-                if (senderProfile.username.isNotBlank()) put("username", senderProfile.username)
-
-                if (senderProfile.avatarUrl.isNotBlank()) put("avatar_url", senderProfile.avatarUrl)
-
-                senderProfile.role?.let { put("role", it) }
-
-                senderProfile.customTag?.let { put("custom_tag", it) }
-
-                senderProfile.avatarDecorationId?.let { put("avatar_decoration", it) }
-
-                senderProfile.avatarFrameId?.let { put("avatar_frame", it) }
-
-                senderProfile.textEffectId?.let { put("text_effect", it) }
-
-                put("streak_count", senderProfile.streakCount)
-
-                if (!replyToId.isNullOrBlank()) {
-
-                    put("reply_to_id", replyToId)
-
-                    put("reply_to_username", replyToUsername ?: "")
-
-                    put("reply_to_text", replyToText ?: "")
-
-                    put("reply_to_user_id", targetUserId)
-
-                    put("is_mention", true)
-
-                }
-
+            val resolvedTargetId = if (targetUserId.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) {
+                targetUserId
+            } else {
+                getPublicProfile(targetUserId)?.id ?: targetUserId
             }
 
-            client.postgrest.from("community_messages").insert(msgPayload)
+            val cleanText = text.trim()
+            if (cleanText.isBlank()) return@withContext Result.failure(IllegalArgumentException("Message cannot be empty"))
 
-            // Also dispatch real-time push notification to target user
+            val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
+            var dmInserted = false
 
+            // 1. Primary: send via direct_messages table (Web app standard)
             try {
-
-                val notifMsg = formatNotificationPreview(cleanText)
-
-                val notifPayload = buildJsonObject {
-
-                    put("user_id", targetUserId)
-
+                val okClient = okhttp3.OkHttpClient()
+                val payloadObj = org.json.JSONObject().apply {
                     put("sender_id", currentUserId)
-
-                    put("sender_name", senderProfile.displayName.ifBlank { "Otaku" })
-
-                    put("sender_avatar", senderProfile.avatarUrl)
-
-                    senderProfile.avatarDecorationId?.let { put("sender_decoration", it) }
-
-                    senderProfile.avatarFrameId?.let { put("sender_frame", it) }
-
-                    put("title", "💬 Direct Message from ${senderProfile.displayName.ifBlank { "Otaku" }}")
-
-                    put("message", notifMsg)
-
-                    put("type", "dm")
-
-                    put("channel", dmChannel)
-
-                    put("target_id", currentUserId)
-
-                    put("is_read", false)
-
-                    put("is_claimed", false)
-
+                    put("receiver_id", resolvedTargetId)
+                    put("content", cleanText)
+                    put("read", false)
                 }
+                val body = payloadObj.toString().toRequestBody("application/json".toMediaTypeOrNull())
+                val req = okhttp3.Request.Builder()
+                    .url("${SupabaseManager.SUPABASE_URL}/rest/v1/direct_messages")
+                    .header("apikey", SupabaseManager.ANON_KEY)
+                    .header("Authorization", "Bearer $token")
+                    .header("Content-Type", "application/json")
+                    .header("Prefer", "return=minimal")
+                    .post(body)
+                    .build()
+                val resp = okClient.newCall(req).execute()
+                if (resp.isSuccessful) {
+                    dmInserted = true
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("SupabaseRepo", "send direct_messages error", e)
+            }
 
+            // 2. Also insert into community_messages (channel dm_...) for legacy compatibility
+            val dmChannel = getDmChannelId(currentUserId, resolvedTargetId)
+            try {
+                val msgPayload = buildJsonObject {
+                    put("user_id", currentUserId)
+                    put("channel", dmChannel)
+                    put("message", cleanText)
+                    put("display_name", senderProfile.displayName.ifBlank { "Otaku" })
+                    if (senderProfile.username.isNotBlank()) put("username", senderProfile.username)
+                    if (senderProfile.avatarUrl.isNotBlank()) put("avatar_url", senderProfile.avatarUrl)
+                    senderProfile.role?.let { put("role", it) }
+                    senderProfile.customTag?.let { put("custom_tag", it) }
+                    senderProfile.avatarDecorationId?.let { put("avatar_decoration", it) }
+                    senderProfile.avatarFrameId?.let { put("avatar_frame", it) }
+                    senderProfile.textEffectId?.let { put("text_effect", it) }
+                    put("streak_count", senderProfile.streakCount)
+                    if (!replyToId.isNullOrBlank()) {
+                        put("reply_to_id", replyToId)
+                        put("reply_to_username", replyToUsername ?: "")
+                        put("reply_to_text", replyToText ?: "")
+                        put("reply_to_user_id", resolvedTargetId)
+                        put("is_mention", true)
+                    }
+                }
+                client.postgrest.from("community_messages").insert(msgPayload)
+            } catch (e: Exception) {
+                if (!dmInserted) {
+                    return@withContext Result.failure(e)
+                }
+            }
+
+            // Real-time notification dispatch
+            try {
+                val notifMsg = formatNotificationPreview(cleanText)
+                val notifPayload = buildJsonObject {
+                    put("user_id", resolvedTargetId)
+                    put("sender_id", currentUserId)
+                    put("sender_name", senderProfile.displayName.ifBlank { "Otaku" })
+                    put("sender_avatar", senderProfile.avatarUrl)
+                    senderProfile.avatarDecorationId?.let { put("sender_decoration", it) }
+                    senderProfile.avatarFrameId?.let { put("sender_frame", it) }
+                    put("title", "💬 Direct Message from ${senderProfile.displayName.ifBlank { "Otaku" }}")
+                    put("message", notifMsg)
+                    put("type", "dm")
+                    put("channel", dmChannel)
+                    put("target_id", currentUserId)
+                    put("is_read", false)
+                    put("is_claimed", false)
+                }
                 client.postgrest.from("notifications").insert(notifPayload)
-
             } catch (_: Exception) {}
 
             Result.success(Unit)
-
         } catch (e: Exception) {
-
             e.printStackTrace()
-
             Result.failure(e)
-
         }
-
     }
 
-    suspend fun fetchRecentDmPartners(currentUserId: String): List<CloudProfile> {
+    suspend fun fetchRecentDmPartners(currentUserId: String): List<CloudProfile> = withContext(Dispatchers.IO) {
+        if (currentUserId.isBlank() || currentUserId == "guest") return@withContext emptyList()
+        val partnerIds = mutableSetOf<String>()
 
-        return try {
-
-            // Find recent community messages where channel starts with dm_ and contains currentUserId
-
-            val recentMessages = client.postgrest.from("community_messages")
-
-                .select {
-
-                    filter {
-
-                        ilike("channel", "%dm_%$currentUserId%")
-
+        // 1. Direct OkHttp query on direct_messages (Web app standard table)
+        try {
+            val okClient = okhttp3.OkHttpClient()
+            val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
+            val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/direct_messages?or=(sender_id.eq.$currentUserId,receiver_id.eq.$currentUserId)&select=sender_id,receiver_id,created_at&order=created_at.desc&limit=200"
+            val req = okhttp3.Request.Builder()
+                .url(url)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer $token")
+                .build()
+            val resp = okClient.newCall(req).execute()
+            val body = resp.body?.string() ?: ""
+            if (resp.isSuccessful && body.isNotBlank()) {
+                val arr = org.json.JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val row = arr.getJSONObject(i)
+                    val s = row.optString("sender_id")
+                    val r = row.optString("receiver_id")
+                    val partner = if (s == currentUserId) r else s
+                    if (partner.isNotBlank() && partner != currentUserId && partner != "null") {
+                        partnerIds.add(partner)
                     }
-
-                    order("created_at", Order.DESCENDING)
-
-                    limit(150)
-
                 }
-
-                .decodeList<CommunityMessage>()
-
-            val partnerIds = recentMessages.mapNotNull { msg ->
-
-                val parts = msg.channel.removePrefix("dm_").split("_")
-
-                parts.firstOrNull { it != currentUserId && it.isNotBlank() }
-
-            }.distinct()
-
-            if (partnerIds.isEmpty()) return emptyList()
-
-            client.postgrest.from("profiles")
-
-                .select {
-
-                    filter {
-
-                        isIn("id", partnerIds)
-
-                    }
-
-                }
-
-                .decodeList<CloudProfile>()
-
+            }
         } catch (e: Exception) {
-
-            e.printStackTrace()
-
-            emptyList()
-
+            android.util.Log.e("SupabaseRepo", "fetchRecentDmPartners direct_messages error", e)
         }
 
+        // 2. Also check community_messages channel dm_ for backward compatibility
+        try {
+            val recentMessages = client.postgrest.from("community_messages")
+                .select {
+                    filter {
+                        ilike("channel", "%dm_%$currentUserId%")
+                    }
+                    order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(100)
+                }
+                .decodeList<CommunityMessage>()
+
+            recentMessages.forEach { msg ->
+                val parts = msg.channel.removePrefix("dm_").split("_")
+                parts.firstOrNull { it != currentUserId && it.isNotBlank() && it != "null" }?.let {
+                    partnerIds.add(it)
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (partnerIds.isEmpty()) return@withContext emptyList()
+
+        // 3. Resolve profiles
+        try {
+            val byIds = getProfilesByIds(partnerIds.toList())
+            val list = mutableListOf<CloudProfile>()
+            for (pid in partnerIds) {
+                val prof = byIds[pid] ?: getPublicProfile(pid)
+                if (prof != null) {
+                    list.add(prof)
+                }
+            }
+            list
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
+        }
     }
 
     // ── Watch Together Real-time Synchronization Engine ───────────────────

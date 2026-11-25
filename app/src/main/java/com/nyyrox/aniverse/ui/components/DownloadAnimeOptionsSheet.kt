@@ -13,6 +13,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -71,6 +73,11 @@ import com.nyyrox.aniverse.data.ALL_PROVIDERS
 import com.nyyrox.aniverse.data.Anime
 import com.nyyrox.aniverse.data.Provider
 import com.nyyrox.aniverse.data.StorageManager
+import com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper
+import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
+import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
+import com.nyyrox.aniverse.util.UserPreferences
+import java.util.Locale
 
 private val Amoled = Color(0xFF0F131C)
 private val Muted = Color(0xFF94A3B8)
@@ -101,8 +108,8 @@ fun DownloadAnimeOptionsSheet(
     initialProvider: Provider? = null,
     availableDirectServers: List<Provider>? = null,
     onDismiss: () -> Unit,
-    onStartDownload: (provider: Provider, quality: String, audio: String) -> Unit = { _, _, _ -> },
-    onStartBatchDownload: ((episodes: List<Int>, provider: Provider, quality: String, audio: String) -> Unit)? = null
+    onStartDownload: (provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>) -> Unit = { _, _, _, _ -> },
+    onStartBatchDownload: ((episodes: List<Int>, provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -120,6 +127,16 @@ fun DownloadAnimeOptionsSheet(
         mutableStateOf(isAcdnMapped || (cached?.hasDub ?: true))
     }
 
+    var animeTmdbTarget by remember(anime.id, episode) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieRepository.AnimeTmdbTarget?>(null)
+    }
+    var movieBoxDubs by remember(anime.id, episode) {
+        mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieDub>>(emptyList())
+    }
+    var selectedMovieBoxDub by remember(anime.id, episode) {
+        mutableStateOf<String?>(null)
+    }
+
     LaunchedEffect(anime.id, episode) {
         try {
             val avail = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.checkEpisodeAudioAvailability(
@@ -128,6 +145,18 @@ fun DownloadAnimeOptionsSheet(
                 animeTitle = anime.title
             )
             hasDubAvailable = isAcdnMapped || avail.hasDub
+        } catch (_: Exception) {}
+    }
+
+    LaunchedEffect(anime.id, episode) {
+        try {
+            animeTmdbTarget = com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
+                anilistId = anime.id,
+                episode = episode,
+                title = anime.title,
+                year = anime.seasonYear,
+                format = anime.format
+            )
         } catch (_: Exception) {}
     }
 
@@ -152,7 +181,7 @@ fun DownloadAnimeOptionsSheet(
         mutableStateOf(savedQuality ?: "720p")
     }
 
-    val availableProviders = remember(selectedAudio, availableDirectServers, isAcdnMapped) {
+    val availableProviders = remember(selectedAudio, availableDirectServers, isAcdnMapped, animeTmdbTarget) {
         val isDubSelected = selectedAudio.equals("dub", ignoreCase = true)
         val isMultiSelected = selectedAudio.equals("multi", ignoreCase = true)
         val audioKey = if (isDubSelected) "dub" else "sub"
@@ -167,6 +196,17 @@ fun DownloadAnimeOptionsSheet(
             list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
             list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
             list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
+        }
+
+        val tgt = animeTmdbTarget
+        if (tgt != null) {
+            com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (idKey, label) ->
+                if (idKey == "moviebox" || !tgt.imdbId.isNullOrBlank()) {
+                    if (list.none { it.id.equals(idKey, ignoreCase = true) }) {
+                        list.add(Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true))
+                    }
+                }
+            }
         }
 
         list
@@ -191,6 +231,183 @@ fun DownloadAnimeOptionsSheet(
                 ?: availableProviders.firstOrNull()
                 ?: Provider("flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
         )
+    }
+
+    var isScanningQualities by remember { mutableStateOf(false) }
+    var scannedQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
+
+    val qualityOptions = remember(scannedQualities) {
+        if (scannedQualities.isNotEmpty()) scannedQualities else QUALITY_OPTIONS
+    }
+
+    LaunchedEffect(selectedProvider, selectedAudio, selectedMovieBoxDub, anime.id, episode, animeTmdbTarget) {
+        isScanningQualities = true
+        withContext(Dispatchers.IO) {
+            try {
+                if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id)) {
+                    val tgt = animeTmdbTarget ?: com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
+                        anilistId = anime.id,
+                        episode = episode,
+                        title = anime.title,
+                        year = anime.seasonYear,
+                        format = anime.format
+                    )
+                    val isMovieBoxSrv = selectedProvider.id.equals("moviebox", ignoreCase = true)
+                    val res = if (tgt != null) {
+                        com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                            id = tgt.tmdbId,
+                            type = tgt.tmdbType,
+                            season = tgt.season,
+                            episode = tgt.episode,
+                            title = anime.title,
+                            year = anime.seasonYear?.toString(),
+                            dubId = if (isMovieBoxSrv) selectedMovieBoxDub else null,
+                            serverId = selectedProvider.id,
+                            imdbId = tgt.imdbId
+                        )
+                    } else null
+
+                    val scanned = if (res != null && res.success && res.streams.isNotEmpty()) {
+                        val firstHls = res.streams.firstOrNull { it.format == "hls" || it.streamUrl.contains(".m3u8", true) }
+                        if (res.streams.size == 1 && firstHls != null) {
+                            com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
+                                streamUrl = firstHls.streamUrl,
+                                headers = firstHls.headers
+                            ).map { QualityOption(it.id, it.label, it.resolution, it.approxSize) }
+                        } else {
+                            res.streams.map { s ->
+                                val resLabel = if ((s.resolutionNum ?: 0) >= 2160) "3840x2160"
+                                else if ((s.resolutionNum ?: 0) >= 1080) "1920x1080"
+                                else if ((s.resolutionNum ?: 0) >= 720) "1280x720"
+                                else "854x480"
+                                QualityOption(s.quality, s.quality, resLabel, s.sizeLabel ?: "~1.0 GB")
+                            }.distinctBy { it.id }
+                        }
+                    } else emptyList()
+
+                    withContext(Dispatchers.Main) {
+                        if (isMovieBoxSrv && res != null && res.dubs.isNotEmpty()) {
+                            movieBoxDubs = res.dubs
+                        }
+                        if (scanned.isNotEmpty()) {
+                            scannedQualities = scanned
+                            if (scanned.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
+                                selectedQuality = scanned.firstOrNull { it.id.contains("720") }?.id
+                                    ?: scanned.firstOrNull { it.id.contains("1080") }?.id
+                                    ?: scanned.first().id
+                            }
+                        }
+                        isScanningQualities = false
+                    }
+                    return@withContext
+                }
+
+                val isDub = selectedAudio.equals("dub", ignoreCase = true)
+                val targetServerType = when {
+                    selectedProvider.name.contains("ACDN", ignoreCase = true) || selectedProvider.id.contains("acdn", ignoreCase = true) ->
+                        com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                    selectedProvider.name.contains("FlixCloud", ignoreCase = true) || selectedProvider.id.contains("flixcloud", ignoreCase = true) ->
+                        com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                    selectedProvider.name.contains("Vidstream", ignoreCase = true) || selectedProvider.id.contains("vidstream", ignoreCase = true) ->
+                        com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                    selectedProvider.name.contains("MegaPlay", ignoreCase = true) || selectedProvider.id.contains("megaplay", ignoreCase = true) ->
+                        com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                    else -> null
+                }
+
+                val priorityRes = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                    anilistId = anime.id,
+                    episode = episode,
+                    isDub = isDub,
+                    animeTitle = anime.title,
+                    preferredServer = targetServerType
+                )
+
+                val streamUrl = priorityRes?.result?.streamUrl
+                val streamHeaders = priorityRes?.result?.headers.orEmpty()
+
+                if (!streamUrl.isNullOrBlank()) {
+                    val scanned = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
+                        streamUrl = streamUrl,
+                        headers = streamHeaders
+                    ).map {
+                        QualityOption(
+                            id = it.id,
+                            label = it.label,
+                            resolution = it.resolution,
+                            approxSize = it.approxSize
+                        )
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        if (scanned.isNotEmpty()) {
+                            scannedQualities = scanned
+                            if (scanned.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
+                                selectedQuality = scanned.firstOrNull { it.id.equals("1080p", ignoreCase = true) }?.id
+                                    ?: scanned.firstOrNull { it.id.equals("720p", ignoreCase = true) }?.id
+                                    ?: scanned.first().id
+                            }
+                        }
+                        isScanningQualities = false
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        isScanningQualities = false
+                    }
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isScanningQualities = false
+                }
+            }
+        }
+    }
+
+    var availableSubtitles by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
+    var isScanningCaptions by remember { mutableStateOf(true) }
+    var selectedCaptionLangs by remember { mutableStateOf(setOf("English")) }
+    var hasUserEditedCaptions by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val pref = withContext(Dispatchers.IO) { UserPreferences.getSubLanguageSync(context) }
+            val normPref = SubtitleRepository.normalizeLanguage(pref)
+            if (normPref.isNotBlank() && !hasUserEditedCaptions) {
+                selectedCaptionLangs = setOf(normPref)
+            }
+        } catch (_: Exception) {}
+    }
+
+    LaunchedEffect(anime.id, episode, selectedAudio, selectedProvider.id) {
+        isScanningCaptions = true
+        val scanEp = episodesRange?.first ?: episode
+        val subs = withContext(Dispatchers.IO) {
+            try {
+                val resolvedSeason = AnimeSeasonMapper.resolveSeason(anime.title, anime.romajiTitle)
+                SubtitleRepository.fetchAllSubtitles(
+                    anilistId = anime.id,
+                    title = anime.title,
+                    episode = scanEp,
+                    season = resolvedSeason,
+                    isMovie = anime.isMovie,
+                    audio = if (selectedAudio.equals("DUB", ignoreCase = true)) "dub" else "sub",
+                    activeServerName = selectedProvider.name,
+                    romajiTitle = anime.romajiTitle
+                )
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        availableSubtitles = subs
+        isScanningCaptions = false
+        if (!hasUserEditedCaptions && subs.isNotEmpty()) {
+            val availLangs = subs.map { SubtitleRepository.normalizeLanguage(it.language.ifBlank { it.label }) }.distinct()
+            val curPref = selectedCaptionLangs.firstOrNull()
+            if (curPref == null || availLangs.none { it.equals(curPref, ignoreCase = true) }) {
+                val eng = availLangs.firstOrNull { it.equals("English", ignoreCase = true) }
+                selectedCaptionLangs = setOfNotNull(eng ?: availLangs.firstOrNull())
+            }
+        }
     }
 
     val density = LocalDensity.current
@@ -301,25 +518,59 @@ fun DownloadAnimeOptionsSheet(
             // Audio track selection
             Column(Modifier.floatIn(1, dragPx), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("AUDIO TRACK")
-                val audioOptions = if (isAcdnMapped) {
-                    if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed", "MULTI" to "Multi")
-                    else listOf("SUB" to "Subbed", "MULTI" to "Multi")
+                if (selectedProvider.id.equals("moviebox", ignoreCase = true)) {
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "mb_orig") {
+                            val sel = selectedMovieBoxDub == null
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedMovieBoxDub = null },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Text("Original", color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                        items(movieBoxDubs, key = { "mb_dub_${it.id}" }) { dub ->
+                            val sel = selectedMovieBoxDub == dub.id
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedMovieBoxDub = dub.id },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Text(dub.label, color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                } else if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id)) {
+                    GlassOption(
+                        selected = true,
+                        onClick = {},
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text("Multi-Audio (All embedded tracks included)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 } else {
-                    if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed")
-                    else listOf("SUB" to "Subbed")
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    audioOptions.forEach { (key, sub) ->
-                        val sel = selectedAudio == key
-                        GlassOption(
-                            selected = sel,
-                            onClick = { selectedAudio = key },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(vertical = 12.dp, horizontal = 6.dp)
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(key, color = if (sel) Color.White else Soft, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
-                                Text(sub, color = if (sel) Soft else Muted, fontSize = 10.5.sp)
+                    val audioOptions = if (isAcdnMapped) {
+                        if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed", "MULTI" to "Multi")
+                        else listOf("SUB" to "Subbed", "MULTI" to "Multi")
+                    } else {
+                        if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed")
+                        else listOf("SUB" to "Subbed")
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        audioOptions.forEach { (key, sub) ->
+                            val sel = selectedAudio == key
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedAudio = key },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 12.dp, horizontal = 6.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(key, color = if (sel) Color.White else Soft, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                                    Text(sub, color = if (sel) Soft else Muted, fontSize = 10.5.sp)
+                                }
                             }
                         }
                     }
@@ -328,9 +579,30 @@ fun DownloadAnimeOptionsSheet(
 
             // Video Quality selection
             Column(Modifier.floatIn(2, dragPx), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionLabel("VIDEO QUALITY")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SectionLabel("VIDEO QUALITY")
+                    if (isScanningQualities) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Soft
+                            )
+                            Text("Scanning server...", color = Muted, fontSize = 10.sp)
+                        }
+                    } else if (scannedQualities.isNotEmpty()) {
+                        Text("Verified available", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(QUALITY_OPTIONS) { opt ->
+                    items(qualityOptions) { opt ->
                         val sel = selectedQuality == opt.id
                         GlassOption(
                             selected = sel,
@@ -405,23 +677,25 @@ fun DownloadAnimeOptionsSheet(
                 }
             }
 
-            // Captions notice
-            Row(
-                modifier = Modifier
-                    .floatIn(4, dragPx)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x0DFFFFFF))
-                    .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(Icons.Default.Subtitles, null, tint = Soft, modifier = Modifier.size(18.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("Offline subtitles included", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Synchronized subtitle cues download automatically for offline viewing", color = Muted, fontSize = 10.5.sp, lineHeight = 14.sp)
-                }
+            // Captions / Language selection
+            Box(Modifier.floatIn(4, dragPx)) {
+                CaptionLanguageSelectorSection(
+                    availableSubtitles = availableSubtitles,
+                    isLoading = isScanningCaptions,
+                    selectedLanguages = selectedCaptionLangs,
+                    onToggleLanguage = { lang ->
+                        hasUserEditedCaptions = true
+                        selectedCaptionLangs = if (selectedCaptionLangs.any { it.equals(lang, ignoreCase = true) }) {
+                            selectedCaptionLangs.filterNot { it.equals(lang, ignoreCase = true) }.toSet()
+                        } else {
+                            selectedCaptionLangs + lang
+                        }
+                    },
+                    onClearAll = {
+                        hasUserEditedCaptions = true
+                        selectedCaptionLangs = emptySet()
+                    }
+                )
             }
 
             // Action button
@@ -432,10 +706,20 @@ fun DownloadAnimeOptionsSheet(
                 animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
                 label = "dlPress"
             )
+            val effectiveAudio = when {
+                selectedProvider.id.equals("moviebox", ignoreCase = true) -> selectedMovieBoxDub ?: "Original"
+                com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) -> "Multi-Audio"
+                else -> selectedAudio
+            }
+            val effectiveAudioDisplay = when {
+                selectedProvider.id.equals("moviebox", ignoreCase = true) ->
+                    movieBoxDubs.firstOrNull { it.id == selectedMovieBoxDub }?.label ?: "Original"
+                else -> effectiveAudio
+            }
             val actionLabel = when {
-                anime.isMovie -> "Download Movie (${selectedProvider.name} • $selectedQuality • $selectedAudio)"
-                episodesRange != null -> "Download ${episodesRange.count()} Episodes (${selectedProvider.name} • $selectedQuality • $selectedAudio)"
-                else -> "Download Episode $episode (${selectedProvider.name} • $selectedQuality • $selectedAudio)"
+                anime.isMovie -> "Download Movie (${selectedProvider.name} • $selectedQuality • $effectiveAudioDisplay)"
+                episodesRange != null -> "Download ${episodesRange.count()} Episodes (${selectedProvider.name} • $selectedQuality • $effectiveAudioDisplay)"
+                else -> "Download Episode $episode (${selectedProvider.name} • $selectedQuality • $effectiveAudioDisplay)"
             }
             Row(
                 modifier = Modifier
@@ -446,11 +730,11 @@ fun DownloadAnimeOptionsSheet(
                     .clip(RoundedCornerShape(26.dp))
                     .background(Color.White)
                     .clickable(interactionSource = source, indication = null) {
-                        storage.saveDownloadSettings(selectedAudio, selectedQuality, selectedProvider.id)
+                        storage.saveDownloadSettings(effectiveAudio, selectedQuality, selectedProvider.id)
                         if (episodesRange != null && onStartBatchDownload != null) {
-                            onStartBatchDownload(episodesRange.toList(), selectedProvider, selectedQuality, selectedAudio)
+                            onStartBatchDownload(episodesRange.toList(), selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs)
                         } else {
-                            onStartDownload(selectedProvider, selectedQuality, selectedAudio)
+                            onStartDownload(selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs)
                         }
                         onDismiss()
                     },
@@ -469,6 +753,136 @@ fun DownloadAnimeOptionsSheet(
             }
         }
         }
+    }
+}
+
+/**
+ * Shared language-based caption picker for both Anime & Movie/Series download sheets.
+ * Selecting a language downloads ALL available caption tracks in that language for offline use.
+ */
+@Composable
+internal fun CaptionLanguageSelectorSection(
+    availableSubtitles: List<SubtitleTrack>,
+    isLoading: Boolean,
+    selectedLanguages: Set<String>,
+    onToggleLanguage: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val groupedByLang = remember(availableSubtitles) {
+        availableSubtitles
+            .distinctBy { it.url }
+            .groupBy {
+                SubtitleRepository.normalizeLanguage(it.language.ifBlank { it.label })
+            }
+            .entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, List<SubtitleTrack>>> {
+                    it.key.equals("English", ignoreCase = true)
+                }.thenByDescending { it.value.size }
+                    .thenBy { it.key }
+            )
+    }
+
+    val matchingCount = remember(groupedByLang, selectedLanguages) {
+        if (selectedLanguages.isEmpty()) 0
+        else groupedByLang
+            .filter { entry -> selectedLanguages.any { it.equals(entry.key, ignoreCase = true) } }
+            .sumOf { it.value.size }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Subtitles, null, tint = Muted, modifier = Modifier.size(15.dp))
+                SectionLabel("CAPTIONS · CHOOSE LANGUAGES")
+            }
+            if (isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                        color = Soft
+                    )
+                    Text("Finding captions...", color = Muted, fontSize = 10.sp)
+                }
+            } else if (groupedByLang.isNotEmpty()) {
+                Text(
+                    text = "${availableSubtitles.distinctBy { it.url }.size} found",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        val displayOptions: List<Pair<String, Int>> = remember(groupedByLang) {
+            if (groupedByLang.isNotEmpty()) {
+                groupedByLang.map { it.key to it.value.size }
+            } else {
+                listOf("English" to 0, "Spanish" to 0, "Hindi" to 0, "Arabic" to 0, "Japanese" to 0)
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "cap_none") {
+                val isNone = selectedLanguages.isEmpty()
+                GlassOption(
+                    selected = isNone,
+                    onClick = onClearAll,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "None",
+                        color = if (isNone) Color.White else Soft,
+                        fontSize = 13.sp,
+                        fontWeight = if (isNone) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+            items(displayOptions, key = { it.first }) { (lang, count) ->
+                val isSel = selectedLanguages.any { it.equals(lang, ignoreCase = true) }
+                GlassOption(
+                    selected = isSel,
+                    onClick = { onToggleLanguage(lang) },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (count > 0) "$lang ($count)" else lang,
+                            color = if (isSel) Color.White else Soft,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (isSel) {
+                            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = when {
+                selectedLanguages.isEmpty() -> "No captions will be downloaded."
+                matchingCount > 0 -> "$matchingCount ${selectedLanguages.joinToString(" + ")} caption${if (matchingCount == 1) "" else "s"} will be saved offline."
+                else -> "All available ${selectedLanguages.joinToString(" + ")} captions will be saved automatically."
+            },
+            color = if (matchingCount > 0) Color(0xFF86EFAC) else Muted,
+            fontSize = 11.sp
+        )
     }
 }
 

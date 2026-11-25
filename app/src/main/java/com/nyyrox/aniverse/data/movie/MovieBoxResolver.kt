@@ -42,7 +42,8 @@ object MovieBoxResolver {
     private val WEB_DOMAINS = listOf(
         "https://123moviesfree.club",
         "https://sflix.film",
-        "https://movieboxonline.net"
+        "https://movieboxonline.net",
+        "https://moviebox.ph"
     )
 
     private val VALID_DUB_REGEX = Regex("hindi|tamil|telugu|kannada|malayalam|bengali|marathi|punjabi|english|spanish|esla|portuguese|ptbr|french|german|italian|russian|japanese|korean|chinese|mandarin|cantonese|arabic|turkish|thai|indonesian|vietnamese|tagalog|filipino|dub|dual\\s*audio|multi\\s*audio", RegexOption.IGNORE_CASE)
@@ -54,6 +55,7 @@ object MovieBoxResolver {
     private var tokenExpiresAt: Long = 0L
     @Volatile
     private var deviceId: String? = null
+    private val captionCache = java.util.concurrent.ConcurrentHashMap<String, List<MovieSubtitle>>()
 
     private fun getDeviceId(): String {
         var id = deviceId
@@ -362,9 +364,11 @@ object MovieBoxResolver {
 
     private fun isFakeStream(url: String, duration: Double, size: Long): Boolean {
         if (url.isBlank()) return true
-        if (url.contains("80da52722ee7de7a") ||
-            url.contains("b164fbfb4347792950bdfbfb563d39d9") ||
-            url.contains("/other/2026/10/10/")) return true
+        val low = url.lowercase()
+        if (low.contains("80da52722ee7de7a") ||
+            low.contains("b164fbfb4347792950bdfbfb563d39d9") ||
+            low.contains("/other/2026/10/10/")) return true
+        if (low.contains("fzmovies") || low.contains("ailok.pe") || low.contains(".cms") || low.contains("fake")) return true
         if (duration in 1.0..59.0) return true
         if (size in 1..(5 * 1024 * 1024) && duration in 1.0..120.0) return true
         return false
@@ -399,6 +403,124 @@ object MovieBoxResolver {
             .trim()
     }
 
+    private fun parseExtCaptionsArray(
+        arr: JSONArray?,
+        out: MutableList<MovieSubtitle>,
+        seenUrls: MutableSet<String>
+    ) {
+        if (arr == null || arr.length() == 0) return
+        val perLangCount = mutableMapOf<String, Int>()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            val url = c.optString("url").ifBlank { c.optString("file") }.trim()
+            if (url.isBlank() || !seenUrls.add(url)) continue
+            val lan = c.optString("lan").ifBlank { c.optString("language") }.trim()
+            val lanName = c.optString("lanName").ifBlank { c.optString("label") }.trim()
+            val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(
+                lan.ifBlank { lanName }.ifBlank { "English" }
+            )
+            val idx = (perLangCount[normLang] ?: 0) + 1
+            perLangCount[normLang] = idx
+            val displayLabel = when {
+                lanName.isNotBlank() && !lanName.equals(normLang, ignoreCase = true) -> "$normLang ($lanName)"
+                idx > 1 -> "$normLang #$idx"
+                else -> normLang
+            }
+            val subId = c.optString("id").takeIf { it.isNotBlank() } ?: "mb_${url.hashCode().toUInt().toString(16)}_$i"
+            out.add(
+                MovieSubtitle(
+                    id = "mb_${subId}_${url.hashCode().toUInt().toString(16)}",
+                    label = displayLabel,
+                    language = normLang,
+                    url = url
+                )
+            )
+        }
+    }
+
+    private suspend fun fetchMovieBoxCaptions(
+        domain: String,
+        subjectId: String,
+        streamId: String,
+        format: String,
+        detailPath: String,
+        token: String
+    ): List<MovieSubtitle> = withContext(Dispatchers.IO) {
+        if (streamId.isBlank() || subjectId.isBlank()) return@withContext emptyList()
+        val list = mutableListOf<MovieSubtitle>()
+        val seenUrls = mutableSetOf<String>()
+        try {
+            val baseDomain = domain.trimEnd('/')
+            val encFormat = java.net.URLEncoder.encode(format.ifBlank { "MP4" }, "UTF-8")
+            val capUrl = "$baseDomain/wefeed-h5api-bff/subject/caption?format=$encFormat&id=$streamId&subjectId=$subjectId"
+            val refUrl = "$baseDomain/movies/$detailPath"
+            val conn = (URL(capUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 6000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", WEB_USER_AGENT)
+                setRequestProperty("Referer", refUrl)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-client-info", """{"timezone":"Asia/Calcutta"}""")
+                setRequestProperty("x-request-lang", "en")
+                setRequestProperty("x-source", "moviebox")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (conn.responseCode in 200..299) {
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val dataObj = JSONObject(text).optJSONObject("data")
+                parseExtCaptionsArray(
+                    dataObj?.optJSONArray("captions") ?: dataObj?.optJSONArray("subtitles"),
+                    list,
+                    seenUrls
+                )
+            }
+            conn.disconnect()
+        } catch (e: Exception) {
+            Log.w(TAG, "MovieBox caption fetch error: ${e.message}")
+        }
+        list
+    }
+
+    /**
+     * Fetches MovieBox captions directly for download pre-scan or player subtitle modal.
+     */
+    suspend fun fetchSubtitlesOnly(
+        tmdbId: Int,
+        type: String,
+        season: Int = 1,
+        episode: Int = 1,
+        title: String? = null,
+        year: String? = null,
+        dubId: String? = null
+    ): List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = withContext(Dispatchers.IO) {
+        val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val cacheKey = "$tmdbId:$targetType:$season:$episode:${dubId.orEmpty()}"
+        val subs = captionCache[cacheKey] ?: try {
+            resolveStream(
+                tmdbId = tmdbId,
+                type = targetType,
+                season = season,
+                episode = episode,
+                title = title,
+                year = year,
+                dubId = dubId
+            ).subtitles
+        } catch (_: Exception) {
+            emptyList()
+        }
+        subs.mapIndexed { idx, s ->
+            com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                id = s.id,
+                label = s.label,
+                language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
+                url = s.url,
+                isDefault = s.language.equals("English", ignoreCase = true) && idx == 0,
+                source = "MovieBox"
+            )
+        }
+    }
+
     /**
      * Resolves MovieBox stream directly using native Android cryptographic authentication.
      */
@@ -411,25 +533,33 @@ object MovieBoxResolver {
         year: String? = null,
         dubId: String? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
-        var resolvedTitle = title?.trim().orEmpty()
+        var callerTitle = title?.trim().orEmpty()
+        var resolvedTitle = callerTitle
         var resolvedYear = year?.trim()?.take(4).orEmpty()
         var originalTitle = ""
         val altTitles = mutableListOf<String>()
         val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
 
-        // 1. Fetch metadata & alternate titles from TMDB if missing
-        if (resolvedTitle.isBlank() || resolvedYear.isBlank()) {
+        // 1. Fetch canonical TMDB title, premiere year & alternate titles whenever tmdbId > 0
+        // (essential for anime sequel/Romaji titles like "Solo Leveling Season 2 -Arise from the Shadow-")
+        if (tmdbId > 0) {
             try {
                 val tmdbRes = TmdbRepository.executeTmdbGet("/$targetType/$tmdbId", "language=en-US&append_to_response=alternative_titles")
                 if (!tmdbRes.isNullOrBlank()) {
                     val root = JSONObject(tmdbRes)
-                    if (resolvedTitle.isBlank()) {
-                        resolvedTitle = root.optString("title").ifBlank { root.optString("name") }
+                    val tmdbCanon = root.optString("title").ifBlank { root.optString("name") }.trim()
+                    if (tmdbCanon.isNotBlank()) {
+                        if (resolvedTitle.isBlank()) {
+                            resolvedTitle = tmdbCanon
+                        } else if (!tmdbCanon.equals(resolvedTitle, ignoreCase = true)) {
+                            altTitles.add(0, resolvedTitle)
+                            resolvedTitle = tmdbCanon
+                        }
                     }
                     originalTitle = root.optString("original_title").ifBlank { root.optString("original_name") }
-                    if (resolvedYear.isBlank()) {
-                        val d = root.optString("release_date").ifBlank { root.optString("first_air_date") }
-                        resolvedYear = d.take(4)
+                    val tmdbDate = root.optString("release_date").ifBlank { root.optString("first_air_date") }.take(4)
+                    if (tmdbDate.isNotBlank()) {
+                        resolvedYear = tmdbDate
                     }
                     val altObj = root.optJSONObject("alternative_titles")
                     val altArr = altObj?.optJSONArray(if (targetType == "tv") "results" else "titles")
@@ -444,39 +574,25 @@ object MovieBoxResolver {
                 Log.w(TAG, "TMDB lookup error in MovieBoxResolver: ${e.message}")
             }
         }
-        if (resolvedTitle.isBlank()) resolvedTitle = "Movie"
+        if (resolvedTitle.isBlank()) resolvedTitle = callerTitle.ifBlank { "Movie" }
         val targetYearNum = resolvedYear.toIntOrNull() ?: 0
 
         Log.d(TAG, "Resolving MovieBox stream for '$resolvedTitle' ($targetType, year=$resolvedYear, dub=$dubId)")
 
-        // 2. Expand queries: primary title, original title, subDivider, alternate titles
+        // 2. Expand queries: canonical TMDB title, caller title, original title, subDivider, alternate titles
         val searchQueries = mutableListOf<String>()
-        searchQueries.add(resolvedTitle)
-        if (originalTitle.isNotBlank() && !originalTitle.equals(resolvedTitle, ignoreCase = true)) {
-            searchQueries.add(originalTitle)
+        fun addQuery(q: String?) {
+            val clean = q?.trim().orEmpty()
+            if (clean.length >= 2 && searchQueries.none { it.equals(clean, ignoreCase = true) }) {
+                searchQueries.add(clean)
+            }
         }
-        val subDivider = resolvedTitle.split(Regex("[:\\-–]")).firstOrNull()?.trim()
-        if (!subDivider.isNullOrBlank() && subDivider.length >= 3 && !subDivider.equals(resolvedTitle, ignoreCase = true) && !searchQueries.contains(subDivider)) {
-            searchQueries.add(subDivider)
-        }
-        for (alt in altTitles.take(3)) {
-            if (!searchQueries.contains(alt)) searchQueries.add(alt)
-        }
-
-        var candidates = emptyList<MbCandidate>()
-        for (q in searchQueries) {
-            try {
-                val res = searchMovieBox(q)
-                if (res.isNotEmpty()) {
-                    candidates = res
-                    break
-                }
-            } catch (_: Exception) {}
-        }
-
-        if (candidates.isEmpty()) {
-            throw IllegalStateException("No MovieBox results found for '$resolvedTitle'")
-        }
+        addQuery(resolvedTitle)
+        addQuery(callerTitle)
+        addQuery(originalTitle)
+        addQuery(resolvedTitle.split(Regex("[:\\-–]")).firstOrNull())
+        addQuery(callerTitle.split(Regex("[:\\-–]")).firstOrNull())
+        for (alt in altTitles.take(4)) addQuery(alt)
 
         // Clean & robust title matcher
         val normTarget = normalizeTitle(resolvedTitle)
@@ -484,15 +600,31 @@ object MovieBoxResolver {
         val normAlts = altTitles.map { normalizeTitle(it) }
         val validNormTargets = listOfNotNull(normTarget, normOriginal) + normAlts
 
+        fun tokenOverlap(a: String, b: String): Float {
+            val ta = a.split(" ").filter { it.length > 1 }.toSet()
+            val tb = b.split(" ").filter { it.length > 1 }.toSet()
+            if (ta.isEmpty() || tb.isEmpty()) return 0f
+            val shared = ta.intersect(tb).size
+            return shared.toFloat() / maxOf(ta.size, tb.size)
+        }
+
         fun isTargetMatch(candTitle: String): Int {
             val cNorm = normalizeTitle(candTitle)
+            var best = 0
             for (target in validNormTargets) {
                 if (target.isBlank()) continue
                 if (cNorm == target) return 100
-                if (cNorm.startsWith(target) || target.startsWith(cNorm)) return 85
-                if (cNorm.contains(target) || target.contains(cNorm)) return 70
+                if (cNorm.startsWith(target) || target.startsWith(cNorm)) {
+                    best = maxOf(best, 85)
+                }
+                if ((cNorm.contains(target) || target.contains(cNorm)) && tokenOverlap(cNorm, target) >= 0.6f) {
+                    best = maxOf(best, 70)
+                }
+                val overlap = tokenOverlap(cNorm, target)
+                if (overlap >= 0.75f) best = maxOf(best, 65)
+                else if (overlap >= 0.5f) best = maxOf(best, 40)
             }
-            return 0
+            return best
         }
 
         fun hasBrackets(t: String) = Regex("\\[.*?\\]|\\(.*?\\)").containsMatchIn(t)
@@ -502,28 +634,51 @@ object MovieBoxResolver {
             val baseMatch = isTargetMatch(c.title)
             if (baseMatch == 0) return 0
             var score = baseMatch
+
+            val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
+            if (targetYearNum > 0 && cYear > 0) {
+                val diff = abs(cYear - targetYearNum)
+                val maxAllowedDiff = if (targetType == "tv") 5 else 2
+                if (diff > maxAllowedDiff) {
+                    return 0
+                }
+                if (diff == 0) score += 50
+                else if (diff == 1) score += 20
+                else if (diff == 2) score += 5
+            }
+
             val clean = c.title.trim()
             if (clean.equals(resolvedTitle, ignoreCase = true)) {
                 score += 70
             } else if (!targetHasBrackets && !hasBrackets(clean)) {
                 score += 45
             } else if (!targetHasBrackets && hasBrackets(clean)) {
-                score -= 30
+                score -= 60
             }
             if (!c.detailPath.isNullOrBlank()) score += 20
-            if (c.type == targetType) score += 15
-            val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
-            if (targetYearNum > 0 && cYear > 0) {
-                val diff = abs(cYear - targetYearNum)
-                if (diff == 0) score += 25
-                else if (diff == 1) score += 10
-                else score -= 30
-            }
+            if (c.type == targetType) score += 25 else score -= 30
+
             return score
         }
 
-        val sortedCandidates = candidates.filter { isTargetMatch(it.title) > 0 }.sortedByDescending { scoreCandidate(it) }
-        val matched = sortedCandidates.firstOrNull() ?: candidates.first()
+        val allCandidates = mutableListOf<MbCandidate>()
+        val seenSubIds = mutableSetOf<String>()
+        for (q in searchQueries) {
+            try {
+                val res = searchMovieBox(q)
+                res.forEach { if (seenSubIds.add(it.subjectId)) allCandidates += it }
+                if (res.any { scoreCandidate(it) >= 70 }) break
+            } catch (_: Exception) {}
+        }
+
+        if (allCandidates.isEmpty()) {
+            throw IllegalStateException("No MovieBox results found for '$resolvedTitle'")
+        }
+        val candidates = allCandidates
+
+        val sortedCandidates = candidates.filter { scoreCandidate(it) > 0 }.sortedByDescending { scoreCandidate(it) }
+        val matched = sortedCandidates.firstOrNull()
+            ?: throw IllegalStateException("No matching MovieBox result for '$resolvedTitle' ($targetType, year=$resolvedYear). ${candidates.size} candidates rejected.")
 
         Log.d(TAG, "Matched candidate: '${matched.title}' (ID: ${matched.subjectId})")
 
@@ -603,20 +758,23 @@ object MovieBoxResolver {
         val rawStreams = mutableListOf<RawStream>()
         val seenUrls = mutableSetOf<String>()
         val seenQualities = mutableSetOf<Int>()
+        val extractedSubtitles = mutableListOf<MovieSubtitle>()
+        val seenSubUrls = mutableSetOf<String>()
 
         for (i in 0 until detectors.length()) {
             val rd = detectors.optJSONObject(i) ?: continue
+            parseExtCaptionsArray(rd.optJSONArray("extCaptions"), extractedSubtitles, seenSubUrls)
             val resList = rd.optJSONArray("resolutionList") ?: JSONArray()
             for (j in 0 until resList.length()) {
                 val r = resList.optJSONObject(j) ?: continue
-                val resLink = r.optString("resourceLink")
-                if (resLink.isBlank() || seenUrls.contains(resLink)) continue
-
                 if (targetType == "tv") {
                     val itemSe = r.optInt("se", r.optInt("season", 0))
                     val itemEp = r.optInt("ep", r.optInt("episode", 0))
                     if (itemSe > 0 && itemEp > 0 && (itemSe != season || itemEp != episode)) continue
                 }
+                parseExtCaptionsArray(r.optJSONArray("extCaptions"), extractedSubtitles, seenSubUrls)
+                val resLink = r.optString("resourceLink")
+                if (resLink.isBlank() || seenUrls.contains(resLink)) continue
 
                 val dur = r.optDouble("duration", 0.0)
                 val size = r.optLong("size", 0L)
@@ -660,114 +818,150 @@ object MovieBoxResolver {
         }
 
         var activeReferer = "https://123moviesfree.club/"
+        var captionDomain = "https://123moviesfree.club"
+        var captionStreamId: String? = null
+        var captionFormat = "MP4"
 
-        // For TV shows (or if detectors didn't yield streams), fetch via Web CDN mirrors & play-info
+        // Query Web CDN mirrors for streams (TV shows / fallback) and streamId for caption extraction (both Movie & TV)
         val effectiveDetailPath = playDetailPath.ifBlank { activeDetails.detailPath }
-        if (targetType == "tv" || rawStreams.isEmpty()) {
-            if (effectiveDetailPath.isNotBlank()) {
-                try {
-                    val token = bootstrapToken()
-                    for (domain in WEB_DOMAINS) {
-                        try {
-                            val encPath = java.net.URLEncoder.encode(effectiveDetailPath, "UTF-8")
-                            val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$season&ep=$episode&detailPath=$encPath&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                            val refUrl = "$domain/movies/$effectiveDetailPath?id=$playSubjectId&type=/movie/detail&detailSe=&detailEp=&lang=en"
+        val needWebStreams = targetType == "tv" || rawStreams.isEmpty()
+        if (effectiveDetailPath.isNotBlank() && (needWebStreams || extractedSubtitles.isEmpty())) {
+            try {
+                val token = bootstrapToken()
+                val querySe = if (targetType == "tv") season else 0
+                val queryEp = if (targetType == "tv") episode else 0
+                for (domain in WEB_DOMAINS) {
+                    try {
+                        val encPath = java.net.URLEncoder.encode(effectiveDetailPath, "UTF-8")
+                        val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath&streamSignType=0&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                        val refUrl = "$domain/movies/$effectiveDetailPath?id=$playSubjectId&type=/movie/detail&detailSe=&detailEp=&lang=en"
 
-                            val urlObj = URL(playUrl)
-                            val conn = urlObj.openConnection() as HttpURLConnection
-                            conn.connectTimeout = 6000
-                            conn.readTimeout = 8000
-                            conn.requestMethod = "GET"
-                            conn.setRequestProperty("User-Agent", WEB_USER_AGENT)
-                            conn.setRequestProperty("Referer", refUrl)
-                            conn.setRequestProperty("Accept", "application/json")
-                            conn.setRequestProperty("x-client-info", """{"timezone":"Asia/Calcutta"}""")
-                            conn.setRequestProperty("x-request-lang", "en")
-                            conn.setRequestProperty("x-vip-restrict", "0")
-                            conn.setRequestProperty("x-no-high-risk-restrict", "0")
-                            conn.setRequestProperty("x-source", "moviebox")
-                            conn.setRequestProperty("Authorization", "Bearer $token")
+                        val urlObj = URL(playUrl)
+                        val conn = urlObj.openConnection() as HttpURLConnection
+                        conn.connectTimeout = 5000
+                        conn.readTimeout = 6000
+                        conn.requestMethod = "GET"
+                        conn.setRequestProperty("User-Agent", WEB_USER_AGENT)
+                        conn.setRequestProperty("Referer", refUrl)
+                        conn.setRequestProperty("Accept", "application/json")
+                        conn.setRequestProperty("x-client-info", """{"timezone":"Asia/Calcutta"}""")
+                        conn.setRequestProperty("x-request-lang", "en")
+                        conn.setRequestProperty("x-vip-restrict", "0")
+                        conn.setRequestProperty("x-no-high-risk-restrict", "0")
+                        conn.setRequestProperty("x-source", "moviebox")
+                        conn.setRequestProperty("Authorization", "Bearer $token")
 
-                            val code = conn.responseCode
-                            if (code in 200..299) {
-                                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                                val dataObj = JSONObject(text).optJSONObject("data")
-                                val sArr = dataObj?.optJSONArray("streams")
-                                if (sArr != null && sArr.length() > 0) {
-                                    for (k in 0 until sArr.length()) {
-                                        val st = sArr.optJSONObject(k) ?: continue
-                                        val stUrl = st.optString("url")
-                                        val stDur = st.optDouble("duration", 0.0)
-                                        val stSize = st.optLong("size", 0L)
-                                        if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
-                                        val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
-                                        val fallback = st.optInt("resolution", 1080)
-                                        val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
-                                        if (seenQualities.contains(resVal)) continue
+                        val code = conn.responseCode
+                        if (code in 200..299) {
+                            val text = conn.inputStream.bufferedReader().use { it.readText() }
+                            val dataObj = JSONObject(text).optJSONObject("data")
+                            parseExtCaptionsArray(dataObj?.optJSONArray("captions") ?: dataObj?.optJSONArray("subtitles"), extractedSubtitles, seenSubUrls)
+                            val sArr = dataObj?.optJSONArray("streams")
+                            if (sArr != null && sArr.length() > 0) {
+                                for (k in 0 until sArr.length()) {
+                                    val st = sArr.optJSONObject(k) ?: continue
+                                    if (captionStreamId.isNullOrBlank()) {
+                                        captionStreamId = st.optString("id").takeIf { it.isNotBlank() }
+                                        captionFormat = st.optString("format", "MP4").ifBlank { "MP4" }
+                                        captionDomain = domain
+                                    }
+                                    if (!needWebStreams) continue
+                                    val stUrl = st.optString("url")
+                                    val stDur = st.optDouble("duration", 0.0)
+                                    val stSize = st.optLong("size", 0L)
+                                    if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
+                                    val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
+                                    val fallback = st.optInt("resolution", 1080)
+                                    val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
+                                    if (seenQualities.contains(resVal)) continue
 
-                                        seenUrls.add(stUrl)
-                                        seenQualities.add(resVal)
-                                        rawStreams.add(
-                                            RawStream(
-                                                quality = qualLabel,
-                                                resolutionNum = resVal,
-                                                url = stUrl,
-                                                size = stSize,
-                                                duration = stDur
-                                            )
+                                    seenUrls.add(stUrl)
+                                    seenQualities.add(resVal)
+                                    rawStreams.add(
+                                        RawStream(
+                                            quality = qualLabel,
+                                            resolutionNum = resVal,
+                                            url = stUrl,
+                                            size = stSize,
+                                            duration = stDur
                                         )
-                                    }
-                                    if (rawStreams.isNotEmpty()) {
-                                        activeReferer = "$domain/"
-                                        conn.disconnect()
-                                        break
-                                    }
+                                    )
+                                }
+                                if (captionStreamId != null && (!needWebStreams || rawStreams.isNotEmpty())) {
+                                    if (needWebStreams && rawStreams.isNotEmpty()) activeReferer = "$domain/"
+                                    conn.disconnect()
+                                    break
                                 }
                             }
-                            conn.disconnect()
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Web CDN mirror $domain fetch error: ${e.message}")
                         }
+                        conn.disconnect()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Web CDN mirror $domain fetch error: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Web bootstrapToken error: ${e.message}")
                 }
-            }
 
+                if (!captionStreamId.isNullOrBlank()) {
+                    val webCaps = fetchMovieBoxCaptions(
+                        domain = captionDomain,
+                        subjectId = playSubjectId,
+                        streamId = captionStreamId!!,
+                        format = captionFormat,
+                        detailPath = effectiveDetailPath,
+                        token = token
+                    )
+                    for (cap in webCaps) {
+                        if (seenSubUrls.add(cap.url)) extractedSubtitles.add(cap)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Web bootstrapToken error: ${e.message}")
+            }
+        }
+
+        if (targetType == "tv" && rawStreams.isEmpty()) {
             // 3. Mobile Native CDN fallback (play-info)
-            if (rawStreams.isEmpty()) {
-                try {
-                    val nativeRes = apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$season&ep=$episode")
-                    val rawArr = nativeRes.optJSONObject("data")?.optJSONArray("streams")
-                    if (rawArr != null) {
-                        for (k in 0 until rawArr.length()) {
-                            val st = rawArr.optJSONObject(k) ?: continue
-                            val stUrl = st.optString("url")
-                            val stDur = st.optDouble("duration", 0.0)
-                            val stSize = st.optLong("size", 0L)
-                            if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
-                            val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
-                            val fallback = st.optInt("resolution", 1080)
-                            val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
-                            if (seenQualities.contains(resVal)) continue
+            try {
+                val nativeRes = apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$season&ep=$episode")
+                val nativeData = nativeRes.optJSONObject("data")
+                parseExtCaptionsArray(nativeData?.optJSONArray("captions") ?: nativeData?.optJSONArray("subtitles"), extractedSubtitles, seenSubUrls)
+                val rawArr = nativeData?.optJSONArray("streams")
+                if (rawArr != null) {
+                    for (k in 0 until rawArr.length()) {
+                        val st = rawArr.optJSONObject(k) ?: continue
+                        val stUrl = st.optString("url")
+                        val stDur = st.optDouble("duration", 0.0)
+                        val stSize = st.optLong("size", 0L)
+                        if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
+                        val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
+                        val fallback = st.optInt("resolution", 1080)
+                        val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
+                        if (seenQualities.contains(resVal)) continue
 
-                            seenUrls.add(stUrl)
-                            seenQualities.add(resVal)
-                            rawStreams.add(
-                                RawStream(
-                                    quality = qualLabel,
-                                    resolutionNum = resVal,
-                                    url = stUrl,
-                                    size = stSize,
-                                    duration = stDur
-                                )
+                        seenUrls.add(stUrl)
+                        seenQualities.add(resVal)
+                        rawStreams.add(
+                            RawStream(
+                                quality = qualLabel,
+                                resolutionNum = resVal,
+                                url = stUrl,
+                                size = stSize,
+                                duration = stDur
                             )
-                        }
+                        )
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Mobile play-info fallback error: ${e.message}")
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Mobile play-info fallback error: ${e.message}")
             }
+        }
+
+        val sortedSubtitles = extractedSubtitles.sortedWith(
+            compareByDescending<MovieSubtitle> { it.language.equals("English", ignoreCase = true) }
+                .thenBy { it.language }
+        )
+        captionCache["$tmdbId:$targetType:$season:$episode:${dubId.orEmpty()}"] = sortedSubtitles
+        if (sortedSubtitles.isNotEmpty()) {
+            Log.d(TAG, "MovieBox extracted ${sortedSubtitles.size} native captions for '${matched.title}'")
         }
 
         // Sort descending by resolution (2160p -> 1080p -> 720p -> 480p -> 360p)
@@ -801,14 +995,19 @@ object MovieBoxResolver {
 
             // Web CDN (bcdnxw / series like Peaky Blinders & One Piece) requires active referer (e.g. 123moviesfree.club)
             // Native mobile CDN (bcdn / movies) requires no referer and ExoPlayer UA
-            val isWebCdn = s.url.contains("bcdn") || s.url.contains("hakunaymatata") || activeReferer.isNotBlank()
-            val streamHeaders = if (isWebCdn) {
-                mapOf(
-                    "Referer" to activeReferer,
+            val host = try { android.net.Uri.parse(s.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+            val isWebCdn = host.contains("bcdnxw") || host.contains("123moviesfree") || host.contains("sflix") || s.url.contains("/bt/")
+            val isNativeCdn = !isWebCdn && (host.contains("hakunaymatata") || host.contains("aoneroom"))
+
+            val streamHeaders = when {
+                isNativeCdn -> mapOf(
+                    "User-Agent" to "ExoPlayerLib/2.19.1"
+                )
+                isWebCdn -> mapOf(
+                    "Referer" to (if (activeReferer.isNotBlank()) activeReferer else "https://123moviesfree.club/"),
                     "User-Agent" to com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA
                 )
-            } else {
-                emptyMap()
+                else -> emptyMap()
             }
 
             MovieStream(
@@ -838,7 +1037,7 @@ object MovieBoxResolver {
             duration = best.duration,
             dubs = finalDubs,
             streams = formattedStreams,
-            subtitles = emptyList(),
+            subtitles = sortedSubtitles,
             headers = best.headers
         )
     }

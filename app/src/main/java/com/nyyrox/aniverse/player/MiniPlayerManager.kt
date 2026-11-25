@@ -18,7 +18,13 @@ import com.nyyrox.aniverse.service.PlayerNotificationService
  */
 object MiniPlayerManager {
 
-    class ParkRequest(val routeAnimeId: Int, val episode: Int, val providerId: String?) {
+    class ParkRequest(
+        val routeAnimeId: Int,
+        val episode: Int,
+        val providerId: String?,
+        val movieType: String? = null,
+        val season: Int = 1
+    ) {
         val at: Long = SystemClock.elapsedRealtime()
     }
 
@@ -32,7 +38,9 @@ object MiniPlayerManager {
         val sniffed: SniffedStream,
         val title: String,
         val subtitle: String,
-        val onProgress: (Long, Long) -> Unit
+        val onProgress: (Long, Long) -> Unit,
+        val movieType: String? = null,
+        val season: Int = 1
     )
 
     var parked by mutableStateOf<Parked?>(null)
@@ -60,6 +68,7 @@ object MiniPlayerManager {
 
     /** Registered by App(): navigate to the player route. */
     var onExpand: ((routeAnimeId: Int, episode: Int, providerId: String?) -> Unit)? = null
+    var onExpandMovie: ((tmdbId: Int, type: String, season: Int, episode: Int) -> Unit)? = null
 
     /** When true, MiniPlayerHost starts directly at t = 0f because interactive drag already collapsed it. */
     var startAtCollapsed by mutableStateOf(false)

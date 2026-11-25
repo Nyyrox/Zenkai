@@ -13,4 +13,11 @@
         <item name="android:windowSplashScreenAnimationDuration">500</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#000000</item>
     </style>
+
+    <style name="Theme.Aniverse.Capacitor" parent="Theme.Aniverse">
+        <item name="android:windowBackground">#0a0a0c</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowSplashScreenBackground">#0a0a0c</item>
+    </style>
 </resources>

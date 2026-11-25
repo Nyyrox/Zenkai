@@ -72,6 +72,7 @@ fun CommunityLeaderboardSheet(
     onOpenUserProfile: (String) -> Unit,
     myUserId: String?,
     myUsername: String,
+    onOpenAscension: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDark.current
@@ -315,6 +316,40 @@ fun CommunityLeaderboardSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (onOpenAscension != null) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.12f))
+                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            onDismiss()
+                            onOpenAscension()
+                        }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "View Zenkai Ascension System & Quests",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        Text(
+                            text = "➔",
+                            fontSize = 13.sp,
+                            color = accent
+                        )
                     }
                 }
             }

@@ -225,8 +225,13 @@ private fun ActivePartyPane(party: WatchPartyController, onLeave: () -> Unit, on
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Room, 1 = Chat
     var micActive by remember { mutableStateOf(false) }
 
-    val inviteUrl = remember(party.roomId, party.animeId, party.episode) {
-        PartyLinks.invite(party.animeId, party.episode, party.roomId, "Friend", party.animeTitle)
+    val movieRef = remember(party.roomId, party.animeId, party.episode) { party.movieRef }
+    val inviteUrl = remember(party.roomId, party.animeId, party.episode, movieRef) {
+        if (movieRef != null) {
+            PartyLinks.movieInvite(movieRef, party.roomId, "Friend", party.animeTitle)
+        } else {
+            PartyLinks.invite(party.animeId, party.episode, party.roomId, "Friend", party.animeTitle)
+        }
     }
 
     Column(
@@ -349,7 +354,16 @@ private fun RoomTabContent(
     onLeave: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val titleText = if (party.animeTitle.isNotBlank()) "${party.animeTitle} · Ep ${party.episode}" else "Episode ${party.episode}"
+    val movieRef = remember(party.roomId, party.animeId, party.episode) { party.movieRef }
+    val titleText = when {
+        movieRef != null && movieRef.type == "movie" ->
+            party.animeTitle.ifBlank { "Movie" }
+        movieRef != null ->
+            if (party.animeTitle.isNotBlank()) "${party.animeTitle} · S${movieRef.season} E${movieRef.episode}"
+            else "S${movieRef.season} E${movieRef.episode}"
+        party.animeTitle.isNotBlank() -> "${party.animeTitle} · Ep ${party.episode}"
+        else -> "Episode ${party.episode}"
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -545,9 +559,11 @@ private fun RoomTabContent(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            peer.displayName,
-                            color = Color.White,
+                        com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                            text = peer.displayName,
+                            effectId = peer.effectId,
+                            fontId = peer.fontId,
+                            colorId = peer.colorId,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -665,7 +681,14 @@ private fun ChatTabContent(
                             }
                             Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
                                 if (!isMe) {
-                                    Text(msg.senderName, color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                                        text = msg.senderName,
+                                        effectId = msg.effectId,
+                                        fontId = msg.fontId,
+                                        colorId = msg.colorId,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                     Spacer(Modifier.height(2.dp))
                                 }
                                 Box(
@@ -808,6 +831,8 @@ data class PartyHostItem(
     val title: String,
     val episode: Int,
     val image: String?,
+    val mediaType: String = "anime",
+    val season: Int = 1,
 )
 
 @Composable
@@ -816,6 +841,7 @@ fun WatchPartyScreen(
     onBack: () -> Unit,
     onBrowse: () -> Unit,
     openPlayer: (Int, Int, String?) -> Unit,
+    openMoviePlayer: ((id: Int, type: String, season: Int, episode: Int, roomId: String?) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -946,14 +972,29 @@ fun WatchPartyScreen(
                                 val rawInput = inputCode.trim()
                                 isChecking = true
                                 scope.launch {
-                                    // 1. Try parsing if user pasted a full URL
+                                    // 1. Try parsing if user pasted a full URL (anime or movie/tv)
                                     val uri = runCatching { android.net.Uri.parse(rawInput) }.getOrNull()
                                     val urlRoom = uri?.getQueryParameter("room")?.trim()?.lowercase()
+                                    val segs = uri?.pathSegments.orEmpty()
+                                    val moviesWatchIdx = segs.indexOf("movies").let { mIdx ->
+                                        if (mIdx >= 0 && segs.getOrNull(mIdx + 1) == "watch") mIdx else -1
+                                    }
+                                    val urlMovieType = if (moviesWatchIdx >= 0) segs.getOrNull(moviesWatchIdx + 2)?.lowercase() else null
+                                    val urlMovieId = if (moviesWatchIdx >= 0) segs.getOrNull(moviesWatchIdx + 3)?.toIntOrNull() else null
+                                    val urlSeason = uri?.getQueryParameter("s")?.toIntOrNull() ?: 1
+                                    val urlMovieEp = uri?.getQueryParameter("e")?.toIntOrNull() ?: 1
+
                                     val urlAnimeId = uri?.getQueryParameter("animeId")?.toIntOrNull()
                                         ?: uri?.pathSegments?.firstOrNull { it.all { c -> c.isDigit() } }?.toIntOrNull()
                                     val urlEp = uri?.getQueryParameter("ep")?.toIntOrNull() ?: 1
 
                                     val code = (urlRoom ?: RoomCodes.extract(rawInput)).lowercase()
+
+                                    if (urlMovieType != null && (urlMovieType == "movie" || urlMovieType == "tv") && urlMovieId != null && code.isNotBlank() && openMoviePlayer != null) {
+                                        isChecking = false
+                                        openMoviePlayer(urlMovieId, urlMovieType, urlSeason, urlMovieEp, code)
+                                        return@launch
+                                    }
 
                                     if (urlAnimeId != null && urlAnimeId > 0 && code.isNotBlank()) {
                                         isChecking = false
@@ -964,7 +1005,10 @@ fun WatchPartyScreen(
                                     // 2. Fetch room record from Supabase
                                     val rec = WatchRoomRepository.getWatchRoom(code)
                                     isChecking = false
-                                    if (rec != null && rec.animeId > 0) {
+                                    val movieRef = rec?.let { MovieRooms.of(it) }
+                                    if (movieRef != null && openMoviePlayer != null) {
+                                        openMoviePlayer(movieRef.id, movieRef.type, movieRef.season, movieRef.episode, code)
+                                    } else if (rec != null && rec.animeId > 0) {
                                         openPlayer(rec.animeId, rec.episode, code)
                                     } else {
                                         android.widget.Toast.makeText(
@@ -1015,7 +1059,11 @@ fun WatchPartyScreen(
                             .background(CardBg)
                             .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
                             .clickable {
-                                openPlayer(item.animeId, item.episode, null)
+                                if (item.mediaType == "movie" || item.mediaType == "tv") {
+                                    openMoviePlayer?.invoke(item.animeId, item.mediaType, item.season, item.episode, null)
+                                } else {
+                                    openPlayer(item.animeId, item.episode, null)
+                                }
                             }
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1053,8 +1101,13 @@ fun WatchPartyScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(2.dp))
+                            val subText = when (item.mediaType) {
+                                "movie" -> "Movie"
+                                "tv" -> "Series · S${item.season} Ep ${item.episode}"
+                                else -> "Episode ${item.episode}"
+                            }
                             Text(
-                                "Episode ${item.episode}",
+                                subText,
                                 color = TextDim,
                                 fontSize = 11.5.sp,
                             )
@@ -1086,7 +1139,7 @@ fun WatchPartyScreen(
                 ) {
                     Icon(Icons.Default.Groups, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Browse Anime to Host", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Browse Shows & Movies to Host", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

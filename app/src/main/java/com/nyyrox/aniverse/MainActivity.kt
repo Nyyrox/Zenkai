@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -31,6 +32,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.OkHttpClient
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.jan.supabase.auth.handleDeeplinks
+import io.github.jan.supabase.auth.auth
 import com.nyyrox.aniverse.data.supabase.SupabaseManager
 
 import android.Manifest
@@ -118,12 +120,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        try {
+            System.setProperty("java.net.preferIPv4Stack", "true")
+            System.setProperty("java.net.preferIPv6Addresses", "false")
+        } catch (_: Throwable) {}
     // Install splash screen before super.onCreate per Android docs
     val splashScreen = installSplashScreen()
     var keepSplash = true
     splashScreen.setKeepOnScreenCondition { keepSplash }
     super.onCreate(savedInstanceState)
     com.nyyrox.aniverse.data.supabase.SupabaseManager.init(this)
+    com.nyyrox.aniverse.party.WatchRoomRepository.init(this, com.nyyrox.aniverse.party.AniverseSupabaseConfig)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.postDelayed({ keepSplash = false }, 250)
     enableEdgeToEdge()
@@ -132,6 +139,8 @@ class MainActivity : ComponentActivity() {
     if (com.styropyr0.prismal.isAGSLShaderSupported()) {
         com.styropyr0.prismal.internal.PrismalAgslAssets.bind(applicationContext.assets)
     }
+
+    com.nyyrox.aniverse.party.WatchRoomRepository.init(applicationContext)
 
     // Initialize notification channel and request notification permission on Android 13+
     ZenkaiNotificationHelper.createNotificationChannel(this)
@@ -226,6 +235,20 @@ class MainActivity : ComponentActivity() {
         val initialActionUrl = intent?.getStringExtra("action_url")
         val initialRouteExtra = intent?.getStringExtra("route")
         val initialPartnerId = intent?.getStringExtra("partner_user_id") ?: intent?.getStringExtra("target_id")
+
+        // Check if we should launch ProfileActivity (React WebView)
+        val shouldLaunchProfile = when {
+            initialRouteExtra == "profile" -> true
+            intent?.dataString?.startsWith("zenkai://profile") == true -> true
+            intent?.dataString?.startsWith("aniverse://profile") == true -> true
+            else -> false
+        }
+
+        if (shouldLaunchProfile) {
+            launchProfileActivity(intent!!)
+            return
+        }
+
         deepLinkUriState.value = if (initialAction == "PLAY_OFFLINE" && initialAnimeId > 0 && initialEpisode > 0) {
             "player:$initialAnimeId:$initialEpisode:"
         } else if (!initialActionUrl.isNullOrBlank()) {
@@ -247,11 +270,15 @@ class MainActivity : ComponentActivity() {
             val systemDensity = LocalDensity.current
             val config = LocalConfiguration.current
             val inPip = isInPipMode.value
-            val fixedDensity = remember(systemDensity.density, config.screenWidthDp, config.screenHeightDp, inPip) {
-                if (inPip) {
+            val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+            val isTv = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val isTablet = config.screenWidthDp >= 600
+
+            val fixedDensity = remember(systemDensity.density, config.screenWidthDp, config.screenHeightDp, inPip, isTv, isTablet) {
+                if (inPip || isTv || isTablet) {
                     systemDensity
                 } else {
-                    // Shorter side stays the same when rotating, so portrait and landscape keep the same scale.
+                    // Shorter side stays the same when rotating on phones
                     val shortPx = min(config.screenWidthDp, config.screenHeightDp) * systemDensity.density
                     Density(density = shortPx / DESIGN_SHORT_SIDE_DP, fontScale = 1f)
                 }
@@ -268,12 +295,27 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+
         val action = intent.getStringExtra("action")
         val animeId = intent.getIntExtra("anime_id", -1)
         val episode = intent.getIntExtra("episode", -1)
         val actionUrlExtra = intent.getStringExtra("action_url")
         val routeExtra = intent.getStringExtra("route")
         val partnerId = intent.getStringExtra("partner_user_id") ?: intent.getStringExtra("target_id")
+
+        // Check if we should launch ProfileActivity (React WebView)
+        val shouldLaunchProfile = when {
+            routeExtra == "profile" -> true
+            intent.dataString?.startsWith("zenkai://profile") == true -> true
+            intent.dataString?.startsWith("aniverse://profile") == true -> true
+            else -> false
+        }
+
+        if (shouldLaunchProfile) {
+            launchProfileActivity(intent)
+            return
+        }
+
         deepLinkUriState.value = if (action == "PLAY_OFFLINE" && animeId > 0 && episode > 0) {
             "player:$animeId:$episode:"
         } else if (!actionUrlExtra.isNullOrBlank()) {
@@ -292,6 +334,30 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {}
 
         handleDiscordDeepLink(intent.data)
+    }
+
+    private fun launchProfileActivity(intent: Intent) {
+        val profileIntent = Intent(this, ProfileActivity::class.java)
+
+        // Get current Supabase session tokens
+        val session = SupabaseManager.client.auth.currentSessionOrNull()
+        if (session != null) {
+            profileIntent.putExtra(ProfileActivity.EXTRA_ACCESS_TOKEN, session.accessToken)
+            profileIntent.putExtra(ProfileActivity.EXTRA_REFRESH_TOKEN, session.refreshToken)
+            val expiresAtMs = (session.expiresAt as? Long)?.times(1000L) ?: 0L
+            profileIntent.putExtra(ProfileActivity.EXTRA_EXPIRES_AT, expiresAtMs) // Convert to milliseconds
+            Log.d("MainActivity", "Passing Supabase tokens to ProfileActivity")
+        } else {
+            Log.w("MainActivity", "No Supabase session available for ProfileActivity")
+        }
+
+        // Pass any additional route info
+        intent.dataString?.let { profileIntent.data = android.net.Uri.parse(it) }
+        intent.getStringExtra("route")?.let { profileIntent.putExtra("route", it) }
+
+        profileIntent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        startActivity(profileIntent)
+        overridePendingTransition(0, 0) // No animation for seamless transition
     }
 
     private fun handleDiscordDeepLink(data: android.net.Uri?) {
@@ -336,9 +402,21 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode.value = isInPictureInPictureMode
         if (!isInPictureInPictureMode) {
-            // When exiting PiP mode: if activity is finishing or not resumed (i.e. user closed/dismissed PiP window), pause playback
-            if (isFinishing || lifecycle.currentState < androidx.lifecycle.Lifecycle.State.RESUMED) {
+            // When exiting PiP mode: if activity is finishing (user dismissed PiP window), pause playback
+            if (isFinishing) {
                 com.nyyrox.aniverse.service.ActivePlayerHolder.player?.pause()
+            } else {
+                // Expanding back to full screen: ensure playback stays active seamlessly
+                val p = com.nyyrox.aniverse.service.ActivePlayerHolder.player
+                if (p != null && isPlayerActive) {
+                    p.playWhenReady = true
+                }
+            }
+        } else {
+            // Entering PiP mode: ensure playback continues uninterrupted
+            val p = com.nyyrox.aniverse.service.ActivePlayerHolder.player
+            if (p != null && isPlayerActive) {
+                p.playWhenReady = true
             }
         }
     }

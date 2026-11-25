@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 
 import androidx.compose.runtime.setValue
 
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.AndroidViewModel
 
 import androidx.lifecycle.viewModelScope
@@ -128,7 +129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     
 
-    private val supabaseRepo = SupabaseRepository()
+    val supabaseRepo = SupabaseRepository()
 
     
 
@@ -276,7 +277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var isSendingDirectMessage by mutableStateOf(false); private set
 
-    var activeDmPartnerProfile by mutableStateOf<CloudProfile?>(null); private set
+    var activeDmPartnerProfile by mutableStateOf<CloudProfile?>(null)
 
     // Watch Time Rankings & Leaderboard State
 
@@ -285,6 +286,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var watchTimeRankings by mutableStateOf<List<CloudProfile>>(emptyList()); private set
 
     var isWatchTimeRankingLoading by mutableStateOf(false); private set
+
+    var xpRankings by mutableStateOf<List<CloudProfile>>(emptyList()); private set
+
+    var isXpRankingLoading by mutableStateOf(false); private set
 
     // Watch Together Real-time State
 
@@ -451,11 +456,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var mangaSearchJob: Job? = null
 
-    // Watchtime EXP: tracks the last video positionMs at which EXP was awarded, keyed by animeId.
-
-    // EXP is given once per 60,000ms (1 minute) of actual playback progress — not per recordHistory call.
-
-    private val watchtimeExpTrackerMs = mutableMapOf<Int, Long>()
+    // Watchtime EXP: tracks the last playback position at which EXP was awarded, keyed by episode key.
+    // Initialized without awarding EXP to prevent instant free EXP on video resume or timeline seeks.
+    private val watchtimeExpTracker = mutableMapOf<String, Long>()
 
     // Novel Screen Data & Multi-Source Unified Repository
 
@@ -548,6 +551,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var browseError by mutableStateOf<String?>(null); private set
 
     private var browseJob: Job? = null
+
+    private var browseGeneration: Long = 0L
 
     // Home Infinite Explore Data
 
@@ -834,6 +839,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 }
 
+                // Realtime Web-to-APK Profile Sync: polls every 30 seconds (3 ticks) while app is in foreground
+                if (tickerCount % 3 == 0 && authState is AuthState.LoggedIn) {
+                    val uid = (authState as? AuthState.LoggedIn)?.userId
+                    if (uid != null) {
+                        try {
+                            loadCloudProfile(uid)
+                        } catch (_: Exception) {}
+                    }
+                }
+
                 // Daily cloud sync check (runs periodically, syncs once every 24 hours)
 
                 if (tickerCount % 60 == 0 && authState is AuthState.LoggedIn) {
@@ -846,6 +861,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         }
 
+    }
+
+    fun refreshCloudProfile() {
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+            ?: return
+        viewModelScope.launch {
+            try {
+                loadCloudProfile(uid)
+            } catch (_: Exception) {}
+        }
     }
 
     fun updatePresenceHeartbeat() {
@@ -1314,6 +1340,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    /**
+     * Direct suspend fetch for Discover's Anime tab, eliminating race conditions between
+     * fire-and-forget ViewModel jobs and UI snapshotFlow waiters.
+     */
+    suspend fun fetchDiscoverAnimePage(
+        page: Int = 1,
+        search: String = "",
+        genre: String? = null,
+        status: String? = null,
+        sort: String = "Popular",
+        year: Int? = null,
+        format: String? = null
+    ): List<Anime> {
+        val apiSort = when (sort) {
+            "Trending" -> "TRENDING_DESC"
+            "Top Rated" -> "SCORE_DESC"
+            "Recently Updated" -> "UPDATED_AT_DESC"
+            "Newest" -> "START_DATE_DESC"
+            else -> "POPULARITY_DESC"
+        }
+
+        var primaryFailure: Throwable? = null
+        val primary = try {
+            repo.list(
+                sort = apiSort,
+                page = page,
+                search = search,
+                genre = genre,
+                status = status,
+                seasonYear = year,
+                format = format
+            )
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            primaryFailure = t
+            emptyList()
+        }
+
+        val resolved = if (primary.isNotEmpty()) {
+            primary
+        } else {
+            val tmdbFallback = try {
+                repo.listFromTmdb(
+                    sort = apiSort,
+                    page = page,
+                    search = search,
+                    genre = genre,
+                    year = year,
+                    format = format
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                emptyList()
+            }
+            if (tmdbFallback.isNotEmpty()) {
+                tmdbFallback
+            } else if (page == 1 && search.isBlank() && genre == null && status == null && year == null && format == null && sort == "Popular" && popular.isNotEmpty()) {
+                popular
+            } else if (primaryFailure != null) {
+                throw primaryFailure
+            } else {
+                emptyList()
+            }
+        }
+
+        if (resolved.isNotEmpty()) {
+            browse = if (page == 1) resolved else (browse + resolved).distinctBy { it.id }
+            browsePage = page
+        }
+        return resolved
+    }
+
     fun loadBrowse(
 
         page: Int = 1,
@@ -1336,15 +1434,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         browseJob?.cancel()
 
+        val generation = ++browseGeneration
+
+        browseLoading = true
+
+        browseError = null
+
+        browsePage = page
+
         browseJob = viewModelScope.launch {
 
             if (search.isNotBlank()) delay(300)
-
-            browseLoading = true
-
-            browseError = null
-
-            browsePage = page
 
             val apiSort = when (sort) {
 
@@ -1460,7 +1560,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             } finally {
 
-                browseLoading = false
+                if (browseGeneration == generation) {
+
+                    browseLoading = false
+
+                }
 
             }
 
@@ -1913,21 +2017,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun searchAniListAnime(query: String): List<Anime> {
-
         return withContext(Dispatchers.IO) {
-
             try {
-
-                repo.list(search = query, page = 1, perPage = 20)
-
+                repo.searchAnime(query = query, page = 1, perPage = 20)
             } catch (_: Throwable) {
-
                 emptyList()
-
             }
-
         }
-
     }
 
     fun getWatchlistCount(status: WatchlistStatus): Int {
@@ -2025,29 +2121,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // ── Watchtime-based EXP ─────────────────────────────────────────────
-
         // Award EXP once per real minute of video watched (not per recordHistory call).
-
         // positionMs is the current playback position in milliseconds.
-
-        // We give 20 EXP for every 60 seconds of new playback since last award.
-
+        // We give 20 EXP for every 60 seconds of legitimate continuous playback.
         if (positionMs > 0L && authState is AuthState.LoggedIn) {
-
-            val lastAwarded = watchtimeExpTrackerMs[anime.id] ?: 0L
-
-            val minutesWatched = (positionMs - lastAwarded) / 60_000L
-
-            if (minutesWatched >= 1L) {
-
-                val expToGrant = minutesWatched * com.nyyrox.aniverse.data.LevelAndStreakSystem.EXP_WATCHTIME_PER_MIN
-
-                watchtimeExpTrackerMs[anime.id] = lastAwarded + (minutesWatched * 60_000L)
-
-                addExp(expToGrant, "Watchtime: ${minutesWatched}m of ${anime.title}")
-
+            val isMovie = anime.format?.equals("movie", true) == true
+            val trackerKey = "anime_${anime.id}_${episode}"
+            val lastAwarded = watchtimeExpTracker[trackerKey]
+            if (lastAwarded == null) {
+                // Initialize anchor on first playback tick — DO NOT award instant EXP for resumed progress
+                watchtimeExpTracker[trackerKey] = positionMs
+            } else {
+                val delta = positionMs - lastAwarded
+                if (delta in 60_000L..180_000L) {
+                    val minutesWatched = delta / 60_000L
+                    val expRate = if (isMovie) 25L else com.nyyrox.aniverse.data.LevelAndStreakSystem.EXP_WATCHTIME_PER_MIN
+                    val expToGrant = minutesWatched * expRate
+                    watchtimeExpTracker[trackerKey] = lastAwarded + (minutesWatched * 60_000L)
+                    addExp(expToGrant, "Watchtime: ${minutesWatched}m of ${anime.title}")
+                } else if (delta < 0L || delta > 180_000L) {
+                    // Timeline seek or rewind: re-anchor without granting free EXP
+                    watchtimeExpTracker[trackerKey] = positionMs
+                }
             }
 
+            if (durationMs > 0L && positionMs.toFloat() / durationMs.toFloat() >= 0.85f) {
+                val completionKey = "${anime.id}_${episode}"
+                if (!storage.isWatchXpAwardedToday(completionKey)) {
+                    storage.setWatchXpAwardedToday(completionKey)
+                    val completionExp = if (isMovie) 50L else 25L
+                    addExp(completionExp, if (isMovie) "Completed movie: ${anime.title}" else "Completed ep $episode: ${anime.title}")
+                }
+            }
         }
 
     }
@@ -2747,6 +2852,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         storage.saveMovieProgress(id, type, title, poster, backdrop, season, episode, positionMs, durationMs)
         loadMovieHistory()
+
+        if (positionMs > 0L && authState is AuthState.LoggedIn) {
+            val isMovie = type.equals("movie", true)
+            val trackerKey = "movie_${id}_${season}_${episode}"
+            val lastAwarded = watchtimeExpTracker[trackerKey]
+            if (lastAwarded == null) {
+                // Initialize anchor on playback start/resume — DO NOT award instant EXP for resumed progress
+                watchtimeExpTracker[trackerKey] = positionMs
+            } else {
+                val delta = positionMs - lastAwarded
+                if (delta in 60_000L..180_000L) {
+                    val minutesWatched = delta / 60_000L
+                    val expRate = if (isMovie) 25L else 20L
+                    val expToGrant = minutesWatched * expRate
+                    watchtimeExpTracker[trackerKey] = lastAwarded + (minutesWatched * 60_000L)
+                    addExp(expToGrant, "Watchtime: ${minutesWatched}m of $title")
+                } else if (delta < 0L || delta > 180_000L) {
+                    // Timeline seek or rewind: re-anchor without granting free EXP
+                    watchtimeExpTracker[trackerKey] = positionMs
+                }
+            }
+
+            if (durationMs > 0L && positionMs.toFloat() / durationMs.toFloat() >= 0.85f) {
+                val completionKey = "tmdb_${id}_${season}_${episode}"
+                if (!storage.isWatchXpAwardedToday(completionKey)) {
+                    storage.setWatchXpAwardedToday(completionKey)
+                    val completionExp = if (isMovie) 50L else 25L
+                    addExp(completionExp, if (isMovie) "Completed movie: $title" else "Completed S${season}E${episode}: $title")
+                }
+            }
+        }
     }
 
     fun removeMovieHistory(id: Int, type: String) {
@@ -3276,7 +3412,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         quality: String = "Auto HD",
 
-        audio: String = "Default"
+        audio: String = "Default",
+
+        selectedSubtitleLanguages: Set<String>? = null
 
     ) {
 
@@ -3284,9 +3422,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val targetProvider = provider
 
-            ?: storage.getLastDownloadServerId()?.let { lastId -> ALL_PROVIDERS.firstOrNull { it.id == lastId } }
+            ?: storage.getLastDownloadServerId()?.let { lastId ->
+                ALL_PROVIDERS.firstOrNull { it.id == lastId }
+                    ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                        .firstOrNull { it.first.equals(lastId, ignoreCase = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+            }
 
-            ?: preferredServerId?.let { prefId -> ALL_PROVIDERS.firstOrNull { it.id == prefId } }
+            ?: preferredServerId?.let { prefId ->
+                ALL_PROVIDERS.firstOrNull { it.id == prefId }
+                    ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                        .firstOrNull { it.first.equals(prefId, ignoreCase = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+            }
 
             ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(targetAudioMode).first()
 
@@ -3312,7 +3460,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             quality = quality,
 
-            audio = audio
+            audio = audio,
+
+            selectedSubtitleLanguages = selectedSubtitleLanguages
 
         )
 
@@ -3386,7 +3536,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         quality: String = "Auto HD",
 
-        audio: String = "Default"
+        audio: String = "Default",
+
+        selectedSubtitleLanguages: Set<String>? = null
 
     ) {
 
@@ -3394,9 +3546,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val targetProvider = provider
 
-            ?: storage.getLastDownloadServerId()?.let { lastId -> ALL_PROVIDERS.firstOrNull { it.id == lastId } }
+            ?: storage.getLastDownloadServerId()?.let { lastId ->
+                ALL_PROVIDERS.firstOrNull { it.id == lastId }
+                    ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                        .firstOrNull { it.first.equals(lastId, ignoreCase = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+            }
 
-            ?: preferredServerId?.let { prefId -> ALL_PROVIDERS.firstOrNull { it.id == prefId } }
+            ?: preferredServerId?.let { prefId ->
+                ALL_PROVIDERS.firstOrNull { it.id == prefId }
+                    ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                        .firstOrNull { it.first.equals(prefId, ignoreCase = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+            }
 
             ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(targetAudioMode).first()
 
@@ -3412,7 +3574,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             quality = quality,
 
-            audio = audio
+            audio = audio,
+
+            selectedSubtitleLanguages = selectedSubtitleLanguages
 
         )
 
@@ -3646,7 +3810,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         episode: Int = 1,
         episodeTitle: String? = null,
         quality: String = "Auto HD",
-        dubId: String? = null
+        dubId: String? = null,
+        selectedSubtitleLanguages: Set<String>? = null,
+        serverId: String = "moviebox",
+        imdbId: String? = null
     ) {
         downloadManager.downloadMovie(
             id = id,
@@ -3660,7 +3827,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             episode = episode,
             episodeTitle = episodeTitle,
             quality = quality,
-            dubId = dubId
+            dubId = dubId,
+            selectedSubtitleLanguages = selectedSubtitleLanguages,
+            serverId = serverId,
+            imdbId = imdbId
         )
     }
 
@@ -4430,7 +4600,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             timeSpentRecord = guestRecord
 
-            watchtimeExpTrackerMs.clear()
+            watchtimeExpTracker.clear()
 
         }
 
@@ -4448,7 +4618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Clear any playback-exp tracking from earlier session
 
-                watchtimeExpTrackerMs.clear()
+                watchtimeExpTracker.clear()
 
                 val isSameUser = userProfile.id == userId
 
@@ -4466,7 +4636,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val cloudLastActive = profile.lastActiveDate ?: localLastActive
 
-                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, localExp)
+                // If cloud profile totalXp was nerfed/capped in backend, do not let stale localExp re-inflate it
+                val cloudTotalXp = profile.totalXp ?: profile.exp ?: 0L
+                val sanitizedLocalExp = if (cloudTotalXp in 1..23200L && localExp > 23200L) {
+                    cloudTotalXp
+                } else {
+                    localExp
+                }
+
+                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, sanitizedLocalExp)
 
                 val streakEval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
 
@@ -4482,7 +4660,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val calculatedLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(finalExp)
 
-                val finalLevel = maxOf(profile.level ?: 1, calculatedLevel)
+                val finalLevel = if (profile.level != null && profile.level in 1..30 && calculatedLevel > 30 && cloudTotalXp <= 23200L) {
+                    profile.level
+                } else {
+                    calculatedLevel
+                }
 
                 val defaultRank = com.nyyrox.aniverse.data.LevelAndStreakSystem.getDefaultOtakuRank(finalLevel)
 
@@ -4522,11 +4704,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     otakuRank = finalRank,
 
-                    avatarDecorationId = profile.avatarDecoration ?: if (isSameUser) userProfile.avatarDecorationId else null,
+                    avatarDecorationId = profile.frame ?: profile.avatarDecoration ?: profile.avatarFrame ?: if (isSameUser) userProfile.avatarDecorationId else null,
 
-                    avatarFrameId = profile.avatarFrame ?: if (isSameUser) userProfile.avatarFrameId else null,
+                    avatarFrameId = profile.frame ?: profile.avatarFrame ?: profile.avatarDecoration ?: if (isSameUser) userProfile.avatarFrameId else null,
 
-                    textEffectId = profile.textEffect ?: if (isSameUser) userProfile.textEffectId else null,
+                    textEffectId = profile.equippedTextEffect ?: profile.textEffect ?: if (isSameUser) userProfile.textEffectId else null,
 
                     profileEffectId = profile.profileEffect ?: if (isSameUser) userProfile.profileEffectId else null,
 
@@ -4563,6 +4745,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     equippedFontStyle = profile.equippedFontStyle ?: if (isSameUser) userProfile.equippedFontStyle else "default",
 
                     equippedTitle = profile.equippedTitle ?: if (isSameUser) userProfile.equippedTitle else null,
+
+                    isWatchlistPrivate = profile.isWatchlistPrivate ?: if (isSameUser) userProfile.isWatchlistPrivate else false,
 
                     totalXp = finalExp
 
@@ -4839,52 +5023,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastExpCloudSyncMs = 0L
 
     fun addExp(amount: Long, reason: String = "") {
-
-        val oldLevel = userProfile.level
-
-        val newExp = userProfile.exp + amount
-
-        val newLevel = com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(newExp)
+        val currentTotal = maxOf(userProfile.totalXp, userProfile.exp)
+        val oldLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(currentTotal)
+        val newExp = currentTotal + amount
+        val newLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(newExp)
 
         val defaultRank = com.nyyrox.aniverse.data.LevelAndStreakSystem.getDefaultOtakuRank(newLevel)
-
         val currentRank = if (userProfile.otakuRank == "Genin" || userProfile.otakuRank == "Novice" || userProfile.otakuRank.isBlank()) {
-
             defaultRank
-
         } else {
-
             userProfile.otakuRank
-
         }
 
-        // Always update local state + SharedPrefs immediately
-
+        // Always update local state + SharedPrefs immediately with unified totalXp and exp
         userProfile = userProfile.copy(
-
             exp = newExp,
-
+            totalXp = newExp,
             level = newLevel,
-
             otakuRank = currentRank
-
         )
 
         storage.saveUserProfile(userProfile)
 
-        // Only push to Supabase once per 5 minutes (or on level-up)
-
-        val now = System.currentTimeMillis()
-
+        // Optimized: strictly only push to database when the user levels up to prevent excessive edge/cache requests.
+        // Incremental watchtime EXP is safely persisted locally in StorageManager.
         val leveledUp = newLevel > oldLevel
-
-        val shouldSync = leveledUp || (now - lastExpCloudSyncMs >= 5 * 60 * 1000L)
+        val shouldSync = leveledUp
 
         val state = authState
 
         if (shouldSync && state is AuthState.LoggedIn) {
 
-            lastExpCloudSyncMs = now
+            lastExpCloudSyncMs = System.currentTimeMillis()
 
             viewModelScope.launch {
 
@@ -5060,78 +5230,148 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
-    private fun syncDecorationsToCloud() {
-
-        val state = authState
-
-        if (state is AuthState.LoggedIn) {
-
-            viewModelScope.launch {
-
+    fun saveProfileCustomization(updated: UserProfile, onComplete: ((Boolean) -> Unit)? = null) {
+        storage.saveUserProfile(updated)
+        userProfile = updated
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+        if (uid != null) {
+            viewModelScope.launch(Dispatchers.IO) {
                 try {
-
+                    supabaseRepo.updateProfile(
+                        userId = uid,
+                        displayName = updated.displayName,
+                        username = updated.username.takeIf { it.isNotBlank() },
+                        bio = updated.bio,
+                        avatarUrl = updated.avatarUrl.takeIf { it.isNotBlank() },
+                        bannerUrl = updated.bannerUrl.takeIf { it.isNotBlank() },
+                        avatarDecoration = updated.avatarDecorationId ?: updated.avatarFrameId,
+                        nameColor = updated.nameColor,
+                        equippedTextEffect = updated.textEffectId,
+                        equippedFontStyle = updated.equippedFontStyle,
+                        equippedTitle = updated.equippedTitle,
+                        totalXp = updated.totalXp,
+                        isWatchlistPrivate = updated.isWatchlistPrivate
+                    )
                     supabaseRepo.updateDecorations(
+                        userId = uid,
+                        avatarDecoration = updated.avatarDecorationId,
+                        avatarFrame = updated.avatarFrameId,
+                        textEffect = updated.textEffectId,
+                        profileEffect = updated.profileEffectId,
+                        bannerTheme = updated.bannerThemeId,
+                        nameplate = updated.nameplateId,
+                        nameplateEmoji = updated.nameplateEmoji,
+                        bannerEffect = updated.bannerEffectId
+                    )
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(true)
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(false)
+                    }
+                }
+            }
+        } else {
+            onComplete?.invoke(true)
+        }
+    }
 
-                        userId = state.userId,
+    fun isQuestClaimedToday(questId: String): Boolean {
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+        return storage.isQuestClaimedToday(questId, uid)
+    }
 
+    fun claimQuestReward(questId: String, xpReward: Int): Boolean {
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+        if (storage.isQuestClaimedToday(questId, uid)) return false
+        storage.setQuestClaimedToday(questId, uid)
+        addExp(xpReward.toLong(), "Daily Quest: $questId")
+        syncDecorationsToCloud()
+        return true
+    }
+
+    fun syncDecorationsToCloud() {
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+
+        if (uid != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    supabaseRepo.updateDecorations(
+                        userId = uid,
                         avatarDecoration = userProfile.avatarDecorationId,
-
                         avatarFrame = userProfile.avatarFrameId,
-
                         textEffect = userProfile.textEffectId,
-
                         profileEffect = userProfile.profileEffectId,
-
                         bannerTheme = userProfile.bannerThemeId,
-
                         nameplate = userProfile.nameplateId,
-
                         nameplateEmoji = userProfile.nameplateEmoji,
-
                         bannerEffect = userProfile.bannerEffectId
-
                     )
 
                     try {
                         supabaseRepo.updateProfile(
-                            userId = state.userId,
+                            userId = uid,
+                            avatarDecoration = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
                             nameColor = userProfile.nameColor,
                             equippedFontStyle = userProfile.equippedFontStyle,
                             equippedTitle = userProfile.equippedTitle,
-                            equippedTextEffect = userProfile.textEffectId
+                            equippedTextEffect = userProfile.textEffectId,
+                            isWatchlistPrivate = userProfile.isWatchlistPrivate
                         )
                     } catch (_: Exception) {}
-
                 } catch (e: Throwable) {
-
                     e.printStackTrace()
-
                 }
-
             }
-
         }
+    }
 
+    val cachedProfiles = java.util.concurrent.ConcurrentHashMap<String, CloudProfile>()
+
+    fun cacheProfile(profile: CloudProfile) {
+        if (profile.id.isNotBlank()) cachedProfiles[profile.id] = profile
+        profile.username?.takeIf { it.isNotBlank() }?.let {
+            val clean = it.removePrefix("@").lowercase()
+            cachedProfiles[clean] = profile
+            cachedProfiles["@$clean"] = profile
+        }
+        profile.displayName?.takeIf { it.isNotBlank() }?.let {
+            cachedProfiles[it.lowercase()] = profile
+        }
+    }
+
+    fun getCachedProfile(key: String): CloudProfile? {
+        val raw = key.trim()
+        val match = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(raw)
+        val extractedHandle = match?.groupValues?.get(2)?.trim()?.removePrefix("@")?.lowercase()
+        val clean = (extractedHandle ?: raw).removePrefix("@").lowercase()
+        return cachedProfiles[raw] ?: cachedProfiles[clean] ?: (if (extractedHandle != null) cachedProfiles[extractedHandle] else null)
     }
 
     fun fetchPublicProfile(userId: String, onResult: (CloudProfile?) -> Unit) {
-
-        viewModelScope.launch {
-
-            val p = try {
-
-                supabaseRepo.getPublicProfile(userId)
-
-            } catch (_: Throwable) {
-
-                null
-
-            }
-
-            onResult(p)
-
+        val cached = getCachedProfile(userId)
+        if (cached != null) {
+            onResult(cached)
+            return
         }
 
+        viewModelScope.launch {
+            val p = try {
+                supabaseRepo.getPublicProfile(userId)
+            } catch (_: Throwable) {
+                null
+            }
+            if (p != null) {
+                cacheProfile(p)
+            }
+            onResult(p)
+        }
     }
 
     fun fetchPublicWatchlist(userId: String, onResult: (List<CloudWatchlistItem>) -> Unit) {
@@ -6577,142 +6817,126 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
-    fun loadRecentDmPartners() {
+    fun loadXpRankings() {
+        viewModelScope.launch {
+            isXpRankingLoading = true
+            try {
+                xpRankings = supabaseRepo.fetchXpLeaderboard(100)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                isXpRankingLoading = false
+            }
+        }
+    }
 
-        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
+    fun loadRecentDmPartners() {
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId
+            ?: supabaseRepo.getCurrentUserId()
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+            ?: return
 
         viewModelScope.launch {
-
             isRecentDmsLoading = true
-
             try {
-
-                recentDmPartners = supabaseRepo.fetchRecentDmPartners(currentUserId)
-
+                val list = supabaseRepo.fetchRecentDmPartners(currentUserId)
+                list.forEach { cacheProfile(it) }
+                recentDmPartners = list
             } catch (e: Exception) {
-
                 e.printStackTrace()
-
             } finally {
-
                 isRecentDmsLoading = false
-
             }
-
         }
-
     }
 
     fun openDirectChat(partner: CloudProfile) {
-
         activeDmPartnerProfile = partner
-
+        cacheProfile(partner)
         loadDirectChatMessages(partner.id)
-
     }
 
     fun loadDirectChatMessages(partnerUserId: String) {
-
-        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
-
-        val dmChannel = supabaseRepo.getDmChannelId(currentUserId, partnerUserId)
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId
+            ?: supabaseRepo.getCurrentUserId()
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+            ?: return
 
         viewModelScope.launch {
-
-            isDirectChatLoading = true
-
             try {
-
-                directChatMessages = supabaseRepo.loadDirectMessages(dmChannel)
-
+                val msgs = supabaseRepo.loadDirectMessagesForUsers(currentUserId, partnerUserId)
+                if (msgs.size != directChatMessages.size || msgs.lastOrNull()?.id != directChatMessages.lastOrNull()?.id) {
+                    directChatMessages = msgs
+                }
             } catch (e: Exception) {
-
                 e.printStackTrace()
-
-            } finally {
-
-                isDirectChatLoading = false
-
             }
-
         }
-
     }
 
     fun sendDirectMessage(
-
         partnerUserId: String,
-
         text: String,
-
         replyToId: String? = null,
-
         replyToUsername: String? = null,
-
         replyToText: String? = null,
-
         onComplete: (Boolean) -> Unit = {}
-
     ) {
-
         if (text.isBlank()) return
-
-        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
-
-        val dmChannel = supabaseRepo.getDmChannelId(currentUserId, partnerUserId)
-
-        viewModelScope.launch {
-
-            isSendingDirectMessage = true
-
-            try {
-
-                val res = supabaseRepo.sendDirectMessage(
-
-                    targetUserId = partnerUserId,
-
-                    text = text,
-
-                    replyToId = replyToId,
-
-                    replyToUsername = replyToUsername,
-
-                    replyToText = replyToText,
-
-                    senderProfile = userProfile
-
-                )
-
-                if (res.isSuccess) {
-
-                    addExp(com.nyyrox.aniverse.data.LevelAndStreakSystem.EXP_COMMUNITY_CHAT, "Direct Chat")
-
-                    directChatMessages = supabaseRepo.loadDirectMessages(dmChannel)
-
-                    loadRecentDmPartners()
-
-                    onComplete(true)
-
-                } else {
-
-                    onComplete(false)
-
-                }
-
-            } catch (e: Exception) {
-
-                e.printStackTrace()
-
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId
+            ?: supabaseRepo.getCurrentUserId()
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+            ?: run {
                 onComplete(false)
-
-            } finally {
-
-                isSendingDirectMessage = false
-
+                return
             }
 
-        }
+        // Optimistic UI update: insert pending message immediately
+        val tempId = "temp_${System.currentTimeMillis()}"
+        val pendingMsg = com.nyyrox.aniverse.data.supabase.CommunityMessage(
+            id = tempId,
+            userId = currentUserId,
+            channel = "dm",
+            message = text,
+            displayName = userProfile.displayName.ifBlank { "Otaku" },
+            username = userProfile.username,
+            avatarUrl = userProfile.avatarUrl,
+            createdAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date()),
+            isPending = true
+        )
+        directChatMessages = directChatMessages + pendingMsg
 
+        viewModelScope.launch {
+            isSendingDirectMessage = true
+            try {
+                val res = supabaseRepo.sendDirectMessage(
+                    targetUserId = partnerUserId,
+                    text = text,
+                    replyToId = replyToId,
+                    replyToUsername = replyToUsername,
+                    replyToText = replyToText,
+                    senderProfile = userProfile
+                )
+                if (res.isSuccess) {
+                    addExp(com.nyyrox.aniverse.data.LevelAndStreakSystem.EXP_COMMUNITY_CHAT, "Direct Chat")
+                    val updated = supabaseRepo.loadDirectMessagesForUsers(currentUserId, partnerUserId)
+                    directChatMessages = updated
+                    loadRecentDmPartners()
+                    onComplete(true)
+                } else {
+                    directChatMessages = directChatMessages.filter { it.id != tempId }
+                    onComplete(false)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                directChatMessages = directChatMessages.filter { it.id != tempId }
+                onComplete(false)
+            } finally {
+                isSendingDirectMessage = false
+            }
+        }
     }
 
     fun getDmChannelId(partnerUserId: String): String {

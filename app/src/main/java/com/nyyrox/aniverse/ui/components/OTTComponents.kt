@@ -1,5 +1,14 @@
 package com.nyyrox.aniverse.ui.components
 
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.composed
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -79,6 +88,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Star
@@ -207,20 +218,68 @@ class ChromeScrollState {
 @Composable
 fun rememberChromeScrollState(): ChromeScrollState = remember { ChromeScrollState() }
 
-/** Glass (or flat when glass is off) surface that follows the light / dark palette. */
-internal fun Modifier.ottGlass(p: HomePalette, shape: Shape): Modifier = this
-    .clip(shape)
-    .background(
-        if (p.glassOn) {
-            Brush.verticalGradient(
-                if (p.dark) listOf(Color(0x38FFFFFF), Color(0x16FFFFFF))
-                else listOf(Color(0xD9FFFFFF), Color(0x99FFFFFF))
+/** Real-time lightweight Haze backdrop state for low-end / non-Prismal bottom dock & chrome. */
+val LocalAppHazeState = staticCompositionLocalOf<HazeState?> { null }
+
+/** Shared scroll chrome state so screens like Home can collapse their own category header alongside top bubbles. */
+val LocalChromeScrollState = staticCompositionLocalOf<ChromeScrollState?> { null }
+
+/** Lightweight API 31+ backdrop blur gate (skips on Go/low-RAM devices and power-saving mode). */
+@Composable
+fun rememberLightweightBlurSupported(): Boolean {
+    val context = LocalContext.current
+    val powerSaving = LocalThemeSettings.current.isPowerSavingEnabled
+    if (Build.VERSION.SDK_INT < 31 || powerSaving) return false
+    return remember(context) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        am?.isLowRamDevice != true
+    }
+}
+
+/** YouTube-inspired pure translucent black frosted surface when Prismal refraction is unavailable or disabled. */
+internal fun Modifier.ottGlass(p: HomePalette, shape: Shape): Modifier = composed {
+    if (p.glassOn) {
+        this
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    if (p.dark) listOf(Color(0x38FFFFFF), Color(0x16FFFFFF))
+                    else listOf(Color(0xD9FFFFFF), Color(0x99FFFFFF))
+                )
             )
+            .border(1.dp, p.glassBorder, shape)
+    } else {
+        val appHaze = LocalAppHazeState.current
+        val hairline = Brush.verticalGradient(
+            if (p.dark) listOf(Color(0x2BFFFFFF), Color(0x10FFFFFF))
+            else listOf(Color(0x26000000), Color(0x0E000000))
+        )
+        if (appHaze != null) {
+            this
+                .clip(shape)
+                .hazeEffect(
+                    state = appHaze,
+                    style = HazeStyle(
+                        backgroundColor = if (p.dark) Color(0xFF060607) else Color(0xFFF6F6F8),
+                        tint = HazeTint(if (p.dark) Color(0xBA060608) else Color(0xC6F6F6F8)),
+                        blurRadius = 8.dp,
+                        noiseFactor = 0f
+                    )
+                )
+                .border(0.75.dp, hairline, shape)
         } else {
-            SolidColor(if (p.dark) Color(0xFF1A1D26) else Color(0xFFF1F2F6))
+            this
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        if (p.dark) listOf(Color(0xCC09090B), Color(0xEA040406))
+                        else listOf(Color(0xDBFFFFFF), Color(0xEEF2F2F5))
+                    )
+                )
+                .border(0.75.dp, hairline, shape)
         }
-    )
-    .border(1.dp, p.glassBorder, shape)
+    }
+}
 
 /** Shared capsule shape (kept as one instance so glass modifiers are not rebuilt on every recomposition). */
 internal val OttCapsuleShape: () -> Shape = { PrismalCapsule() }
@@ -286,7 +345,7 @@ internal fun GlassCircleButton(
     val surface = if (p.glassOn) {
         glass.clip(CircleShape)
     } else {
-        Modifier.graphicsLayer(scaleBlock).shadow(4.dp, CircleShape).ottGlass(p, CircleShape)
+        Modifier.graphicsLayer(scaleBlock).then(if (p.dark) Modifier else Modifier.shadow(4.dp, CircleShape)).ottGlass(p, CircleShape)
     }
     Box(
         modifier = modifier
@@ -731,11 +790,10 @@ private data class NavTabItem(
 )
 
 private val DockTabs = listOf(
-    NavTabItem("home", Icons.Default.Home, "Anime"),
-    NavTabItem("movies", Icons.Default.Movie, "Movies"),
-    NavTabItem("manga", Icons.Default.AutoStories, "Manga"),
-    NavTabItem("novel", Icons.AutoMirrored.Filled.MenuBook, "Novel"),
-    NavTabItem("community", Icons.Default.Explore, "Community")
+    NavTabItem("home", Icons.Default.Home, "Home"),
+    NavTabItem("browse", Icons.Default.Explore, "Browse"),
+    NavTabItem("airing", Icons.Default.Schedule, "Schedule"),
+    NavTabItem("party", Icons.Default.Groups, "Party")
 )
 
 @Composable
@@ -776,6 +834,7 @@ fun OttBottomDock(
     backdrop: com.styropyr0.prismal.PrismalBackdrop? = null,
     collapsed: Boolean = false,
     onExpand: () -> Unit = {},
+    onCommunityClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -884,11 +943,11 @@ fun OttBottomDock(
 
         Spacer(Modifier.width(10.dp))
 
-        // Search: its own round button next to the pill.
-        GlassCircleButton(p, ambientBackdrop, 64.dp, onSearchClick) {
+        // Community: round button next to the bottom nav pill
+        GlassCircleButton(p, ambientBackdrop, 64.dp, onCommunityClick) {
             Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = "Search",
+                imageVector = Icons.Default.Forum,
+                contentDescription = "Community Lounge",
                 tint = p.text,
                 modifier = Modifier.size(22.dp)
             )
@@ -915,7 +974,7 @@ private fun FlatDockBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(4.dp, RoundedCornerShape(32.dp))
+            .then(if (p.dark) Modifier else Modifier.shadow(4.dp, RoundedCornerShape(32.dp)))
             .ottGlass(p, RoundedCornerShape(32.dp))
             .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
@@ -929,8 +988,8 @@ private fun FlatDockBar(
                     .width(itemWidth - pillPaddingH * 2)
                     .height(46.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(p.text.copy(alpha = 0.12f))
-                    .border(1.dp, p.glassBorder, RoundedCornerShape(24.dp))
+                    .background(if (p.dark) Color(0x1CFFFFFF) else Color(0x12000000))
+                    .border(0.75.dp, if (p.dark) Color(0x28FFFFFF) else Color(0x18000000), RoundedCornerShape(24.dp))
             )
 
             Row(

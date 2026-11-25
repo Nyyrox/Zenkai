@@ -161,6 +161,7 @@ fun DownloadsScreen(
     var isDownloadingExpanded by remember { mutableStateOf(true) }
     var isFailedExpanded by remember { mutableStateOf(false) }
     var showDownloadSettingsSheet by remember { mutableStateOf(false) }
+    var movieChangeServerTarget by remember { mutableStateOf<DownloadTaskInfo?>(null) }
 
     val animeBytes = remember(downloadedAnime) { downloadedAnime.sumOf { it.totalSizeBytes } }
     val movieBytes = remember(downloadedMovies) { downloadedMovies.sumOf { it.totalSizeBytes } }
@@ -404,6 +405,8 @@ fun DownloadsScreen(
                                                 audio = dlAudio
                                             )
                                             android.widget.Toast.makeText(context, "Retrying Ep $ep with best server...", android.widget.Toast.LENGTH_SHORT).show()
+                                        } else if (task.type == DownloadType.MOVIE) {
+                                            movieChangeServerTarget = task
                                         } else {
                                             vm.downloadManager.cancelTask(task.type, task.itemId, task.chapterId)
                                         }
@@ -511,6 +514,47 @@ fun DownloadsScreen(
     if (showDownloadSettingsSheet) {
         com.nyyrox.aniverse.ui.components.DownloadSettingsSheet(
             onDismiss = { showDownloadSettingsSheet = false }
+        )
+    }
+
+    if (movieChangeServerTarget != null) {
+        val target = movieChangeServerTarget!!
+        val movieId = target.itemId.toIntOrNull() ?: 0
+        val isTv = target.chapterId.contains("s") && target.chapterId.contains("e")
+        val s = if (isTv) target.chapterId.substringAfter("s").substringBefore("_e").substringBefore(":").toIntOrNull() ?: 1 else 1
+        val e = if (isTv) target.chapterId.substringAfter("_e").toIntOrNull() ?: 1 else 1
+
+        com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet(
+            movieId = movieId,
+            title = target.itemTitle.ifBlank { target.title },
+            type = if (isTv) "tv" else "movie",
+            season = s,
+            episode = e,
+            episodeTitle = target.title,
+            poster = target.cover,
+            initialQuality = target.quality,
+            initialDubId = target.audio,
+            onDismiss = { movieChangeServerTarget = null },
+            onStartDownload = { quality, dubId, selectedSubLangs ->
+                val prev = movieChangeServerTarget
+                movieChangeServerTarget = null
+                if (prev != null) {
+                    vm.downloadManager.cancelTask(prev.type, prev.itemId, prev.chapterId)
+                    vm.downloadMovie(
+                        id = movieId,
+                        title = prev.itemTitle.ifBlank { prev.title },
+                        poster = prev.cover,
+                        type = if (isTv) "tv" else "movie",
+                        season = s,
+                        episode = e,
+                        episodeTitle = prev.title,
+                        quality = quality,
+                        dubId = dubId,
+                        selectedSubtitleLanguages = selectedSubLangs
+                    )
+                    android.widget.Toast.makeText(context, "Retrying download with new server/audio...", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
         )
     }
 }

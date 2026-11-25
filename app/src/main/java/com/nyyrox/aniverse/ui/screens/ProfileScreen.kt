@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.snapshotFlow
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,8 +44,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
@@ -63,6 +66,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import com.nyyrox.aniverse.data.ascension.*
 import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import androidx.compose.material.icons.filled.Info
@@ -94,6 +100,9 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredSize
 import com.nyyrox.aniverse.data.decorations.FrameItem
 import com.nyyrox.aniverse.data.decorations.PRESET_FRAMES
+import com.nyyrox.aniverse.data.getAllTimeStats
+import com.nyyrox.aniverse.data.getDailyStats
+import com.nyyrox.aniverse.data.getWeeklyStats
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -350,9 +359,11 @@ fun ProfileScreen(
     val isLoggedIn = authState is AuthState.LoggedIn
 
     val prefs = remember { context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE) }
+    val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     var currentAudio by remember { mutableStateOf(prefs.getString("pref_audio", "sub") ?: "sub") }
     var currentQuality by remember { mutableStateOf(prefs.getString("pref_quality", "") ?: "") }
     var autoPlayNext by remember { mutableStateOf(prefs.getBoolean("auto_play_next", true)) }
+    var nextEpisodePreview by remember { mutableStateOf(storage.isNextEpisodePreviewEnabled()) }
     var autoSkipIntro by remember { mutableStateOf(prefs.getBoolean("auto_skip_intro_outro", true)) }
     var skipFiller by remember { mutableStateOf(prefs.getBoolean("pref_skip_filler", false)) }
 
@@ -362,6 +373,10 @@ fun ProfileScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showDiscordSheet by remember { mutableStateOf(false) }
     var showAniListSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.refreshCloudProfile()
+    }
 
     val formatLastSync: (Long?) -> String = { timestamp ->
         if (timestamp == null || timestamp == 0L) {
@@ -396,6 +411,11 @@ fun ProfileScreen(
     val avatarUrl = userProfile.avatarUrl.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
     val frameUrl = getResolvedFrameUrl(userProfile.avatarDecorationId ?: userProfile.avatarFrameId)
 
+    val effectiveXp = maxOf(userProfile.totalXp, userProfile.exp)
+    val progress = remember(effectiveXp) { getLevelProgress(effectiveXp) }
+    val effectiveLevel = progress.level
+    val rank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -405,13 +425,13 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 110.dp)
         ) {
-            // Full-bleed Profile Hero Header
+            // Full-Bleed Profile Hero Header Banner with Cinematic Blend (matching Web ProfileHero)
             item(key = "profile_hero_header") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
-                        .background(pageBg)
+                        .height(210.dp)
+                        .background(Color(0xFF141416))
                 ) {
                     if (bannerUrl != null) {
                         SubcomposeAsyncImage(
@@ -422,7 +442,7 @@ fun ProfileScreen(
                             loading = {
                                 ShimmerBox(
                                     modifier = Modifier.fillMaxSize(),
-                                    shape = RoundedCornerShape(0.dp)
+                                    shape = androidx.compose.ui.graphics.RectangleShape
                                 )
                             }
                         )
@@ -430,7 +450,11 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF141416))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0x33E50914), Color(0xFF141416), pageBg)
+                                    )
+                                )
                         )
                     }
 
@@ -438,7 +462,7 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(100.dp)
+                            .height(90.dp)
                             .align(Alignment.TopCenter)
                             .background(
                                 Brush.verticalGradient(
@@ -447,17 +471,17 @@ fun ProfileScreen(
                             )
                     )
 
-                    // Cinematic Bottom Gradient (Melts into page background in both light & dark themes)
+                    // Cinematic Bottom Gradient (Melts into page background as in Web)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
+                            .height(130.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
                                         Color.Transparent,
-                                        pageBg.copy(alpha = 0.40f),
+                                        pageBg.copy(alpha = 0.50f),
                                         pageBg.copy(alpha = 0.85f),
                                         pageBg
                                     )
@@ -465,7 +489,7 @@ fun ProfileScreen(
                             )
                     )
 
-                    // Top Bar: Back button on left, Log In button on right when not logged in
+                    // Top Bar: Back button on left, Log In on right
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -494,64 +518,48 @@ fun ProfileScreen(
                             Spacer(Modifier.size(38.dp))
                         }
 
-                        if (!isLoggedIn) {
-                            Row(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onNavigate?.invoke("messages") },
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(if (isDark) Color(0xB310141D) else Color(0xCCFFFFFF))
-                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                                    .clickable { onLogin?.invoke() }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
+                                    .border(1.dp, borderColor, CircleShape)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CloudUpload,
-                                    contentDescription = null,
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "Log In",
-                                    color = Color(0xFF38BDF8),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    Icons.Default.Email,
+                                    contentDescription = "Messages",
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                        } else {
-                            // Logged-in action icons: Messages + Notifications
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = { onNavigate?.invoke("messages") },
+
+                            if (!isLoggedIn) {
+                                Row(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
-                                        .border(1.dp, borderColor, CircleShape)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(if (isDark) Color(0xB310141D) else Color(0xCCFFFFFF))
+                                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                                        .clickable { onLogin?.invoke() }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.Email,
-                                        contentDescription = "Messages",
-                                        tint = textPrimary,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.Default.CloudUpload,
+                                        contentDescription = null,
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                }
-                                IconButton(
-                                    onClick = { onOpenNotifications?.invoke() },
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
-                                        .border(1.dp, borderColor, CircleShape)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Notifications,
-                                        contentDescription = "Notifications",
-                                        tint = textPrimary,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = "Log In",
+                                        color = Color(0xFF38BDF8),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -562,10 +570,6 @@ fun ProfileScreen(
 
             // Continuous Profile Identity Section (Direct page content, matching Webapp ProfileHero)
             item(key = "profile_identity_section") {
-                val effectiveXp = if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp
-                val progress = remember(effectiveXp) { getLevelProgress(effectiveXp) }
-                val effectiveLevel = maxOf(userProfile.level, progress.level)
-                val rank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
                 val completedCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("completed", true) } }
                 val watchingCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("watching", true) } }
                 val planningCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("planning", true) } }
@@ -597,13 +601,13 @@ fun ProfileScreen(
                                 model = avatarUrl,
                                 contentDescription = "Avatar",
                                 modifier = Modifier
-                                    .size(76.dp)
+                                    .size(92.dp)
                                     .clip(CircleShape)
-                                    .border(2.5.dp, pageBg, CircleShape),
+                                    .border(3.dp, pageBg, CircleShape),
                                 contentScale = ContentScale.Crop,
                                 loading = {
                                     ShimmerBox(
-                                        modifier = Modifier.size(76.dp),
+                                        modifier = Modifier.size(92.dp),
                                         shape = CircleShape
                                     )
                                 }
@@ -614,33 +618,38 @@ fun ProfileScreen(
                                     contentDescription = "Avatar Frame",
                                     modifier = Modifier
                                         .wrapContentSize(align = Alignment.Center, unbounded = true)
-                                        .requiredSize(100.dp)
+                                        .requiredSize(116.dp)
                                 )
                             }
-                            // Overlapping Hex/Pill Level Badge centered at bottom edge
+                            // Small compact horizontal level badge
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .offset(y = 8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .offset(y = 6.dp)
+                                    .clip(CircleShape)
                                     .background(Color(0xFF0B0C0F))
-                                    .border(1.dp, Color(0xFF242730), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                    .border(1.dp, Color(0xFF2E3340), CircleShape)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
                                     Text(
                                         text = "LV",
                                         fontSize = 7.5.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF9298A4)
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF9298A4),
+                                        letterSpacing = 0.5.sp
                                     )
                                     Text(
                                         text = "$effectiveLevel",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Black,
-                                        color = Color(0xFFF4F4F5)
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -669,8 +678,8 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Negative spacer to recover from avatar offset
-                    Spacer(Modifier.height((-16).dp))
+                    // Clean spacing below avatar and level badge before display name (badge has y=8.dp offset)
+                    Spacer(Modifier.height(16.dp))
 
                     // Display Name (Rendered with custom text effect, font, and color)
                     TextEffectRenderer(
@@ -979,13 +988,26 @@ fun ProfileScreen(
                                 initialEditTab = 0
                                 showEditSheet = true
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914)),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isDark) Color.White else Color(0xFF111318),
+                                contentColor = if (isDark) Color.Black else Color.White
+                            ),
                             shape = CircleShape,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.Palette, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(
+                                Icons.Default.Palette,
+                                contentDescription = null,
+                                tint = if (isDark) Color.Black else Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Customize", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                            Text(
+                                "Customize",
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) Color.Black else Color.White,
+                                fontSize = 13.sp
+                            )
                         }
 
                         OutlinedButton(
@@ -1008,6 +1030,210 @@ fun ProfileScreen(
                 }
             }
 
+            // Watch Time & Activity Section (Seamless, Flat Minimalist UI - NO clunky cards)
+            item(key = "profile_watchtime_section") {
+                val timeRecord = vm.timeSpentRecord
+                var timeFilterIndex by remember { mutableIntStateOf(0) } // 0: All Time, 1: Today, 2: This Week
+                val stats = when (timeFilterIndex) {
+                    1 -> timeRecord.getDailyStats()
+                    2 -> timeRecord.getWeeklyStats()
+                    else -> timeRecord.getAllTimeStats()
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WATCH TIME & ACTIVITY",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textMuted,
+                            letterSpacing = 1.sp
+                        )
+
+                        // Clean Minimalist Period Switcher
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("All Time", "Today", "Week").forEachIndexed { idx, label ->
+                                val isSelected = timeFilterIndex == idx
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSelected) (if (isDark) Color(0x22FFFFFF) else Color(0x12000000)) else Color.Transparent)
+                                        .clickable { timeFilterIndex = idx }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) textPrimary else textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Horizontal Metric Counters with sleek dividers & color indicators
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Anime Watch Time
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text(
+                                text = stats.formattedAnime.ifBlank { "0m" },
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF6366F1))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "ANIME",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(borderColor)
+                        )
+
+                        // Manga Reading Time
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text(
+                                text = stats.formattedManga.ifBlank { "0m" },
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF10B981))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "MANGA",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(borderColor)
+                        )
+
+                        // Novel Reading Time
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text(
+                                text = stats.formattedNovel.ifBlank { "0m" },
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF59E0B))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "NOVELS",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(borderColor)
+                        )
+
+                        // Total Activity Time
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text(
+                                text = stats.formattedTotal.ifBlank { "0m" },
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "TOTAL",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = borderColor.copy(alpha = 0.4f), thickness = 0.8.dp)
+                }
+            }
+
             // Explore & Features Section (Flat, clean, NO card styles)
             item(key = "profile_features_section") {
                 Column(
@@ -1026,6 +1252,8 @@ fun ProfileScreen(
                     Spacer(Modifier.height(8.dp))
 
                     val featureList = listOf(
+                        ProfileFeatureEntry("Watch Together", "Watch anime in sync with friends & live chat", Icons.Default.Groups, "party"),
+                        ProfileFeatureEntry("Zenkai Lounge", "Global chats, theories & episode reactions", Icons.Default.Forum, "community"),
                         ProfileFeatureEntry("Ascension & Quests", "Level up, daily quests & hunter rank", Icons.Default.Star, "ascension"),
                         ProfileFeatureEntry("Messages", "Direct messages & conversations", Icons.Default.Email, "messages"),
                         ProfileFeatureEntry("Airing & Schedule", "Release calendar & episode countdowns", Icons.Default.Schedule, "airing"),
@@ -1148,9 +1376,84 @@ fun ProfileScreen(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Theme Mode
-                        SettingRow(title = "Theme", hint = "Dark or light appearance") {
-                            val isDarkTheme = vm.themeSettings.mode == ThemeMode.DARK
+                        // Theme Mode with Custom Dropdown (Dark, Light, System default)
+                        SettingRow(title = "Theme", hint = "Dark, light, or system default appearance") {
+                            val currentMode = vm.themeSettings.mode
+                            var themeMenuExpanded by remember { mutableStateOf(false) }
+                            val modeLabel = when (currentMode) {
+                                ThemeMode.DARK -> "Dark"
+                                ThemeMode.LIGHT -> "Light"
+                                ThemeMode.SYSTEM -> "System default"
+                            }
+
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0))
+                                        .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+                                        .clickable { themeMenuExpanded = true }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = modeLabel,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = null,
+                                        tint = textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = themeMenuExpanded,
+                                    onDismissRequest = { themeMenuExpanded = false },
+                                    modifier = Modifier
+                                        .background(cardElevated)
+                                        .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+                                ) {
+                                    listOf(
+                                        ThemeMode.DARK to "Dark",
+                                        ThemeMode.LIGHT to "Light",
+                                        ThemeMode.SYSTEM to "System default"
+                                    ).forEach { (m, label) ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (currentMode == m) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (currentMode == m) colors.accent else textPrimary
+                                                )
+                                            },
+                                            onClick = {
+                                                vm.setThemeMode(m)
+                                                themeMenuExpanded = false
+                                                Toast.makeText(context, "Theme set to $label", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
+                        // Watchlist Visibility (Public / Private)
+                        SettingRow(
+                            title = "Watchlist visibility",
+                            hint = if (userProfile.isWatchlistPrivate)
+                                "Private — others cannot view your watchlist on your profile"
+                            else
+                                "Public — anyone can view your public watchlist"
+                        ) {
+                            val isPriv = userProfile.isWatchlistPrivate
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -1158,14 +1461,16 @@ fun ProfileScreen(
                                     .border(1.dp, borderColor, CircleShape)
                                     .padding(3.dp)
                             ) {
-                                listOf("Dark" to true, "Light" to false).forEach { (label, isD) ->
-                                    val selected = isDarkTheme == isD
+                                listOf("Public" to false, "Private" to true).forEach { (label, priv) ->
+                                    val selected = isPriv == priv
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (selected) textPrimary else Color.Transparent)
                                             .clickable {
-                                                vm.setThemeMode(if (isD) ThemeMode.DARK else ThemeMode.LIGHT)
+                                                val updated = userProfile.copy(isWatchlistPrivate = priv)
+                                                vm.saveProfileCustomization(updated)
+                                                Toast.makeText(context, if (priv) "Watchlist is now private" else "Watchlist is now public", Toast.LENGTH_SHORT).show()
                                             }
                                             .padding(horizontal = 12.dp, vertical = 5.dp)
                                     ) {
@@ -1319,6 +1624,27 @@ fun ProfileScreen(
                                     autoPlayNext = it
                                     prefs.edit().putBoolean("auto_play_next", it).apply()
                                     Toast.makeText(context, "Autoplay ${if (it) "on" else "off"}", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = pageBg,
+                                    checkedTrackColor = textPrimary,
+                                    uncheckedThumbColor = textMuted,
+                                    uncheckedTrackColor = if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0),
+                                    uncheckedBorderColor = borderColor
+                                )
+                            )
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
+                        // Next Episode Preview
+                        SettingRow(title = "Next Episode Preview", hint = "Show compact popup 11s before episode ends") {
+                            Switch(
+                                checked = nextEpisodePreview,
+                                onCheckedChange = {
+                                    nextEpisodePreview = it
+                                    storage.setNextEpisodePreviewEnabled(it)
+                                    Toast.makeText(context, "Next Episode Preview ${if (it) "on" else "off"}", Toast.LENGTH_SHORT).show()
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = pageBg,
@@ -2026,7 +2352,7 @@ fun ProfileScreen(
                 var editTitle by remember { mutableStateOf(userProfile.equippedTitle ?: "Otaku") }
 
                 var ascensionSubTab by remember { mutableIntStateOf(0) }
-                val sheetEffectiveLevel = maxOf(userProfile.level, getLevelProgress(if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp).level)
+                val sheetEffectiveLevel = progress.level
 
                 val avatarPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                     contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
@@ -2146,12 +2472,9 @@ fun ProfileScreen(
                                         textEffectId = if (editEffectId == "none") null else editEffectId,
                                         equippedTitle = editTitle
                                     )
-                                    vm.updateUserProfile(updated)
-                                    if (isLoggedIn) {
-                                        vm.pushToCloud()
-                                    }
+                                    vm.saveProfileCustomization(updated)
                                     showEditSheet = false
-                                    Toast.makeText(context, "Profile updated", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Profile updated & synced", Toast.LENGTH_SHORT).show()
                                 },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
@@ -2876,9 +3199,53 @@ fun ProfileScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(340.dp)
+                                    .height(380.dp)
                                     .nestedScroll(blockSheetScroll)
                             ) {
+                                // Ascension Armory Header matching Web
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Default.ArrowUpward,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Ascension Armory // Level $sheetEffectiveLevel",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = "Equip text effects, titles, and colors unlocked by leveling up.",
+                                            fontSize = 11.sp,
+                                            color = textMuted
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            showEditSheet = false
+                                            onNavigate?.invoke("ascension")
+                                        },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, borderColor),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Full Hunter System ➔", fontSize = 10.5.sp, color = textPrimary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
                                 // Armory Sub-tabs
                                 val armoryTabs = listOf("Colors", "Fonts", "Effects", "Titles")
                                 LazyRow(

@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,8 +58,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
@@ -340,8 +344,17 @@ fun PlayerScreen(
     var isDubSelected by remember(anime.id) { mutableStateOf(initialIsDub) }
     var currentServerType by remember(anime.id, currentEpisode) { mutableStateOf<com.nyyrox.aniverse.data.extractor.ServerType?>(null) }
     var currentProvider by remember(anime.id, currentEpisode) {
+        val savedId = if (!isAutoServer) storageManager.getPreferredServerId() else null
+        val tmdbMatch = com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+            .firstOrNull { it.first.equals(savedId, ignoreCase = true) }
+            ?.let { (idKey, label) ->
+                com.nyyrox.aniverse.data.Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true)
+            }
+        val directMatch = savedId?.let { idVal ->
+            ALL_PROVIDERS.firstOrNull { it.id == idVal }
+        }
         mutableStateOf(
-            if (isAcdnMapped) {
+            tmdbMatch ?: directMatch ?: if (isAcdnMapped) {
                 com.nyyrox.aniverse.data.Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
             } else {
                 com.nyyrox.aniverse.data.Provider(if (initialIsDub) "flixcloud-dub" else "flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
@@ -358,6 +371,9 @@ fun PlayerScreen(
     var directStreamFailed by remember(currentEpisode, isDubSelected) {
         mutableStateOf(false)
     }
+    var streamReloadNonce by remember { mutableIntStateOf(0) }
+    var activeDirectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var activeDirectSeq by remember { mutableIntStateOf(0) }
     var manualSelectedServer by remember(currentEpisode) {
         mutableStateOf<com.nyyrox.aniverse.data.extractor.StreamServerOption?>(null)
     }
@@ -391,7 +407,125 @@ fun PlayerScreen(
         )
     }
 
-    LaunchedEffect(anime.id, currentEpisode, isDubSelected) {
+    // Resolve TMDB + IMDb ID for TMDB-based embed and IMDb direct providers
+    var tmdbIdState by remember(anime.id) { mutableStateOf<Int?>(null) }
+    var tmdbTypeState by remember(anime.id) { mutableStateOf<String?>(null) }
+    var isResolvingTmdbId by remember(anime.id) { mutableStateOf(false) }
+    var animeTmdbTarget by remember(anime.id, currentEpisode) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieRepository.AnimeTmdbTarget?>(null)
+    }
+    var tmdbMovieResult by remember(anime.id, currentEpisode) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieStreamResult?>(null)
+    }
+    var selectedTmdbQuality by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
+    var selectedTmdbDub by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
+    var failedTmdbUrls by remember(anime.id, currentEpisode, currentProvider.id) { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun applyTmdbMovieResult(
+        serverKey: String,
+        serverLabel: String,
+        res: com.nyyrox.aniverse.data.movie.MovieStreamResult,
+        preferredQual: String? = selectedTmdbQuality
+    ) {
+        val streams = res.streams
+        val picked = (if (preferredQual != null) streams.find { it.quality.equals(preferredQual, ignoreCase = true) } else null)
+            ?: streams.find { it.resolutionNum == 720 || it.quality.contains("720") }
+            ?: streams.find { it.resolutionNum == 1080 || it.quality.contains("1080") }
+            ?: streams.firstOrNull()
+        val chosenUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
+        val chosenHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
+        val subs = res.subtitles.map { s ->
+            com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                id = s.id,
+                url = s.url,
+                language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
+                label = s.label,
+                isDefault = s.language.equals("English", ignoreCase = true),
+                source = serverLabel
+            )
+        }
+        val prov = com.nyyrox.aniverse.data.Provider(
+            serverKey,
+            serverLabel,
+            "https://zenkaii.pages.dev",
+            "IMDb",
+            isDirectStream = true,
+            isMultiAudio = true
+        )
+        currentServerType = null
+        currentProvider = prov
+        tmdbMovieResult = res
+        directStreamResult = com.nyyrox.aniverse.data.extractor.DirectStreamResult(
+            serverId = serverKey,
+            serverName = serverLabel,
+            streamUrl = chosenUrl,
+            isHls = chosenUrl.contains(".m3u8", ignoreCase = true) || (picked?.format == "hls"),
+            audio = if (isDubSelected) "dub" else "sub",
+            headers = chosenHeaders,
+            subtitles = subs,
+            isDirect = true
+        )
+        directStreamFailed = false
+    }
+
+    suspend fun loadTmdbDirectServer(serverKey: String, serverLabel: String, dubOverride: String? = selectedTmdbDub): Boolean {
+        val searchTitle = anime.displayTitle.ifBlank { anime.title }
+        val target = animeTmdbTarget ?: com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
+            anilistId = anime.id,
+            episode = currentEpisode,
+            title = searchTitle,
+            year = anime.seasonYear,
+            format = anime.format
+        )?.also {
+            animeTmdbTarget = it
+            if (tmdbIdState == null && it.tmdbId > 0) {
+                tmdbIdState = it.tmdbId
+                tmdbTypeState = it.tmdbType
+            }
+        } ?: return false
+
+        val res = com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+            id = target.tmdbId,
+            type = target.tmdbType,
+            season = target.season,
+            episode = target.episode,
+            title = searchTitle,
+            year = anime.seasonYear?.toString(),
+            dubId = dubOverride,
+            imdbId = target.imdbId,
+            serverId = serverKey
+        )
+        return if (res.success && res.streamUrl.isNotBlank()) {
+            applyTmdbMovieResult(serverKey, serverLabel, res)
+            true
+        } else {
+            tmdbMovieResult = null
+            false
+        }
+    }
+
+    LaunchedEffect(anime.id, currentEpisode) {
+        isResolvingTmdbId = true
+        try {
+            val target = com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
+                anilistId = anime.id,
+                episode = currentEpisode,
+                title = anime.title,
+                year = anime.seasonYear,
+                format = anime.format
+            )
+            if (target != null) {
+                animeTmdbTarget = target
+                if (target.tmdbId > 0) {
+                    tmdbIdState = target.tmdbId
+                    tmdbTypeState = target.tmdbType
+                }
+            }
+        } catch (_: Exception) {}
+        isResolvingTmdbId = false
+    }
+
+    LaunchedEffect(anime.id, currentEpisode, isDubSelected, streamReloadNonce) {
         try {
             val serversMap = com.nyyrox.aniverse.data.extractor.ZenkaiBackendResolver.getAvailableServers(
                 anilistId = anime.id,
@@ -487,7 +621,8 @@ fun PlayerScreen(
                 season = season,
                 isMovie = isMovie,
                 audio = audioMode,
-                activeServerName = currentProvider.name
+                activeServerName = currentProvider.name,
+                romajiTitle = anime.romajiTitle
             )
             externalSubtitles = subs
         } catch (_: Exception) {}
@@ -581,42 +716,67 @@ fun PlayerScreen(
 
 
 
-    LaunchedEffect(anime.id, currentEpisode, isDubSelected) {
+    LaunchedEffect(anime.id, currentEpisode, isDubSelected, streamReloadNonce) {
+        activeDirectJob?.cancel()
+        val reqSeq = ++activeDirectSeq
         isDirectStreamLoading = true
         directStreamFailed = false
         try {
             val autoServer = storageManager.isAutoServerEnabled()
-            val preferredServerType = if (!autoServer) {
-                val savedId = storageManager.getPreferredServerId() ?: currentServerType?.name?.lowercase()
-                when {
-                    savedId?.contains("acdn", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
-                    savedId?.contains("flixcloud", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-                    savedId?.contains("vidstream", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
-                    savedId?.contains("megaplay", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
-                    else -> currentServerType ?: com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+            val savedPrefId = if (!autoServer) storageManager.getPreferredServerId() else null
+            if (!autoServer && com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(savedPrefId)) {
+                val srvKey = savedPrefId!!.lowercase()
+                val srvLabel = com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                    .firstOrNull { it.first == srvKey }?.second ?: srvKey
+                currentProvider = com.nyyrox.aniverse.data.Provider(
+                    srvKey, srvLabel, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                )
+                val ok = loadTmdbDirectServer(srvKey, srvLabel)
+                if (reqSeq != activeDirectSeq) return@LaunchedEffect
+                if (!ok) {
+                    directStreamResult = null
+                    directStreamFailed = true
                 }
             } else {
-                null
+                tmdbMovieResult = null
+                val preferredServerType = if (!autoServer) {
+                    val savedId = savedPrefId ?: currentServerType?.name?.lowercase()
+                    when {
+                        savedId?.contains("acdn", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                        savedId?.contains("flixcloud", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                        savedId?.contains("vidstream", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                        savedId?.contains("megaplay", ignoreCase = true) == true -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                        else -> currentServerType ?: com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                    }
+                } else {
+                    null
+                }
+                val priorityRes = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                    anilistId = anime.id,
+                    episode = currentEpisode,
+                    isDub = isDubSelected,
+                    animeTitle = anime.title,
+                    preferredServer = preferredServerType
+                )
+                if (reqSeq != activeDirectSeq) return@LaunchedEffect
+                if (priorityRes != null) {
+                    currentServerType = priorityRes.serverType
+                    currentProvider = priorityRes.provider
+                    directStreamResult = priorityRes.result
+                    directStreamFailed = false
+                } else {
+                    directStreamResult = null
+                    directStreamFailed = true
+                }
             }
-            val priorityRes = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
-                anilistId = anime.id,
-                episode = currentEpisode,
-                isDub = isDubSelected,
-                animeTitle = anime.title,
-                preferredServer = preferredServerType
-            )
-            if (priorityRes != null) {
-                currentServerType = priorityRes.serverType
-                currentProvider = priorityRes.provider
-                directStreamResult = priorityRes.result
-                directStreamFailed = false
-            } else {
-                directStreamResult = null
-                directStreamFailed = true
+            if (reqSeq == activeDirectSeq) {
+                isDirectStreamLoading = false
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
+            if (reqSeq != activeDirectSeq) return@LaunchedEffect
             directStreamFailed = true
-        } finally {
             isDirectStreamLoading = false
         }
     }
@@ -662,7 +822,10 @@ fun PlayerScreen(
             id = myUserId,
             username = uname,
             displayName = dname,
-            avatar = currentProfile.avatarUrl.takeIf { it.isNotBlank() }
+            avatar = currentProfile.avatarUrl.takeIf { it.isNotBlank() },
+            effectId = currentProfile.textEffectId,
+            fontId = currentProfile.equippedFontStyle,
+            colorId = currentProfile.nameColor
         )
     }
 
@@ -735,7 +898,7 @@ fun PlayerScreen(
             } else if (initAudio == "sub" && isDubSelected) {
                 isDubSelected = false
             }
-            val initServer = ctrl.initialServer
+            val initServer = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(ctrl.initialServer)
             if (initServer.isNotBlank()) {
                 val targetType = when {
                     initServer.contains("acdn") || initServer.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
@@ -775,11 +938,12 @@ fun PlayerScreen(
             }
         }
         ctrl.onServer = { srvId ->
+            val canon = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(srvId)
             val targetType = when {
-                srvId.contains("acdn") || srvId.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
-                srvId.contains("flixcloud") -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-                srvId.contains("vidstream") -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
-                srvId.contains("megaplay") -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                canon.contains("acdn") || canon.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                canon.contains("flixcloud") -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+                canon.contains("vidstream") -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                canon.contains("megaplay") -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
                 else -> null
             }
             if (targetType != null && targetType != currentServerType) {
@@ -844,35 +1008,6 @@ fun PlayerScreen(
                 malIdState = id
             }
             isResolvingMalId = false
-        }
-    }
-
-    // Resolve TMDB ID for TMDB-based embed providers
-    var tmdbIdState by remember(anime.id) { mutableStateOf<Int?>(null) }
-    var tmdbTypeState by remember(anime.id) { mutableStateOf<String?>(null) }
-    var isResolvingTmdbId by remember(anime.id) { mutableStateOf(false) }
-    LaunchedEffect(anime.id) {
-        if (tmdbIdState == null) {
-            isResolvingTmdbId = true
-            try {
-                val resolved = com.nyyrox.aniverse.data.mapping.AniBridgeResolver.resolve(anime.id)
-                if (resolved?.tmdbId != null && resolved.tmdbId > 0) {
-                    tmdbIdState = resolved.tmdbId
-                    tmdbTypeState = resolved.tmdbType ?: if (anime.format.equals("MOVIE", ignoreCase = true)) "movie" else "tv"
-                } else {
-                    val tmdbResult = com.nyyrox.aniverse.data.tmdb.TmdbRepository.resolveTmdbId(
-                        anilistId = anime.id,
-                        title = anime.title,
-                        year = anime.seasonYear,
-                        format = anime.format
-                    )
-                    if (tmdbResult != null && tmdbResult.id > 0) {
-                        tmdbIdState = tmdbResult.id
-                        tmdbTypeState = tmdbResult.type
-                    }
-                }
-            } catch (_: Exception) {}
-            isResolvingTmdbId = false
         }
     }
 
@@ -1218,6 +1353,157 @@ fun PlayerScreen(
                     }
                 }
             ) {
+            var showAnimeServerDialog by remember { mutableStateOf(false) }
+
+            @Composable
+            fun AnimeLoadingTopOverlay() {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable {
+                                if (isFullscreen) toggleFullscreen() else handleExit()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                                .clickable { showAnimeServerDialog = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Dns,
+                                contentDescription = "Switch Server",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = currentProvider.name,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .clickable { toggleFullscreen() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = "Fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showAnimeServerDialog) {
+                val modalOptions = buildList {
+                    availableDirectServers.forEach { add(it.id to it.name) }
+                    com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (idKey, lbl) ->
+                        if (none { it.first.equals(idKey, ignoreCase = true) }) add(idKey to lbl)
+                    }
+                    ALL_PROVIDERS.filter { it.isEmbedOnly }.forEach { prov ->
+                        if (none { it.first.equals(prov.id, ignoreCase = true) }) add(prov.id to prov.name)
+                    }
+                }
+                AlertDialog(
+                    onDismissRequest = { showAnimeServerDialog = false },
+                    containerColor = Color(0xFF141418),
+                    titleContentColor = Color.White,
+                    title = { Text("Switch Server", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            modalOptions.forEach { (srvId, srvName) ->
+                                val isSel = currentProvider.id.equals(srvId, ignoreCase = true) ||
+                                    currentProvider.name.equals(srvName, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSel) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f))
+                                        .clickable {
+                                            showAnimeServerDialog = false
+                                            isAutoServer = false
+                                            storageManager.setAutoServerEnabled(false)
+                                            storageManager.savePreferredServerId(srvId)
+                                            vm.setPreferredServer(srvId)
+                                            val matchedProv = availableDirectServers.find { it.id == srvId }
+                                                ?: ALL_PROVIDERS.find { it.id == srvId }
+                                                ?: com.nyyrox.aniverse.data.Provider(
+                                                    srvId, srvName, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                                                )
+                                            currentProvider = matchedProv
+                                            if (matchedProv.isDirectStream) {
+                                                isDirectStreamLoading = true
+                                                directStreamFailed = false
+                                                streamReloadNonce++
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = srvName,
+                                        color = if (isSel) Color.White else Color(0xFFD0D0D8),
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (isSel) {
+                                        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAnimeServerDialog = false }) {
+                            Text("Close", color = Color.White)
+                        }
+                    }
+                )
+            }
+
             key(currentEpisode, currentProvider.id) {
                 val playingEpisode = currentEpisode
                 val savedPos = remember(anime.id, playingEpisode) {
@@ -1229,80 +1515,106 @@ fun PlayerScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
+                            .background(Color.Black)
                     ) {
-                        CineStreamLoader(subtitle = if (currentProvider.isDirectStream) "Direct · HD" else null)
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CineStreamLoader(subtitle = "Loading ${currentProvider.name}...")
+                        }
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            AnimeLoadingTopOverlay()
+                        }
                     }
                 } else if (!adopting && ((directStreamFailed && currentProvider.isDirectStream) || animeSaltFailed || animeSaltNoMapping || tmdbFailed)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
+                            .background(Color.Black)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = "Stream currently unavailable on ${currentProvider.name}",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "This episode or title is not available on this server. Try another server.",
-                                color = Color(0xFFA1A1AA),
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(16.dp)
                             ) {
-                                Button(
-                                    onClick = {
-                                        if (currentProvider.isDirectStream) {
-                                            isDirectStreamLoading = true
-                                            directStreamFailed = false
-                                        } else {
-                                            animeSaltStreamResolved = false
-                                            animeSaltStreamUrl = null
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                    shape = RoundedCornerShape(8.dp)
+                                Icon(
+                                    Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = "Stream currently unavailable on ${currentProvider.name}",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "This episode or title is not available on this server. Try another server.",
+                                    color = Color(0xFFA1A1AA),
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                val otherProvider = ALL_PROVIDERS.firstOrNull { it.id != currentProvider.id && (availableDirectServers.contains(it) || it.isEmbedOnly) }
-                                if (otherProvider != null) {
-                                    OutlinedButton(
+                                    Button(
                                         onClick = {
-                                            currentProvider = otherProvider
-                                            vm.setPreferredServer(otherProvider.id)
+                                            if (currentProvider.isDirectStream) {
+                                                isDirectStreamLoading = true
+                                                directStreamFailed = false
+                                                streamReloadNonce++
+                                            } else {
+                                                animeSaltStreamResolved = false
+                                                animeSaltStreamUrl = null
+                                            }
                                         },
-                                        border = BorderStroke(1.dp, Color(0x40FFFFFF)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
-                                        Text("Switch to ${otherProvider.name}", color = Color.White, fontSize = 11.sp)
+                                        Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    val nextTmdbFallback = com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                                        .firstOrNull { (idKey, _) -> !idKey.equals(currentProvider.id, ignoreCase = true) }
+                                        ?.let { (idKey, lbl) ->
+                                            com.nyyrox.aniverse.data.Provider(
+                                                idKey, lbl, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                                            )
+                                        }
+                                    val otherProvider = availableDirectServers.firstOrNull { it.id != currentProvider.id }
+                                        ?: nextTmdbFallback
+                                        ?: ALL_PROVIDERS.firstOrNull { it.id != currentProvider.id && it.isEmbedOnly }
+                                    if (otherProvider != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                isAutoServer = false
+                                                storageManager.setAutoServerEnabled(false)
+                                                storageManager.savePreferredServerId(otherProvider.id)
+                                                currentProvider = otherProvider
+                                                vm.setPreferredServer(otherProvider.id)
+                                                if (otherProvider.isDirectStream) {
+                                                    isDirectStreamLoading = true
+                                                    directStreamFailed = false
+                                                    streamReloadNonce++
+                                                }
+                                            },
+                                            border = BorderStroke(1.dp, Color(0x40FFFFFF)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text("Switch to ${otherProvider.name}", color = Color.White, fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }
                         }
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            AnimeLoadingTopOverlay()
+                        }
                     }
-                } else if (!isCurrentEpDownloaded && vm.isPlayEmbed && (currentProvider.isEmbedOnly || !currentProvider.isDirectStream) && !playInZenkaiPlayer) {
+                } else if (!isCurrentEpDownloaded && vm.isPlayEmbed && (currentProvider.isEmbedOnly || !currentProvider.isDirectStream) && !playInZenkaiPlayer && partyController == null) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         com.nyyrox.aniverse.player.IframePlayerView(
                             embedUrl = activeStreamUrl,
@@ -1363,6 +1675,7 @@ fun PlayerScreen(
                             ?: anime.cover,
                         streamUrl = if (playInZenkaiPlayer && !sniffedStreamUrl.isNullOrBlank()) sniffedStreamUrl!! else (adoptUrl.takeIf { adopting } ?: activeStreamUrl),
                         isDirectStream = if (playInZenkaiPlayer) true else isDirectStreamActive,
+                        isMovie = isMovie,
                         isDub = if (isPlayingOffline) {
                             downloadedEpInfo?.audio?.contains("DUB", ignoreCase = true) == true
                         } else {
@@ -1452,7 +1765,22 @@ fun PlayerScreen(
                             }
                         },
                         onPlaybackFailed = {
-                            if (!storageManager.isAutoServerEnabled()) {
+                            val activeTmdbRes = tmdbMovieResult
+                            val currentUrlNow = directStreamResult?.streamUrl.orEmpty()
+                            val failedQual = activeTmdbRes?.streams?.firstOrNull { it.streamUrl == currentUrlNow }?.resolutionNum
+                            val sameResAlt = failedQual?.let { fq ->
+                                activeTmdbRes.streams.firstOrNull { cand ->
+                                    cand.resolutionNum == fq && cand.streamUrl != currentUrlNow && cand.streamUrl !in failedTmdbUrls
+                                }
+                            }
+                            val altStream = sameResAlt ?: activeTmdbRes?.streams?.firstOrNull { cand ->
+                                cand.streamUrl != currentUrlNow && cand.streamUrl !in failedTmdbUrls
+                            }
+                            if (activeTmdbRes != null && altStream != null) {
+                                failedTmdbUrls = failedTmdbUrls + currentUrlNow
+                                selectedTmdbQuality = altStream.quality
+                                applyTmdbMovieResult(currentProvider.id, currentProvider.name, activeTmdbRes, altStream.quality)
+                            } else if (!storageManager.isAutoServerEnabled()) {
                                 // Manual server selected: DO NOT auto-switch servers on failure!
                                 android.util.Log.d("PlayerScreen", "Auto-server disabled: keeping current server $currentServerType")
                             } else {
@@ -1488,7 +1816,7 @@ fun PlayerScreen(
                                 }
                             }
                         },
-                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn) {
+                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn, animeTmdbTarget) {
                             val list = mutableListOf<com.nyyrox.aniverse.data.extractor.StreamServerOption>()
                             val hasAcdnStream = isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)
                             if (hasAcdnStream) {
@@ -1523,16 +1851,68 @@ fun PlayerScreen(
                                     )
                                 )
                             }
+                            com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (idKey, label) ->
+                                if (list.none { it.serverId.equals(idKey, ignoreCase = true) }) {
+                                    val curUrl = if (currentProvider.id.equals(idKey, ignoreCase = true)) {
+                                        directStreamResult?.streamUrl.orEmpty()
+                                    } else ""
+                                    list.add(
+                                        com.nyyrox.aniverse.data.extractor.StreamServerOption(
+                                            serverId = idKey,
+                                            serverName = label,
+                                            streamUrl = curUrl,
+                                            isHls = true
+                                        )
+                                    )
+                                }
+                            }
                             list
                         },
                         onSelectServer = { selectedOpt ->
-                            coroutineScope.launch {
-                                isAutoServer = false
-                                storageManager.setAutoServerEnabled(false)
+                            activeDirectJob?.cancel()
+                            val reqSeq = ++activeDirectSeq
+                            isAutoServer = false
+                            storageManager.setAutoServerEnabled(false)
+                            if (partyController != null) {
+                                playInZenkaiPlayer = true
+                                partyController?.localServer(selectedOpt.serverId)
+                            } else {
                                 playInZenkaiPlayer = false
-                                sniffedStreamUrl = null
-                                manualSelectedServer = null
+                            }
+                            sniffedStreamUrl = null
+                            manualSelectedServer = null
 
+                            if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedOpt.serverId)) {
+                                val srvKey = selectedOpt.serverId.lowercase()
+                                storageManager.savePreferredServerId(srvKey)
+                                vm.setPreferredServer(srvKey)
+                                currentServerType = null
+                                currentProvider = com.nyyrox.aniverse.data.Provider(
+                                    srvKey, selectedOpt.serverName, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                                )
+                                directStreamResult = null
+                                isDirectStreamLoading = true
+                                directStreamFailed = false
+                                activeDirectJob = coroutineScope.launch {
+                                    try {
+                                        val ok = loadTmdbDirectServer(srvKey, selectedOpt.serverName)
+                                        if (reqSeq != activeDirectSeq) return@launch
+                                        if (!ok) {
+                                            directStreamResult = null
+                                            directStreamFailed = true
+                                        }
+                                        isDirectStreamLoading = false
+                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                        throw ce
+                                    } catch (_: Exception) {
+                                        if (reqSeq != activeDirectSeq) return@launch
+                                        directStreamResult = null
+                                        directStreamFailed = true
+                                        isDirectStreamLoading = false
+                                    }
+                                }
+                            } else {
+                                tmdbMovieResult = null
                                 val serverType = when {
                                     selectedOpt.serverName.equals("ACDN", ignoreCase = true) || selectedOpt.serverId.contains("acdn", ignoreCase = true) ->
                                         com.nyyrox.aniverse.data.extractor.ServerType.ACDN
@@ -1559,29 +1939,37 @@ fun PlayerScreen(
 
                                 if (serverType != null) {
                                     currentServerType = serverType
+                                    directStreamResult = null
                                     isDirectStreamLoading = true
-                                    try {
-                                        val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
-                                            anilistId = anime.id,
-                                            episode = currentEpisode,
-                                            isDub = isDubSelected,
-                                            animeTitle = anime.title,
-                                            preferredServer = serverType
-                                        )
-                                        if (res != null) {
-                                            currentServerType = res.serverType
-                                            currentProvider = res.provider
-                                            directStreamResult = res.result
-                                            directStreamFailed = false
-                                        } else {
+                                    directStreamFailed = false
+                                    activeDirectJob = coroutineScope.launch {
+                                        try {
+                                            val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                                                anilistId = anime.id,
+                                                episode = currentEpisode,
+                                                isDub = isDubSelected,
+                                                animeTitle = anime.title,
+                                                preferredServer = serverType
+                                            )
+                                            if (reqSeq != activeDirectSeq) return@launch
+                                            if (res != null) {
+                                                currentServerType = res.serverType
+                                                currentProvider = res.provider
+                                                directStreamResult = res.result
+                                                directStreamFailed = false
+                                            } else {
+                                                directStreamResult = null
+                                                directStreamFailed = true
+                                            }
+                                            isDirectStreamLoading = false
+                                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                                            throw ce
+                                        } catch (_: Exception) {
+                                            if (reqSeq != activeDirectSeq) return@launch
                                             directStreamResult = null
                                             directStreamFailed = true
+                                            isDirectStreamLoading = false
                                         }
-                                    } catch (_: Exception) {
-                                        directStreamResult = null
-                                        directStreamFailed = true
-                                    } finally {
-                                        isDirectStreamLoading = false
                                     }
                                 } else if (selectedOpt.streamUrl.isNotBlank()) {
                                     directStreamResult = directStreamResult?.copy(
@@ -1597,6 +1985,38 @@ fun PlayerScreen(
                         serverName = directStreamResult?.serverName?.ifBlank { currentProvider.name } ?: currentProvider.name,
                         hasDubAvailable = audioAvailability.hasDub,
                         onSwitchAudioStream = onSwitchAudioStream,
+                        externalAudioTracks = remember(tmdbMovieResult?.dubs, selectedTmdbDub) {
+                            (tmdbMovieResult?.dubs ?: emptyList()).map { dub ->
+                                com.nyyrox.aniverse.player.CinePlayerAudioOption(
+                                    id = dub.id,
+                                    label = dub.label,
+                                    isSelected = if (selectedTmdbDub != null) dub.id == selectedTmdbDub else dub.selected
+                                )
+                            }
+                        },
+                        onSelectAudioTrack = if (tmdbMovieResult != null) { track ->
+                            selectedTmdbDub = track.id
+                            coroutineScope.launch {
+                                isDirectStreamLoading = true
+                                loadTmdbDirectServer(currentProvider.id, currentProvider.name, track.id)
+                                isDirectStreamLoading = false
+                            }
+                        } else null,
+                        externalQualityTracks = remember(tmdbMovieResult?.streams, selectedTmdbQuality, activeStreamUrl) {
+                            (tmdbMovieResult?.streams ?: emptyList()).map { s ->
+                                com.nyyrox.aniverse.player.CinePlayerQualityOption(
+                                    id = s.quality,
+                                    label = s.quality + (s.sizeLabel?.let { " ($it)" } ?: ""),
+                                    isSelected = (selectedTmdbQuality != null && s.quality.equals(selectedTmdbQuality, ignoreCase = true)) || (activeStreamUrl == s.streamUrl)
+                                )
+                            }
+                        },
+                        onSelectQualityTrack = if (tmdbMovieResult != null) { qual ->
+                            selectedTmdbQuality = qual.id
+                            tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, qual.id) }
+                        } else null,
+                        tmdbId = animeTmdbTarget?.tmdbId ?: tmdbIdState ?: 0,
+                        imdbId = animeTmdbTarget?.imdbId,
                         watchPartyController = partyController,
                         onWatchTogetherClick = { showPartySheet = true }
                         ),
@@ -1833,6 +2253,7 @@ fun PlayerScreen(
                                     }
                                 },
                                 onClick = { /* already playing movie */ },
+                                isMovie = true,
                                 overview = currentEpInfo?.overview?.takeIf { it.isNotBlank() } ?: anime.description
                             )
                         }
@@ -2225,7 +2646,7 @@ fun PlayerScreen(
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
             },
-            onStartDownload = { provider, quality, audio ->
+            onStartDownload = { provider, quality, audio, selectedSubLangs ->
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
                 vm.downloadAnimeEpisode(
@@ -2234,7 +2655,8 @@ fun PlayerScreen(
                     provider = provider,
                     episodeTitle = targetDownloadTitle,
                     quality = quality,
-                    audio = audio
+                    audio = audio,
+                    selectedSubtitleLanguages = selectedSubLangs
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -2242,7 +2664,7 @@ fun PlayerScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             },
-            onStartBatchDownload = { eps, provider, quality, audio ->
+            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs ->
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
                 vm.downloadAnimeEpisodes(
@@ -2250,7 +2672,8 @@ fun PlayerScreen(
                     episodes = eps,
                     provider = provider,
                     quality = quality,
-                    audio = audio
+                    audio = audio,
+                    selectedSubtitleLanguages = selectedSubLangs
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -2629,7 +3052,7 @@ private fun PlayerSegmented(
 }
 
 @Composable
-private fun Hairline(modifier: Modifier = Modifier) {
+internal fun Hairline(modifier: Modifier = Modifier) {
     val isDark = LocalIsDark.current
     Box(
         modifier
@@ -2640,7 +3063,7 @@ private fun Hairline(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     val isDark = LocalIsDark.current
     Text(
         text = text,
@@ -2743,7 +3166,8 @@ fun PlayerEpisodeRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     glass: Boolean = true,
-    overview: String? = null // kept for API compatibility; synopsis now lives in the Overview section
+    overview: String? = null, // kept for API compatibility; synopsis now lives in the Overview section
+    isMovie: Boolean = false
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF0A0A0A)
@@ -2780,20 +3204,22 @@ fun PlayerEpisodeRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = "$episode",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
+            if (!isMovie) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.75f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "$episode",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
             if (isSelected) {
                 Box(
@@ -2878,13 +3304,14 @@ fun PlayerEpisodeRow(
 
 /** Overview tab: what's playing, the show's facts, genres and synopsis. Pure monochrome styling. */
 @Composable
-private fun PlayerOverview(
+internal fun PlayerOverview(
     anime: Anime,
     episode: Int,
     episodeName: String?,
     episodeOverview: String?,
     isMovie: Boolean,
-    maxEpisode: Int
+    maxEpisode: Int,
+    seasonNumber: Int? = null
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
@@ -2918,7 +3345,7 @@ private fun PlayerOverview(
     ) {
         // Currently playing episode
         if (!isMovie && !episodeOverview.isNullOrBlank()) {
-            SectionLabel("EPISODE $episode")
+            SectionLabel(if (seasonNumber != null) "SEASON $seasonNumber · EPISODE $episode" else "EPISODE $episode")
             Spacer(Modifier.height(8.dp))
             if (!episodeName.isNullOrBlank()) {
                 Text(

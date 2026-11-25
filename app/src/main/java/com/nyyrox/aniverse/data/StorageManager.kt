@@ -28,8 +28,10 @@ class StorageManager(context: Context) {
         private const val KEY_USER_PROFILE = "key_user_profile"
         private const val KEY_THEME_SETTINGS = "key_theme_settings"
         private const val KEY_PREFERRED_SERVER = "key_preferred_server"
+        private const val KEY_PREFERRED_MOVIE_SERVER = "key_preferred_movie_server"
         private const val KEY_AUTO_PLAY_NEXT = "key_auto_play_next"
         private const val KEY_AUTO_SKIP_INTRO_OUTRO = "key_auto_skip_intro_outro"
+        private const val KEY_NEXT_EPISODE_PREVIEW = "key_next_episode_preview"
         private const val KEY_ANILIST_ACCOUNT = "key_anilist_account"
         private const val KEY_MAL_ACCOUNT = "key_mal_account"
         private const val KEY_TRACKER_SETTINGS = "key_tracker_settings"
@@ -1163,6 +1165,83 @@ class StorageManager(context: Context) {
         prefs.edit().putString(KEY_MOVIE_HISTORY, array.toString()).apply()
     }
 
+    // --- Movie & TV Bookmarks / Watchlist ---
+    fun getMovieBookmarks(): List<MovieHistoryItem> {
+        val raw = prefs.getString("key_movie_bookmarks", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val list = mutableListOf<MovieHistoryItem>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                list.add(
+                    MovieHistoryItem(
+                        id = obj.getInt("id"),
+                        type = obj.optString("type", "movie"),
+                        title = obj.getString("title"),
+                        poster = obj.optNonEmptyString("poster"),
+                        backdrop = obj.optNonEmptyString("backdrop"),
+                        season = obj.optInt("season", 1),
+                        episode = obj.optInt("episode", 1),
+                        timestamp = obj.optLong("timestamp", 0L)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun isMovieBookmarked(id: Int, type: String): Boolean {
+        return getMovieBookmarks().any { it.id == id && it.type.equals(type, ignoreCase = true) }
+    }
+
+    fun toggleMovieBookmark(
+        id: Int,
+        type: String,
+        title: String,
+        poster: String?,
+        backdrop: String?
+    ): Boolean {
+        val list = getMovieBookmarks().toMutableList()
+        val idx = list.indexOfFirst { it.id == id && it.type.equals(type, ignoreCase = true) }
+        val nowSaved: Boolean
+        if (idx >= 0) {
+            list.removeAt(idx)
+            nowSaved = false
+        } else {
+            list.add(
+                0,
+                MovieHistoryItem(
+                    id = id,
+                    type = type,
+                    title = title,
+                    poster = poster,
+                    backdrop = backdrop,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            nowSaved = true
+        }
+        val array = JSONArray()
+        for (item in list) {
+            array.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("type", item.type)
+                    put("title", item.title)
+                    put("poster", item.poster.orEmpty())
+                    put("backdrop", item.backdrop.orEmpty())
+                    put("season", item.season)
+                    put("episode", item.episode)
+                    put("timestamp", item.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString("key_movie_bookmarks", array.toString()).apply()
+        return nowSaved
+    }
+
     fun removeMovieHistory(id: Int, type: String) {
         val history = getMovieHistory().filterNot { it.id == id && it.type == type }
         val array = JSONArray()
@@ -1196,6 +1275,13 @@ class StorageManager(context: Context) {
         return try {
             val obj = JSONObject(raw)
             val loadedId = obj.optNonEmptyString("id")?.takeIf { it != "guest" }
+            val rawExp = obj.optLong("exp", 0L)
+            val rawLevel = obj.optInt("level", 1)
+            val rawTotalXp = obj.optLong("totalXp", 0L).let { if (it <= 0L) rawExp else it }
+            val safeExp = if (rawLevel > 30 || rawExp > 23200L) minOf(rawExp, 23200L) else rawExp
+            val safeTotalXp = if (rawLevel > 30 || rawTotalXp > 23200L) minOf(rawTotalXp, 23200L) else rawTotalXp
+            val safeLevel = if (rawLevel > 30) 30 else rawLevel.coerceAtLeast(1)
+
             UserProfile(
                 id = loadedId,
                 email = obj.optNonEmptyString("email"),
@@ -1220,8 +1306,8 @@ class StorageManager(context: Context) {
                 bannerThemeId = obj.optNonEmptyString("bannerThemeId"),
                 nameplateId = obj.optNonEmptyString("nameplateId"),
                 nameplateEmoji = obj.optNonEmptyString("nameplateEmoji"),
-                exp = obj.optLong("exp", 0L),
-                level = obj.optInt("level", 1).coerceAtLeast(1),
+                exp = safeExp,
+                level = safeLevel,
                 streakCount = obj.optInt("streakCount", 1).coerceAtLeast(1),
                 longestStreak = obj.optInt("longestStreak", 1).coerceAtLeast(1),
                 lastActiveDate = obj.optNonEmptyString("lastActiveDate"),
@@ -1233,7 +1319,7 @@ class StorageManager(context: Context) {
                 nameColor = obj.optNonEmptyString("nameColor"),
                 equippedFontStyle = obj.optNonEmptyString("equippedFontStyle") ?: "default",
                 equippedTitle = obj.optNonEmptyString("equippedTitle"),
-                totalXp = obj.optLong("totalXp", 0L).let { if (it <= 0L) obj.optLong("exp", 0L) else it }
+                totalXp = safeTotalXp
             )
         } catch (_: Exception) {
             UserProfile()
@@ -1328,6 +1414,24 @@ class StorageManager(context: Context) {
         prefs.edit().putString(KEY_PREFERRED_SERVER, serverId).apply()
     }
 
+    fun getPreferredMovieServerId(): String? {
+        return prefs.getString(KEY_PREFERRED_MOVIE_SERVER, null)
+    }
+
+    fun savePreferredMovieServerId(serverId: String) {
+        prefs.edit().putString(KEY_PREFERRED_MOVIE_SERVER, serverId).apply()
+    }
+
+    fun getPreferredMovieServerId(tmdbId: Int, type: String): String? {
+        val normType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
+        return prefs.getString("${KEY_PREFERRED_MOVIE_SERVER}_${normType}_$tmdbId", null)
+    }
+
+    fun savePreferredMovieServerId(tmdbId: Int, type: String, serverId: String) {
+        val normType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
+        prefs.edit().putString("${KEY_PREFERRED_MOVIE_SERVER}_${normType}_$tmdbId", serverId).apply()
+    }
+
     // --- Auto Server Setting ---
     fun isAutoServerEnabled(): Boolean {
         return prefs.getBoolean(KEY_AUTO_SERVER_ENABLED, true)
@@ -1373,6 +1477,14 @@ class StorageManager(context: Context) {
 
     fun setAutoSkipIntroOutro(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_SKIP_INTRO_OUTRO, enabled).apply()
+    }
+
+    fun isNextEpisodePreviewEnabled(): Boolean {
+        return prefs.getBoolean(KEY_NEXT_EPISODE_PREVIEW, false)
+    }
+
+    fun setNextEpisodePreviewEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NEXT_EPISODE_PREVIEW, enabled).apply()
     }
 
     // --- Tracking Accounts (AniList & MAL) ---
@@ -1693,5 +1805,32 @@ class StorageManager(context: Context) {
     fun setPendingShare(route: String?) {
         if (route == null) prefs.edit().remove("pendingShare").apply()
         else prefs.edit().putString("pendingShare", route).apply()
+    }
+
+    // --- Quest and Watch XP Anti-Exploit (Persisted by Calendar Date and User) ---
+    fun isQuestClaimedToday(questId: String, userId: String? = null): Boolean {
+        val today = TimeSpentRecord.getTodayDateString()
+        val uidKey = userId?.takeIf { it.isNotBlank() && it != "guest" } ?: "user"
+        return prefs.getBoolean("quest_claimed_${uidKey}_${questId}_$today", false) ||
+               prefs.getBoolean("quest_claimed_${questId}_$today", false)
+    }
+
+    fun setQuestClaimedToday(questId: String, userId: String? = null) {
+        val today = TimeSpentRecord.getTodayDateString()
+        val uidKey = userId?.takeIf { it.isNotBlank() && it != "guest" } ?: "user"
+        prefs.edit()
+            .putBoolean("quest_claimed_${uidKey}_${questId}_$today", true)
+            .putBoolean("quest_claimed_${questId}_$today", true)
+            .apply()
+    }
+
+    fun isWatchXpAwardedToday(watchKey: String): Boolean {
+        val today = TimeSpentRecord.getTodayDateString()
+        return prefs.getBoolean("watch_xp_${watchKey}_$today", false)
+    }
+
+    fun setWatchXpAwardedToday(watchKey: String) {
+        val today = TimeSpentRecord.getTodayDateString()
+        prefs.edit().putBoolean("watch_xp_${watchKey}_$today", true).apply()
     }
 }

@@ -161,11 +161,12 @@ object ZenkaiBackendResolver {
                         val label = subObj.optString("label", "English")
                         val isDefault = subObj.optBoolean("default", false)
                         if (file.isNotBlank()) {
+                            val urlHash = file.hashCode().toUInt().toString(16)
                             subsList.add(
                                 SubtitleTrack(
-                                    id = "zenkai_sub_${subsList.size}",
+                                    id = "zenkai_${anilistId}_${episode}_${urlHash}_${subsList.size}",
                                     label = label,
-                                    language = if (label.contains("Eng", ignoreCase = true)) "en" else "und",
+                                    language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(label),
                                     url = file,
                                     isDefault = isDefault
                                 )

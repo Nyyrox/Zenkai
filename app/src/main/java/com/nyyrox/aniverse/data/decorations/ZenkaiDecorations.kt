@@ -49,25 +49,27 @@ enum class TextEffectStyle {
     SUPERNOVA,
     ECLIPSE,
     // New effects matching web
-    SAKURA,          // Imperial Kyoto Sakura Sheen - cherry blossom silk
-    BLOSSOM_STORM,   // Sakura Storm - pink silk + cherry petals
-    FOG,             // Spectral Phantom Mist - rolling ghost mist
-    MIST_VEIL,       // Mist Veil - moonlit fog
-    CHROME,          // Liquid Mercury Chrome - mirror-finish
-    GOLD,            // Imperial 24K Sovereign Gold
-    HOLOGRAPHIC,     // Prismatic Secret Rare Foil
-    INFERNO,         // Combustion Flame Inferno
+    SAKURA,          // Imperial Kyoto Sakura Sheen - cherry blossom silk (fast specular sweep)
+    BLOSSOM_STORM,   // Sakura Storm - pink silk + drifting petals overlay
+    FOG,             // Spectral Phantom Mist - rolling ghost mist (vertical gradient + drift)
+    MIST_VEIL,       // Mist Veil - moonlit fog oscillation
+    CHROME,          // Liquid Mercury Chrome - dark-to-white-to-dark specular
+    GOLD,            // Imperial 24K Sovereign Gold - dark brown to white hot streak
+    HOLOGRAPHIC,     // Prismatic Secret Rare Foil - hue-shift rainbow
+    INFERNO,         // Combustion Flame Inferno - white-hot core + upward flame glow
     ACID,            // Biohazard Toxic Slime
     MELT,            // Viscous Blood Meltdown
-    SYNTHWAVE,       // 80s Miami Outrun Synthwave
-    MATRIX,          // Matrix Overclock CRT
-    CYBERWAVE,       // Cyber Wave - cyan-magenta neon
-    PRISM,           // Prism Shift - rainbow cycle
-    FROST,           // Frostglass - icy white-cyan glass
-    HALO,            // Soft Halo - moonlight glow
-    SAKURA_FREE,     // Cherry Blossom Fade - pink petal gradient
-    SUNSET,          // Neo-Tokyo Sunset - warm dusk gradient
-    TOKYO            // Tokyo Cyberpunk 2077 Neon
+    SYNTHWAVE,       // 80s Miami Outrun Synthwave - vertical chrome with italic
+    MATRIX,          // Matrix Overclock CRT - vertical green phosphor scroll
+    CYBERWAVE,       // Cyber Wave - glint stripe over cyan-magenta base + drop shadow
+    PRISM,           // Prism Shift - hue-rotate oscillating drift (no glow)
+    FROST,           // Frostglass - light blue icy white shimmer (no glow)
+    HALO,            // Soft Halo - white text + breathing indigo glow only (no gradient fill)
+    SAKURA_FREE,     // Cherry Blossom Fade - pink petal gradient slow drift
+    SUNSET,          // Neo-Tokyo Sunset - amber/pink/magenta/violet drift
+    TOKYO,           // Tokyo Cyberpunk 2077 Neon - white text + magenta glow only
+    ASTRAL_MONARCH,  // Astral Monarch Domain - sky-blue text + cyan-violet breathing glow
+    ELECTRIC_SURGE   // 100kV High Voltage Surge - white text + electric-blue flicker glow
 }
 
 data class TextEffectTheme(
@@ -287,10 +289,11 @@ object ZenkaiDecorationCatalog {
             isAnimated = true,
             textEffectTheme = TextEffectTheme(
                 effectStyle = TextEffectStyle.SHIMMER,
-                primaryColors = listOf(Color(0xFFE2E8F0), Color(0xFFFFFFFF), Color(0xFF38BDF8), Color(0xFFE2E8F0)),
+                // Web: #64748b → #94a3b8 → #fff → #38bdf8 → #fff → #cbd5e1 → #475569 (110°, platinum with diamond glint)
+                primaryColors = listOf(Color(0xFF64748B), Color(0xFF94A3B8), Color(0xFFFFFFFF), Color(0xFF38BDF8), Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFF475569)),
                 glowColor = Color(0xFF38BDF8),
                 glowRadius = 14f,
-                animationDurationMs = 2400,
+                animationDurationMs = 1800,
                 sampleSubtitle = "Polished Diamond Gleam"
             )
         ),
@@ -313,19 +316,19 @@ object ZenkaiDecorationCatalog {
         ),
         DecorationItem(
             id = "te_pulse",
-            name = "Astral Pulse",
-            description = "Deep rhythmic breathing scale expansion with soft glowing ethereal purple aura",
+            name = "Astral Monarch Domain",
+            description = "Solo Leveling Sovereign near-white text with undulating cyan-violet coronal glow",
             type = DecorationType.TEXT_EFFECT,
             rarity = DecorationRarity.RARE,
             category = "Astral",
             isAnimated = true,
             textEffectTheme = TextEffectTheme(
-                effectStyle = TextEffectStyle.PULSE,
-                primaryColors = listOf(Color(0xFFA855F7), Color(0xFFC084FC)),
-                glowColor = Color(0xFFA855F7),
-                glowRadius = 15f,
-                animationDurationMs = 2200,
-                sampleSubtitle = "Harmonic Breathing Scale"
+                effectStyle = TextEffectStyle.ASTRAL_MONARCH,
+                primaryColors = listOf(Color(0xFFF5F3FF)),
+                glowColor = Color(0xFF00F0FF),
+                glowRadius = 12f,
+                animationDurationMs = 2400,
+                sampleSubtitle = "Harmonic Breathing Glow"
             )
         ),
         DecorationItem(
@@ -355,10 +358,11 @@ object ZenkaiDecorationCatalog {
             isAnimated = true,
             textEffectTheme = TextEffectTheme(
                 effectStyle = TextEffectStyle.FROSTBITE,
-                primaryColors = listOf(Color(0xFFBAE6FD), Color(0xFFFFFFFF), Color(0xFF38BDF8)),
+                // Web: #0369a1 → #0284c7 → #bae6fd → #fff → #38bdf8 → #7dd3fc → #075985 (110° dark-to-light-to-dark ice)
+                primaryColors = listOf(Color(0xFF0369A1), Color(0xFF0284C7), Color(0xFFBAE6FD), Color(0xFFFFFFFF), Color(0xFF38BDF8), Color(0xFF7DD3FC), Color(0xFF075985)),
                 glowColor = Color(0xFF0284C7),
                 glowRadius = 15f,
-                animationDurationMs = 2600,
+                animationDurationMs = 2400,
                 sampleSubtitle = "Absolute Zero Crystal"
             )
         ),
@@ -508,10 +512,11 @@ object ZenkaiDecorationCatalog {
             isAnimated = true,
             textEffectTheme = TextEffectTheme(
                 effectStyle = TextEffectStyle.AURORA,
-                primaryColors = listOf(Color(0xFF34D399), Color(0xFF22D3EE), Color(0xFFA855F7), Color(0xFF34D399)),
-                glowColor = Color(0xFF34D399),
-                glowRadius = 18f,
-                animationDurationMs = 3500,
+                // Web: #2dd4bf → #60a5fa → #a78bfa → #f472b6 → #2dd4bf  NO glow (transparent)
+                primaryColors = listOf(Color(0xFF2DD4BF), Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFFF472B6), Color(0xFF2DD4BF)),
+                glowColor = Color(0x00000000), // no glow — web aurora has none
+                glowRadius = 0f,
+                animationDurationMs = 7000,
                 sampleSubtitle = "Solar Wind Curtains"
             )
         ),
@@ -525,10 +530,11 @@ object ZenkaiDecorationCatalog {
             isAnimated = true,
             textEffectTheme = TextEffectTheme(
                 effectStyle = TextEffectStyle.SUPERNOVA,
-                primaryColors = listOf(Color(0xFFFFFFFF), Color(0xFFFDE047), Color(0xFFF97316), Color(0xFFEF4444)),
-                glowColor = Color(0xFFFBBF24),
+                // Web: hue-shifting #00f0ff → #c084fc → #ffd700 → #f43f5e → #00f0ff (cyan/purple/gold/red — no scale pulse)
+                primaryColors = listOf(Color(0xFF00F0FF), Color(0xFFC084FC), Color(0xFFFFD700), Color(0xFFF43F5E), Color(0xFF00F0FF)),
+                glowColor = Color(0xFFFFD700),
                 glowRadius = 22f,
-                animationDurationMs = 2000,
+                animationDurationMs = 3500,
                 sampleSubtitle = "Cosmic Core Detonation"
             )
         ),
@@ -557,24 +563,28 @@ object ZenkaiDecorationCatalog {
             description = "Cherry blossom silk with floating petal particles",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Nature", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SAKURA,
-                primaryColors = listOf(Color(0xFFFCE7F3), Color(0xFFF9A8D4), Color(0xFFEC4899)),
-                glowColor = Color(0xFFF472B6), glowRadius = 14f, animationDurationMs = 3200, sampleSubtitle = "🌸 Cherry Blossom Silk")
+                // Web: #9f1239 → #f43f5e → #fbcfe8 → #fff → #f472b6 → #fb7185 → #881337 fast specular sweep
+                primaryColors = listOf(Color(0xFF9F1239), Color(0xFFF43F5E), Color(0xFFFBCFE8), Color(0xFFFFFFFF), Color(0xFFF472B6), Color(0xFFFB7185), Color(0xFF881337)),
+                glowColor = Color(0xFFF472B6), glowRadius = 14f, animationDurationMs = 2400, sampleSubtitle = "🌸 Cherry Blossom Silk")
         ),
         DecorationItem(
             id = "te_blossom_storm", name = "Sakura Storm",
             description = "Pink silk with cherry petal storm",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Nature", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.BLOSSOM_STORM,
-                primaryColors = listOf(Color(0xFFF9A8D4), Color(0xFFEC4899), Color(0xFFFBCFE8)),
-                glowColor = Color(0xFFEC4899), glowRadius = 12f, animationDurationMs = 2800, sampleSubtitle = "🌸 Petal Storm")
+                // Web: #ffe4ef → #ffb7d1 → #ff8fb8 → #ffd1e3 → #ffe4ef drift + pseudo petal particles (no glow per web)
+                primaryColors = listOf(Color(0xFFFFE4EF), Color(0xFFFFB7D1), Color(0xFFFF8FB8), Color(0xFFFFD1E3), Color(0xFFFFE4EF)),
+                glowColor = Color(0x00000000), // no glow — web blossomstorm uses drop-shadow only
+                glowRadius = 0f, animationDurationMs = 8000, sampleSubtitle = "🌸 Petal Storm")
         ),
         DecorationItem(
             id = "te_fog", name = "Spectral Phantom Mist",
             description = "Rolling ghost mist with ethereal fog tendrils",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Ethereal", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.FOG,
-                primaryColors = listOf(Color(0xFFF1F5F9), Color(0xFF94A3B8), Color(0xFFCBD5E1)),
-                glowColor = Color(0xFF94A3B8), glowRadius = 18f, animationDurationMs = 4000, sampleSubtitle = "👻 Ghost Mist")
+                // Web: #ffffff → #cbd5e1 → #64748b → #334155 (white at top to dark-slate at bottom) + oscillating opacity
+                primaryColors = listOf(Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFF64748B), Color(0xFF334155)),
+                glowColor = Color(0xFF94A3B8), glowRadius = 14f, animationDurationMs = 2200, sampleSubtitle = "👻 Ghost Mist")
         ),
         DecorationItem(
             id = "te_mist_veil", name = "Mist Veil",
@@ -589,24 +599,27 @@ object ZenkaiDecorationCatalog {
             description = "Mirror-finish liquid chrome with specular sweep",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.RARE, category = "Metallic", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.CHROME,
-                primaryColors = listOf(Color(0xFFE2E8F0), Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0)),
-                glowColor = Color(0xFFE2E8F0), glowRadius = 10f, animationDurationMs = 2400, sampleSubtitle = "🪞 Mirror Chrome")
+                // Web: dark-slate → silver → pure-white → mid-grey → pure-white → slate → pure-white
+                primaryColors = listOf(Color(0xFF0F172A), Color(0xFF94A3B8), Color(0xFFFFFFFF), Color(0xFF334155), Color(0xFFF8FAFC), Color(0xFF64748B), Color(0xFFFFFFFF)),
+                glowColor = Color(0xFFE2E8F0), glowRadius = 10f, animationDurationMs = 3600, sampleSubtitle = "🪞 Mirror Chrome")
         ),
         DecorationItem(
             id = "te_gold", name = "Imperial 24K Sovereign Gold",
             description = "Gold luster with gleaming specular highlight",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Metallic", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.GOLD,
-                primaryColors = listOf(Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFFFDE68A)),
-                glowColor = Color(0xFFF59E0B), glowRadius = 12f, animationDurationMs = 2600, sampleSubtitle = "👑 24K Gold")
+                // Web: dark-brown → amber → bright yellow → pure-white hot-core → gold → dark-amber → deep-brown
+                primaryColors = listOf(Color(0xFF451A03), Color(0xFFB45309), Color(0xFFFEF08A), Color(0xFFFFFFFF), Color(0xFFFDE047), Color(0xFFD97706), Color(0xFF78350F)),
+                glowColor = Color(0xFFF59E0B), glowRadius = 12f, animationDurationMs = 3000, sampleSubtitle = "👑 24K Gold")
         ),
         DecorationItem(
             id = "te_holographic", name = "Prismatic Secret Rare Foil",
             description = "Rainbow metallic holographic foil",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.LEGENDARY, category = "Metallic", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.HOLOGRAPHIC,
-                primaryColors = listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFFDE68A), Color(0xFFF472B6)),
-                glowColor = Color(0xFFA78BFA), glowRadius = 14f, animationDurationMs = 3000, sampleSubtitle = "🌈 Holo Foil")
+                // Web: #ff7675 → #ffeaa7 → #55efc4 → #74b9ff → #a29bfe → #ff7675  (hue-shift pastel foil)
+                primaryColors = listOf(Color(0xFFFF7675), Color(0xFFFFEAA7), Color(0xFF55EFC4), Color(0xFF74B9FF), Color(0xFFA29BFE), Color(0xFFFF7675)),
+                glowColor = Color(0xFFC084FC), glowRadius = 14f, animationDurationMs = 4500, sampleSubtitle = "🌈 Holo Foil")
         ),
         DecorationItem(
             id = "te_inferno", name = "Combustion Flame Inferno",
@@ -637,72 +650,85 @@ object ZenkaiDecorationCatalog {
             description = "Chrome + Miami pink retrowave grid",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Retro", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SYNTHWAVE,
-                primaryColors = listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFFF472B6)),
-                glowColor = Color(0xFFA78BFA), glowRadius = 12f, animationDurationMs = 2600, sampleSubtitle = "🌴 Synthwave")
+                // Web: white→light-pink→hot-magenta→dark-indigo→violet→cyan — VERTICAL gradient, italic
+                primaryColors = listOf(Color(0xFFFFFFFF), Color(0xFFFBCFE8), Color(0xFFFF1177), Color(0xFF1E1B4B), Color(0xFF8B5CF6), Color(0xFF00F0FF)),
+                glowColor = Color(0xFFFF1177), glowRadius = 14f, animationDurationMs = 2000, sampleSubtitle = "🌴 Synthwave")
         ),
         DecorationItem(
             id = "te_matrix", name = "Matrix Overclock CRT",
             description = "Green phosphor CRT matrix rain",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Cyber", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.MATRIX,
-                primaryColors = listOf(Color(0xFF22C55E), Color(0xFF4ADE80), Color(0xFF166534)),
-                glowColor = Color(0xFF22C55E), glowRadius = 14f, animationDurationMs = 2000, sampleSubtitle = "💻 Matrix CRT")
+                // Web: VERTICAL scroll green phosphor: #15803d → #22c55e → #bbf7d0 → #fff → #4ade80 → #16a34a → #14532d
+                primaryColors = listOf(Color(0xFF15803D), Color(0xFF22C55E), Color(0xFFBBF7D0), Color(0xFFFFFFFF), Color(0xFF4ADE80), Color(0xFF16A34A), Color(0xFF14532D)),
+                glowColor = Color(0xFF22C55E), glowRadius = 14f, animationDurationMs = 1600, sampleSubtitle = "💻 Matrix CRT")
         ),
         DecorationItem(
             id = "te_cyberwave", name = "Cyber Wave",
             description = "Cyan-magenta neon glint wave",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.RARE, category = "Cyber", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.CYBERWAVE,
-                primaryColors = listOf(Color(0xFF06B6D4), Color(0xFF22D3EE), Color(0xFFEC4899)),
-                glowColor = Color(0xFF06B6D4), glowRadius = 12f, animationDurationMs = 2200, sampleSubtitle = "🌊 Cyber Wave")
+                // Web: dual-layer: glint-stripe (transparent→white→transparent) over cyan→indigo→magenta base + drop-shadow
+                // We store the base colors here; renderer handles glint-stripe logic
+                primaryColors = listOf(Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFFE879F9), Color(0xFF22D3EE)),
+                glowColor = Color(0xFF22D3EE), glowRadius = 12f, animationDurationMs = 3200, sampleSubtitle = "🌊 Cyber Wave")
         ),
         DecorationItem(
             id = "te_prism", name = "Prism Shift",
             description = "Smooth rainbow spectrum cycle",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Spectrum", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.PRISM,
-                primaryColors = listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFDE68A), Color(0xFF4ADE80), Color(0xFF38BDF8), Color(0xFFA78BFA), Color(0xFFEF4444)),
-                glowColor = Color(0xFFA78BFA), glowRadius = 10f, animationDurationMs = 3000, sampleSubtitle = "🌈 Rainbow Cycle")
+                // Web: #ff5f6d → #ffc371 → #47e891 → #3ac7ff → #a77bff → #ff5f6d + hue-rotate, slow oscillating drift (no glow)
+                primaryColors = listOf(Color(0xFFFF5F6D), Color(0xFFFFC371), Color(0xFF47E891), Color(0xFF3AC7FF), Color(0xFFA77BFF), Color(0xFFFF5F6D)),
+                glowColor = Color(0x00FFFFFF), // transparent - web prism has NO glow
+                glowRadius = 0f, animationDurationMs = 6000, sampleSubtitle = "🌈 Rainbow Cycle")
         ),
         DecorationItem(
             id = "te_frost", name = "Frostglass",
             description = "Icy white-cyan frosted glass shimmer",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Elemental", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.FROST,
-                primaryColors = listOf(Color(0xFFF0F9FF), Color(0xFFBAE6FD), Color(0xFF7DD3FC), Color(0xFFF0F9FF)),
-                glowColor = Color(0xFFBAE6FD), glowRadius = 10f, animationDurationMs = 2800, sampleSubtitle = "❄️ Frost Glass")
+                // Web: #e0f2fe → #7dd3fc → #ffffff → #38bdf8 → #e0f2fe  (light icy blue, no glow)
+                primaryColors = listOf(Color(0xFFE0F2FE), Color(0xFF7DD3FC), Color(0xFFFFFFFF), Color(0xFF38BDF8), Color(0xFFE0F2FE)),
+                glowColor = Color(0x00FFFFFF), // transparent - web frost has NO glow
+                glowRadius = 0f, animationDurationMs = 5000, sampleSubtitle = "❄️ Frost Glass")
         ),
         DecorationItem(
             id = "te_halo", name = "Soft Halo",
             description = "Moonlight glow soft luminescence",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Ethereal", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.HALO,
-                primaryColors = listOf(Color(0xFFFEF9C3), Color(0xFFFDE68A), Color(0xFFFEF9C3)),
-                glowColor = Color(0xFFFDE68A), glowRadius = 20f, animationDurationMs = 3000, sampleSubtitle = "🌙 Moonlight Halo")
+                // Web: white text #f5f7ff with breathing indigo glow only — NO gradient fill
+                primaryColors = listOf(Color(0xFFF5F7FF)),  // solid white-lavender text color
+                glowColor = Color(0xFF818CF8), // indigo breathing glow
+                glowRadius = 20f, animationDurationMs = 3200, sampleSubtitle = "🌙 Moonlight Halo")
         ),
         DecorationItem(
             id = "te_sakura_free", name = "Cherry Blossom Fade",
             description = "Pink petal gradient fade",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Nature", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SAKURA_FREE,
-                primaryColors = listOf(Color(0xFFFCE7F3), Color(0xFFF9A8D4), Color(0xFFFCE7F3)),
-                glowColor = Color(0xFFF9A8D4), glowRadius = 10f, animationDurationMs = 3000, sampleSubtitle = "🌸 Blossom Fade")
+                // Web: #fbcfe8 → #f9a8d4 → #ffffff → #f472b6 → #fbcfe8  slow 9s drift
+                primaryColors = listOf(Color(0xFFFBCFE8), Color(0xFFF9A8D4), Color(0xFFFFFFFF), Color(0xFFF472B6), Color(0xFFFBCFE8)),
+                glowColor = Color(0xFFF9A8D4), glowRadius = 10f, animationDurationMs = 9000, sampleSubtitle = "🌸 Blossom Fade")
         ),
         DecorationItem(
             id = "te_sunset", name = "Neo-Tokyo Sunset",
             description = "Warm dusk gradient with amber-to-violet sweep",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.COMMON, category = "Atmospheric", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.SUNSET,
-                primaryColors = listOf(Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFA855F7), Color(0xFFF97316)),
-                glowColor = Color(0xFFF97316), glowRadius = 12f, animationDurationMs = 3200, sampleSubtitle = "🌅 Neo-Tokyo Dusk")
+                // Web: #fbbf24 → #fb7185 → #c026d3 → #6d28d9 → #fb7185  (amber-pink-magenta-deep-violet drift)
+                primaryColors = listOf(Color(0xFFFBBF24), Color(0xFFFB7185), Color(0xFFC026D3), Color(0xFF6D28D9), Color(0xFFFB7185)),
+                glowColor = Color(0xFFFB7185), glowRadius = 12f, animationDurationMs = 7000, sampleSubtitle = "🌅 Neo-Tokyo Dusk")
         ),
         DecorationItem(
             id = "te_tokyo", name = "Tokyo Cyberpunk 2077 Neon",
             description = "Magenta/cyan neon cyberpunk glow",
             type = DecorationType.TEXT_EFFECT, rarity = DecorationRarity.EPIC, category = "Cyber", isAnimated = true,
             textEffectTheme = TextEffectTheme(effectStyle = TextEffectStyle.TOKYO,
-                primaryColors = listOf(Color(0xFFEC4899), Color(0xFF06B6D4), Color(0xFFEC4899)),
-                glowColor = Color(0xFFEC4899), glowRadius = 14f, animationDurationMs = 2200, sampleSubtitle = "🏙️ Cyberpunk Neon")
+                // Web: white text #fff1f2 + magenta/pink pulsing text-shadow only (no gradient fill)
+                primaryColors = listOf(Color(0xFFFFF1F2)),
+                glowColor = Color(0xFFFF007F), glowRadius = 14f, animationDurationMs = 2200, sampleSubtitle = "🏙️ Cyberpunk Neon")
         )
     )
 

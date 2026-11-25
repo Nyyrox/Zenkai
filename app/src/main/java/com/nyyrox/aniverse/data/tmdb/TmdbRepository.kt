@@ -153,26 +153,7 @@ object TmdbRepository {
             }
         } catch (_: Exception) {}
 
-        // Tier 3: Vercel Proxy Fallback
-        try {
-            val vercelUrl = "$TMDB_VERCEL_BASE$cleanPath$querySuffix"
-            val req = Request.Builder()
-                .url(vercelUrl)
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", APP_USER_AGENT)
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body.string()
-                    if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
-                        return@withContext body
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // Tier 4: Direct TMDB API fallback (using user's API key & bearer token)
+        // Tier 3: Direct TMDB API fallback (using API key & bearer token)
         try {
             val sep = if (queryParams.isBlank()) "?" else "?$queryParams&"
             val directUrl = "$TMDB_DIRECT_API_BASE$cleanPath${sep}api_key=$TMDB_API_KEY"
@@ -209,8 +190,64 @@ object TmdbRepository {
     }
 
     /**
-     * Resolves an anime title to a TMDB { id, type } record, preferring AniBridge mappings
-     * when available, and falling back to TMDB Vercel multi-search.
+     * Parses TMDB `videos` payload into deduplicated YouTube entries sorted with
+     * official Trailers and Teasers first, preferring English before Japanese/other languages.
+     */
+    fun parseSortedYouTubeVideos(videosObj: JSONObject?): List<TmdbVideo> {
+        val videosArr = videosObj?.optJSONArray("results") ?: return emptyList()
+        data class RankedVideo(
+            val video: TmdbVideo,
+            val typeRank: Int,
+            val officialRank: Int,
+            val langRank: Int,
+            val index: Int
+        )
+        val ranked = mutableListOf<RankedVideo>()
+        val seenKeys = HashSet<String>()
+        for (i in 0 until videosArr.length()) {
+            val v = videosArr.optJSONObject(i) ?: continue
+            val site = v.optString("site")
+            val key = v.optString("key").trim()
+            if (!site.equals("YouTube", ignoreCase = true) || key.isBlank() || !seenKeys.add(key)) continue
+            val vName = v.optString("name").ifBlank { "Video ${i + 1}" }
+            val vType = v.optString("type").ifBlank { "Clip" }
+            val official = v.optBoolean("official", false)
+            val lang = v.optString("iso_639_1").lowercase(Locale.US)
+            val typeRank = when (vType.lowercase(Locale.US)) {
+                "trailer" -> 0
+                "teaser" -> 1
+                "opening credits" -> 2
+                "clip" -> 3
+                "featurette" -> 4
+                "behind the scenes", "bloopers" -> 6
+                else -> 5
+            }
+            val officialRank = if (official) 0 else 1
+            val langRank = when {
+                lang == "en" -> 0
+                lang.isBlank() || lang == "null" -> 1
+                lang == "ja" -> 2
+                else -> 3
+            }
+            ranked.add(
+                RankedVideo(
+                    video = TmdbVideo(key = key, name = vName, type = vType, site = site),
+                    typeRank = typeRank,
+                    officialRank = officialRank,
+                    langRank = langRank,
+                    index = i
+                )
+            )
+        }
+        return ranked
+            .sortedWith(compareBy<RankedVideo> { it.typeRank }.thenBy { it.langRank }.thenBy { it.officialRank }.thenBy { it.index })
+            .map { it.video }
+    }
+
+    /**
+     * Resolves an anime or show title to a TMDB { id, type } record, preferring AniBridge mappings
+     * when available, and falling back to scored TMDB multi-search (prioritizing animation / Japanese
+     * origin for AniList entries so live-action remakes or unrelated homonyms never hijack matches).
      */
     suspend fun resolveTmdbId(
         anilistId: Int,
@@ -218,7 +255,7 @@ object TmdbRepository {
         year: Int? = null,
         format: String? = null
     ): TmdbSearchResult? = withContext(Dispatchers.IO) {
-        val cacheKey = "$anilistId::${title.lowercase(Locale.US)}::$year"
+        val cacheKey = "$anilistId::${title.lowercase(Locale.US)}::$year::$format"
         if (idCache.containsKey(cacheKey)) return@withContext idCache[cacheKey]
 
         // 1. Try AniBridge first for deterministic ID matching (with single retry)
@@ -235,45 +272,115 @@ object TmdbRepository {
             }
         }
 
-        // 2. Fallback: Query TMDB Vercel multi-search
+        // 2. Scored multi-search fallback
         val isMovie = format.equals("MOVIE", ignoreCase = true)
         val preferredType = if (isMovie) "movie" else "tv"
-        val query = cleanTitle(title)
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val preferAnime = anilistId > 0
+        val queries = linkedSetOf(
+            cleanTitle(title),
+            com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.cleanFranchiseTitle(title),
+            title.trim()
+        ).filter { it.isNotBlank() }
 
-        try {
-            val raw = executeTmdbGet("/search/multi", "query=$encodedQuery")
-            if (raw.isNullOrBlank()) {
-                idCache[cacheKey] = null
-                return@withContext null
-            }
-            val json = JSONObject(raw)
-                val results = json.optJSONArray("results") ?: return@withContext null
+        fun normTokens(s: String): Set<String> = s.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 }
+            .toSet()
 
-                var bestMatch: TmdbSearchResult? = null
+        val targetQueriesNorm = queries.map { q ->
+            q.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), " ").replace(Regex("\\s+"), " ").trim() to normTokens(q)
+        }
+
+        var bestResult: TmdbSearchResult? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (query in queries) {
+            try {
+                val encodedQuery = URLEncoder.encode(query, "UTF-8")
+                val raw = executeTmdbGet("/search/multi", "query=$encodedQuery") ?: continue
+                val results = JSONObject(raw).optJSONArray("results") ?: continue
 
                 for (i in 0 until results.length()) {
                     val r = results.optJSONObject(i) ?: continue
                     val mediaType = r.optString("media_type")
                     if (mediaType != "movie" && mediaType != "tv") continue
-
                     val id = r.optInt("id")
                     if (id <= 0) continue
 
-                    // Check if matching preferred media type
-                    if (mediaType == preferredType) {
-                        bestMatch = TmdbSearchResult(id, mediaType)
-                        break
-                    } else if (bestMatch == null) {
-                        bestMatch = TmdbSearchResult(id, mediaType)
+                    val candTitle = r.optString("name").ifBlank { r.optString("title") }
+                    val candOrig = r.optString("original_name").ifBlank { r.optString("original_title") }
+                    val candStrings = listOf(candTitle, candOrig).filter { it.isNotBlank() }
+
+                    var titleScore = 0
+                    for (cs in candStrings) {
+                        val csNorm = cs.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), " ").replace(Regex("\\s+"), " ").trim()
+                        val csTokens = normTokens(cs)
+                        for ((tNorm, tTokens) in targetQueriesNorm) {
+                            if (tNorm.isBlank() || tTokens.isEmpty()) continue
+                            val overlap = tTokens.count { it in csTokens }
+                            val unionSize = (tTokens + csTokens).size.coerceAtLeast(1)
+                            val jaccardScore = (overlap * 80) / unionSize
+                            val score = when {
+                                csNorm == tNorm -> 120
+                                csNorm.startsWith(tNorm) || tNorm.startsWith(csNorm) -> 90
+                                overlap == tTokens.size -> 75
+                                overlap > 0 -> jaccardScore
+                                else -> 0
+                            }
+                            if (score > titleScore) titleScore = score
+                        }
+                    }
+
+                    if (titleScore < 35) continue // Skip non-matching shows
+
+                    var totalScore = titleScore
+                    if (mediaType == preferredType) totalScore += 45 else totalScore -= 55
+
+                    if (preferAnime) {
+                        val genreIds = r.optJSONArray("genre_ids")
+                        var hasAnimation = false
+                        if (genreIds != null) {
+                            for (g in 0 until genreIds.length()) {
+                                if (genreIds.optInt(g) == 16) { hasAnimation = true; break }
+                            }
+                        }
+                        val origLang = r.optString("original_language").lowercase(Locale.US)
+                        val countries = r.optJSONArray("origin_country")
+                        var isJp = origLang == "ja"
+                        if (!isJp && countries != null) {
+                            for (c in 0 until countries.length()) {
+                                if (countries.optString(c).equals("JP", ignoreCase = true)) { isJp = true; break }
+                            }
+                        }
+                        if (hasAnimation) totalScore += 45 else totalScore -= 25
+                        if (isJp) totalScore += 25
+                    }
+
+                    if (year != null && year > 1950) {
+                        val dateStr = r.optString("first_air_date").ifBlank { r.optString("release_date") }
+                        val candYear = dateStr.take(4).toIntOrNull()
+                        if (candYear != null) {
+                            val diff = kotlin.math.abs(candYear - year)
+                            when {
+                                diff == 0 -> totalScore += 30
+                                diff <= 1 -> totalScore += 15
+                                diff > 6 && isMovie -> totalScore -= 40
+                            }
+                        }
+                    }
+
+                    if (totalScore > bestScore) {
+                        bestScore = totalScore
+                        bestResult = TmdbSearchResult(id, mediaType)
                     }
                 }
-
-                idCache[cacheKey] = bestMatch
-                return@withContext bestMatch
-        } catch (e: Exception) {
-            return@withContext null
+                if (bestScore >= 140) break
+            } catch (_: Exception) {}
         }
+
+        idCache[cacheKey] = bestResult
+        return@withContext bestResult
     }
 
     /**
@@ -464,7 +571,7 @@ object TmdbRepository {
         }
 
         try {
-            val raw = executeTmdbGet("/${resolved.type}/${resolved.id}", "append_to_response=credits,images,external_ids,videos&include_image_language=en,null")
+            val raw = executeTmdbGet("/${resolved.type}/${resolved.id}", "append_to_response=credits,images,external_ids,videos&include_image_language=en,null&include_video_language=en,ja,null")
             if (raw.isNullOrBlank()) {
                 detailsCache[cacheKey] = null
                 return@withContext null
@@ -593,27 +700,8 @@ object TmdbRepository {
                 val logoUrl = selectedLogoPath?.let { "$TMDB_IMAGE_BASE/w500$it" }
 
                 // Videos parsing (Trailers, Teasers, Featurettes, Clips, etc.)
-                val videosList = mutableListOf<TmdbVideo>()
-                var trailerUrl: String? = null
-                val videosObj = json.optJSONObject("videos")
-                val videosArr = videosObj?.optJSONArray("results")
-                if (videosArr != null && videosArr.length() > 0) {
-                    for (i in 0 until videosArr.length()) {
-                        val v = videosArr.optJSONObject(i) ?: continue
-                        val site = v.optString("site")
-                        val key = v.optString("key")
-                        val vName = v.optString("name").ifBlank { "Video ${i + 1}" }
-                        val vType = v.optString("type").ifBlank { "Clip" }
-                        if (site.equals("YouTube", ignoreCase = true) && key.isNotBlank()) {
-                            videosList.add(TmdbVideo(key = key, name = vName, type = vType, site = site))
-                            if (vType.equals("Trailer", ignoreCase = true) && trailerUrl == null) {
-                                trailerUrl = key
-                            } else if (trailerUrl == null) {
-                                trailerUrl = key
-                            }
-                        }
-                    }
-                }
+                val videosList = parseSortedYouTubeVideos(json.optJSONObject("videos"))
+                val trailerUrl: String? = videosList.firstOrNull()?.key
 
                 // Seasons parsing for TV series
                 val seasonsList = mutableListOf<TmdbSeasonInfo>()

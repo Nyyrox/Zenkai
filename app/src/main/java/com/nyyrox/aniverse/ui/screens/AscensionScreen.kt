@@ -83,9 +83,9 @@ fun AscensionScreen(
     val userProfile = vm.userProfile
 
     // Authoritative level and XP matching web
-    val effectiveXp = if (userProfile.totalXp > 0L) userProfile.totalXp else userProfile.exp
+    val effectiveXp = maxOf(userProfile.totalXp, userProfile.exp)
     val progress = remember(effectiveXp) { getLevelProgress(effectiveXp) }
-    val effectiveLevel = maxOf(userProfile.level, progress.level)
+    val effectiveLevel = progress.level
     val rank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
 
     val completedCount = remember(vm.watchlist) { vm.watchlist.count { it.status.equals("completed", true) } }
@@ -123,11 +123,15 @@ fun AscensionScreen(
         resolveAvatarOverlayUrl(userProfile.avatarDecorationId ?: userProfile.avatarFrameId)
     }
 
+    LaunchedEffect(Unit) {
+        vm.refreshCloudProfile()
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(MonoBg),
-        contentPadding = PaddingValues(bottom = 100.dp)
+        contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         // ── 1. Minimal Top Header Bar ──
         item {
@@ -135,7 +139,7 @@ fun AscensionScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -472,20 +476,9 @@ fun AscensionScreen(
                     )
                 }
 
-                val allRanks = listOf(
-                    HunterRankTier.E to ("E-Rank" to ("Otaku" to (1 to 9))),
-                    HunterRankTier.D to ("D-Rank" to ("Dungeon Scout" to (10 to 19))),
-                    HunterRankTier.C to ("C-Rank" to ("Gate Raider" to (20 to 29))),
-                    HunterRankTier.B to ("B-Rank" to ("Elite Vanguard" to (30 to 39))),
-                    HunterRankTier.A to ("A-Rank" to ("Red Gate Survivor" to (40 to 49))),
-                    HunterRankTier.S to ("S-Rank" to ("Supreme Raid Master" to (50 to 59))),
-                    HunterRankTier.SS to ("SS-Rank" to ("Shadow Monarch" to (60 to 999)))
-                )
-
-                items(allRanks) { (tier, info) ->
-                    val (rankName, details) = info
-                    val (title, levels) = details
-                    val (minLvl, maxLvl) = levels
+                items(HUNTER_RANKS.values.toList()) { rankInfo ->
+                    val minLvl = rankInfo.minLevel
+                    val maxLvl = rankInfo.maxLevel
                     val isCurrent = effectiveLevel in minLvl..maxLvl
                     val isUnlocked = effectiveLevel >= minLvl
 
@@ -507,39 +500,29 @@ fun AscensionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCurrent) BrandRedSubtle else Color(0x15FFFFFF))
-                                        .border(
-                                            1.dp,
-                                            if (isCurrent) BrandRedBorder else Color(0x22FFFFFF),
-                                            RoundedCornerShape(8.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val icon = when (tier) {
-                                        HunterRankTier.E -> Icons.Default.Shield
-                                        HunterRankTier.D -> Icons.Default.Bolt
-                                        HunterRankTier.C -> Icons.Default.Security
-                                        HunterRankTier.B -> Icons.Default.Diamond
-                                        HunterRankTier.A -> Icons.Default.Whatshot
-                                        HunterRankTier.S -> Icons.Default.Star
-                                        HunterRankTier.SS -> Icons.Default.AutoAwesome
-                                    }
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = if (isCurrent) BrandRed else if (isUnlocked) MonoTextPrimary else MonoTextMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val icon = when (rankInfo.tier) {
+                                    HunterRankTier.E -> Icons.Default.Shield
+                                    HunterRankTier.D -> Icons.Default.Bolt
+                                    HunterRankTier.C -> Icons.Default.Security
+                                    HunterRankTier.B -> Icons.Default.Diamond
+                                    HunterRankTier.A -> Icons.Default.Whatshot
+                                    HunterRankTier.S -> Icons.Default.Star
+                                    HunterRankTier.SS -> Icons.Default.AutoAwesome
                                 }
-                                Spacer(Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) BrandRed else if (isUnlocked) MonoTextPrimary else MonoTextMuted,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(14.dp))
                                 Column {
                                     Text(
-                                        text = "$rankName · $title",
+                                        text = "${rankInfo.name} · ${rankInfo.title}",
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isUnlocked) MonoTextPrimary else MonoTextMuted
@@ -574,7 +557,7 @@ fun AscensionScreen(
                                     fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF4ADE80)
+                                    color = MonoTextSecondary
                                 )
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -614,7 +597,15 @@ fun AscensionScreen(
                 }
 
                 items(dailyQuests) { quest ->
-                    MinimalQuestRow(quest = quest)
+                    MinimalQuestRow(
+                        quest = quest,
+                        isClaimed = vm.isQuestClaimedToday(quest.id),
+                        onClaim = {
+                            if (vm.claimQuestReward(quest.id, quest.xpReward)) {
+                                Toast.makeText(context, "+${quest.xpReward} XP Claimed!", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
                 }
 
                 item {
@@ -631,7 +622,15 @@ fun AscensionScreen(
                 }
 
                 items(weeklyQuests) { quest ->
-                    MinimalQuestRow(quest = quest)
+                    MinimalQuestRow(
+                        quest = quest,
+                        isClaimed = vm.isQuestClaimedToday(quest.id),
+                        onClaim = {
+                            if (vm.claimQuestReward(quest.id, quest.xpReward)) {
+                                Toast.makeText(context, "+${quest.xpReward} XP Claimed!", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
                 }
             }
 
@@ -1014,7 +1013,11 @@ fun AscensionScreen(
 // ============================================================================
 
 @Composable
-private fun MinimalQuestRow(quest: QuestItem) {
+private fun MinimalQuestRow(
+    quest: QuestItem,
+    isClaimed: Boolean = false,
+    onClaim: () -> Unit = {}
+) {
     val isDone = quest.currentCount >= quest.targetCount
     val progressRatio = (quest.currentCount.toFloat() / quest.targetCount.toFloat()).coerceIn(0f, 1f)
 
@@ -1026,7 +1029,7 @@ private fun MinimalQuestRow(quest: QuestItem) {
             .background(MonoCard)
             .border(
                 1.dp,
-                if (isDone) Color(0x334ADE80) else MonoBorder,
+                if (isDone && !isClaimed) BrandRed.copy(alpha = 0.6f) else MonoBorder,
                 RoundedCornerShape(12.dp)
             )
             .padding(12.dp)
@@ -1041,21 +1044,13 @@ private fun MinimalQuestRow(quest: QuestItem) {
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isDone) Color(0x1F4ADE80) else Color(0x12FFFFFF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isDone) Icons.Default.CheckCircle else quest.iconVector,
-                            contentDescription = null,
-                            tint = if (isDone) Color(0xFF4ADE80) else MonoTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        imageVector = if (isDone) Icons.Default.CheckCircle else quest.iconVector,
+                        contentDescription = null,
+                        tint = if (isClaimed) Color(0xFF22C55E) else if (isDone) BrandRed else MonoTextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
                             text = quest.title,
@@ -1071,21 +1066,56 @@ private fun MinimalQuestRow(quest: QuestItem) {
                     }
                 }
 
-                // Reward XP Tag in signature Brand Red
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(BrandRedSubtle)
-                        .border(1.dp, BrandRedBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "+${quest.xpReward} XP",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandRed
-                    )
+                Spacer(Modifier.width(8.dp))
+
+                if (isDone && isClaimed) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x2222C55E))
+                            .border(1.dp, Color(0x5522C55E), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "CLAIMED ✓",
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF22C55E)
+                        )
+                    }
+                } else if (isDone && !isClaimed) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(BrandRed)
+                            .clickable { onClaim() }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "CLAIM +${quest.xpReward} XP",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(BrandRedSubtle)
+                            .border(1.dp, BrandRedBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "+${quest.xpReward} XP",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = BrandRed
+                        )
+                    }
                 }
             }
 
@@ -1108,7 +1138,7 @@ private fun MinimalQuestRow(quest: QuestItem) {
                             .fillMaxWidth(progressRatio)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(if (isDone) Color(0xFF4ADE80) else BrandRed)
+                            .background(if (isClaimed) Color(0xFF22C55E) else BrandRed)
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -1117,7 +1147,7 @@ private fun MinimalQuestRow(quest: QuestItem) {
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDone) Color(0xFF4ADE80) else MonoTextMuted
+                    color = if (isDone) MonoTextPrimary else MonoTextMuted
                 )
             }
         }

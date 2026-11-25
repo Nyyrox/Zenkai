@@ -33,11 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,8 +64,14 @@ import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.StorageManager
 import com.nyyrox.aniverse.data.movie.MovieDub
 import com.nyyrox.aniverse.data.movie.MovieRepository
+import com.nyyrox.aniverse.data.movie.MovieSeason
 import com.nyyrox.aniverse.data.movie.MovieStream
+import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
+import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
+import com.nyyrox.aniverse.util.UserPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 private val Amoled = Color(0xFF0F131C)
@@ -97,24 +103,81 @@ fun DownloadMovieOptionsSheet(
     season: Int = 1,
     episode: Int = 1,
     episodeTitle: String? = null,
+    episodesRange: IntRange? = null,
+    availableSeasons: List<MovieSeason> = emptyList(),
     poster: String? = null,
     backdrop: String? = null,
     overview: String? = null,
     year: String? = null,
+    imdbId: String? = null,
     initialQuality: String? = null,
     initialDubId: String? = null,
+    initialServerId: String = "moviebox",
+    onServerChange: (String) -> Unit = {},
     availableDubs: List<MovieDub>? = null,
     availableStreams: List<MovieStream>? = null,
     onDismiss: () -> Unit,
-    onStartDownload: (quality: String, dubId: String?) -> Unit
+    onStartDownload: (quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit,
+    onStartBatchDownload: ((season: Int, episodes: List<Int>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit)? = null,
+    onStartAllSeasonsDownload: ((seasons: List<MovieSeason>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val storage = remember { StorageManager(context) }
 
-    val qualityOptions = remember(availableStreams) {
-        if (!availableStreams.isNullOrEmpty()) {
-            val streamOpts = availableStreams.map { s ->
+    var selectedServerId by remember(initialServerId) {
+        mutableStateOf(
+            initialServerId.takeIf { MovieRepository.isTmdbDirectServerId(it) } ?: "moviebox"
+        )
+    }
+
+    var resolvedDubs by remember(availableDubs) {
+        mutableStateOf(availableDubs ?: emptyList())
+    }
+    var isLoadingDubs by remember {
+        mutableStateOf(availableDubs == null)
+    }
+
+    var selectedDub by remember(initialDubId, resolvedDubs) {
+        mutableStateOf(
+            initialDubId ?: resolvedDubs.firstOrNull { it.selected }?.id
+        )
+    }
+
+    var currentStreams by remember(availableStreams) {
+        mutableStateOf(availableStreams ?: emptyList())
+    }
+    var isLoadingStreams by remember {
+        mutableStateOf(false)
+    }
+
+    val isTv = type.equals("tv", ignoreCase = true)
+    val showSeasonScope = isTv && availableSeasons.isNotEmpty() && episodesRange != null && onStartAllSeasonsDownload != null
+    var downloadAllSeasons by remember(showSeasonScope) {
+        mutableStateOf(showSeasonScope && availableSeasons.size > 1)
+    }
+    var activeBatchSeason by remember(season) { mutableStateOf(season) }
+    val scanEpisode = episodesRange?.first ?: episode
+
+    var availableSubtitles by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
+    var isScanningCaptions by remember { mutableStateOf(true) }
+    var selectedCaptionLangs by remember { mutableStateOf(setOf("English")) }
+    var hasUserEditedCaptions by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val pref = withContext(Dispatchers.IO) { UserPreferences.getSubLanguageSync(context) }
+            val normPref = SubtitleRepository.normalizeLanguage(pref)
+            if (normPref.isNotBlank() && !hasUserEditedCaptions) {
+                selectedCaptionLangs = setOf(normPref)
+            }
+        } catch (_: Exception) {}
+    }
+
+    // Dynamic quality options derived from currentStreams
+    val qualityOptions = remember(currentStreams) {
+        if (currentStreams.isNotEmpty()) {
+            val streamOpts = currentStreams.map { s ->
                 val label = s.quality
                 val res = when {
                     (s.resolutionNum != null && s.resolutionNum >= 2160) || s.quality.contains("4k", ignoreCase = true) -> "3840x2160"
@@ -149,52 +212,121 @@ fun DownloadMovieOptionsSheet(
         )
     }
 
-    var resolvedDubs by remember(availableDubs) {
-        mutableStateOf(availableDubs ?: emptyList())
-    }
-    var isLoadingDubs by remember {
-        mutableStateOf(availableDubs == null)
-    }
-
-    var selectedDub by remember(initialDubId, resolvedDubs) {
-        mutableStateOf(
-            initialDubId ?: resolvedDubs.firstOrNull { it.selected }?.id
-        )
+    // Keep selectedQuality synchronized when qualityOptions change
+    LaunchedEffect(qualityOptions) {
+        if (qualityOptions.isNotEmpty() && qualityOptions.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
+            selectedQuality = qualityOptions.firstOrNull { it.id.equals("1080p", ignoreCase = true) }?.id
+                ?: qualityOptions.first().id
+        }
     }
 
-    // Resolve dubs from MovieRepository if not supplied
-    LaunchedEffect(movieId, type, season, episode) {
-        if (availableDubs == null) {
-            isLoadingDubs = true
-            withContext(Dispatchers.IO) {
-                try {
-                    val streamRes = MovieRepository.fetchMovieStream(
-                        id = movieId,
-                        type = type,
-                        season = season,
-                        episode = episode,
-                        title = title,
-                        year = year
-                    )
+    // Resolve dubs, stream qualities, and captions (MovieBox / HDHub4u / MoviesDrive / Bollyflix / RogMovies + OpenSubtitles)
+    LaunchedEffect(selectedServerId, selectedDub, movieId, type, activeBatchSeason, scanEpisode) {
+        isLoadingStreams = true
+        isScanningCaptions = true
+        withContext(Dispatchers.IO) {
+            try {
+                coroutineScope {
+                    val streamJob = async {
+                        try {
+                            MovieRepository.fetchMovieStream(
+                                id = movieId,
+                                type = type,
+                                season = activeBatchSeason,
+                                episode = scanEpisode,
+                                title = title,
+                                year = year,
+                                dubId = selectedDub,
+                                imdbId = imdbId,
+                                serverId = selectedServerId
+                            )
+                        } catch (_: Exception) { null }
+                    }
+                    val osJob = async {
+                        try {
+                            SubtitleRepository.fetchOpenSubtitlesByTmdb(
+                                tmdbId = movieId,
+                                type = type,
+                                title = title,
+                                season = activeBatchSeason,
+                                episode = scanEpisode,
+                                imdbId = imdbId
+                            )
+                        } catch (_: Exception) { emptyList() }
+                    }
+                    val streamRes = streamJob.await()
+                    val osSubs = osJob.await()
+                    val mbSubs = streamRes?.subtitles?.mapIndexed { idx, s ->
+                        SubtitleTrack(
+                            id = s.id,
+                            label = s.label,
+                            language = SubtitleRepository.normalizeLanguage(s.language),
+                            url = s.url,
+                            isDefault = s.language.equals("English", ignoreCase = true) && idx == 0,
+                            source = "MovieBox"
+                        )
+                    }.orEmpty()
+                    val combinedSubs = (mbSubs + osSubs).distinctBy { it.url }
+
                     withContext(Dispatchers.Main) {
-                        resolvedDubs = streamRes.dubs
-                        if (selectedDub == null) {
-                            selectedDub = streamRes.dubs.firstOrNull { it.selected }?.id
+                        if (streamRes != null) {
+                            if (resolvedDubs.isEmpty() && streamRes.dubs.isNotEmpty()) {
+                                resolvedDubs = streamRes.dubs
+                            }
+                            if (streamRes.streams.isNotEmpty()) {
+                                currentStreams = streamRes.streams
+                            }
+                        }
+                        availableSubtitles = combinedSubs
+                        if (!hasUserEditedCaptions && combinedSubs.isNotEmpty()) {
+                            val availLangs = combinedSubs.map { SubtitleRepository.normalizeLanguage(it.language.ifBlank { it.label }) }.distinct()
+                            val curPref = selectedCaptionLangs.firstOrNull()
+                            if (curPref == null || availLangs.none { it.equals(curPref, ignoreCase = true) }) {
+                                val eng = availLangs.firstOrNull { it.equals("English", ignoreCase = true) }
+                                selectedCaptionLangs = setOfNotNull(eng ?: availLangs.firstOrNull())
+                            }
                         }
                         isLoadingDubs = false
+                        isLoadingStreams = false
+                        isScanningCaptions = false
                     }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        isLoadingDubs = false
-                    }
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isLoadingDubs = false
+                    isLoadingStreams = false
+                    isScanningCaptions = false
                 }
             }
         }
     }
 
-    val isTv = type.equals("tv", ignoreCase = true)
-    val headerTitle = if (isTv) "Download Episode $episode" else "Download Movie"
-    val subtitleText = if (isTv) "S$season E$episode · $title" else "$title${if (!year.isNullOrBlank()) " ($year)" else ""}"
+    val activeSeasonEpList: List<Int> = remember(showSeasonScope, downloadAllSeasons, activeBatchSeason, availableSeasons, episodesRange) {
+        if (showSeasonScope) {
+            val sObj = availableSeasons.find { it.seasonNumber == activeBatchSeason }
+            val count = sObj?.episodeCount ?: episodesRange?.count() ?: 1
+            (1..count).toList()
+        } else {
+            episodesRange?.toList() ?: listOf(episode)
+        }
+    }
+
+    val totalSeriesEpisodes = remember(availableSeasons) {
+        availableSeasons.sumOf { it.episodeCount.coerceAtLeast(0) }.coerceAtLeast(1)
+    }
+
+    val headerTitle = when {
+        !isTv -> "Download Movie"
+        downloadAllSeasons -> "Download Entire Series"
+        episodesRange != null && activeSeasonEpList.size > 1 -> "Download Episodes ${activeSeasonEpList.first()}–${activeSeasonEpList.last()}"
+        else -> "Download Episode $episode"
+    }
+    val subtitleText = when {
+        !isTv -> "$title${if (!year.isNullOrBlank()) " ($year)" else ""}"
+        downloadAllSeasons -> "${availableSeasons.size} seasons · $totalSeriesEpisodes episodes · $title"
+        episodesRange != null && activeSeasonEpList.size > 1 -> "${activeSeasonEpList.size} episodes · Season $activeBatchSeason · $title"
+        else -> "S$season E$episode · $title"
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -271,6 +403,123 @@ fun DownloadMovieOptionsSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                // Series Scope / Season Picker (when downloading series)
+                if (showSeasonScope) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "DOWNLOAD SCOPE",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (availableSeasons.size > 1) {
+                                item(key = "scope_all") {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (downloadAllSeasons) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (downloadAllSeasons) Color.White else Color(0x1AFFFFFF),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { downloadAllSeasons = true }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "All Seasons ($totalSeriesEpisodes)",
+                                                color = if (downloadAllSeasons) Color.White else Soft,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (downloadAllSeasons) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            if (downloadAllSeasons) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            items(availableSeasons, key = { "scope_s_${it.seasonNumber}" }) { sItem ->
+                                val isSel = !downloadAllSeasons && activeBatchSeason == sItem.seasonNumber
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSel) Color.White else Color(0x1AFFFFFF),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            downloadAllSeasons = false
+                                            activeBatchSeason = sItem.seasonNumber
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "Season ${sItem.seasonNumber} (${sItem.episodeCount})",
+                                        color = if (isSel) Color.White else Soft,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Server Selection
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "SERVER",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(MovieRepository.ANIME_TMDB_DIRECT_SERVERS, key = { "dl_srv_${it.first}" }) { (srvKey, srvLabel) ->
+                            val isSel = selectedServerId.equals(srvKey, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSel) Color.White else Color(0x1AFFFFFF),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        if (!isSel) {
+                                            selectedServerId = srvKey
+                                            currentStreams = emptyList()
+                                            resolvedDubs = emptyList()
+                                            onServerChange(srvKey)
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = srvLabel,
+                                        color = if (isSel) Color.White else Soft,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (isSel) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -382,15 +631,24 @@ fun DownloadMovieOptionsSheet(
 
                 // Video Quality Selection
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.HighQuality, null, tint = Muted, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = "VIDEO QUALITY",
-                            color = Muted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.HighQuality, null, tint = Muted, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "VIDEO QUALITY",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                        if (isLoadingStreams) {
+                            CircularProgressIndicator(color = Soft, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        }
                     }
 
                     LazyRow(
@@ -429,23 +687,24 @@ fun DownloadMovieOptionsSheet(
                     }
                 }
 
-                // Subtitles & Offline Notice
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x0DFFFFFF))
-                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.Subtitles, null, tint = Soft, modifier = Modifier.size(18.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("Multi-audio & offline cues enabled", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Audio tracks and subtitles download directly with the video file for offline playback", color = Muted, fontSize = 10.5.sp, lineHeight = 14.sp)
+                // Captions / Subtitle Languages Selector
+                CaptionLanguageSelectorSection(
+                    availableSubtitles = availableSubtitles,
+                    isLoading = isScanningCaptions,
+                    selectedLanguages = selectedCaptionLangs,
+                    onToggleLanguage = { lang ->
+                        hasUserEditedCaptions = true
+                        selectedCaptionLangs = if (selectedCaptionLangs.any { it.equals(lang, ignoreCase = true) }) {
+                            selectedCaptionLangs.filterNot { it.equals(lang, ignoreCase = true) }.toSet()
+                        } else {
+                            selectedCaptionLangs + lang
+                        }
+                    },
+                    onClearAll = {
+                        hasUserEditedCaptions = true
+                        selectedCaptionLangs = emptySet()
                     }
-                }
+                )
 
                 // Action Download Button
                 val source = remember { MutableInteractionSource() }
@@ -457,7 +716,11 @@ fun DownloadMovieOptionsSheet(
                 )
 
                 val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label ?: "Original Audio"
-                val actionLabel = "Download ($selectedDubLabel • $selectedQuality)"
+                val actionLabel = when {
+                    downloadAllSeasons -> "Download All $totalSeriesEpisodes Episodes ($selectedDubLabel • $selectedQuality)"
+                    episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Episodes ($selectedDubLabel • $selectedQuality)"
+                    else -> "Download ($selectedDubLabel • $selectedQuality)"
+                }
 
                 Row(
                     modifier = Modifier
@@ -468,7 +731,17 @@ fun DownloadMovieOptionsSheet(
                         .background(Color.White)
                         .clickable(interactionSource = source, indication = null) {
                             storage.saveDownloadSettings(selectedDubLabel, selectedQuality, "moviebox")
-                            onStartDownload(selectedQuality, selectedDub)
+                            when {
+                                downloadAllSeasons && onStartAllSeasonsDownload != null -> {
+                                    onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs)
+                                }
+                                episodesRange != null && onStartBatchDownload != null -> {
+                                    onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs)
+                                }
+                                else -> {
+                                    onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs)
+                                }
+                            }
                             onDismiss()
                         },
                     verticalAlignment = Alignment.CenterVertically,

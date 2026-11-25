@@ -10,7 +10,9 @@ import com.nyyrox.aniverse.R
 
 // Core Inbuilt Modern UI Font
 val MainAppFontFamily = FontFamily.SansSerif
-val OutfitFontFamily = MainAppFontFamily
+val OutfitFontFamily = FontFamily(
+    Font(R.font.outfit, FontWeight.Normal)
+)
 
 // Inbuilt Anime Action / Header Font (Russo One)
 val ZenkaiFontFamily = FontFamily(
@@ -49,6 +51,62 @@ val RighteousFontFamily = FontFamily(
 
 val BangersFontFamily = FontFamily(
     Font(R.font.bangers, FontWeight.Normal)
+)
+
+val BebasNeueFontFamily = FontFamily(
+    Font(R.font.bebas_neue, FontWeight.Normal)
+)
+
+val PermanentMarkerFontFamily = FontFamily(
+    Font(R.font.permanent_marker, FontWeight.Normal)
+)
+
+val SilkscreenFontFamily = FontFamily(
+    Font(R.font.silkscreen, FontWeight.Normal)
+)
+
+val UnboundedFontFamily = FontFamily(
+    Font(R.font.unbounded, FontWeight.Normal)
+)
+
+val ShojumaruFontFamily = FontFamily(
+    Font(R.font.shojumaru, FontWeight.Normal)
+)
+
+val DelaGothicFontFamily = FontFamily(
+    Font(R.font.dela_gothic, FontWeight.Normal)
+)
+
+val RubikGlitchFontFamily = FontFamily(
+    Font(R.font.rubik_glitch, FontWeight.Normal)
+)
+
+val ChakraPetchFontFamily = FontFamily(
+    Font(R.font.chakra_petch, FontWeight.Normal)
+)
+
+val ReggaeOneFontFamily = FontFamily(
+    Font(R.font.reggae_one, FontWeight.Normal)
+)
+
+val SyneFontFamily = FontFamily(
+    Font(R.font.syne, FontWeight.Normal)
+)
+
+val NosiferFontFamily = FontFamily(
+    Font(R.font.nosifer, FontWeight.Normal)
+)
+
+val LacquerFontFamily = FontFamily(
+    Font(R.font.lacquer, FontWeight.Normal)
+)
+
+val RampartOneFontFamily = FontFamily(
+    Font(R.font.rampart_one, FontWeight.Normal)
+)
+
+val JetBrainsMonoFontFamily = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Normal)
 )
 
 // App-Wide Standard Typography based on crisp, high-legibility SansSerif

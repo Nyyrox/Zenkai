@@ -101,6 +101,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
@@ -230,12 +232,17 @@ fun DetailScreen(
     vm: MainViewModel,
     animeId: Int,
     onBack: () -> Unit,
-    onPlay: (animeId: Int, episode: Int, provider: Provider) -> Unit
+    onPlay: (animeId: Int, episode: Int, provider: Provider) -> Unit,
+    isCovered: Boolean = false
 ) {
     val context = LocalContext.current
     val coordinator = LocalSharedPosterCoordinator.current
     // Same palette Home uses: follows light / dark and the Liquid Glass toggle.
     val p = rememberHomePalette()
+
+    var activeTrailerVideo by remember(animeId) {
+        mutableStateOf<com.nyyrox.aniverse.ui.components.TrailerOverlayVideo?>(null)
+    }
 
     val handleBack: () -> Unit = {
         if (coordinator != null && (coordinator.phase == SharedTransitionPhase.PRESENTED || coordinator.phase == SharedTransitionPhase.FORWARD)) {
@@ -245,7 +252,7 @@ fun DetailScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = activeTrailerVideo == null) {
         handleBack()
     }
 
@@ -497,10 +504,12 @@ fun DetailScreen(
     }
 
     var currentHeroIndex by remember(anime.id) { mutableIntStateOf(0) }
+    var isHeroTrailerReady by remember(anime.id) { mutableStateOf(false) }
+    var isHeroTrailerMuted by remember(anime.id) { mutableStateOf(true) }
 
-    // Auto loop change thumbnail every 5 seconds, fading to next. If only 1 available, does not loop.
-    LaunchedEffect(anime.id, heroImages) {
-        if (heroImages.size > 1) {
+    // Auto loop change thumbnail every 5 seconds while background trailer is not yet loaded.
+    LaunchedEffect(anime.id, heroImages, isHeroTrailerReady) {
+        if (heroImages.size > 1 && !isHeroTrailerReady) {
             while (isActive) {
                 delay(5000L)
                 currentHeroIndex = (currentHeroIndex + 1) % heroImages.size
@@ -704,6 +713,36 @@ fun DetailScreen(
         list
     }
 
+    val heroTrailerKeys = remember(isTmdbSettled, anime.trailerId, tmdbDetails?.videos, tmdbDetails?.trailerUrl) {
+        if (!isTmdbSettled) emptyList()
+        else buildList {
+            val tmdbVids = tmdbDetails?.videos.orEmpty()
+            tmdbVids.filter { it.type.equals("Trailer", ignoreCase = true) }.forEach { v ->
+                if (v.key.isNotBlank() && v.key !in this) add(v.key)
+            }
+            anime.trailerId?.let { com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extractVideoId(it) }?.let { key ->
+                if (key !in this) add(key)
+            }
+            tmdbVids.filter { it.type.equals("Teaser", ignoreCase = true) }.forEach { v ->
+                if (v.key.isNotBlank() && v.key !in this) add(v.key)
+            }
+            tmdbDetails?.trailerUrl?.let { com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extractVideoId(it) }?.let { key ->
+                if (key !in this) add(key)
+            }
+            tmdbVids.filter {
+                !it.type.equals("Behind the Scenes", ignoreCase = true) &&
+                    !it.type.equals("Bloopers", ignoreCase = true)
+            }.forEach { v ->
+                if (v.key.isNotBlank() && v.key !in this) add(v.key)
+            }
+        }
+    }
+
+    val isHeroVisible by remember(heroFadePx) {
+        derivedStateOf { scrollOffset < heroFadePx }
+    }
+    val shouldPlayHeroTrailer = isHeroVisible && !isCovered && activeTrailerVideo == null && !com.nyyrox.aniverse.player.MiniPlayerManager.fullScreenOpen
+
     val relationGroups = remember(anime.relations) {
         val rels = anime.relations
         val prequels = rels.filter { it.relationType.equals("PREQUEL", ignoreCase = true) }
@@ -791,6 +830,13 @@ fun DetailScreen(
                         contentScale = ContentScale.Crop
                     )
                 }
+                com.nyyrox.aniverse.ui.components.HeroTrailerBackground(
+                    trailerKeys = heroTrailerKeys,
+                    shouldPlay = shouldPlayHeroTrailer,
+                    isMuted = isHeroTrailerMuted,
+                    modifier = Modifier.fillMaxSize(),
+                    onReadyChange = { isHeroTrailerReady = it }
+                )
                 // Soft scrim behind the status bar / top buttons so they read on any artwork
                 Box(
                     modifier = Modifier
@@ -817,40 +863,73 @@ fun DetailScreen(
                         contentAlignment = Alignment.BottomStart
                     ) {
                         Column(
-                            modifier = Modifier.graphicsLayer {
-                                val t = (scrollOffset / heroFadePx * 1.6f).coerceIn(0f, 1f)
-                                alpha = contentAlpha * (1f - t)
-                                translationY = t * 24.dp.toPx()
-                                val sc = 1f - t * 0.10f
-                                scaleX = sc
-                                scaleY = sc
-                                transformOrigin = TransformOrigin(0f, 1f)
-                            }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    val t = (scrollOffset / heroFadePx * 1.6f).coerceIn(0f, 1f)
+                                    alpha = contentAlpha * (1f - t)
+                                    translationY = t * 24.dp.toPx()
+                                    val sc = 1f - t * 0.10f
+                                    scaleX = sc
+                                    scaleY = sc
+                                    transformOrigin = TransformOrigin(0f, 1f)
+                                }
                         ) {
-                            val logoUrl = tmdbDetails?.logoUrl?.takeIf { it.isNotBlank() }
-                            Crossfade(targetState = logoUrl, animationSpec = tween(400), label = "heroLogo") { logo ->
-                                if (logo != null) {
-                                    AsyncImage(
-                                        model = logo,
-                                        contentDescription = anime.displayTitle,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    val logoUrl = tmdbDetails?.logoUrl?.takeIf { it.isNotBlank() }
+                                    Crossfade(targetState = logoUrl, animationSpec = tween(400), label = "heroLogo") { logo ->
+                                        if (logo != null) {
+                                            AsyncImage(
+                                                model = logo,
+                                                contentDescription = anime.displayTitle,
+                                                modifier = Modifier
+                                                    .heightIn(max = 58.dp)
+                                                    .fillMaxWidth(),
+                                                contentScale = ContentScale.Fit,
+                                                alignment = Alignment.CenterStart,
+                                                // Most TMDB logos are white: on the light page they become a solid dark silhouette
+                                                colorFilter = if (p.dark) null else ColorFilter.tint(p.text)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = tmdbDetails?.title?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: anime.displayTitle,
+                                                fontSize = 26.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = p.text,
+                                                maxLines = 2,
+                                                lineHeight = 31.sp,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = isHeroTrailerReady,
+                                    enter = fadeIn(tween(350)),
+                                    exit = fadeOut(tween(200))
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .heightIn(max = 58.dp)
-                                            .fillMaxWidth(),
-                                        contentScale = ContentScale.Fit,
-                                        alignment = Alignment.CenterStart,
-                                        // Most TMDB logos are white: on the light page they become a solid dark silhouette
-                                        colorFilter = if (p.dark) null else ColorFilter.tint(p.text)
-                                    )
-                                } else {
-                                    Text(
-                                        text = tmdbDetails?.title?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: anime.displayTitle,
-                                        fontSize = 26.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = p.text,
-                                        maxLines = 2,
-                                        lineHeight = 31.sp,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                            .size(40.dp)
+                                            .pressable(0.85f) { isHeroTrailerMuted = !isHeroTrailerMuted },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isHeroTrailerMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = if (isHeroTrailerMuted) "Unmute trailer" else "Mute trailer",
+                                            tint = p.text,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -951,7 +1030,12 @@ fun DetailScreen(
                                 if (anime.id <= 0) showMissingAnilistDialog = true
                                 else onPlay(anime.id, selectedEpisode, selectedProvider)
                             }
-                            GlassCircleButton(p, 50.dp, onClick = { showWatchlistStatusDialog = true }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .pressable(0.86f) { showWatchlistStatusDialog = true },
+                                contentAlignment = Alignment.Center
+                            ) {
                                 PopOnChange(isBookmarked) {
                                     val bmTint by animateColorAsState(
                                         targetValue = if (isBookmarked) p.warm else p.text,
@@ -962,18 +1046,23 @@ fun DetailScreen(
                                         imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                         contentDescription = "Watchlist",
                                         tint = bmTint,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(23.dp)
                                     )
                                 }
                             }
                             if (anime.isMovie) {
                                 val isMovieDownloaded = vm.isAnimeEpisodeDownloaded(anime.id, 1)
                                 val isMovieDownloading = activeAnimeTasks.containsKey("${anime.id}:1")
-                                GlassCircleButton(p, 50.dp, onClick = {
-                                    downloadEp = 1
-                                    downloadRange = null
-                                    showDownloadSheet = true
-                                }) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .pressable(0.86f) {
+                                            downloadEp = 1
+                                            downloadRange = null
+                                            showDownloadSheet = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
                                         imageVector = when {
                                             isMovieDownloaded -> Icons.Default.DownloadDone
@@ -986,12 +1075,17 @@ fun DetailScreen(
                                             isMovieDownloading -> p.warm
                                             else -> p.text
                                         },
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(23.dp)
                                     )
                                 }
                             }
-                            GlassCircleButton(p, 50.dp, onClick = shareAnime) {
-                                Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(21.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .pressable(0.86f, onClick = shareAnime),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(22.dp))
                             }
                         }
 
@@ -1131,6 +1225,7 @@ fun DetailScreen(
                                     topLimitPx = episodeTopLimitPx,
                                     fallbackThumb = anime.banner?.takeIf { it.isNotBlank() } ?: anime.cover,
                                     epNum = 1,
+                                    isMovie = true,
                                     title = movieTitle,
                                     overview = movieOverview,
                                     thumb = thumb,
@@ -1291,6 +1386,43 @@ fun DetailScreen(
                                             )
                                             Text(
                                                 text = "Download All",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = p.text,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                } else if (maxEpisode > 1 && !anime.isMovie) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .pressable(0.94f) {
+                                                    downloadEp = 1
+                                                    downloadRange = 1..maxEpisode
+                                                    showDownloadSheet = true
+                                                }
+                                                .clip(CircleShape)
+                                                .background(if (p.dark) Color(0xCC161B26) else Color(0xEBFFFFFF))
+                                                .border(1.dp, if (p.dark) Color(0x22FFFFFF) else Color(0x14000000), CircleShape)
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = "Download All",
+                                                tint = p.text,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Download All ($maxEpisode)",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = p.text,
@@ -1506,7 +1638,13 @@ fun DetailScreen(
                                         video = video,
                                         featured = i == 0,
                                         p = p,
-                                        onClick = { openYoutube(context, video.key) }
+                                        onClick = {
+                                            activeTrailerVideo = com.nyyrox.aniverse.ui.components.TrailerOverlayVideo(
+                                                key = video.key,
+                                                name = video.name,
+                                                type = video.type
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -1657,18 +1795,28 @@ fun DetailScreen(
                         }
                         Row(
                             modifier = Modifier.graphicsLayer { alpha = barProgress },
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            GlassCircleButton(p, 40.dp, onClick = shareAnime) {
-                                Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(19.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .pressable(0.86f, onClick = shareAnime),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(20.dp))
                             }
-                            GlassCircleButton(p, 40.dp, onClick = { showWatchlistStatusDialog = true }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .pressable(0.86f) { showWatchlistStatusDialog = true },
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                     contentDescription = "Watchlist",
                                     tint = if (isBookmarked) p.warm else p.text,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -1903,7 +2051,7 @@ fun DetailScreen(
                 showDownloadSheet = false
                 downloadRange = null
             },
-            onStartDownload = { provider, quality, audio ->
+            onStartDownload = { provider, quality, audio, selectedSubLangs ->
                 showDownloadSheet = false
                 downloadRange = null
                 val epData = tmdbEpisodes[downloadEp]
@@ -1915,7 +2063,8 @@ fun DetailScreen(
                     episodeStill = epData?.stillUrl,
                     episodeOverview = epData?.overview,
                     quality = quality,
-                    audio = audio
+                    audio = audio,
+                    selectedSubtitleLanguages = selectedSubLangs
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -1923,7 +2072,7 @@ fun DetailScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             },
-            onStartBatchDownload = { eps, provider, quality, audio ->
+            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs ->
                 showDownloadSheet = false
                 downloadRange = null
                 vm.downloadAnimeEpisodes(
@@ -1931,7 +2080,8 @@ fun DetailScreen(
                     episodes = eps,
                     provider = provider,
                     quality = quality,
-                    audio = audio
+                    audio = audio,
+                    selectedSubtitleLanguages = selectedSubLangs
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -1939,6 +2089,14 @@ fun DetailScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
+        )
+    }
+
+    activeTrailerVideo?.let { trailerVideo ->
+        com.nyyrox.aniverse.ui.components.TrailerPlayerOverlay(
+            video = trailerVideo,
+            showTitle = anime.displayTitle,
+            onDismiss = { activeTrailerVideo = null }
         )
     }
 }
@@ -1997,7 +2155,7 @@ private fun ShadowGlyph(
 
 /** Round control: liquid glass when glass is on, a flat themed fill when off. Icon colour comes from the palette. */
 @Composable
-private fun GlassCircleButton(
+internal fun GlassCircleButton(
     p: HomePalette,
     size: Dp,
     onClick: () -> Unit,
@@ -2017,14 +2175,14 @@ private fun GlassCircleButton(
 
 /** Page gradient + (glass only) a blurred copy of the artwork for the glass controls to refract. */
 @Composable
-private fun DetailBackdrop(p: HomePalette, art: String?) {
+internal fun DetailBackdrop(p: HomePalette, art: String?) {
     Box(Modifier.fillMaxSize()) {
         HomeBackdrop(p)
     }
 }
 
 @Composable
-private fun HairLine(p: HomePalette) {
+internal fun HairLine(p: HomePalette) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -2034,7 +2192,7 @@ private fun HairLine(p: HomePalette) {
 }
 
 @Composable
-private fun SectionLabel(title: String, p: HomePalette) {
+internal fun SectionLabel(title: String, p: HomePalette) {
     Text(
         text = title,
         fontSize = 10.5.sp,
@@ -2045,7 +2203,7 @@ private fun SectionLabel(title: String, p: HomePalette) {
 }
 
 @Composable
-private fun EmptyNote(text: String, p: HomePalette) {
+internal fun EmptyNote(text: String, p: HomePalette) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2057,7 +2215,7 @@ private fun EmptyNote(text: String, p: HomePalette) {
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int? = null, p: HomePalette) {
+internal fun SectionHeader(title: String, count: Int? = null, p: HomePalette) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2093,7 +2251,7 @@ private fun MiniTag(text: String, p: HomePalette, highlight: Boolean = false) {
 }
 
 @Composable
-private fun DetailFact(label: String, value: String, p: HomePalette, modifier: Modifier = Modifier) {
+internal fun DetailFact(label: String, value: String, p: HomePalette, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             text = label.uppercase(),
@@ -2120,7 +2278,7 @@ private fun DetailFact(label: String, value: String, p: HomePalette, modifier: M
  * glyphs with a soft shadow instead of dark circles.
  */
 @Composable
-private fun RichEpisodeCard(
+internal fun RichEpisodeCard(
     index: Int,
     seen: MutableSet<String>,
     topLimitPx: Float,
@@ -2139,7 +2297,8 @@ private fun RichEpisodeCard(
     p: HomePalette,
     onClick: () -> Unit,
     onShare: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    isMovie: Boolean = false
 ) {
     val context = LocalContext.current
     val thumbShape = RoundedCornerShape(16.dp)
@@ -2291,7 +2450,7 @@ private fun RichEpisodeCard(
                 )
             }
 
-            // Episode label (+ filler/mixed) bottom-left
+            // Episode / Movie label (+ filler/mixed) bottom-left
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -2299,8 +2458,8 @@ private fun RichEpisodeCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShadowText("Episode $epNum", 12.sp)
-                if (isFiller || isMixed) EpisodeFillerBadge(isMixed = isMixed)
+                ShadowText(if (isMovie) "Movie" else "Episode $epNum", 12.sp)
+                if (!isMovie && (isFiller || isMixed)) EpisodeFillerBadge(isMixed = isMixed)
             }
 
             // Duration bottom-right
@@ -2460,7 +2619,7 @@ private fun CharacterRow(char: AnimeCharacter, p: HomePalette) {
 
 /** One row of up to 3 people (photo, name, subtitle). No card. */
 @Composable
-private fun PeopleRow(people: List<Triple<String, String?, String?>>, p: HomePalette) {
+internal fun PeopleRow(people: List<Triple<String, String?, String?>>, p: HomePalette) {
     Row(
         modifier = Modifier
             .padding(horizontal = 18.dp)
@@ -2514,7 +2673,7 @@ private fun PeopleRow(people: List<Triple<String, String?, String?>>, p: HomePal
 }
 
 @Composable
-private fun VideoItem(video: TmdbVideo, featured: Boolean, p: HomePalette, onClick: () -> Unit) {
+internal fun VideoItem(video: TmdbVideo, featured: Boolean, p: HomePalette, onClick: () -> Unit) {
     val thumb = "https://img.youtube.com/vi/${video.key}/hqdefault.jpg"
     if (featured) {
         Column(
@@ -2615,23 +2774,6 @@ private fun VideoItem(video: TmdbVideo, featured: Boolean, p: HomePalette, onCli
     }
 }
 
-private fun openYoutube(context: Context, key: String) {
-    val ytAppIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key")).apply {
-        putExtra("force_fullscreen", true)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    try {
-        context.startActivity(ytAppIntent)
-    } catch (_: Exception) {
-        try {
-            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(webIntent)
-        } catch (_: Exception) {}
-    }
-}
-
 @Composable
 private fun RelationRow(rel: MediaRelation, p: HomePalette, vm: MainViewModel) {
     val isNovel = rel.format.equals("NOVEL", ignoreCase = true) ||
@@ -2696,7 +2838,7 @@ private fun RelationRow(rel: MediaRelation, p: HomePalette, vm: MainViewModel) {
 }
 
 @Composable
-private fun RecommendationPosterItem(
+internal fun RecommendationPosterItem(
     rec: AnimeRecommendation,
     p: HomePalette,
     onClick: () -> Unit
@@ -2758,7 +2900,7 @@ private fun RecommendationPosterItem(
  * The overlay copy used for that ([showBack] / [reportBounds] false) never touches the back button or shared-poster bounds.
  */
 @Composable
-private fun DetailLoadingCard(
+internal fun DetailLoadingCard(
     cachedPoster: String?,
     title: String?,
     meta: List<String>,
@@ -2995,7 +3137,7 @@ private fun SkeletonBar(modifier: Modifier, sweep: Float) {
  * Selected = accent pill (white on dark, black on light); the rest are quiet outlined pills with theme text.
  */
 @Composable
-private fun SlidingPillTabs(
+internal fun SlidingPillTabs(
     p: HomePalette,
     items: List<String>,
     selectedIndex: Int,
@@ -3104,7 +3246,7 @@ private fun SlidingPillTabs(
 // ---------------------------------------------------------------------------------------------
 
 /** Bouncy press-in feedback + haptic tick. Use instead of clickable on cards/buttons; put it BEFORE clip/background so the whole surface scales. */
-private fun Modifier.pressable(
+internal fun Modifier.pressable(
     pressedScale: Float = 0.96f,
     haptic: Boolean = true,
     onClick: () -> Unit
@@ -3129,7 +3271,7 @@ private fun Modifier.pressable(
 }
 
 /** Rise + fade + settle entrance with a small per-index delay. Plays once per [key] (tracked in [seen]). */
-private fun Modifier.staggerIn(index: Int, seen: MutableSet<String>, key: String): Modifier = composed {
+internal fun Modifier.staggerIn(index: Int, seen: MutableSet<String>, key: String): Modifier = composed {
     val p = remember(key) { Animatable(if (key in seen) 1f else 0f) }
     LaunchedEffect(key) {
         if (p.value < 1f) {
@@ -3153,7 +3295,7 @@ private fun Modifier.staggerIn(index: Int, seen: MutableSet<String>, key: String
  * and with glass on or off. Idle glow + light sweep, and the label slides when the episode changes.
  */
 @Composable
-private fun HeroPlayButton(
+internal fun HeroPlayButton(
     label: String,
     p: HomePalette,
     modifier: Modifier = Modifier,
@@ -3227,7 +3369,7 @@ private fun HeroPlayButton(
 
 /** Pops its content and fires an expanding ring whenever [trigger] flips (skips the first composition). */
 @Composable
-private fun PopOnChange(trigger: Boolean, content: @Composable () -> Unit) {
+internal fun PopOnChange(trigger: Boolean, content: @Composable () -> Unit) {
     val pop = remember { Animatable(1f) }
     val ring = remember { Animatable(0f) }
     var first by remember { mutableStateOf(true) }

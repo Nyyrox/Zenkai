@@ -315,10 +315,15 @@ class AniListRepository {
         seasonYear: Int? = null,
         format: String? = null
     ): List<Anime> {
+        val sortParam = if (search.isNotBlank() && sort == "TRENDING_DESC") {
+            "[SEARCH_MATCH, POPULARITY_DESC]"
+        } else {
+            sort
+        }
         val query = """
             query(${'$'}page:Int!, ${'$'}perPage:Int!, ${'$'}search:String, ${'$'}genre:String, ${'$'}status:MediaStatus, ${'$'}seasonYear:Int, ${'$'}format:MediaFormat) {
               Page(page:${'$'}page, perPage:${'$'}perPage) {
-                media(type:ANIME, sort:$sort, search:${'$'}search, genre:${'$'}genre, status:${'$'}status, seasonYear:${'$'}seasonYear, format:${'$'}format, isAdult:false) {
+                media(type:ANIME, sort:$sortParam, search:${'$'}search, genre:${'$'}genre, status:${'$'}status, seasonYear:${'$'}seasonYear, format:${'$'}format, isAdult:false) {
                   id
                   idMal
                   title { romaji english userPreferred native }
@@ -373,6 +378,73 @@ class AniListRepository {
                     add(parseMedia(mediaObj))
                 } catch (_: Throwable) {}
             }
+        }
+    }
+
+    suspend fun searchAnime(
+        query: String,
+        page: Int = 1,
+        perPage: Int = 20
+    ): List<Anime> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isBlank()) return@withContext emptyList()
+
+        try {
+            val gqlQuery = """
+                query(${'$'}page:Int!, ${'$'}perPage:Int!, ${'$'}search:String) {
+                  Page(page:${'$'}page, perPage:${'$'}perPage) {
+                    media(type:ANIME, search:${'$'}search, sort:[SEARCH_MATCH, POPULARITY_DESC], isAdult:false) {
+                      id
+                      idMal
+                      title { romaji english userPreferred native }
+                      coverImage { extraLarge large }
+                      bannerImage
+                      episodes
+                      status
+                      averageScore
+                      description
+                      genres
+                      seasonYear
+                      season
+                      format
+                      duration
+                      source
+                      trailer { id site }
+                      studios(isMain:true) { nodes { name } }
+                      nextAiringEpisode { episode airingAt }
+                    }
+                  }
+                }
+            """.trimIndent()
+
+            val vars = JSONObject().apply {
+                put("page", page)
+                put("perPage", perPage)
+                put("search", q)
+            }
+
+            val data = post(gqlQuery, vars).optJSONObject("data")
+            val pageObj = data?.optJSONObject("Page")
+            val array = pageObj?.optJSONArray("media") ?: return@withContext emptyList()
+
+            val list = buildList {
+                for (i in 0 until array.length()) {
+                    val mediaObj = array.optJSONObject(i) ?: continue
+                    try {
+                        add(parseMedia(mediaObj))
+                    } catch (_: Throwable) {}
+                }
+            }
+            if (list.isNotEmpty()) return@withContext list
+        } catch (e: Exception) {
+            android.util.Log.w("AniListRepository", "AniList search failed: ${e.message}")
+        }
+
+        // Fallback to TMDB if AniList fails or rate-limits
+        try {
+            listFromTmdb(search = q, page = page, perPage = perPage)
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

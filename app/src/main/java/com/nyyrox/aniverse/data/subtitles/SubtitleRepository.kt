@@ -87,36 +87,127 @@ object SubtitleRepository {
         .build()
 
     private val imdbCache = ConcurrentHashMap<Int, String?>()
+    private val imdbByTmdbCache = ConcurrentHashMap<String, String?>()
     private val subCache = ConcurrentHashMap<String, List<SubtitleTrack>>()
 
     private val languageMap = mapOf(
-        "eng" to "English", "en" to "English",
-        "spa" to "Spanish", "es" to "Spanish",
-        "fre" to "French", "fra" to "French", "fr" to "French",
-        "deu" to "German", "ger" to "German", "de" to "German",
-        "ita" to "Italian", "it" to "Italian",
-        "por" to "Portuguese", "pt" to "Portuguese", "pob" to "Portuguese (BR)",
-        "ara" to "Arabic", "ar" to "Arabic",
-        "rus" to "Russian", "ru" to "Russian",
-        "hin" to "Hindi", "hi" to "Hindi",
-        "jpn" to "Japanese", "ja" to "Japanese",
-        "chi" to "Chinese", "zho" to "Chinese", "zh" to "Chinese",
-        "ind" to "Indonesian", "id" to "Indonesian",
-        "tha" to "Thai", "th" to "Thai",
-        "vie" to "Vietnamese", "vi" to "Vietnamese",
-        "kor" to "Korean", "ko" to "Korean",
-        "tur" to "Turkish", "tr" to "Turkish",
-        "pol" to "Polish", "pl" to "Polish",
-        "nld" to "Dutch", "dut" to "Dutch", "nl" to "Dutch"
+        "eng" to "English", "en" to "English", "en-us" to "English", "en-gb" to "English", "en_us" to "English", "en_gb" to "English", "english" to "English",
+        "spa" to "Spanish", "es" to "Spanish", "es-la" to "Spanish", "es-419" to "Spanish", "esla" to "Spanish", "spanish" to "Spanish", "español" to "Spanish", "espanol" to "Spanish",
+        "fre" to "French", "fra" to "French", "fr" to "French", "french" to "French", "français" to "French", "francais" to "French",
+        "deu" to "German", "ger" to "German", "de" to "German", "german" to "German", "deutsch" to "German",
+        "ita" to "Italian", "it" to "Italian", "italian" to "Italian", "italiano" to "Italian",
+        "por" to "Portuguese", "pt" to "Portuguese", "portuguese" to "Portuguese", "português" to "Portuguese", "portugues" to "Portuguese",
+        "pob" to "Portuguese (BR)", "pt-br" to "Portuguese (BR)", "ptbr" to "Portuguese (BR)", "portuguese (br)" to "Portuguese (BR)", "brazilian portuguese" to "Portuguese (BR)",
+        "ara" to "Arabic", "ar" to "Arabic", "arabic" to "Arabic", "اَلْعَرَبِيَّةُ" to "Arabic", "العربية" to "Arabic",
+        "rus" to "Russian", "ru" to "Russian", "russian" to "Russian", "русский" to "Russian",
+        "hin" to "Hindi", "hi" to "Hindi", "hindi" to "Hindi", "हिन्दी" to "Hindi",
+        "jpn" to "Japanese", "ja" to "Japanese", "japanese" to "Japanese", "日本語" to "Japanese",
+        "chi" to "Chinese", "zho" to "Chinese", "zh" to "Chinese", "zh-cn" to "Chinese", "zh-tw" to "Chinese", "chinese" to "Chinese", "中文" to "Chinese",
+        "ind" to "Indonesian", "id" to "Indonesian", "in_id" to "Indonesian", "in" to "Indonesian", "indonesian" to "Indonesian", "bahasa indonesia" to "Indonesian",
+        "tha" to "Thai", "th" to "Thai", "thai" to "Thai", "ไทย" to "Thai",
+        "vie" to "Vietnamese", "vi" to "Vietnamese", "vietnamese" to "Vietnamese", "tiếng việt" to "Vietnamese",
+        "kor" to "Korean", "ko" to "Korean", "korean" to "Korean", "한국어" to "Korean",
+        "tur" to "Turkish", "tr" to "Turkish", "turkish" to "Turkish", "türkçe" to "Turkish",
+        "pol" to "Polish", "pl" to "Polish", "polish" to "Polish", "polski" to "Polish",
+        "nld" to "Dutch", "dut" to "Dutch", "nl" to "Dutch", "dutch" to "Dutch", "nederlands" to "Dutch",
+        "fil" to "Filipino", "tl" to "Filipino", "tgl" to "Filipino", "filipino" to "Filipino", "tagalog" to "Filipino",
+        "ms" to "Malay", "msa" to "Malay", "may" to "Malay", "zsm" to "Malay", "malay" to "Malay", "bahasa melayu" to "Malay",
+        "ben" to "Bengali", "bn" to "Bengali", "bengali" to "Bengali", "বাংলা" to "Bengali",
+        "pan" to "Punjabi", "pa" to "Punjabi", "punjabi" to "Punjabi", "ਪੰਜਾਬੀ" to "Punjabi",
+        "urd" to "Urdu", "ur" to "Urdu", "urdu" to "Urdu", "اردو" to "Urdu",
+        "hau" to "Hausa", "ha" to "Hausa", "hausa" to "Hausa", "هَرْشٜن هَوْس" to "Hausa",
+        "tam" to "Tamil", "ta" to "Tamil", "tamil" to "Tamil", "தமிழ்" to "Tamil",
+        "tel" to "Telugu", "te" to "Telugu", "telugu" to "Telugu", "తెలుగు" to "Telugu",
+        "mal" to "Malayalam", "ml" to "Malayalam", "malayalam" to "Malayalam",
+        "swa" to "Swahili", "sw" to "Swahili", "swahili" to "Swahili", "kiswahili" to "Swahili",
+        "gre" to "Greek", "ell" to "Greek", "el" to "Greek", "greek" to "Greek",
+        "heb" to "Hebrew", "he" to "Hebrew", "iw" to "Hebrew", "hebrew" to "Hebrew",
+        "swe" to "Swedish", "sv" to "Swedish", "swedish" to "Swedish",
+        "nor" to "Norwegian", "no" to "Norwegian", "nb" to "Norwegian", "norwegian" to "Norwegian",
+        "dan" to "Danish", "da" to "Danish", "danish" to "Danish",
+        "fin" to "Finnish", "fi" to "Finnish", "finnish" to "Finnish",
+        "rum" to "Romanian", "ron" to "Romanian", "ro" to "Romanian", "romanian" to "Romanian",
+        "hun" to "Hungarian", "hu" to "Hungarian", "hungarian" to "Hungarian",
+        "cze" to "Czech", "ces" to "Czech", "cs" to "Czech", "czech" to "Czech",
+        "ukr" to "Ukrainian", "uk" to "Ukrainian", "ukrainian" to "Ukrainian",
+        "per" to "Persian", "fas" to "Persian", "fa" to "Persian", "persian" to "Persian", "farsi" to "Persian"
     )
 
     fun normalizeLanguage(code: String): String {
-        val clean = code.lowercase(Locale.US).trim()
-        return languageMap[clean] ?: clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+        val rawTrim = code.trim()
+        if (rawTrim.isBlank()) return "English"
+        val lowerFull = rawTrim.lowercase(Locale.US)
+        languageMap[lowerFull]?.let { return it }
+
+        // Strip trailing descriptors such as "(SDH)", "[CC]", "- Forced", "(Latino)", etc.
+        val stripped = rawTrim
+            .replace(Regex("""\s*[\[(][^)\]]*[\])]"""), " ")
+            .replace(Regex("""\s*[-–—:|].*$"""), "")
+            .trim()
+        val lowerStripped = stripped.lowercase(Locale.US)
+        languageMap[lowerStripped]?.let { return it }
+
+        // Prefix matching for locale variants (e.g. "en_US", "es-ES")
+        if (lowerStripped.startsWith("en-") || lowerStripped.startsWith("en_")) return "English"
+        if (lowerStripped.startsWith("es-") || lowerStripped.startsWith("es_") || lowerStripped.startsWith("spanish")) return "Spanish"
+        if (lowerStripped.startsWith("pt-br") || lowerStripped.startsWith("pt_br")) return "Portuguese (BR)"
+        if (lowerStripped.startsWith("pt-") || lowerStripped.startsWith("pt_") || lowerStripped.startsWith("portuguese")) return "Portuguese"
+        if (lowerStripped.startsWith("fr-") || lowerStripped.startsWith("fr_") || lowerStripped.startsWith("french")) return "French"
+        if (lowerStripped.startsWith("de-") || lowerStripped.startsWith("de_") || lowerStripped.startsWith("german")) return "German"
+        if (lowerStripped.startsWith("ar-") || lowerStripped.startsWith("ar_") || lowerStripped.startsWith("arabic")) return "Arabic"
+        if (lowerStripped.startsWith("zh-") || lowerStripped.startsWith("zh_") || lowerStripped.startsWith("chinese")) return "Chinese"
+        if (lowerStripped.startsWith("ja-") || lowerStripped.startsWith("ja_") || lowerStripped.startsWith("japanese")) return "Japanese"
+        if (lowerStripped.startsWith("hi-") || lowerStripped.startsWith("hi_") || lowerStripped.startsWith("hindi")) return "Hindi"
+
+        val baseWord = stripped.split(Regex("""\s+""")).firstOrNull()?.lowercase(Locale.US)
+        if (!baseWord.isNullOrBlank()) {
+            languageMap[baseWord]?.let { return it }
+        }
+
+        return stripped.ifBlank { rawTrim }
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
     }
 
-    suspend fun resolveImdbId(anilistId: Int, title: String, isMovie: Boolean = false): String? = withContext(Dispatchers.IO) {
-        if (imdbCache.containsKey(anilistId)) return@withContext imdbCache[anilistId]
+    private fun urlShortHash(url: String): String {
+        return try {
+            val md = java.security.MessageDigest.getInstance("MD5")
+            val digest = md.digest(url.toByteArray(Charsets.UTF_8))
+            digest.take(5).joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            url.hashCode().toUInt().toString(16)
+        }
+    }
+
+    suspend fun resolveImdbIdForTmdb(tmdbId: Int, type: String): String? = withContext(Dispatchers.IO) {
+        if (tmdbId <= 0) return@withContext null
+        val t = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
+        val cacheKey = "$t:$tmdbId"
+        if (imdbByTmdbCache.containsKey(cacheKey)) return@withContext imdbByTmdbCache[cacheKey]
+        try {
+            val raw = TmdbRepository.executeTmdbGet("/$t/$tmdbId", "append_to_response=external_ids")
+            if (raw.isNullOrBlank()) {
+                imdbByTmdbCache[cacheKey] = null
+                return@withContext null
+            }
+            val json = JSONObject(raw)
+            val extIds = json.optJSONObject("external_ids")
+            val imdbId = extIds?.optString("imdb_id")?.takeIf { it.isNotBlank() && it.startsWith("tt") }
+                ?: json.optString("imdb_id").takeIf { it.isNotBlank() && it.startsWith("tt") }
+            imdbByTmdbCache[cacheKey] = imdbId
+            imdbId
+        } catch (_: Exception) {
+            imdbByTmdbCache[cacheKey] = null
+            null
+        }
+    }
+
+    suspend fun resolveImdbId(
+        anilistId: Int,
+        title: String,
+        isMovie: Boolean = false,
+        year: Int? = null
+    ): String? = withContext(Dispatchers.IO) {
+        if (anilistId > 0 && imdbCache.containsKey(anilistId)) return@withContext imdbCache[anilistId]
 
         // 1. Check AniBridge first for deterministic IMDb ID matching
         if (anilistId > 0) {
@@ -125,49 +216,72 @@ object SubtitleRepository {
                 imdbCache[anilistId] = aniBridge.imdbId
                 return@withContext aniBridge.imdbId
             }
+            if (aniBridge?.tmdbId != null && aniBridge.tmdbId > 0) {
+                val tType = aniBridge.tmdbType ?: if (isMovie) "movie" else "tv"
+                val byBridgeTmdb = resolveImdbIdForTmdb(aniBridge.tmdbId, tType)
+                if (!byBridgeTmdb.isNullOrBlank()) {
+                    imdbCache[anilistId] = byBridgeTmdb
+                    return@withContext byBridgeTmdb
+                }
+            }
         }
 
-        // 2. Query TMDB external_ids endpoint
+        // 2. Query resilient TMDB resolver (with animation/Japanese prioritization when anilistId > 0)
+        val format = if (isMovie) "MOVIE" else "TV"
         val tmdb = TmdbRepository.resolveTmdbId(
             anilistId = anilistId,
             title = title,
-            format = if (isMovie) "MOVIE" else "TV"
+            year = year,
+            format = format
         ) ?: TmdbRepository.resolveTmdbId(
             anilistId = anilistId,
             title = com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.cleanFranchiseTitle(title),
-            format = if (isMovie) "MOVIE" else "TV"
+            year = year,
+            format = format
         ) ?: run {
-            imdbCache[anilistId] = null
+            if (anilistId > 0) imdbCache[anilistId] = null
             return@withContext null
         }
 
-        try {
-            val url = "$TMDB_VERCEL_BASE/${tmdb.type}/${tmdb.id}?append_to_response=external_ids"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Aniverse/3.0")
-                .addHeader("X-Zenkai-Barrier", BARRIER_TOKEN)
-                .build()
+        val imdbId = resolveImdbIdForTmdb(tmdb.id, tmdb.type)
+        if (anilistId > 0) imdbCache[anilistId] = imdbId
+        imdbId
+    }
 
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) {
-                    imdbCache[anilistId] = null
-                    return@withContext null
-                }
-                val body = res.body.string()
-                val json = JSONObject(body)
-                val extIds = json.optJSONObject("external_ids")
-                val imdbId = extIds?.optString("imdb_id")?.takeIf { it.isNotBlank() && it.startsWith("tt") }
-                    ?: json.optString("imdb_id").takeIf { it.isNotBlank() && it.startsWith("tt") }
+    suspend fun fetchOpenSubtitlesByTmdb(
+        tmdbId: Int,
+        type: String,
+        title: String = "",
+        season: Int = 1,
+        episode: Int = 1,
+        imdbId: String? = null
+    ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
+        val isMovie = type.equals("movie", ignoreCase = true)
+        val normType = if (isMovie) "movie" else "tv"
+        val cacheKey = "tmdb_os:$tmdbId:$normType:$season:$episode"
+        subCache[cacheKey]?.let { return@withContext it }
 
-                imdbCache[anilistId] = imdbId
-                return@withContext imdbId
-            }
-        } catch (_: Exception) {
-            imdbCache[anilistId] = null
-            return@withContext null
+        val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") } ?: resolveImdbIdForTmdb(tmdbId, normType)
+        if (resolvedImdb.isNullOrBlank()) {
+            subCache[cacheKey] = emptyList()
+            return@withContext emptyList()
         }
+
+        val tracks = mutableListOf<SubtitleTrack>()
+        val primaryUrl = if (isMovie) {
+            "$OPENSUBTITLES_BASE/movie/$resolvedImdb.json"
+        } else {
+            "$OPENSUBTITLES_BASE/series/$resolvedImdb:$season:$episode.json"
+        }
+        tracks.addAll(queryStremioSubs(primaryUrl))
+
+        val result = tracks.distinctBy { it.url }
+            .sortedWith(
+                compareByDescending<SubtitleTrack> { it.language.equals("English", ignoreCase = true) }
+                    .thenBy { it.language }
+            )
+        subCache[cacheKey] = result
+        result
     }
 
     suspend fun fetchOpenSubtitles(
@@ -175,58 +289,57 @@ object SubtitleRepository {
         title: String,
         episode: Int,
         season: Int = 1,
-        isMovie: Boolean = false
+        isMovie: Boolean = false,
+        year: Int? = null
     ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
-        val cacheKey = "$anilistId:$season:$episode:$isMovie"
+        val resolvedMapping = if (anilistId > 0 && !isMovie) {
+            com.nyyrox.aniverse.data.mapping.AniBridgeResolver.resolveAniListEpisode(anilistId, episode)
+        } else null
+
+        val trustedMapping = resolvedMapping?.takeIf { it.mappingSource != "fallback" }
+        val targetSeason = trustedMapping?.tmdbSeason
+            ?: if (season > 1) season else com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(title)
+        val targetEpisode = trustedMapping?.tmdbEpisode ?: episode
+
+        val cacheKey = "os:$anilistId:${title.lowercase(Locale.US)}:$targetSeason:$targetEpisode:$isMovie"
         if (subCache.containsKey(cacheKey)) return@withContext subCache[cacheKey] ?: emptyList()
 
-        val imdbId = resolveImdbId(anilistId, title, isMovie) ?: run {
+        val imdbId = if (trustedMapping != null && trustedMapping.tmdbId > 0) {
+            resolveImdbIdForTmdb(trustedMapping.tmdbId, trustedMapping.tmdbType)
+                ?: resolveImdbId(anilistId, title, isMovie, year)
+        } else {
+            resolveImdbId(anilistId, title, isMovie, year)
+        }
+
+        if (imdbId.isNullOrBlank()) {
             subCache[cacheKey] = emptyList()
             return@withContext emptyList()
         }
 
         val tracks = mutableListOf<SubtitleTrack>()
+        val isTargetMovie = isMovie || trustedMapping?.tmdbType == "movie"
 
-        val resolvedMapping = if (anilistId > 0 && !isMovie) {
-            com.nyyrox.aniverse.data.mapping.AniBridgeResolver.resolveAniListEpisode(anilistId, episode)
-        } else null
-
-        val targetSeason = resolvedMapping?.tmdbSeason ?: season
-        val targetEpisode = resolvedMapping?.tmdbEpisode ?: episode
-
-        val primaryUrl = if (isMovie) {
+        val primaryUrl = if (isTargetMovie) {
             "$OPENSUBTITLES_BASE/movie/$imdbId.json"
         } else {
             "$OPENSUBTITLES_BASE/series/$imdbId:$targetSeason:$targetEpisode.json"
         }
 
-        val primarySubs = queryStremioSubs(primaryUrl)
-        tracks.addAll(primarySubs)
+        tracks.addAll(queryStremioSubs(primaryUrl))
 
-        // If mapped season/episode didn't return subtitles, fallback to raw season:episode
-        if (!isMovie && tracks.isEmpty() && (targetSeason != season || targetEpisode != episode)) {
-            val rawUrl = "$OPENSUBTITLES_BASE/series/$imdbId:$season:$episode.json"
-            val rawSubs = queryStremioSubs(rawUrl)
-            tracks.addAll(rawSubs)
+        // Only try unmapped raw season/episode if caller gave a non-1 season or mapped episode differed cleanly
+        if (!isTargetMovie && tracks.isEmpty() && targetSeason != season) {
+            val callerSeason = if (season > 1) season else com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(title)
+            val rawUrl = "$OPENSUBTITLES_BASE/series/$imdbId:$callerSeason:$episode.json"
+            tracks.addAll(queryStremioSubs(rawUrl))
         }
 
-        // Fallback for anime series to Season 0 absolute episode numbering
-        if (!isMovie && tracks.isEmpty()) {
-            val fallbackUrl = "$OPENSUBTITLES_BASE/series/$imdbId:0:$episode.json"
-            val fallbackSubs = queryStremioSubs(fallbackUrl)
-            tracks.addAll(fallbackSubs)
-        }
-
-        // Deduplicate by language
-        val uniqueByLang = mutableMapOf<String, SubtitleTrack>()
-        for (t in tracks) {
-            val langKey = t.language.lowercase(Locale.US)
-            if (!uniqueByLang.containsKey(langKey)) {
-                uniqueByLang[langKey] = t
-            }
-        }
-
-        val result = uniqueByLang.values.sortedBy { if (it.language.equals("English", ignoreCase = true)) 0 else 1 }
+        // Preserve ALL available tracks per language (deduplicate only exact same URL)
+        val result = tracks.distinctBy { it.url }
+            .sortedWith(
+                compareByDescending<SubtitleTrack> { it.language.equals("English", ignoreCase = true) }
+                    .thenBy { it.language }
+            )
         subCache[cacheKey] = result
         result
     }
@@ -246,22 +359,28 @@ object SubtitleRepository {
                 val subsArray = json.optJSONArray("subtitles") ?: return emptyList()
 
                 val list = mutableListOf<SubtitleTrack>()
+                val perLangCounts = mutableMapOf<String, Int>()
                 for (i in 0 until subsArray.length()) {
                     val item = subsArray.optJSONObject(i) ?: continue
                     val subUrl = item.optString("url")
                     if (subUrl.isBlank()) continue
 
                     val langRaw = item.optString("lang", "eng")
-                    val id = item.optString("id", "sub_$i")
+                    val rawId = item.optString("id", "").takeIf { it.isNotBlank() }
+                        ?: "os_${urlShortHash(subUrl)}_$i"
                     val fullLang = normalizeLanguage(langRaw)
+                    val langIdx = (perLangCounts[fullLang] ?: 0) + 1
+                    perLangCounts[fullLang] = langIdx
+                    val label = if (langIdx > 1) "$fullLang #$langIdx" else fullLang
 
                     list.add(
                         SubtitleTrack(
-                            id = id,
-                            label = fullLang,
+                            id = "${rawId}_${urlShortHash(subUrl)}",
+                            label = label,
                             language = fullLang,
                             url = subUrl,
-                            isDefault = fullLang.equals("English", ignoreCase = true)
+                            isDefault = fullLang.equals("English", ignoreCase = true) && langIdx == 1,
+                            source = "OpenSubtitles"
                         )
                     )
                 }
@@ -273,7 +392,7 @@ object SubtitleRepository {
     }
 
     /**
-     * Searches OpenSubtitles for any show name entered by the user
+     * Searches OpenSubtitles for any show name entered by the user using scored TMDB lookup.
      */
     suspend fun searchSubtitlesByTitle(
         title: String,
@@ -284,123 +403,50 @@ object SubtitleRepository {
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) return@withContext emptyList()
 
-        val cacheKey = "search:${cleanTitle.lowercase(Locale.US)}:$season:$episode:$isMovie"
+        val effectiveSeason = if (!isMovie && season <= 1) {
+            com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(cleanTitle)
+        } else season
+
+        val cacheKey = "search:${cleanTitle.lowercase(Locale.US)}:$effectiveSeason:$episode:$isMovie"
         if (subCache.containsKey(cacheKey)) return@withContext subCache[cacheKey] ?: emptyList()
 
         try {
-            // 1. Multi-search TMDB for title
-            val encodedQuery = URLEncoder.encode(cleanTitle, "UTF-8")
-            val searchUrl = "$TMDB_VERCEL_BASE/search/multi?query=$encodedQuery"
-            val req = Request.Builder()
-                .url(searchUrl)
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Aniverse/3.0")
-                .build()
-
-            var foundId: Int? = null
-            var foundType: String = if (isMovie) "movie" else "tv"
-
-            client.newCall(req).execute().use { res ->
-                if (res.isSuccessful) {
-                    val json = JSONObject(res.body.string())
-                    val results = json.optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        for (i in 0 until results.length()) {
-                            val r = results.optJSONObject(i) ?: continue
-                            val mediaType = r.optString("media_type")
-                            if (mediaType == "tv" || mediaType == "movie") {
-                                foundId = r.optInt("id")
-                                foundType = mediaType
-                                break
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (foundId == null || foundId <= 0) {
-                val franchiseName = com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.cleanFranchiseTitle(cleanTitle)
-                if (franchiseName != cleanTitle) {
-                    val enc = URLEncoder.encode(franchiseName, "UTF-8")
-                    val fReq = Request.Builder()
-                        .url("$TMDB_VERCEL_BASE/search/multi?query=$enc")
-                        .addHeader("Accept", "application/json")
-                        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Aniverse/3.0")
-                        .build()
-                    client.newCall(fReq).execute().use { res ->
-                        if (res.isSuccessful) {
-                            val json = JSONObject(res.body.string())
-                            val results = json.optJSONArray("results")
-                            if (results != null && results.length() > 0) {
-                                for (i in 0 until results.length()) {
-                                    val r = results.optJSONObject(i) ?: continue
-                                    val mediaType = r.optString("media_type")
-                                    if (mediaType == "tv" || mediaType == "movie") {
-                                        foundId = r.optInt("id")
-                                        foundType = mediaType
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (foundId == null || foundId <= 0) {
+            val format = if (isMovie) "MOVIE" else "TV"
+            val matched = TmdbRepository.resolveTmdbId(
+                anilistId = 0,
+                title = cleanTitle,
+                format = format
+            ) ?: TmdbRepository.resolveTmdbId(
+                anilistId = 0,
+                title = com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.cleanFranchiseTitle(cleanTitle),
+                format = format
+            ) ?: run {
                 subCache[cacheKey] = emptyList()
                 return@withContext emptyList()
             }
 
-            // 2. Get IMDb ID for the resolved show
-            val extUrl = "$TMDB_VERCEL_BASE/$foundType/$foundId?append_to_response=external_ids"
-            val extReq = Request.Builder()
-                .url(extUrl)
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Aniverse/3.0")
-                .build()
-
-            var imdbId: String? = null
-            client.newCall(extReq).execute().use { res ->
-                if (res.isSuccessful) {
-                    val json = JSONObject(res.body.string())
-                    val extIds = json.optJSONObject("external_ids")
-                    imdbId = extIds?.optString("imdb_id")?.takeIf { it.isNotBlank() && it.startsWith("tt") }
-                        ?: json.optString("imdb_id").takeIf { it.isNotBlank() && it.startsWith("tt") }
-                }
-            }
-
-            if (imdbId == null) {
+            val imdbId = resolveImdbIdForTmdb(matched.id, matched.type)
+            if (imdbId.isNullOrBlank()) {
                 subCache[cacheKey] = emptyList()
                 return@withContext emptyList()
             }
 
-            // 3. Query Stremio OpenSubtitles
-            val tracks = mutableListOf<SubtitleTrack>()
-            val isShowMovie = isMovie || foundType == "movie"
-
+            val isShowMovie = isMovie || matched.type == "movie"
             val primaryUrl = if (isShowMovie) {
                 "$OPENSUBTITLES_BASE/movie/$imdbId.json"
             } else {
-                "$OPENSUBTITLES_BASE/series/$imdbId:$season:$episode.json"
+                "$OPENSUBTITLES_BASE/series/$imdbId:$effectiveSeason:$episode.json"
             }
-            tracks.addAll(queryStremioSubs(primaryUrl))
-
-            if (!isShowMovie && tracks.isEmpty()) {
-                val fallbackUrl = "$OPENSUBTITLES_BASE/series/$imdbId:0:$episode.json"
-                tracks.addAll(queryStremioSubs(fallbackUrl))
+            val tracks = queryStremioSubs(primaryUrl).toMutableList()
+            if (!isShowMovie && tracks.isEmpty() && effectiveSeason == 1) {
+                tracks.addAll(queryStremioSubs("$OPENSUBTITLES_BASE/series/$imdbId:0:$episode.json"))
             }
 
-            // Deduplicate by language
-            val uniqueByLang = mutableMapOf<String, SubtitleTrack>()
-            for (t in tracks) {
-                val langKey = t.language.lowercase(Locale.US)
-                if (!uniqueByLang.containsKey(langKey)) {
-                    uniqueByLang[langKey] = t
-                }
-            }
-
-            val result = uniqueByLang.values.sortedBy { if (it.language.equals("English", ignoreCase = true)) 0 else 1 }
+            val result = tracks.distinctBy { it.url }
+                .sortedWith(
+                    compareByDescending<SubtitleTrack> { it.language.equals("English", ignoreCase = true) }
+                        .thenBy { it.language }
+                )
             subCache[cacheKey] = result
             result
         } catch (_: Exception) {
@@ -467,7 +513,7 @@ object SubtitleRepository {
                             val isDef = t.optBoolean("default", isEng)
                             directSubs.add(
                                 SubtitleTrack(
-                                    id = "direct-$anilistId-$episode-$server-$i",
+                                    id = "direct-$anilistId-$episode-$server-${urlShortHash(file)}-$i",
                                     label = label,
                                     language = normLang,
                                     url = file,
@@ -565,7 +611,7 @@ object SubtitleRepository {
                             if (file.startsWith("http") && seenUrls.add(file)) {
                                 subs.add(
                                     SubtitleTrack(
-                                        id = "acdn-sub-${subs.size}",
+                                        id = "acdn-$anilistId-$episode-${urlShortHash(file)}-${subs.size}",
                                         label = label,
                                         language = normalizeLanguage(label),
                                         url = file,
@@ -589,7 +635,7 @@ object SubtitleRepository {
                         if (file.startsWith("http") && seenUrls.add(file)) {
                             subs.add(
                                 SubtitleTrack(
-                                    id = "acdn-track-${subs.size}",
+                                    id = "acdn-track-$anilistId-$episode-${urlShortHash(file)}-${subs.size}",
                                     label = label,
                                     language = normalizeLanguage(label),
                                     url = file,
@@ -623,9 +669,48 @@ object SubtitleRepository {
         season: Int = 1,
         isMovie: Boolean = false,
         audio: String = "sub",
-        activeServerName: String? = null
+        activeServerName: String? = null,
+        tmdbId: Int = 0,
+        imdbId: String? = null,
+        romajiTitle: String? = null
     ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
         coroutineScope {
+            if (tmdbId > 0 || anilistId < 0) {
+                val resolvedTmdb = if (tmdbId > 0) tmdbId else kotlin.math.abs(anilistId)
+                val targetType = if (isMovie) "movie" else "tv"
+                val osDeferred = async {
+                    try {
+                        fetchOpenSubtitlesByTmdb(resolvedTmdb, targetType, title, season, episode, imdbId)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val mbDeferred = async {
+                    try {
+                        com.nyyrox.aniverse.data.movie.MovieBoxResolver.fetchSubtitlesOnly(
+                            tmdbId = resolvedTmdb,
+                            type = targetType,
+                            season = season,
+                            episode = episode,
+                            title = title
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val combined = (mbDeferred.await() + osDeferred.await()).distinctBy { it.url }
+                return@coroutineScope combined.sortedWith(
+                    compareByDescending<SubtitleTrack> { it.source.equals("MovieBox", ignoreCase = true) }
+                        .thenByDescending { it.isDefault }
+                        .thenByDescending { it.language.equals("English", ignoreCase = true) }
+                        .thenBy { it.label }
+                )
+            }
+
+            val effectiveSeason = if (!isMovie && season <= 1) {
+                com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(title, romajiTitle)
+            } else season
+
             val flixDeferred = async {
                 try {
                     val flix = com.nyyrox.aniverse.data.extractor.ReAnimeResolver.resolveStream(
@@ -656,7 +741,7 @@ object SubtitleRepository {
             }
             val openSubsDeferred = async {
                 try {
-                    fetchOpenSubtitles(anilistId, title, episode, season, isMovie)
+                    fetchOpenSubtitles(anilistId, title, episode, effectiveSeason, isMovie)
                 } catch (_: Exception) {
                     emptyList()
                 }
@@ -723,7 +808,10 @@ object SubtitleRepository {
             }
         }
 
-        val isDirectSub = track.source.contains("MegaPlay", ignoreCase = true) ||
+        val isMovieBoxSub = track.source.contains("MovieBox", ignoreCase = true) ||
+                track.url.contains("hakunaymatata.com", ignoreCase = true)
+
+        val isDirectSub = !isMovieBoxSub && (track.source.contains("MegaPlay", ignoreCase = true) ||
                 track.source.contains("Vidstream", ignoreCase = true) ||
                 track.source.contains("Direct", ignoreCase = true) ||
                 track.source.contains("Anikoto", ignoreCase = true) ||
@@ -736,15 +824,17 @@ object SubtitleRepository {
                 track.url.contains("crystaldrift", ignoreCase = true) ||
                 track.url.contains(".world/") ||
                 track.url.contains(".top/") ||
-                track.url.contains(".website/")
+                track.url.contains(".website/"))
 
         val defaultReferer = when {
+            isMovieBoxSub -> "https://123moviesfree.club/"
             isDirectSub -> "https://megaplay.buzz/"
             track.url.contains("strem.io") -> "https://web.stremio.com/"
             else -> "https://flixcloud.cc/"
         }
 
-        val safeId = track.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
+        val safeId = track.id.replace(Regex("[^a-zA-Z0-9_]"), "_").take(40)
+        val urlHash = urlShortHash(track.url)
         val isAss = track.url.contains(".ass", ignoreCase = true) || track.url.contains(".ssa", ignoreCase = true)
         val isSrt = track.url.contains(".srt", ignoreCase = true)
         val ext = when {
@@ -752,7 +842,7 @@ object SubtitleRepository {
             isSrt -> ".srt"
             else -> ".vtt"
         }
-        val cachedFile = File(context.cacheDir, "sub_${safeId}$ext")
+        val cachedFile = File(context.cacheDir, "sub_${urlHash}_${safeId}$ext")
         if (cachedFile.exists() && cachedFile.length() > 50) {
             try {
                 val head = cachedFile.readText(Charsets.UTF_8).take(120)

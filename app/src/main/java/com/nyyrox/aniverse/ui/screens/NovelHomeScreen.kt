@@ -205,7 +205,7 @@ fun NovelHomeScreen(
                         }
                     } else {
                         item("top_clearance") {
-                            Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(64.dp))
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
 
@@ -972,8 +972,7 @@ private fun NovelFeedSkeleton(p: HomePalette) {
     Column(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(top = 96.dp),
+            .padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -1016,8 +1015,7 @@ private fun NovelFeedError(error: String, p: HomePalette, onRetry: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 32.dp, vertical = 120.dp),
+            .padding(horizontal = 32.dp, vertical = 80.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

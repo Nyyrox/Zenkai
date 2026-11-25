@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -52,6 +53,22 @@ import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+data class CallMessageData(val status: String, val durationSec: Long = 0L) {
+    val formattedDuration: String
+        get() {
+            val mm = durationSec / 60
+            val ss = durationSec % 60
+            return String.format("%02d:%02d", mm, ss)
+        }
+}
+
+fun parseCallMessage(raw: String): CallMessageData? {
+    val match = Regex("""^\[CALL:(started|ended|missed|declined)(?::(\d+))?\]$""").find(raw.trim()) ?: return null
+    val status = match.groupValues[1]
+    val dur = match.groupValues.getOrNull(2)?.toLongOrNull() ?: 0L
+    return CallMessageData(status = status, durationSec = dur)
+}
+
 fun isUserOnline(lastSeenAt: String?): Boolean {
     return com.nyyrox.aniverse.util.DateTimeUtils.isUserOnline(lastSeenAt)
 }
@@ -70,7 +87,9 @@ fun DirectChatScreen(
     onAnimeClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var partnerProfile by remember { mutableStateOf<CloudProfile?>(vm.activeDmPartnerProfile) }
+    var partnerProfile by remember(partnerUserId) {
+        mutableStateOf<CloudProfile?>(vm.activeDmPartnerProfile ?: vm.getCachedProfile(partnerUserId))
+    }
     var inputText by remember { mutableStateOf("") }
     var isSpoilerMessage by remember { mutableStateOf(false) }
     var selectedRecAnime by remember { mutableStateOf<Anime?>(null) }
@@ -89,11 +108,14 @@ fun DirectChatScreen(
     val messages = vm.directChatMessages
     val myUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.userProfile.id
 
-    // Fetch partner profile if null
+    // Fetch partner profile once if not yet cached
     LaunchedEffect(partnerUserId) {
         if (partnerProfile == null || partnerProfile?.id != partnerUserId) {
             vm.fetchPublicProfile(partnerUserId) { p ->
-                partnerProfile = p
+                if (p != null) {
+                    partnerProfile = p
+                    vm.cacheProfile(p)
+                }
             }
         }
     }
@@ -119,28 +141,42 @@ fun DirectChatScreen(
         }
     }
 
-    val partnerName = partnerProfile?.displayName?.ifBlank { null } ?: partnerProfile?.username ?: "Otaku"
-    val isOnline = isUserOnline(partnerProfile?.lastSeenAt) && partnerProfile?.isOnline != false
-    val activityText = if (isOnline) partnerProfile?.currentActivity?.ifBlank { null } else null
-    val lastSeenText = if (isOnline) "Online" else formatLastSeen(partnerProfile?.lastSeenAt)
+    val rawPartnerName = partnerProfile?.displayName?.ifBlank { null }
+        ?: partnerProfile?.username?.takeIf { !it.matches(Regex("^[0-9a-fA-F\\-]{30,}$")) }
+        ?: vm.getCachedProfile(partnerUserId)?.displayName
+        ?: "Otaku"
+    val partnerName = remember(rawPartnerName) {
+        val m = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(rawPartnerName)
+        m?.groupValues?.get(1)?.trim()?.ifBlank { rawPartnerName } ?: rawPartnerName
+    }
+    val rawPartnerHandle = partnerProfile?.username?.removePrefix("@")?.ifBlank { null }
+        ?: vm.getCachedProfile(partnerUserId)?.username?.removePrefix("@")
+        ?: ""
+    val partnerHandle = remember(rawPartnerHandle) {
+        val m = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(rawPartnerHandle)
+        val extracted = m?.groupValues?.get(2)?.trim() ?: rawPartnerHandle
+        val clean = extracted.removePrefix("@").trim()
+        if (clean.matches(Regex("^[0-9a-fA-F\\-]{30,}$"))) "" else clean
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OttBg)
+            .background(Color(0xFF0B0C0F))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header Bar
+            // Top Header Bar - Clean Instagram DM Aesthetic
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0D0F14))
+                    .background(Color(0xFF0F1117))
                     .statusBarsPadding()
+                    .border(width = 0.5.dp, color = Color(0x1AFFFFFF))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -155,12 +191,12 @@ fun DirectChatScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
 
-                    // Partner Avatar with 🟢 Glowing Online Ring
+                    // Partner Avatar (Instagram Circle)
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(38.dp)
                             .clickable { onUserProfileClick(partnerUserId) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -175,11 +211,7 @@ fun DirectChatScreen(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF1E2330))
-                                    .border(
-                                        1.5.dp,
-                                        if (isOnline) Color(0xFF10B981) else Color(0x33FFFFFF),
-                                        CircleShape
-                                    )
+                                    .border(1.dp, Color(0x33FFFFFF), CircleShape)
                             ) {
                                 if (!partnerProfile?.avatarUrl.isNullOrBlank()) {
                                     AsyncImage(
@@ -192,36 +224,24 @@ fun DirectChatScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(OttPrimary),
+                                            .background(Color(0xFFE11D48)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = partnerName.take(1).uppercase(),
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
+                                            fontSize = 15.sp
                                         )
                                     }
                                 }
                             }
                         }
-
-                        // Glowing Online status dot
-                        if (isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
-                                    .border(1.5.dp, Color(0xFF0F172A), CircleShape)
-                            )
-                        }
                     }
 
                     Spacer(modifier = Modifier.width(10.dp))
 
-                    // Partner Name & Live Activity Status
+                    // Partner Name & Handle (Instagram Direct Header)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -230,8 +250,10 @@ fun DirectChatScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextEffectRenderer(
                                 text = partnerName,
-                                effectId = partnerProfile?.textEffect,
-                                fontSize = 14.5.sp,
+                                effectId = partnerProfile?.equippedTextEffect ?: partnerProfile?.textEffect,
+                                fontId = partnerProfile?.equippedFontStyle,
+                                colorId = partnerProfile?.nameColor,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -255,52 +277,14 @@ fun DirectChatScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        // Activity Status Badge
-                        if (!activityText.isNullOrBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                val actType = partnerProfile?.currentActivityType ?: "ANIME"
-                                val icon = when (actType) {
-                                    "ANIME" -> "🎬"
-                                    "MANGA" -> "📖"
-                                    "NOVEL" -> "📜"
-                                    "COMMUNITY" -> "💬"
-                                    else -> "✨"
-                                }
-                                Text(
-                                    text = "$icon $activityText",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFFCBD5E1),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isOnline) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF10B981))
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Online",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF10B981),
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                } else {
-                                    Text(
-                                        text = lastSeenText,
-                                        fontSize = 11.sp,
-                                        color = OttTextMuted
-                                    )
-                                }
-                            }
+                        if (partnerHandle.isNotBlank()) {
+                            Text(
+                                text = "@$partnerHandle",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -388,6 +372,8 @@ fun DirectChatScreen(
                             DirectChatMessageItem(
                                 message = msg,
                                 isCurrentUser = isCurrentUser,
+                                partnerProfile = partnerProfile,
+                                myProfile = vm.userProfile,
                                 onAnimeClick = onAnimeClick,
                                 onMessageHold = { messageForActions = it }
                             )
@@ -603,178 +589,124 @@ fun DirectChatScreen(
                         }
                     }
 
-                    // Input Controls Row
+                    // Instagram-Style Pill Composer Row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(Color(0xFF191C24))
+                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(26.dp))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Anime Recommendation Picker
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (selectedRecAnime != null) Color(0x33E11D48) else Color(0x12FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (selectedRecAnime != null) Color(0xFFE11D48) else Color(0x28FFFFFF),
-                                    CircleShape
+                        // GIF Picker Button
+                        IconButton(
+                            onClick = { showGifPicker = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, if (selectedGifItem != null) Color(0xFFE11D48) else Color(0x66FFFFFF), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 3.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "GIF",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (selectedGifItem != null) Color(0xFFE11D48) else Color(0xFFCBD5E1)
                                 )
-                                .clickable { showAnimePickerForRec = true },
-                            contentAlignment = Alignment.Center
+                            }
+                        }
+
+                        // Attach Anime / Media Button
+                        IconButton(
+                            onClick = { showAnimePickerForRec = true },
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Anime Rec",
-                                tint = if (selectedRecAnime != null) Color(0xFFE11D48) else OttTextMuted,
+                                contentDescription = "Attach Anime",
+                                tint = if (selectedRecAnime != null) Color(0xFFE11D48) else Color(0xFF94A3B8),
                                 modifier = Modifier.size(17.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(5.dp))
-
-                        // Spoiler Toggle
+                        // Text Field (Instagram Capsule)
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (isSpoilerMessage) Color(0x33F59E0B) else Color(0x12FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (isSpoilerMessage) Color(0xFFF59E0B) else Color(0x28FFFFFF),
-                                    CircleShape
-                                )
-                                .clickable { isSpoilerMessage = !isSpoilerMessage },
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(
-                                imageVector = if (isSpoilerMessage) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = "Spoiler toggle",
-                                tint = if (isSpoilerMessage) Color(0xFFF59E0B) else OttTextMuted,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(5.dp))
-
-                        // GIF Picker
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (selectedGifItem != null) Color(0x33E11D48) else Color(0x12FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (selectedGifItem != null) Color(0xFFE11D48) else Color(0x28FFFFFF),
-                                    CircleShape
-                                )
-                                .clickable { showGifPicker = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Movie,
-                                contentDescription = "GIF Picker",
-                                tint = if (selectedGifItem != null) Color(0xFFE11D48) else OttTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(5.dp))
-
-                        // Image Attachment
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (selectedImageUrl != null) Color(0x3338BDF8) else Color(0x12FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (selectedImageUrl != null) Color(0xFF38BDF8) else Color(0x28FFFFFF),
-                                    CircleShape
-                                )
-                                .clickable { showImageUrlDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Image,
-                                contentDescription = "Attach Image",
-                                tint = if (selectedImageUrl != null) Color(0xFF38BDF8) else OttTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = {
+                            if (inputText.isEmpty()) {
                                 Text(
-                                    text = "Message $partnerName...",
-                                    color = OttTextMuted,
-                                    fontSize = 13.sp,
+                                    text = "Message $partnerName…",
+                                    color = Color(0xFF64748B),
+                                    fontSize = 13.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            modifier = Modifier.weight(1f),
-                            maxLines = 3,
-                            shape = RoundedCornerShape(22.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color(0xFF131722),
-                                unfocusedContainerColor = Color(0xFF0F121C),
-                                focusedBorderColor = if (isSpoilerMessage) Color(0xFFF59E0B) else Color(0xFFE11D48),
-                                unfocusedBorderColor = Color(0x30FFFFFF),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
-                            ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    if ((inputText.isNotBlank() || selectedRecAnime != null || selectedGifItem != null || selectedImageUrl != null) && !vm.isSendingDirectMessage) {
-                                        val textToSend = when {
-                                            selectedRecAnime != null -> {
-                                                val a = selectedRecAnime!!
-                                                val scoreStr = if ((a.score ?: 0) > 0) a.score.toString() else ""
-                                                val encoded = "[ANIME_REC|${a.id}|${a.title}|${a.cover}|$scoreStr|${a.format}] $inputText".trim()
-                                                selectedRecAnime = null
-                                                encoded
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color.White,
+                                    fontSize = 13.5.sp
+                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFE11D48)),
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if ((inputText.isNotBlank() || selectedRecAnime != null || selectedGifItem != null || selectedImageUrl != null) && !vm.isSendingDirectMessage) {
+                                            val textToSend = when {
+                                                selectedRecAnime != null -> {
+                                                    val a = selectedRecAnime!!
+                                                    val scoreStr = if ((a.score ?: 0) > 0) a.score.toString() else ""
+                                                    val encoded = "[ANIME_REC|${a.id}|${a.title}|${a.cover}|$scoreStr|${a.format}] $inputText".trim()
+                                                    selectedRecAnime = null
+                                                    encoded
+                                                }
+                                                selectedGifItem != null -> {
+                                                    val g = selectedGifItem!!
+                                                    val encoded = "[GIF|${g.url}|${g.title}] $inputText".trim()
+                                                    selectedGifItem = null
+                                                    encoded
+                                                }
+                                                selectedImageUrl != null -> {
+                                                    val url = selectedImageUrl!!
+                                                    val encoded = if (isSpoilerMessage) "[SPOILER] [IMG|$url] $inputText".trim() else "[IMG|$url] $inputText".trim()
+                                                    selectedImageUrl = null
+                                                    encoded
+                                                }
+                                                isSpoilerMessage -> "[SPOILER] $inputText"
+                                                else -> inputText
                                             }
-                                            selectedGifItem != null -> {
-                                                val g = selectedGifItem!!
-                                                val encoded = "[GIF|${g.url}|${g.title}] $inputText".trim()
-                                                selectedGifItem = null
-                                                encoded
-                                            }
-                                            selectedImageUrl != null -> {
-                                                val url = selectedImageUrl!!
-                                                val encoded = if (isSpoilerMessage) "[SPOILER] [IMG|$url] $inputText".trim() else "[IMG|$url] $inputText".trim()
-                                                selectedImageUrl = null
-                                                encoded
-                                            }
-                                            isSpoilerMessage -> "[SPOILER] $inputText"
-                                            else -> inputText
+                                            val currentReply = replyingToMessage
+                                            inputText = ""
+                                            isSpoilerMessage = false
+                                            replyingToMessage = null
+                                            vm.sendDirectMessage(
+                                                partnerUserId = partnerUserId,
+                                                text = textToSend,
+                                                replyToId = currentReply?.id,
+                                                replyToUsername = currentReply?.displayName?.ifBlank { null } ?: currentReply?.username ?: "Otaku",
+                                                replyToText = currentReply?.message?.take(100)
+                                            )
                                         }
-                                        val currentReply = replyingToMessage
-                                        inputText = ""
-                                        isSpoilerMessage = false
-                                        replyingToMessage = null
-                                        vm.sendDirectMessage(
-                                            partnerUserId = partnerUserId,
-                                            text = textToSend,
-                                            replyToId = currentReply?.id,
-                                            replyToUsername = currentReply?.displayName?.ifBlank { null } ?: currentReply?.username ?: "Otaku",
-                                            replyToText = currentReply?.message?.take(100)
-                                        )
                                     }
-                                }
+                                )
                             )
-                        )
+                        }
 
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        Button(
+                        // Send Button
+                        val hasContent = inputText.isNotBlank() || selectedRecAnime != null || selectedGifItem != null || selectedImageUrl != null
+                        IconButton(
                             onClick = {
-                                if ((inputText.isNotBlank() || selectedRecAnime != null || selectedGifItem != null || selectedImageUrl != null) && !vm.isSendingDirectMessage) {
+                                if (hasContent && !vm.isSendingDirectMessage) {
                                     val textToSend = when {
                                         selectedRecAnime != null -> {
                                             val a = selectedRecAnime!!
@@ -811,29 +743,18 @@ fun DirectChatScreen(
                                     )
                                 }
                             },
-                            enabled = (inputText.isNotBlank() || selectedRecAnime != null || selectedGifItem != null || selectedImageUrl != null) && !vm.isSendingDirectMessage,
-                            modifier = Modifier.size(46.dp),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(0.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSpoilerMessage) Color(0xFFF59E0B) else Color(0xFFE11D48),
-                                disabledContainerColor = Color(0x22FFFFFF)
-                            )
+                            enabled = hasContent,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (hasContent) Color(0xFF2E3340) else Color.Transparent)
                         ) {
-                            if (vm.isSendingDirectMessage) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = if (hasContent) Color.White else Color(0xFF64748B),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -1075,27 +996,22 @@ fun DirectChatScreen(
 fun DirectChatMessageItem(
     message: CommunityMessage,
     isCurrentUser: Boolean,
+    partnerProfile: CloudProfile? = null,
+    myProfile: com.nyyrox.aniverse.data.UserProfile? = null,
     onAnimeClick: (Int) -> Unit = {},
     onMessageHold: (CommunityMessage) -> Unit = {},
+    onCallBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val bubbleShape = if (isCurrentUser) {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 3.dp)
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
     } else {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 3.dp, bottomEnd = 16.dp)
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
     }
 
-    val bubbleBg = if (isCurrentUser) {
-        Brush.verticalGradient(listOf(Color(0xFF2E0D1F), Color(0xFF1E0914)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF141926), Color(0xFF0D1017)))
-    }
-
-    val bubbleBorder = if (isCurrentUser) {
-        Color(0x55E11D48)
-    } else {
-        Color(0x22FFFFFF)
-    }
+    val bubbleBg = if (isCurrentUser) Color(0xFF262930) else Color(0xFF14171E)
+    val bubbleBorder = if (isCurrentUser) Color(0x33FFFFFF) else Color(0x22FFFFFF)
+    val contentColor = Color(0xFFF1F5F9)
 
     val rawMsg = message.message
     val isSpoiler = rawMsg.contains("[SPOILER]") || rawMsg.startsWith("||")
@@ -1107,29 +1023,33 @@ fun DirectChatMessageItem(
     )
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (message.isPending) 0.55f else 1.0f),
         horizontalArrangement = if (isCurrentUser) Arrangement.End else Arrangement.Start
     ) {
         Column(
             horizontalAlignment = if (isCurrentUser) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier.widthIn(min = 20.dp, max = 280.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .background(bubbleBg)
-                    .border(1.dp, bubbleBorder, bubbleShape)
-                    .combinedClickable(
-                        onClick = {
-                            if (isSpoiler) isSpoilerRevealed = !isSpoilerRevealed
-                        },
-                        onLongClick = {
-                            onMessageHold(message)
-                        }
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Box(
+                    modifier = Modifier
+                        .clip(bubbleShape)
+                        .background(bubbleBg, bubbleShape)
+                        .border(1.dp, bubbleBorder, bubbleShape)
+                        .combinedClickable(
+                            onClick = {
+                                if (isSpoiler) isSpoilerRevealed = !isSpoilerRevealed
+                            },
+                            onLongClick = {
+                                onMessageHold(message)
+                            }
+                        )
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
                 val cleanText = rawMsg.replace("[SPOILER]", "").trim()
+                val callLog = remember(cleanText) { parseCallMessage(cleanText) }
                 val animeRec = remember(cleanText) { parseAnimeRecommendation(cleanText) }
                 val gifData = remember(cleanText) { parseGifComment(cleanText) }
                 val imgData = remember(cleanText) { parseImageComment(cleanText) }
@@ -1178,6 +1098,66 @@ fun DirectChatMessageItem(
                     }
 
                     when {
+                        callLog != null -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (callLog.status == "ended") Color(0x1F10B981) else Color(0x1FEF4444))
+                                    .border(
+                                        1.dp,
+                                        if (callLog.status == "ended") Color(0x4410B981) else Color(0x44EF4444),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable(enabled = !isCurrentUser && onCallBack != null) {
+                                        onCallBack?.invoke()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (callLog.status == "ended") Color(0x3310B981) else Color(0x33EF4444)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when (callLog.status) {
+                                            "ended" -> Icons.Default.CallEnd
+                                            "missed" -> Icons.Default.PhoneMissed
+                                            "declined" -> Icons.Default.PhoneDisabled
+                                            else -> Icons.Default.Phone
+                                        },
+                                        contentDescription = null,
+                                        tint = if (callLog.status == "ended") Color(0xFF10B981) else Color(0xFFEF4444),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = when (callLog.status) {
+                                            "ended" -> "Audio Call (${callLog.formattedDuration})"
+                                            "missed" -> "Missed Audio Call"
+                                            "declined" -> "Call Declined"
+                                            else -> "Audio Call"
+                                        },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    if (!isCurrentUser) {
+                                        Text(
+                                            text = "Tap to call back",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF10B981)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         animeRec != null -> {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -1280,13 +1260,15 @@ fun DirectChatMessageItem(
                         else -> {
                             Text(
                                 text = cleanText,
-                                color = Color(0xFFE2E8F0),
+                                color = if (isCurrentUser) Color.White else Color(0xFFF1F5F9),
                                 fontSize = 13.5.sp,
-                                lineHeight = 18.5.sp
+                                lineHeight = 19.sp,
+                                fontWeight = FontWeight.Normal
                             )
                         }
                     }
                 }
+            }
             }
 
             // Timestamp / Status under bubble

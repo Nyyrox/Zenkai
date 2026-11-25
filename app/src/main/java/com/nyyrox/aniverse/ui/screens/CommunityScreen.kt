@@ -6,16 +6,22 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -32,9 +39,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.alpha
+import com.nyyrox.aniverse.data.giphy.GifItem
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,11 +98,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -102,8 +119,13 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import com.nyyrox.aniverse.data.Anime
+import com.nyyrox.aniverse.data.ascension.calculateLevelFromXp
+import com.nyyrox.aniverse.data.ascension.getHunterRank
+import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.data.supabase.CloudProfile
 import com.nyyrox.aniverse.data.supabase.SupabaseManager
 import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
+import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import com.nyyrox.aniverse.viewmodel.MainViewModel
@@ -123,6 +145,36 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.nyyrox.aniverse.R
 
 /* ------------------------------------------------------------------ Data Models */
 
@@ -142,7 +194,11 @@ data class CommunityMessage(
     val isLikedByMe: Boolean = false,
     val pinned: Boolean = false,
     val edited: Boolean = false,
-    val createdAt: String
+    val createdAt: String,
+    val isPending: Boolean = false,
+    val replyTo: String? = null,
+    val replyName: String? = null,
+    val replyText: String? = null
 )
 
 data class CommunityChannel(
@@ -212,6 +268,405 @@ val CHANNELS = listOf(
 private val EMOJIS = listOf("🔥", "❤️", "✨", "🍿", "😂", "😭", "💯", "👑", "🫡")
 private const val MAX_MSG_LEN = 600
 
+/* ------------------------------------------------------------------ Media, replies, reactions */
+
+private data class CmReaction(val emoji: String, val count: Int, val mine: Boolean)
+
+private class CmEmoji(val e: String, val res: Int)
+
+/** Open-source Fluent Emoji (MIT, Microsoft) bundled in res/drawable-nodpi. The database stores the unicode char. */
+private val CM_REACTIONS = listOf(
+    CmEmoji("💀", R.drawable.emoji_skull), CmEmoji("🗿", R.drawable.emoji_moai),
+    CmEmoji("🫠", R.drawable.emoji_melt), CmEmoji("🤯", R.drawable.emoji_mind),
+    CmEmoji("🥹", R.drawable.emoji_tears), CmEmoji("🫡", R.drawable.emoji_salute),
+    CmEmoji("🍿", R.drawable.emoji_popcorn), CmEmoji("👀", R.drawable.emoji_eyes),
+    CmEmoji("🔥", R.drawable.emoji_fire), CmEmoji("🫶", R.drawable.emoji_hearthands),
+    CmEmoji("😭", R.drawable.emoji_cry), CmEmoji("🤣", R.drawable.emoji_lmao)
+)
+
+private val cmHttp = OkHttpClient()
+
+private fun cmOpenUrl(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Exception) {
+    }
+}
+
+private sealed class CmSeg {
+    data class Text(val v: String) : CmSeg()
+    data class Media(val url: String, val video: Boolean, val alt: String) : CmSeg()
+    data class Link(val url: String) : CmSeg()
+}
+
+// "[GIF|url|title]" tokens (what this screen sends) or any bare http(s) URL
+private val CM_TOKEN = Regex("""\[GIF\|(https?://[^|\]\s]+)\|([^\]]*)\]|(https?://[^\s<>"']+)""", RegexOption.IGNORE_CASE)
+private val CM_VIDEO = Regex("""\.(mp4|webm|mov|m4v)(\?|#|$)""", RegexOption.IGNORE_CASE)
+private val CM_IMAGE = Regex("""\.(gif|jpe?g|png|webp|avif|bmp)(\?|#|$)""", RegexOption.IGNORE_CASE)
+private val CM_IMG_HOST = Regex("""^https?://(?:[\w-]+\.)?(?:giphy\.com/media|tenor\.com/|media\.tenor\.com|i\.giphy\.com)""", RegexOption.IGNORE_CASE)
+private val CM_TAIL = Regex("""[.,;:!?)\]]+$""")
+private val CM_GIFISH = Regex("gif|giphy|tenor", RegexOption.IGNORE_CASE)
+
+private fun parseCm(text: String): List<CmSeg> {
+    val out = mutableListOf<CmSeg>()
+    var last = 0
+    for (m in CM_TOKEN.findAll(text)) {
+        if (m.range.first > last) out += CmSeg.Text(text.substring(last, m.range.first))
+        val tok = m.groupValues[1]
+        var url = if (tok.isNotEmpty()) tok else m.groupValues[3]
+        var tail = ""
+        if (tok.isEmpty()) {
+            val t = CM_TAIL.find(url)
+            if (t != null) {
+                tail = t.value
+                url = url.dropLast(tail.length)
+            }
+        }
+        out += when {
+            CM_VIDEO.containsMatchIn(url) -> CmSeg.Media(url, true, m.groupValues[2])
+            tok.isNotEmpty() || CM_IMAGE.containsMatchIn(url) || CM_IMG_HOST.containsMatchIn(url) -> CmSeg.Media(url, false, m.groupValues[2])
+            else -> CmSeg.Link(url)
+        }
+        if (tail.isNotEmpty()) out += CmSeg.Text(tail)
+        last = m.range.last + 1
+    }
+    if (last < text.length) out += CmSeg.Text(text.substring(last))
+    return out.filter { it !is CmSeg.Text || it.v.isNotBlank() }
+}
+
+/** One-line description for reply quotes and the menu header. */
+private fun cmPreview(text: String): String =
+    parseCm(text).joinToString(" ") {
+        when (it) {
+            is CmSeg.Text -> it.v
+            is CmSeg.Link -> "link"
+            is CmSeg.Media -> if (it.video) "🎬 Video" else if (CM_GIFISH.containsMatchIn(it.url)) "GIF" else "📷 Photo"
+        }
+    }.replace("||", "").replace(Regex("\\s+"), " ").trim().take(120)
+
+private fun cmSig(list: List<CommunityMessage>): String =
+    list.joinToString("|") { "${it.id}:${it.likes}:${it.edited}:${it.content.length}" }
+
+private fun cmBump(list: List<CmReaction>?, emoji: String, on: Boolean): List<CmReaction> {
+    val cur = list.orEmpty()
+    val r = cur.firstOrNull { it.emoji == emoji }
+    if (r == null) return if (on) cur + CmReaction(emoji, 1, true) else cur
+    val n = r.count + if (on) 1 else -1
+    return if (n <= 0) cur.filter { it !== r } else cur.map { if (it === r) r.copy(count = n, mine = on) else it }
+}
+
+private val CM_CRIMSON = Color(0xFFC42034)
+private val CM_CRIMSON_BRIGHT = Color(0xFFC82236)
+private val CM_CRIMSON_DEEP = Color(0xFFA61828)
+private val CM_CRIMSON_EDGE = Color(0xFFE0485A)
+
+/** Custom geometric origami paper-plane send icon. */
+@Composable
+private fun CmSendPlaneIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val plane = Path().apply {
+            moveTo(w * 0.12f, h * 0.46f)
+            lineTo(w * 0.90f, h * 0.14f)
+            lineTo(w * 0.62f, h * 0.88f)
+            lineTo(w * 0.44f, h * 0.58f)
+            close()
+        }
+        drawPath(
+            path = plane,
+            color = tint,
+            style = Stroke(
+                width = w * 0.11f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+        drawPath(path = plane, color = tint.copy(alpha = 0.22f))
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.88f, h * 0.16f),
+            end = Offset(w * 0.44f, h * 0.58f),
+            strokeWidth = w * 0.10f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun CmEmojiIcon(e: String, size: Dp) {
+    val res = CM_REACTIONS.firstOrNull { it.e == e }?.res
+    if (res != null) Image(painterResource(res), contentDescription = e, modifier = Modifier.size(size))
+    else Text(e, fontSize = (size.value * 0.85f).sp)
+}
+
+@Composable
+private fun CmPill(selected: Boolean, tint: Color, border: Color, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    val isDark = LocalIsDark.current
+    val idleBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) tint.copy(alpha = 0.16f) else idleBg)
+            .border(0.8.dp, if (selected) tint.copy(alpha = 0.55f) else border.copy(alpha = 0.7f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        content = content
+    )
+}
+
+/** Small quoted block above a reply; tap jumps to the original. */
+@Composable
+private fun CmReplyQuote(name: String, text: String, accent: Color, isMe: Boolean = false, onClick: (() -> Unit)?) {
+    val isDark = LocalIsDark.current
+    val quoteBg = when {
+        isMe -> Color.Black.copy(alpha = 0.22f)
+        isDark -> Color.White.copy(alpha = 0.06f)
+        else -> Color.Black.copy(alpha = 0.05f)
+    }
+    val quoteBar = if (isMe) Color.White.copy(alpha = 0.85f) else CM_CRIMSON
+    val nameColor = when {
+        isMe -> Color.White
+        isDark -> Color(0xFFF3F4F6)
+        else -> Color(0xFF0F172A)
+    }
+    val textColor = when {
+        isMe -> Color.White.copy(alpha = 0.86f)
+        isDark -> Color(0xFFF3F4F6).copy(alpha = 0.72f)
+        else -> Color(0xFF334155)
+    }
+
+    Row(
+        modifier = Modifier
+            .padding(bottom = 6.dp)
+            .widthIn(max = 240.dp)
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(8.dp))
+            .background(quoteBg)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+    ) {
+        Box(Modifier.fillMaxHeight().width(3.dp).background(quoteBar))
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = nameColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, fontSize = 11.sp, color = textColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** GIF / photo inline (tap = fullscreen with pinch-zoom), video card (tap = fullscreen player). */
+@Composable
+private fun CmMediaBlock(m: CmSeg.Media) {
+    var viewer by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    if (failed) {
+        Text(
+            text = m.alt.ifBlank { m.url },
+            fontSize = 12.sp,
+            color = Color(0xFF93C5FD),
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier.clickable { cmOpenUrl(context, m.url) }
+        )
+    } else if (m.video) {
+        Box(
+            modifier = Modifier
+                .width(230.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { viewer = true },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+            Text("Video", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+        }
+        if (viewer) CmVideoPlayer(m.url) { viewer = false }
+    } else {
+        AsyncImage(
+            model = m.url,
+            contentDescription = m.alt,
+            onError = { failed = true },
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 100.dp, max = 240.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { viewer = true }
+        )
+        if (viewer) CmImageViewer(m.url) { viewer = false }
+    }
+}
+
+@Composable
+private fun CmImageViewer(url: String, onDismiss: () -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
+        ) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            offset = if (scale == 1f) Offset.Zero else offset + pan
+                        }
+                    }
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmVideoPlayer(url: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var ready by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val holder = remember { arrayOfNulls<VideoView>(1) }
+    DisposableEffect(Unit) { onDispose { holder[0]?.stopPlayback() } }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        val vv = VideoView(ctx)
+                        val mc = MediaController(ctx)
+                        mc.setAnchorView(vv)
+                        vv.setMediaController(mc)
+                        vv.setOnPreparedListener { mp -> ready = true; mp.start() }
+                        vv.setOnErrorListener { _, _, _ -> failed = true; true }
+                        vv.setVideoURI(Uri.parse(url))
+                        holder[0] = vv
+                        addView(vv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+                    }
+                }
+            )
+            if (!ready && !failed) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+            if (failed) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Can't play this video here", color = Color.White, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Open in browser",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 13.sp,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { cmOpenUrl(context, url) }
+                    )
+                }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmMenuRow(icon: ImageVector, label: String, tint: Color, bg: Color = Color.Transparent, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tint)
+    }
+}
+
+/** Compact long-press menu: reaction grid + Reply / Copy / Edit / Unsend. */
+@Composable
+private fun CmMessageMenu(
+    mine: Boolean,
+    preview: String,
+    myReacts: Set<String>,
+    onDismiss: () -> Unit,
+    onReact: (String) -> Unit,
+    onReply: () -> Unit,
+    onCopy: () -> Unit,
+    onEdit: () -> Unit,
+    onUnsend: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val isDark = LocalIsDark.current
+    var armed by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(24.dp)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
+                .padding(12.dp)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (isDark) Color(0xFF14171E) else Color.White, shape)
+                    .border(1.dp, colors.glass.border, shape)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .padding(8.dp)
+            ) {
+                if (preview.isNotBlank()) {
+                    Text(preview, fontSize = 11.5.sp, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                }
+                CM_REACTIONS.chunked(6).forEach { rowItems ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        rowItems.forEach { r ->
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (r.e in myReacts) colors.accent.copy(alpha = 0.15f) else Color.Transparent)
+                                    .clickable { onReact(r.e) },
+                                contentAlignment = Alignment.Center
+                            ) { CmEmojiIcon(r.e, 28.dp) }
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.glass.border.copy(alpha = 0.6f), thickness = 0.8.dp)
+                CmMenuRow(Icons.AutoMirrored.Filled.Reply, "Reply", colors.textPrimary, onClick = onReply)
+                CmMenuRow(Icons.Default.ContentCopy, "Copy", colors.textPrimary, onClick = onCopy)
+                if (mine) {
+                    CmMenuRow(Icons.Default.Edit, "Edit", colors.textPrimary, onClick = onEdit)
+                    CmMenuRow(
+                        Icons.Default.Delete,
+                        if (armed) "Tap again to unsend" else "Unsend",
+                        Color(0xFFF87171),
+                        bg = if (armed) Color(0xFFF87171).copy(alpha = 0.12f) else Color.Transparent
+                    ) { if (armed) onUnsend() else armed = true }
+                }
+            }
+        }
+    }
+}
+
 private sealed class ChatRowItem {
     data class DayHeader(val key: String, val label: String) : ChatRowItem()
     data class Message(
@@ -223,6 +678,27 @@ private sealed class ChatRowItem {
 }
 
 /* ------------------------------------------------------------------ Helpers */
+
+private fun JSONObject.optNullableString(key: String): String? {
+    if (isNull(key)) return null
+    val v = optString(key).trim()
+    return if (v.isEmpty() || v.equals("null", ignoreCase = true) || v.equals("undefined", ignoreCase = true)) null else v
+}
+
+private fun splitAuthor(author: String): Pair<String, String?> {
+    val trimmed = author.trim()
+    val match = Regex("""^(.*?)\s*\(@([^)]+)\)$""").find(trimmed)
+    if (match != null) {
+        val name = match.groupValues[1].trim()
+        val handle = match.groupValues[2].trim()
+        return Pair(name.ifBlank { handle }, handle)
+    }
+    if (trimmed.startsWith("@")) {
+        val h = trimmed.removePrefix("@").trim()
+        return Pair(h, h)
+    }
+    return Pair(trimmed, null)
+}
 
 private fun parseIsoDate(iso: String?): Date? {
     if (iso.isNullOrBlank()) return null
@@ -239,7 +715,7 @@ private fun parseIsoDate(iso: String?): Date? {
 
 private fun formatTime(iso: String): String {
     val date = parseIsoDate(iso) ?: return ""
-    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val sdf = SimpleDateFormat("hh:mm a", Locale.ENGLISH)
     return sdf.format(date)
 }
 
@@ -311,12 +787,14 @@ fun CommunityScreen(
     onBack: () -> Unit,
     onAnimeClick: ((Int) -> Unit)? = null,
     onOpenUserProfile: ((String) -> Unit)? = null,
+    onOpenAscension: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDark.current
     val colors = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
 
     val pageBg = colors.bg
     val cardElevated = colors.surfaceElevated
@@ -327,21 +805,54 @@ fun CommunityScreen(
     val accent = colors.accent
 
     val userProfile = vm.userProfile
-    val myUsername = userProfile.displayName.ifBlank { userProfile.username.ifBlank { "Otaku" } }
     val myAvatar = userProfile.avatarUrl.takeIf { it.isNotBlank() }
     val myFrame = userProfile.avatarDecorationId ?: userProfile.avatarFrameId
+    val currentUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId() ?: vm.userProfile.id
+    val formattedAuthor = if (userProfile.username.isNotBlank()) {
+        "${userProfile.displayName.ifBlank { "Otaku" }} (@${userProfile.username.removePrefix("@")})"
+    } else {
+        userProfile.displayName.ifBlank { "Otaku" }
+    }
+    val myUsername = userProfile.displayName.ifBlank { userProfile.username.ifBlank { "Otaku" } }
 
     var selectedChannelId by remember { mutableStateOf("General") }
     val activeChannel = CHANNELS.find { it.id == selectedChannelId } ?: CHANNELS.first()
 
     var messages by remember { mutableStateOf<List<CommunityMessage>>(emptyList()) }
+    val rows = remember(messages) { buildRows(messages) }
+    var senderProfiles by remember { mutableStateOf<Map<String, CloudProfile>>(vm.cachedProfiles) }
     var isLoading by remember { mutableStateOf(true) }
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
+    // Replies, reactions, long-press menu
+    var reactions by remember { mutableStateOf<Map<String, List<CmReaction>>>(emptyMap()) }
+    var reactBusy by remember { mutableIntStateOf(0) }
+    var menuMsg by remember { mutableStateOf<CommunityMessage?>(null) }
+    var replyTarget by remember { mutableStateOf<CommunityMessage?>(null) }
+    var flashId by remember { mutableStateOf<String?>(null) }
+
+    fun nameOf(m: CommunityMessage): String =
+        m.userId?.takeIf { it.isNotBlank() }?.let { senderProfiles[it] ?: vm.cachedProfiles[it] }?.displayName?.ifBlank { null }
+            ?: splitAuthor(m.username).first
+
+    fun isMineMsg(m: CommunityMessage): Boolean {
+        val (n, h) = splitAuthor(m.username)
+        val clean = (h ?: n).removePrefix("@").trim()
+        val myHandle = userProfile.username.removePrefix("@").trim()
+        val myName = userProfile.displayName.trim()
+        return (!currentUserId.isNullOrBlank() && m.userId == currentUserId) ||
+                (myHandle.isNotBlank() && clean.equals(myHandle, ignoreCase = true)) ||
+                (myName.isNotBlank() && n.equals(myName, ignoreCase = true))
+    }
+
     // Tagged anime for the current draft
     var taggedAnime by remember { mutableStateOf<Anime?>(null) }
     var showTagSheet by remember { mutableStateOf(false) }
+
+    // GIF Attachment for Community
+    var selectedGifItem by remember { mutableStateOf<GifItem?>(null) }
+    var showGifPicker by remember { mutableStateOf(false) }
 
     // Room pulse bottom sheet
     var showPulseSheet by remember { mutableStateOf(false) }
@@ -362,16 +873,56 @@ fun CommunityScreen(
 
     val listState = rememberLazyListState()
 
+    // Fetch author live profiles (only missing, reuse cached)
+    LaunchedEffect(messages) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        // First sync any new profiles that might be in vm.cachedProfiles
+        if (vm.cachedProfiles.isNotEmpty()) {
+            val toAdd = vm.cachedProfiles.filterKeys { !senderProfiles.containsKey(it) }
+            if (toAdd.isNotEmpty()) {
+                senderProfiles = senderProfiles + toAdd
+            }
+        }
+
+        val userIds = messages.mapNotNull { it.userId }.filter { it.isNotBlank() && !senderProfiles.containsKey(it) && !vm.cachedProfiles.containsKey(it) }
+        val handles = messages.mapNotNull {
+            val u = it.username
+            val match = Regex("""\(@([^)]+)\)""").find(u)
+            val h = if (match != null) match.groupValues[1].trim()
+            else if (u.startsWith("@")) u.removePrefix("@").trim()
+            else null
+            h?.takeIf { hh -> !senderProfiles.containsKey(hh.lowercase()) && !vm.cachedProfiles.containsKey(hh.lowercase()) }
+        }.filter { it.isNotBlank() }
+
+        if (userIds.isEmpty() && handles.isEmpty()) return@LaunchedEffect
+
+        withContext(Dispatchers.IO) {
+            try {
+                val byIds = if (userIds.isNotEmpty()) vm.supabaseRepo.getProfilesByIds(userIds) else emptyMap()
+                val byUsernames = if (handles.isNotEmpty()) vm.supabaseRepo.getProfilesByUsernames(handles) else emptyMap()
+                val combined = byIds + byUsernames
+                if (combined.isNotEmpty()) {
+                    combined.values.forEach { vm.cacheProfile(it) }
+                    withContext(Dispatchers.Main) {
+                        senderProfiles = senderProfiles + combined
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     // Load messages from Supabase
     suspend fun fetchPosts(channelId: String): List<CommunityMessage> {
         return withContext(Dispatchers.IO) {
             try {
                 val client = OkHttpClient()
                 val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&select=*&order=created_at.asc&limit=150"
+                val token = vm.supabaseRepo.getAuthToken()
+                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                 val request = Request.Builder()
                     .url(url)
                     .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .header("Authorization", authHeader)
                     .build()
                 val response = client.newCall(request).execute()
                 val body = response.body?.string() ?: ""
@@ -383,21 +934,24 @@ fun CommunityScreen(
                         list.add(
                             CommunityMessage(
                                 id = obj.optString("id", UUID.randomUUID().toString()),
-                                userId = obj.optString("user_id").takeIf { it.isNotBlank() },
+                                userId = obj.optNullableString("user_id"),
                                 username = obj.optString("username", "Otaku"),
-                                avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() },
-                                frame = obj.optString("frame").takeIf { it.isNotBlank() },
+                                avatarUrl = obj.optNullableString("avatar_url"),
+                                frame = obj.optNullableString("frame"),
                                 category = obj.optString("category", channelId),
                                 title = obj.optString("title", ""),
                                 content = obj.optString("content", ""),
-                                animeId = obj.optString("anime_id").takeIf { it.isNotBlank() },
-                                animeTitle = obj.optString("anime_title").takeIf { it.isNotBlank() },
-                                animeImage = obj.optString("anime_image").takeIf { it.isNotBlank() },
+                                animeId = obj.optNullableString("anime_id"),
+                                animeTitle = obj.optNullableString("anime_title"),
+                                animeImage = obj.optNullableString("anime_image"),
                                 likes = obj.optInt("likes", 0),
                                 isLikedByMe = likedMsgIds[obj.optString("id")] == true,
                                 pinned = obj.optBoolean("pinned", false),
                                 edited = obj.optBoolean("edited", false),
-                                createdAt = obj.optString("created_at", "")
+                                createdAt = obj.optString("created_at", ""),
+                                replyTo = obj.optNullableString("reply_to"),
+                                replyName = obj.optJSONObject("reply_snap")?.optNullableString("name"),
+                                replyText = obj.optJSONObject("reply_snap")?.optNullableString("text")
                             )
                         )
                     }
@@ -411,25 +965,79 @@ fun CommunityScreen(
         }
     }
 
-    // Polling effect every 4s
+    // Reaction counts for the channel (null = RPC missing / network error: keep what we have)
+    suspend fun fetchReactions(channelId: String): Map<String, List<CmReaction>>? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val token = vm.supabaseRepo.getAuthToken()
+                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
+                val body = JSONObject().put("p_category", channelId).toString().toRequestBody("application/json".toMediaTypeOrNull())
+                val request = Request.Builder()
+                    .url("${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/get_community_reactions")
+                    .post(body)
+                    .header("apikey", SupabaseManager.ANON_KEY)
+                    .header("Authorization", authHeader)
+                    .build()
+                cmHttp.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) return@withContext null
+                    val arr = JSONArray(text)
+                    val map = mutableMapOf<String, MutableList<CmReaction>>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        map.getOrPut(o.getString("post_id")) { mutableListOf() }
+                            .add(CmReaction(o.getString("emoji"), o.optInt("n", 0), o.optBoolean("mine", false)))
+                    }
+                    map
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    // Initial channel load
     LaunchedEffect(selectedChannelId) {
         isLoading = true
+        reactions = emptyMap()
+        replyTarget = null
         val initial = fetchPosts(selectedChannelId)
         messages = initial
         isLoading = false
-        if (initial.isNotEmpty()) {
-            delay(80)
-            listState.scrollToItem(initial.size - 1)
-        }
+        fetchReactions(selectedChannelId)?.let { reactions = it }
+    }
 
+    // Scroll to bottom on initial channel load or when rows change
+    var initialScrolledForChannel by remember(selectedChannelId) { mutableStateOf(false) }
+    LaunchedEffect(rows.size, selectedChannelId) {
+        if (rows.isNotEmpty() && !initialScrolledForChannel) {
+            delay(50)
+            listState.scrollToItem(rows.size - 1)
+            initialScrolledForChannel = true
+        }
+    }
+
+    // Polling effect every 4s - Diff checked to prevent list jitter & auto-scroll jumps
+    LaunchedEffect(selectedChannelId) {
         while (isActive) {
             delay(4000)
             val updated = fetchPosts(selectedChannelId)
+            val rx = fetchReactions(selectedChannelId)
+            if (rx != null && reactBusy == 0) reactions = rx
             if (updated.isNotEmpty()) {
-                val wasAtBottom = !listState.canScrollForward
-                messages = updated
-                if (wasAtBottom) {
-                    listState.animateScrollToItem(updated.size - 1)
+                val currentReal = messages.filter { !it.isPending }
+                val hasChanged = cmSig(updated) != cmSig(currentReal)
+                if (hasChanged) {
+                    val wasAtBottom = !listState.canScrollForward
+                    val pending = messages.filter { it.isPending && updated.none { u -> u.id == it.id } }
+                    messages = updated + pending
+                    if (wasAtBottom && updated.size > currentReal.size) {
+                        delay(60)
+                        val newRows = buildRows(messages)
+                        if (newRows.isNotEmpty()) {
+                            listState.animateScrollToItem(newRows.size - 1)
+                        }
+                    }
                 }
             }
         }
@@ -450,12 +1058,14 @@ fun CommunityScreen(
                 val payload = JSONObject().apply {
                     put("target_post_id", msg.id)
                 }
+                val token = vm.supabaseRepo.getAuthToken()
+                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                 val reqBody = payload.toString().toRequestBody("application/json".toMediaTypeOrNull())
                 val request = Request.Builder()
                     .url(url)
                     .post(reqBody)
                     .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .header("Authorization", authHeader)
                     .build()
                 client.newCall(request).execute()
             } catch (_: Exception) {}
@@ -464,11 +1074,22 @@ fun CommunityScreen(
 
     // Send message action
     fun sendMessage() {
-        val content = inputText.trim()
-        if (content.isBlank() || isSending) return
+        val rawContent = inputText.trim()
+        if (rawContent.isBlank() && selectedGifItem == null) return
+        if (isSending) return
         isSending = true
 
+        val content = if (selectedGifItem != null) {
+            val g = selectedGifItem!!
+            val enc = "[GIF|${g.url}|${g.title}] $rawContent".trim()
+            selectedGifItem = null
+            enc
+        } else {
+            rawContent
+        }
+
         val currentTag = taggedAnime
+        val currentReply = replyTarget
         val tempId = "temp-${System.currentTimeMillis()}"
         val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
@@ -476,8 +1097,8 @@ fun CommunityScreen(
 
         val optimisticMsg = CommunityMessage(
             id = tempId,
-            userId = userProfile.username.ifBlank { null },
-            username = myUsername,
+            userId = currentUserId,
+            username = formattedAuthor,
             avatarUrl = myAvatar,
             frame = myFrame,
             category = selectedChannelId,
@@ -490,54 +1111,76 @@ fun CommunityScreen(
             isLikedByMe = false,
             pinned = false,
             edited = false,
-            createdAt = nowIso
+            createdAt = nowIso,
+            isPending = true,
+            replyTo = currentReply?.id,
+            replyName = currentReply?.let { nameOf(it) },
+            replyText = currentReply?.let { cmPreview(it.content) }
         )
 
         messages = messages + optimisticMsg
         inputText = ""
         taggedAnime = null
+        replyTarget = null
 
         scope.launch {
-            listState.animateScrollToItem(messages.size - 1)
+            val newRows = buildRows(messages)
+            if (newRows.isNotEmpty()) {
+                listState.scrollToItem(newRows.size - 1)
+            }
             val success = withContext(Dispatchers.IO) {
                 try {
                     val client = OkHttpClient()
                     val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts"
                     val payload = JSONObject().apply {
+                        if (!currentUserId.isNullOrBlank()) {
+                            put("user_id", currentUserId)
+                        }
                         put("title", optimisticMsg.title)
                         put("content", content)
-                        put("username", myUsername)
-                        put("avatar_url", myAvatar ?: JSONObject.NULL)
-                        put("frame", myFrame ?: JSONObject.NULL)
+                        put("username", formattedAuthor)
+                        put("avatar_url", if (myAvatar != null) myAvatar else JSONObject.NULL)
+                        put("frame", if (myFrame != null) myFrame else JSONObject.NULL)
                         put("category", selectedChannelId)
-                        put("anime_title", currentTag?.title ?: JSONObject.NULL)
-                        put("anime_id", currentTag?.id?.toString() ?: JSONObject.NULL)
-                        put("anime_image", currentTag?.cover ?: JSONObject.NULL)
+                        put("anime_title", if (currentTag?.title != null) currentTag.title else JSONObject.NULL)
+                        put("anime_id", if (currentTag?.id != null) currentTag.id.toString() else JSONObject.NULL)
+                        put("anime_image", if (currentTag?.cover != null) currentTag.cover else JSONObject.NULL)
                         put("likes", 0)
                         put("pinned", false)
                         put("edited", false)
+                        if (currentReply != null) {
+                            put("reply_to", currentReply.id)
+                            put("reply_snap", JSONObject().put("name", nameOf(currentReply)).put("text", cmPreview(currentReply.content)))
+                        }
                     }
+                    val token = vm.supabaseRepo.getAuthToken()
+                    val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                     val reqBody = payload.toString().toRequestBody("application/json".toMediaTypeOrNull())
                     val request = Request.Builder()
                         .url(url)
                         .post(reqBody)
                         .header("apikey", SupabaseManager.ANON_KEY)
-                        .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                        .header("Authorization", authHeader)
                         .header("Prefer", "return=representation")
                         .build()
                     val response = client.newCall(request).execute()
-                    response.isSuccessful
-                } catch (_: Exception) {
+                    val ok = response.isSuccessful
+                    if (!ok) {
+                        android.util.Log.e("CommunityScreen", "Send post failed: code=${response.code} body=${response.body?.string()}")
+                    }
+                    ok
+                } catch (e: Exception) {
+                    android.util.Log.e("CommunityScreen", "Send post exception", e)
                     false
                 }
             }
             isSending = false
             if (!success) {
-                Toast.makeText(context, "Could not send message", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Could not send message. Please log in.", Toast.LENGTH_SHORT).show()
                 messages = messages.filter { it.id != tempId }
-                inputText = content
+                inputText = rawContent
+                replyTarget = currentReply
             } else {
-                // Refresh to get server timestamps
                 val refreshed = fetchPosts(selectedChannelId)
                 if (refreshed.isNotEmpty()) messages = refreshed
             }
@@ -551,11 +1194,13 @@ fun CommunityScreen(
             try {
                 val client = OkHttpClient()
                 val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?id=eq.${msg.id}"
+                val token = vm.supabaseRepo.getAuthToken()
+                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                 val request = Request.Builder()
                     .url(url)
                     .delete()
                     .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .header("Authorization", authHeader)
                     .build()
                 client.newCall(request).execute()
             } catch (_: Exception) {}
@@ -576,6 +1221,8 @@ fun CommunityScreen(
             try {
                 val client = OkHttpClient()
                 val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?id=eq.${msg.id}"
+                val token = vm.supabaseRepo.getAuthToken()
+                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
                 val payload = JSONObject().apply {
                     put("content", trimmed)
                     put("edited", true)
@@ -585,7 +1232,7 @@ fun CommunityScreen(
                     .url(url)
                     .patch(reqBody)
                     .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                    .header("Authorization", authHeader)
                     .build()
                 client.newCall(request).execute()
             } catch (_: Exception) {}
@@ -593,7 +1240,55 @@ fun CommunityScreen(
         }
     }
 
-    val rows = remember(messages) { buildRows(messages) }
+    // Toggle an emoji reaction (optimistic; rolled back if the request fails)
+    fun onReact(msg: CommunityMessage, emoji: String) {
+        if (msg.isPending) return
+        val token = vm.supabaseRepo.getAuthToken()
+        if (token.isNullOrBlank()) {
+            Toast.makeText(context, "Log in to react", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val had = reactions[msg.id]?.any { it.emoji == emoji && it.mine } == true
+        reactions = reactions + (msg.id to cmBump(reactions[msg.id], emoji, !had))
+        reactBusy++
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val base = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_reactions"
+                    val builder = if (!had) {
+                        val body = JSONObject().put("post_id", msg.id).put("emoji", emoji).toString().toRequestBody("application/json".toMediaTypeOrNull())
+                        Request.Builder().url(base).post(body).header("Prefer", "return=minimal")
+                    } else {
+                        val uid = if (!currentUserId.isNullOrBlank()) "&user_id=eq.$currentUserId" else ""
+                        Request.Builder().url("$base?post_id=eq.${Uri.encode(msg.id)}&emoji=eq.${Uri.encode(emoji)}$uid").delete()
+                    }
+                    val request = builder
+                        .header("apikey", SupabaseManager.ANON_KEY)
+                        .header("Authorization", "Bearer $token")
+                        .build()
+                    cmHttp.newCall(request).execute().use { it.isSuccessful || it.code == 409 }
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            reactBusy--
+            if (!ok) {
+                reactions = reactions + (msg.id to cmBump(reactions[msg.id], emoji, had))
+                Toast.makeText(context, "Could not react", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun jumpTo(id: String) {
+        val idx = rows.indexOfFirst { it is ChatRowItem.Message && it.msg.id == id }
+        if (idx < 0) return
+        scope.launch {
+            listState.animateScrollToItem(idx)
+            flashId = id
+            delay(1400)
+            if (flashId == id) flashId = null
+        }
+    }
 
     Box(
         modifier = modifier
@@ -603,180 +1298,121 @@ fun CommunityScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Ambient Radial Glow from Top matching Active Channel
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            activeChannel.tint.copy(alpha = 0.18f),
-                            activeChannel.tint.copy(alpha = 0.05f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header Top Bar
+            // Header Top Bar: Clean, minimal group chat header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardElevated)
-                            .border(1.dp, borderColor, CircleShape)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(activeChannel.tint.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = activeChannel.icon,
-                            contentDescription = null,
-                            tint = activeChannel.tint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                Spacer(Modifier.width(8.dp))
 
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "#${activeChannel.label}",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textPrimary
-                            )
-                        }
+                Column {
+                    Text(
+                        text = "Community",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textPrimary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
                         Text(
-                            text = activeChannel.desc,
-                            fontSize = 11.sp,
-                            color = textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "#${activeChannel.label}",
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = textMuted
                         )
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Spacer(Modifier.weight(1f))
+
+                // Leaderboard / Ranking Trophy Button - Clean Icon, No Box/Border
+                IconButton(
+                    onClick = { showLeaderboardSheet = true },
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    // Hall of Hunters ranking trophy button
-                    IconButton(
-                        onClick = { showLeaderboardSheet = true },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardElevated)
-                            .border(1.dp, Color(0xFFFFD700).copy(alpha = 0.55f), CircleShape)
-                    ) {
-                        Icon(
-                            Icons.Default.EmojiEvents,
-                            contentDescription = "Hall of Hunters",
-                            tint = Color(0xFFFFD700),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        Icons.Default.EmojiEvents,
+                        contentDescription = "Rankings & Leaderboard",
+                        tint = Color(0xFFFFD700),
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
 
-                    // Room pulse button
-                    IconButton(
-                        onClick = { showPulseSheet = true },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardElevated)
-                            .border(1.dp, borderColor, CircleShape)
-                    ) {
-                        Icon(
-                            Icons.Default.Groups,
-                            contentDescription = "Room pulse",
-                            tint = activeChannel.tint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                Spacer(Modifier.width(4.dp))
 
-                    // Refresh button
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                isLoading = true
-                                messages = fetchPosts(selectedChannelId)
-                                isLoading = false
-                            }
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardElevated)
-                            .border(1.dp, borderColor, CircleShape)
-                    ) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                // Room Pulse / Active Chatters Button - Clean Icon, No Box/Border
+                IconButton(
+                    onClick = { showPulseSheet = true },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Groups,
+                        contentDescription = "Room Pulse",
+                        tint = textPrimary,
+                        modifier = Modifier.size(23.dp)
+                    )
                 }
             }
 
             // Channel Selector Horizontal Pills
             LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 items(CHANNELS) { ch ->
-                    val isSel = ch.id == selectedChannelId
-                    val bgCol by animateColorAsState(if (isSel) ch.tint else cardElevated, label = "bgCol")
-                    val textCol by animateColorAsState(if (isSel) Color.White else textMuted, label = "textCol")
-
-                    Row(
+                    val isSelected = ch.id == selectedChannelId
+                    val activePillBrush = Brush.horizontalGradient(listOf(CM_CRIMSON_BRIGHT, CM_CRIMSON_DEEP))
+                    Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(bgCol)
-                            .border(1.dp, if (isSel) ch.tint else borderColor, CircleShape)
-                            .clickable { selectedChannelId = ch.id }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.background(activePillBrush, CircleShape)
+                                } else {
+                                    Modifier.background(cardElevated, CircleShape)
+                                }
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) CM_CRIMSON_EDGE.copy(alpha = 0.55f) else borderColor,
+                                CircleShape
+                            )
+                            .clickable {
+                                selectedChannelId = ch.id
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = ch.icon,
-                            contentDescription = null,
-                            tint = textCol,
-                            modifier = Modifier.size(13.dp)
-                        )
                         Text(
                             text = "#${ch.label}",
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                            color = textCol
+                            fontSize = 12.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color.White else textMuted
                         )
                     }
                 }
@@ -792,7 +1428,7 @@ fun CommunityScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (isLoading && messages.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = activeChannel.tint, strokeWidth = 2.dp)
+                        CircularProgressIndicator(color = CM_CRIMSON, strokeWidth = 2.dp)
                     }
                 } else if (messages.isEmpty()) {
                     // Empty state matching web lounge
@@ -807,13 +1443,14 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(activeChannel.tint.copy(alpha = 0.16f)),
+                                .background(CM_CRIMSON.copy(alpha = 0.14f))
+                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = activeChannel.icon,
                                 contentDescription = null,
-                                tint = activeChannel.tint,
+                                tint = CM_CRIMSON,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -887,18 +1524,92 @@ fun CommunityScreen(
 
                                 is ChatRowItem.Message -> {
                                     val msg = item.msg
-                                    val isMe = msg.username == myUsername || (msg.userId != null && msg.userId == userProfile.username)
+                                    val (authorName, authorHandle) = remember(msg.username) {
+                                        splitAuthor(msg.username)
+                                    }
+                                    val cleanHandle = (authorHandle ?: authorName).removePrefix("@").trim()
+
+                                    val myHandle = userProfile.username.removePrefix("@").trim()
+                                    val myName = userProfile.displayName.trim()
+                                    val isMe = (!currentUserId.isNullOrBlank() && msg.userId == currentUserId) ||
+                                            (myHandle.isNotBlank() && cleanHandle.equals(myHandle, ignoreCase = true)) ||
+                                            (myName.isNotBlank() && authorName.equals(myName, ignoreCase = true))
+
+                                    val senderProfile = if (isMe) {
+                                        null
+                                    } else {
+                                        msg.userId?.takeIf { it.isNotBlank() }?.let { senderProfiles[it] ?: vm.cachedProfiles[it] }
+                                            ?: senderProfiles[cleanHandle.lowercase()]
+                                            ?: vm.cachedProfiles[cleanHandle.lowercase()]
+                                    }
+
+                                    val liveAvatar = if (isMe) {
+                                        userProfile.avatarUrl.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
+                                    } else {
+                                        senderProfile?.avatarUrl?.takeIf { it.isNotBlank() }
+                                            ?: msg.avatarUrl?.takeIf { it.isNotBlank() && it != "null" }
+                                            ?: ANILIST_TMDB_AVATARS[0]
+                                    }
+
+                                    val liveFrame = if (isMe) {
+                                        userProfile.avatarDecorationId ?: userProfile.avatarFrameId
+                                    } else {
+                                        senderProfile?.frame ?: senderProfile?.avatarFrame ?: senderProfile?.avatarDecoration ?: msg.frame?.takeIf { it != "null" }
+                                    }
+
+                                    val liveTextEffect = if (isMe) {
+                                        userProfile.textEffectId
+                                    } else {
+                                        senderProfile?.equippedTextEffect ?: senderProfile?.textEffect
+                                    }
+
+                                    val liveFontStyle = if (isMe) {
+                                        userProfile.equippedFontStyle
+                                    } else {
+                                        senderProfile?.equippedFontStyle
+                                    }
+
+                                    val liveNameColor = if (isMe) {
+                                        userProfile.nameColor
+                                    } else {
+                                        senderProfile?.nameColor
+                                    }
+
+                                    val liveTag = if (isMe) {
+                                        userProfile.customTag?.takeIf { it.isNotBlank() && it != "null" && it != "none" }
+                                            ?: userProfile.equippedTitle?.takeIf { it.isNotBlank() && it != "null" && it != "Otaku" }
+                                            ?: userProfile.otakuRank?.takeIf { it.isNotBlank() && it != "Novice" }
+                                    } else {
+                                        senderProfile?.customTag?.takeIf { it.isNotBlank() && it != "null" && it != "none" }
+                                            ?: senderProfile?.equippedTitle?.takeIf { it.isNotBlank() && it != "null" && it != "Otaku" }
+                                            ?: senderProfile?.otakuRank?.takeIf { it.isNotBlank() && it != "Novice" }
+                                    }
+                                    val liveLevel = if (isMe) userProfile.level else (senderProfile?.level ?: 1)
+
+                                    val displayAuthorName = if (isMe) {
+                                        userProfile.displayName.ifBlank { "You" }
+                                    } else {
+                                        senderProfile?.displayName?.ifBlank { null } ?: authorName
+                                    }
+
+                                    val displayHandle = if (isMe) {
+                                        userProfile.username.removePrefix("@").ifBlank { "otaku" }
+                                    } else {
+                                        senderProfile?.username?.removePrefix("@") ?: cleanHandle
+                                    }
+
                                     val bubbleShape = RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = if (!isMe && item.last) 4.dp else 16.dp,
-                                        bottomEnd = if (isMe && item.last) 4.dp else 16.dp
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = if (!isMe && item.last) 4.dp else 18.dp,
+                                        bottomEnd = if (isMe && item.last) 4.dp else 18.dp
                                     )
 
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = if (item.first) 6.dp else 1.dp),
+                                            .alpha(if (msg.isPending) 0.55f else 1.0f)
+                                            .padding(top = if (item.first) 8.dp else 2.dp),
                                         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
                                     ) {
                                         // Sender Header (only on first message of cluster)
@@ -908,26 +1619,100 @@ fun CommunityScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = if (isMe) "${msg.username} (You)" else msg.username,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isMe) accent else textPrimary,
-                                                    modifier = Modifier.clickable {
-                                                        onOpenUserProfile?.invoke(msg.username)
+                                                if (isMe) {
+                                                    // Reversed order for self: (edited) -> Time -> Lv Badge -> Name
+                                                    if (msg.edited) {
+                                                        Text(
+                                                            text = "edited",
+                                                            fontSize = 9.sp,
+                                                            fontStyle = FontStyle.Italic,
+                                                            color = textMuted.copy(alpha = 0.6f)
+                                                        )
                                                     }
-                                                )
-                                                Text(
-                                                    text = formatTime(msg.createdAt),
-                                                    fontSize = 10.sp,
-                                                    color = textMuted
-                                                )
-                                                if (msg.edited) {
                                                     Text(
-                                                        text = "(edited)",
-                                                        fontSize = 9.5.sp,
-                                                        color = textMuted.copy(alpha = 0.8f)
+                                                        text = formatTime(msg.createdAt),
+                                                        fontSize = 10.sp,
+                                                        color = textMuted.copy(alpha = 0.75f)
                                                     )
+                                                    if (liveLevel > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(100))
+                                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                                                .border(
+                                                                    BorderStroke(0.6.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)),
+                                                                    RoundedCornerShape(100)
+                                                                )
+                                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "Lv $liveLevel",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                color = if (isDark) Color.White.copy(alpha = 0.82f) else textSecondary
+                                                            )
+                                                        }
+                                                    }
+                                                    TextEffectRenderer(
+                                                        text = displayAuthorName,
+                                                        effectId = liveTextEffect,
+                                                        fontId = liveFontStyle,
+                                                        colorId = liveNameColor,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable {
+                                                            onOpenUserProfile?.invoke(displayHandle)
+                                                        }
+                                                    )
+                                                } else {
+                                                    // Normal order for others: Name -> Lv Badge -> Time -> (edited)
+                                                    TextEffectRenderer(
+                                                        text = displayAuthorName,
+                                                        effectId = liveTextEffect,
+                                                        fontId = liveFontStyle,
+                                                        colorId = liveNameColor,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable {
+                                                            onOpenUserProfile?.invoke(displayHandle)
+                                                        }
+                                                    )
+                                                    if (liveLevel > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(100))
+                                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                                                .border(
+                                                                    BorderStroke(0.6.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)),
+                                                                    RoundedCornerShape(100)
+                                                                )
+                                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "Lv $liveLevel",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                color = if (isDark) Color.White.copy(alpha = 0.82f) else textSecondary
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = formatTime(msg.createdAt),
+                                                        fontSize = 10.sp,
+                                                        color = textMuted.copy(alpha = 0.75f)
+                                                    )
+                                                    if (msg.edited) {
+                                                        Text(
+                                                            text = "edited",
+                                                            fontSize = 9.sp,
+                                                            fontStyle = FontStyle.Italic,
+                                                            color = textMuted.copy(alpha = 0.6f)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -943,19 +1728,19 @@ fun CommunityScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(34.dp)
-                                                            .clickable { onOpenUserProfile?.invoke(msg.username) },
+                                                            .clickable { onOpenUserProfile?.invoke(displayHandle) },
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         SubcomposeAsyncImage(
-                                                            model = msg.avatarUrl ?: "https://s4.anilist.co/file/anilistcdn/character/large/b89361-tq8PQQ4MmF0M.png",
-                                                            contentDescription = msg.username,
+                                                            model = liveAvatar,
+                                                            contentDescription = displayAuthorName,
                                                             modifier = Modifier
                                                                 .size(28.dp)
                                                                 .clip(CircleShape),
                                                             contentScale = ContentScale.Crop
                                                         )
-                                                        if (!msg.frame.isNullOrBlank() && msg.frame != "none") {
-                                                            val frameUrl = if (msg.frame.startsWith("http")) msg.frame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${msg.frame}.png"
+                                                        if (!liveFrame.isNullOrBlank() && liveFrame != "none") {
+                                                            val frameUrl = if (liveFrame.startsWith("http")) liveFrame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${liveFrame}.png"
                                                             ApngDecorationImage(
                                                                 url = frameUrl,
                                                                 contentDescription = null,
@@ -969,42 +1754,85 @@ fun CommunityScreen(
                                                 Spacer(Modifier.width(6.dp))
                                             }
 
-                                            // Main Message Bubble
+                                            val segs = remember(msg.content) { parseCm(msg.content) }
+                                            val mediaOnly = msg.replyTo == null && msg.animeTitle.isNullOrBlank() && segs.isNotEmpty() && segs.all { it is CmSeg.Media }
+                                            val bubbleBrush = when {
+                                                mediaOnly -> Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                                                isMe -> Brush.linearGradient(listOf(CM_CRIMSON_BRIGHT, CM_CRIMSON_DEEP))
+                                                isDark -> Brush.linearGradient(listOf(Color(0xFF161820), Color(0xFF13151C)))
+                                                else -> Brush.linearGradient(listOf(Color.White, Color(0xFFF8F9FB)))
+                                            }
+                                            val bubbleBorder = when {
+                                                mediaOnly -> Color.Transparent
+                                                isMe -> CM_CRIMSON_EDGE.copy(alpha = 0.50f)
+                                                isDark -> Color(0x20FFFFFF)
+                                                else -> Color(0x16000000)
+                                            }
+                                            val msgTextColor = when {
+                                                isMe -> Color.White
+                                                isDark -> Color(0xFFF3F4F6)
+                                                else -> Color(0xFF0F172A)
+                                            }
+                                            val flashBorder by animateColorAsState(if (flashId == msg.id) CM_CRIMSON_EDGE else bubbleBorder, tween(300), label = "flash")
+
+                                            // Main Message Bubble - Balanced Crimson Red (user) & Graphite/Snow (others)
                                             Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth(0.82f)
+                                                    .widthIn(min = 40.dp, max = 290.dp)
                                                     .clip(bubbleShape)
-                                                    .background(
-                                                        if (isMe) {
-                                                            Brush.linearGradient(
-                                                                listOf(
-                                                                    accent.copy(alpha = 0.95f),
-                                                                    accent.copy(alpha = 0.78f)
-                                                                )
-                                                            )
-                                                        } else {
-                                                            SolidColor(cardElevated)
-                                                        }
-                                                    )
-                                                    .border(
-                                                        1.dp,
-                                                        if (isMe) accent.copy(alpha = 0.4f) else borderColor,
-                                                        bubbleShape
-                                                    )
+                                                    .background(bubbleBrush, bubbleShape)
+                                                    .border(1.dp, flashBorder, bubbleShape)
                                                     .combinedClickable(
                                                         onClick = {},
+                                                        onLongClick = {
+                                                            if (!msg.isPending) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                menuMsg = msg
+                                                            }
+                                                        },
                                                         onDoubleClick = { onLikePost(msg) }
                                                     )
-                                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                                    .padding(horizontal = if (mediaOnly) 4.dp else 13.dp, vertical = if (mediaOnly) 4.dp else 9.dp)
                                             ) {
-                                                // Attached Show Card
-                                                if (!msg.animeTitle.isNullOrBlank()) {
+                                                // Reply quote
+                                                if (msg.replyTo != null) {
+                                                    val target = messages.firstOrNull { it.id == msg.replyTo }
+                                                    CmReplyQuote(
+                                                        name = if (target != null) nameOf(target) else msg.replyName ?: "Message",
+                                                        text = if (target != null) cmPreview(target.content) else msg.replyText ?: "Original message",
+                                                        accent = CM_CRIMSON,
+                                                        isMe = isMe,
+                                                        onClick = if (target != null) ({ jumpTo(target.id) }) else null
+                                                    )
+                                                }
+
+                                                // Attached Show Card (ONLY when real anime title is present)
+                                                val attachedShow = msg.animeTitle?.takeIf {
+                                                    it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+                                                }
+                                                if (attachedShow != null) {
+                                                    val cardBg = when {
+                                                        isMe -> Color.Black.copy(alpha = 0.22f)
+                                                        isDark -> Color.White.copy(alpha = 0.06f)
+                                                        else -> Color.Black.copy(alpha = 0.05f)
+                                                    }
+                                                    val cardTextColor = when {
+                                                        isMe -> Color.White
+                                                        isDark -> Color.White
+                                                        else -> Color(0xFF0F172A)
+                                                    }
+                                                    val cardSubColor = when {
+                                                        isMe -> Color.White.copy(alpha = 0.80f)
+                                                        isDark -> Color.White.copy(alpha = 0.70f)
+                                                        else -> Color(0xFF475569)
+                                                    }
+                                                    val cardWatchColor = if (isMe) Color.White.copy(alpha = 0.94f) else CM_CRIMSON
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .padding(bottom = 6.dp)
                                                             .clip(RoundedCornerShape(8.dp))
-                                                            .background(Color.Black.copy(alpha = 0.35f))
+                                                            .background(cardBg)
                                                             .clickable {
                                                                 msg.animeId?.toIntOrNull()?.let { id ->
                                                                     onAnimeClick?.invoke(id)
@@ -1013,12 +1841,13 @@ fun CommunityScreen(
                                                             .padding(6.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        if (!msg.animeImage.isNullOrBlank()) {
+                                                        val showImg = msg.animeImage?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                                                        if (showImg != null) {
                                                             AsyncImage(
-                                                                model = msg.animeImage,
-                                                                contentDescription = msg.animeTitle,
+                                                                model = showImg,
+                                                                contentDescription = attachedShow,
                                                                 modifier = Modifier
-                                                                    .size(width = 32.dp, height = 44.dp)
+                                                                    .size(width = 30.dp, height = 42.dp)
                                                                     .clip(RoundedCornerShape(4.dp)),
                                                                 contentScale = ContentScale.Crop
                                                             )
@@ -1028,13 +1857,13 @@ fun CommunityScreen(
                                                             Text(
                                                                 text = if (msg.category == "Recommendations") "Recommended" else "Talking about",
                                                                 fontSize = 9.5.sp,
-                                                                color = Color.White.copy(alpha = 0.75f)
+                                                                color = cardSubColor
                                                             )
                                                             Text(
-                                                                text = msg.animeTitle,
+                                                                text = attachedShow,
                                                                 fontSize = 12.sp,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = Color.White,
+                                                                color = cardTextColor,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
@@ -1045,47 +1874,65 @@ fun CommunityScreen(
                                                                 Icon(
                                                                     Icons.Default.PlayArrow,
                                                                     contentDescription = null,
-                                                                    tint = Color.White,
+                                                                    tint = cardWatchColor,
                                                                     modifier = Modifier.size(10.dp)
                                                                 )
                                                                 Text(
                                                                     text = "Watch on Zenkai",
                                                                     fontSize = 10.sp,
                                                                     fontWeight = FontWeight.SemiBold,
-                                                                    color = Color.White
+                                                                    color = cardWatchColor
                                                                 )
                                                             }
                                                         }
                                                     }
                                                 }
 
-                                                // Message Text with Spoiler Parsing
-                                                CommunityMessageRichText(
-                                                    content = msg.content,
-                                                    msgId = msg.id,
-                                                    isMe = isMe,
-                                                    revealedSpoilers = revealedSpoilers,
-                                                    textColor = if (isMe) Color.White else textPrimary
-                                                )
+                                                // Text (spoilers), GIFs, photos, videos and links
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    segs.forEachIndexed { i, seg ->
+                                                        when (seg) {
+                                                            is CmSeg.Text -> CommunityMessageRichText(
+                                                                content = seg.v.trim(),
+                                                                msgId = "${msg.id}-$i",
+                                                                isMe = isMe,
+                                                                revealedSpoilers = revealedSpoilers,
+                                                                textColor = msgTextColor
+                                                            )
+                                                            is CmSeg.Media -> CmMediaBlock(seg)
+                                                            is CmSeg.Link -> Text(
+                                                                text = seg.url,
+                                                                fontSize = 12.5.sp,
+                                                                color = if (isMe) Color(0xFFFDE8EA) else Color(0xFFF87171),
+                                                                textDecoration = TextDecoration.Underline,
+                                                                modifier = Modifier.clickable {
+                                                                    cmOpenUrl(context, seg.url)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
 
                                             if (isMe) {
                                                 Spacer(Modifier.width(6.dp))
                                                 if (item.last) {
                                                     Box(
-                                                        modifier = Modifier.size(34.dp),
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clickable { onOpenUserProfile?.invoke(displayHandle) },
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         SubcomposeAsyncImage(
-                                                            model = myAvatar ?: "https://s4.anilist.co/file/anilistcdn/character/large/b89361-tq8PQQ4MmF0M.png",
-                                                            contentDescription = myUsername,
+                                                            model = liveAvatar,
+                                                            contentDescription = displayAuthorName,
                                                             modifier = Modifier
                                                                 .size(28.dp)
                                                                 .clip(CircleShape),
                                                             contentScale = ContentScale.Crop
                                                         )
-                                                        if (!myFrame.isNullOrBlank() && myFrame != "none") {
-                                                            val frameUrl = if (myFrame.startsWith("http")) myFrame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${myFrame}.png"
+                                                        if (!liveFrame.isNullOrBlank() && liveFrame != "none") {
+                                                            val frameUrl = if (liveFrame.startsWith("http")) liveFrame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${liveFrame}.png"
                                                             ApngDecorationImage(
                                                                 url = frameUrl,
                                                                 contentDescription = null,
@@ -1099,60 +1946,54 @@ fun CommunityScreen(
                                             }
                                         }
 
-                                        // Actions & Reactions below the bubble
+                                        // Like + emoji reactions (aligned under bubble)
+                                        val rlist = (reactions[msg.id] ?: emptyList()).sortedWith(
+                                            compareByDescending<CmReaction> { it.count }.thenBy { r -> CM_REACTIONS.indexOfFirst { it.e == r.emoji } }
+                                        )
                                         Row(
                                             modifier = Modifier
-                                                .padding(horizontal = if (isMe) 40.dp else 40.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = if (isMe) 8.dp else 40.dp,
+                                                    end = if (isMe) 40.dp else 8.dp,
+                                                    top = 2.dp,
+                                                    bottom = 2.dp
+                                                ),
+                                            horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // Like reaction pill
                                             Row(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(if (msg.isLikedByMe) Color(0xFFF43F5E).copy(alpha = 0.15f) else Color.Transparent)
-                                                    .clickable { onLikePost(msg) }
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(
-                                                    imageVector = if (msg.isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                                    contentDescription = "Like",
-                                                    tint = if (msg.isLikedByMe) Color(0xFFF43F5E) else textMuted,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                if (msg.likes > 0) {
-                                                    Text(
-                                                        text = "${msg.likes}",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (msg.isLikedByMe) Color(0xFFF43F5E) else textMuted
+                                                CmPill(selected = msg.isLikedByMe, tint = CM_CRIMSON, border = borderColor, onClick = { onLikePost(msg) }) {
+                                                    Icon(
+                                                        imageVector = if (msg.isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                        contentDescription = "Like",
+                                                        tint = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted,
+                                                        modifier = Modifier.size(13.dp)
                                                     )
+                                                    if (msg.likes > 0) {
+                                                        Text(
+                                                            text = "${msg.likes}",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted
+                                                        )
+                                                    }
                                                 }
-                                            }
-
-                                            // Edit & Delete for own messages
-                                            if (isMe) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Edit,
-                                                    contentDescription = "Edit",
-                                                    tint = textMuted,
-                                                    modifier = Modifier
-                                                        .size(14.dp)
-                                                        .clickable {
-                                                            editingMessage = msg
-                                                            editTextValue = msg.content
-                                                        }
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = "Delete",
-                                                    tint = textMuted,
-                                                    modifier = Modifier
-                                                        .size(14.dp)
-                                                        .clickable { deletePost(msg) }
-                                                )
+                                                rlist.forEach { r ->
+                                                    CmPill(selected = r.mine, tint = CM_CRIMSON, border = borderColor, onClick = { onReact(msg, r.emoji) }) {
+                                                        CmEmojiIcon(r.emoji, 14.dp)
+                                                        Text(
+                                                            text = "${r.count}",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (r.mine) textPrimary else textMuted
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1181,8 +2022,8 @@ fun CommunityScreen(
                             .border(1.dp, borderColor, CircleShape)
                             .clickable {
                                 scope.launch {
-                                    if (messages.isNotEmpty()) {
-                                        listState.animateScrollToItem(messages.size - 1)
+                                    if (rows.isNotEmpty()) {
+                                        listState.animateScrollToItem(rows.size - 1)
                                     }
                                 }
                             }
@@ -1195,7 +2036,7 @@ fun CommunityScreen(
                             Icon(
                                 Icons.Default.ArrowDownward,
                                 contentDescription = null,
-                                tint = activeChannel.tint,
+                                tint = CM_CRIMSON,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -1209,251 +2050,301 @@ fun CommunityScreen(
                 }
             }
 
-            // Bottom Composer Bar
+            // Bottom Composer Dock - Sleek floating pill composer with balanced Crimson send action
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(cardElevated)
-                    .border(0.8.dp, borderColor, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .background(pageBg.copy(alpha = 0.98f))
             ) {
-                // Attached Tagged Show Preview
-                if (taggedAnime != null) {
-                    val show = taggedAnime!!
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(activeChannel.tint.copy(alpha = 0.12f))
-                            .border(1.dp, activeChannel.tint.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                HorizontalDivider(color = borderColor.copy(alpha = 0.45f), thickness = 0.75.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    val previewSurface = if (isDark) Color(0xFF161923) else Color(0xFFECEEF3)
+                    val previewBorder = borderColor.copy(alpha = 0.75f)
+
+                    // Replying-to bar
+                    replyTarget?.let { rt ->
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 7.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(previewSurface)
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(12.dp))
+                                .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AsyncImage(
-                                model = show.cover,
-                                contentDescription = show.title,
-                                modifier = Modifier
-                                    .size(width = 24.dp, height = 34.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-                            Column {
-                                Text(
-                                    text = if (selectedChannelId == "Recommendations") "Recommending" else "Talking about",
-                                    fontSize = 9.5.sp,
-                                    color = textMuted
+                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = CM_CRIMSON, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Replying to ${nameOf(rt)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(cmPreview(rt.content), fontSize = 11.sp, color = textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { replyTarget = null }, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel reply", tint = textMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+
+                    // Attached Tagged Show Preview
+                    if (taggedAnime != null) {
+                        val show = taggedAnime!!
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 7.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(previewSurface)
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                AsyncImage(
+                                    model = show.cover,
+                                    contentDescription = show.title,
+                                    modifier = Modifier
+                                        .size(width = 22.dp, height = 30.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Column {
+                                    Text(
+                                        text = if (selectedChannelId == "Recommendations") "Recommending" else "Talking about",
+                                        fontSize = 9.sp,
+                                        color = CM_CRIMSON_EDGE
+                                    )
+                                    Text(
+                                        text = show.title,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { taggedAnime = null },
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove tag", tint = textMuted, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+
+                    // Attached GIF Preview
+                    if (selectedGifItem != null) {
+                        val gif = selectedGifItem!!
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 7.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(previewSurface)
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                AsyncImage(
+                                    model = gif.previewUrl,
+                                    contentDescription = gif.title,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    contentScale = ContentScale.Crop
                                 )
                                 Text(
-                                    text = show.title,
-                                    fontSize = 12.sp,
+                                    text = "GIF: ${gif.title.ifBlank { "Anime GIF" }}",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            IconButton(
+                                onClick = { selectedGifItem = null },
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove GIF", tint = textMuted, modifier = Modifier.size(14.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { taggedAnime = null },
-                            modifier = Modifier.size(24.dp)
+                    }
+
+                    val canSend = (inputText.isNotBlank() || selectedGifItem != null) && !isSending
+                    val composerBg = if (isDark) Color(0xFF14161E) else Color(0xFFF1F3F7)
+                    val composerBorder by animateColorAsState(
+                        targetValue = if (canSend) CM_CRIMSON.copy(alpha = 0.65f) else borderColor.copy(alpha = 0.85f),
+                        animationSpec = tween(180),
+                        label = "cmComposerBorder"
+                    )
+                    val sendSrc = remember { MutableInteractionSource() }
+                    val sendPressed by sendSrc.collectIsPressedAsState()
+                    val sendScale by animateFloatAsState(
+                        targetValue = if (sendPressed) 0.90f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "cmSendScale"
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(composerBg)
+                            .border(1.dp, composerBorder, RoundedCornerShape(28.dp))
+                            .padding(start = 6.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (taggedAnime != null) CM_CRIMSON.copy(alpha = 0.16f)
+                                    else Color.Transparent
+                                )
+                                .clickable { showTagSheet = true },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Remove tag", tint = textMuted, modifier = Modifier.size(15.dp))
-                        }
-                    }
-                }
-
-                // Helper Action Buttons: Tag Anime, Spoiler, Spin a Topic, Emojis
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // Tag a show button
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (taggedAnime != null) activeChannel.tint.copy(alpha = 0.18f) else Color.Transparent)
-                            .border(1.dp, if (taggedAnime != null) activeChannel.tint else borderColor, CircleShape)
-                            .clickable { showTagSheet = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Movie,
-                            contentDescription = null,
-                            tint = if (taggedAnime != null) activeChannel.tint else textMuted,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (taggedAnime != null) "Change show" else "Tag a show",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (taggedAnime != null) activeChannel.tint else textMuted
-                        )
-                    }
-
-                    // Spoiler wrapper button
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .border(1.dp, borderColor, CircleShape)
-                            .clickable {
-                                inputText = if (inputText.isNotBlank()) "||$inputText||" else "||spoiler||"
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.VisibilityOff,
-                            contentDescription = null,
-                            tint = textMuted,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "Spoiler",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textMuted
-                        )
-                    }
-
-                    // Spin topic button
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .border(1.dp, borderColor, CircleShape)
-                            .clickable {
-                                val pool = activeChannel.starters.filter { it != inputText }
-                                if (pool.isNotEmpty()) {
-                                    inputText = pool.random()
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Shuffle,
-                            contentDescription = null,
-                            tint = textMuted,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "Spin",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textMuted
-                        )
-                    }
-
-                    // Quick emojis row
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) {
-                        items(EMOJIS) { em ->
-                            Text(
-                                text = em,
-                                fontSize = 14.sp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        if (inputText.length < MAX_MSG_LEN) {
-                                            inputText += em
-                                        }
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Text Input and Send Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(pageBg)
-                            .border(1.dp, borderColor, RoundedCornerShape(20.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        if (inputText.isEmpty()) {
-                            Text(
-                                text = "Message #${activeChannel.label}…",
-                                fontSize = 13.sp,
-                                color = textMuted
-                            )
-                        }
-                        BasicTextField(
-                            value = inputText,
-                            onValueChange = {
-                                if (it.length <= MAX_MSG_LEN) inputText = it
-                            },
-                            textStyle = TextStyle(
-                                fontSize = 13.sp,
-                                color = textPrimary
-                            ),
-                            cursorBrush = SolidColor(activeChannel.tint),
-                            maxLines = 4,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-                        )
-                    }
-
-                    if (inputText.length > MAX_MSG_LEN - 100) {
-                        Text(
-                            text = "${MAX_MSG_LEN - inputText.length}",
-                            fontSize = 10.5.sp,
-                            color = if (inputText.length >= MAX_MSG_LEN) Color.Red else textMuted
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (inputText.isNotBlank()) activeChannel.tint else cardElevated)
-                            .border(1.dp, if (inputText.isNotBlank()) activeChannel.tint else borderColor, CircleShape)
-                            .clickable(enabled = inputText.isNotBlank() && !isSending) {
-                                sendMessage()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSending) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        } else {
                             Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = if (inputText.isNotBlank()) Color.White else textMuted,
-                                modifier = Modifier.size(17.dp)
+                                imageVector = Icons.Default.Movie,
+                                contentDescription = "Tag a show",
+                                tint = if (taggedAnime != null) CM_CRIMSON_EDGE else textMuted,
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 2.dp, end = 4.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (selectedGifItem != null) CM_CRIMSON.copy(alpha = 0.16f)
+                                    else if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f)
+                                )
+                                .border(
+                                    width = 0.9.dp,
+                                    color = if (selectedGifItem != null) CM_CRIMSON.copy(alpha = 0.7f) else borderColor.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(7.dp)
+                                )
+                                .clickable { showGifPicker = true }
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "GIF",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (selectedGifItem != null) CM_CRIMSON_EDGE else textSecondary
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (inputText.isEmpty()) {
+                                Text(
+                                    text = "Message #${activeChannel.label}…",
+                                    color = textMuted,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = inputText,
+                                onValueChange = { if (it.length <= MAX_MSG_LEN) inputText = it },
+                                textStyle = TextStyle(
+                                    color = textPrimary,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp
+                                ),
+                                cursorBrush = SolidColor(CM_CRIMSON),
+                                maxLines = 5,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
+                            )
+                        }
+
+                        val sendBgBrush = if (canSend || isSending) {
+                            Brush.linearGradient(listOf(CM_CRIMSON_BRIGHT, CM_CRIMSON_DEEP))
+                        } else {
+                            val idle = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
+                            Brush.linearGradient(listOf(idle, idle))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .graphicsLayer { scaleX = sendScale; scaleY = sendScale }
+                                .clip(CircleShape)
+                                .background(sendBgBrush, CircleShape)
+                                .border(
+                                    width = 0.9.dp,
+                                    color = if (canSend || isSending) CM_CRIMSON_EDGE.copy(alpha = 0.55f) else borderColor.copy(alpha = 0.4f),
+                                    shape = CircleShape
+                                )
+                                .clickable(
+                                    interactionSource = sendSrc,
+                                    indication = null,
+                                    enabled = canSend
+                                ) { sendMessage() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                CmSendPlaneIcon(
+                                    tint = if (canSend) Color.White else textMuted.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------- Long-press message menu
+    menuMsg?.let { mm ->
+        CmMessageMenu(
+            mine = isMineMsg(mm),
+            preview = cmPreview(mm.content),
+            myReacts = reactions[mm.id].orEmpty().filter { it.mine }.map { it.emoji }.toSet(),
+            onDismiss = { menuMsg = null },
+            onReact = { e -> menuMsg = null; onReact(mm, e) },
+            onReply = { menuMsg = null; replyTarget = mm },
+            onCopy = {
+                menuMsg = null
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("message", mm.content))
+                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+            },
+            onEdit = { menuMsg = null; editingMessage = mm; editTextValue = mm.content },
+            onUnsend = { menuMsg = null; deletePost(mm) }
+        )
     }
 
     // ------------------------------------------------------------- Hall of Hunters Leaderboard Sheet
@@ -1463,6 +2354,10 @@ fun CommunityScreen(
             onOpenUserProfile = { username ->
                 showLeaderboardSheet = false
                 onOpenUserProfile?.invoke(username)
+            },
+            onOpenAscension = {
+                showLeaderboardSheet = false
+                onOpenAscension?.invoke()
             },
             myUserId = userProfile.id,
             myUsername = myUsername
@@ -1571,6 +2466,17 @@ fun CommunityScreen(
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------- GIF Picker Sheet
+    if (showGifPicker) {
+        GifPickerModal(
+            onDismiss = { showGifPicker = false },
+            onSelectGif = { gif ->
+                selectedGifItem = gif
+                showGifPicker = false
+            }
+        )
     }
 }
 
@@ -1810,7 +2716,7 @@ private fun RoomPulseContent(
             ) {
                 Column {
                     Text(
-                        text = "\"${mostLovedMsg.content}\"",
+                        text = "\"${cmPreview(mostLovedMsg.content)}\"",
                         fontSize = 13.sp,
                         color = textSecondary,
                         lineHeight = 18.sp,
@@ -2030,15 +2936,32 @@ private fun TagShowSheetContent(
     var results by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
 
+    // Initial popular/trending suggestions when query is empty
+    LaunchedEffect(Unit) {
+        if (query.isBlank()) {
+            val cached = vm.trending.ifEmpty { vm.popular }.take(15)
+            if (cached.isNotEmpty()) {
+                results = cached
+            } else {
+                isSearching = true
+                results = vm.searchAniListAnime("").ifEmpty {
+                    vm.popular.take(15)
+                }
+                isSearching = false
+            }
+        }
+    }
+
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.isBlank()) {
-            results = emptyList()
+            val cached = vm.trending.ifEmpty { vm.popular }.take(15)
+            if (cached.isNotEmpty()) results = cached
             isSearching = false
             return@LaunchedEffect
         }
         isSearching = true
-        delay(300)
+        delay(250)
         results = vm.searchAniListAnime(q)
         isSearching = false
     }
@@ -2089,8 +3012,23 @@ private fun TagShowSheetContent(
                         textStyle = TextStyle(fontSize = 13.sp, color = textPrimary),
                         cursorBrush = SolidColor(textPrimary),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            if (query.isNotBlank()) {
+                                isSearching = true
+                            }
+                        }),
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { query = "" },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear", tint = textMuted, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
                 if (isSearching) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = textPrimary)
@@ -2100,8 +3038,15 @@ private fun TagShowSheetContent(
 
         Spacer(Modifier.height(12.dp))
 
-        // Results List
+        // Results List Header
         if (results.isNotEmpty()) {
+            Text(
+                text = if (query.isBlank()) "Trending Anime" else "Search Results",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textMuted,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2161,6 +3106,15 @@ private fun TagShowSheetContent(
                     fontSize = 12.5.sp,
                     color = textMuted
                 )
+            }
+        } else if (isSearching) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 30.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp), color = textPrimary)
             }
         } else {
             Box(

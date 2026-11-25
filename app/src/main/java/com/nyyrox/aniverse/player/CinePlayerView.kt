@@ -96,6 +96,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -214,9 +215,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -615,10 +618,24 @@ data class CinePlayerProps(
     val onSelectAudioTrack: ((CinePlayerAudioOption) -> Unit)? = null,
     val externalQualityTracks: List<CinePlayerQualityOption> = emptyList(),
     val onSelectQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
+    val externalAudioUrl: String? = null,
+    val externalAudioUserAgent: String? = null,
+    val externalAudioTrackOnly: Boolean = false,
+    val isChunkedAdaptiveVideo: Boolean = false,
     val serverSkipIntervals: List<SkipInterval> = emptyList(),
     val onDownload: (() -> Unit)? = null,
     val isDownloaded: Boolean = false,
-    val isDownloading: Boolean = false
+    val isDownloading: Boolean = false,
+    val isPartyGuest: Boolean = false,
+    val watchPartyActive: Boolean = false,
+    val watchPartyPeersCount: Int = 0,
+    val onWatchTogetherClick: (() -> Unit)? = null,
+    val watchPartyController: com.nyyrox.aniverse.party.WatchPartyController? = null,
+    val isTrailerMode: Boolean = false,
+    val isMovie: Boolean = false,
+    val isSeries: Boolean = false,
+    val tmdbId: Int = 0,
+    val imdbId: String? = null
 )
 
 @OptIn(UnstableApi::class)
@@ -669,7 +686,20 @@ fun CinePlayerView(
     val onSelectAudioTrack = props.onSelectAudioTrack
     val externalQualityTracks = props.externalQualityTracks
     val onSelectQualityTrack = props.onSelectQualityTrack
+    val externalAudioUrl = props.externalAudioUrl
+    val externalAudioUserAgent = props.externalAudioUserAgent
+    val externalAudioTrackOnly = props.externalAudioTrackOnly
+    val isChunkedAdaptiveVideo = props.isChunkedAdaptiveVideo
     val serverSkipIntervals = props.serverSkipIntervals
+    val isPartyGuest = props.isPartyGuest || (props.watchPartyController?.isPartyGuest == true)
+    val watchPartyActive = props.watchPartyActive || (props.watchPartyController != null)
+    val watchPartyPeersCount = props.watchPartyController?.room?.peers?.collectAsState()?.value?.size ?: props.watchPartyPeersCount
+    val onWatchTogetherClick = props.onWatchTogetherClick
+    val isTrailerMode = props.isTrailerMode
+    val isMovie = props.isMovie
+    val isSeries = props.isSeries
+    val tmdbId = props.tmdbId
+    val imdbId = props.imdbId
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val storageManager = remember { com.nyyrox.aniverse.data.StorageManager(context) }
@@ -715,6 +745,7 @@ fun CinePlayerView(
         if (isAutoSkipIntroOutro) true else storageManager.isAutoSkipIntroOutro()
     }
     var autoSkipIntroOutroEnabled by remember(initialAutoSkip) { mutableStateOf(initialAutoSkip) }
+    var nextEpisodePreviewEnabled by remember { mutableStateOf(storageManager.isNextEpisodePreviewEnabled()) }
     var isAutoServer by remember(props.isAutoServer) { mutableStateOf(storageManager.isAutoServerEnabled()) }
     var isNextTriggered by remember(episode, streamUrl) { mutableStateOf(false) }
     var isUpNextCanceled by remember(episode, streamUrl) { mutableStateOf(false) }
@@ -738,15 +769,16 @@ fun CinePlayerView(
     }
 
     // Mini player handoff: start already in NATIVE_EXO with the parked stream so no loader flashes
-    val handoff = remember(streamUrl) { MiniPlayerManager.peek(anilistId, episode, streamUrl) }
+    val handoff = remember(streamUrl, isTrailerMode) { if (isTrailerMode) null else MiniPlayerManager.peek(anilistId, episode, streamUrl) }
     var engineMode by remember(streamUrl) {
         mutableStateOf(
             if (isDirectStream || handoff != null) PlayerEngineMode.NATIVE_EXO else PlayerEngineMode.SNIFFING
         )
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isTrailerMode) {
         onDispose {
+            if (isTrailerMode) return@onDispose
             // mini-player handoff: DisposableEffect(streamUrl) below parks or detaches
             if (MiniPlayerManager.freshRequest() != null) return@onDispose
             com.nyyrox.aniverse.service.ActivePlayerHolder.detach()
@@ -762,6 +794,10 @@ fun CinePlayerView(
     var sniffedStream by remember(streamUrl) { mutableStateOf<SniffedStream?>(handoff?.sniffed) }
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(handoff?.player) }
     val listenerRefs = remember { mutableListOf<Player.Listener>() }
+
+    LaunchedEffect(exoPlayer, props.watchPartyController) {
+        props.watchPartyController?.bindPlayer(exoPlayer)
+    }
 
     // Playback States
     var isPlaying by remember { mutableStateOf(handoff?.player?.playWhenReady ?: true) }
@@ -850,7 +886,11 @@ fun CinePlayerView(
     var skipIntervals by remember(malId, episode, serverSkipIntervals) {
         mutableStateOf<List<SkipInterval>>(serverSkipIntervals)
     }
-    LaunchedEffect(malId, episode, durationMs, serverSkipIntervals) {
+    LaunchedEffect(malId, episode, durationMs, serverSkipIntervals, isTrailerMode) {
+        if (isTrailerMode) {
+            skipIntervals = emptyList()
+            return@LaunchedEffect
+        }
         val hasServerIntro = serverSkipIntervals.any { it.skipType.contains("intro", ignoreCase = true) || it.skipType.equals("op", ignoreCase = true) }
         val hasServerOutro = serverSkipIntervals.any { it.skipType.contains("outro", ignoreCase = true) || it.skipType.equals("ed", ignoreCase = true) }
 
@@ -928,6 +968,7 @@ fun CinePlayerView(
     var captionSearchMessage by remember { mutableStateOf<String?>(null) }
     var preferredSubLanguage by remember { mutableStateOf("English") }
     var preferredAudioLanguage by remember { mutableStateOf("") }
+    var hasUserSelectedAudioInSession by remember(streamUrl) { mutableStateOf(false) }
     var preferredQualityHeight by remember { mutableIntStateOf(0) }
     var hasLoadedPreferences by remember { mutableStateOf(false) }
     var selectedSubSeason by remember(season) { mutableIntStateOf(season) }
@@ -1061,9 +1102,9 @@ fun CinePlayerView(
     }
 
     // Apply preferred audio track when audio tracks become available or preference changes
-    LaunchedEffect(preferredAudioLanguage, audioTracks) {
+    LaunchedEffect(preferredAudioLanguage, audioTracks, hasUserSelectedAudioInSession) {
         val p = exoPlayer ?: return@LaunchedEffect
-        if (preferredAudioLanguage.isNotBlank() && audioTracks.isNotEmpty()) {
+        if (!hasUserSelectedAudioInSession && preferredAudioLanguage.isNotBlank() && audioTracks.isNotEmpty()) {
             val targetAudio = audioTracks.firstOrNull {
                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
@@ -1135,7 +1176,7 @@ fun CinePlayerView(
             it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)
         } ?: externalSubtitles.firstOrNull()
 
-        if (candidateTrack == null && (anilistId > 0 || title.isNotBlank())) {
+        if (!isTrailerMode && candidateTrack == null && (anilistId > 0 || tmdbId > 0 || title.isNotBlank())) {
             captionPlayStatus = CaptionPlayStatus.DOWNLOADING
             try {
                 val fetched = SubtitleRepository.fetchAllSubtitles(
@@ -1143,8 +1184,11 @@ fun CinePlayerView(
                     title = title,
                     episode = episode,
                     season = season,
+                    isMovie = isMovie,
                     audio = if (isDub) "dub" else "sub",
-                    activeServerName = serverName
+                    activeServerName = serverName,
+                    tmdbId = tmdbId,
+                    imdbId = imdbId
                 )
                 candidateTrack = fetched.firstOrNull {
                     (it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)) &&
@@ -1190,13 +1234,13 @@ fun CinePlayerView(
                     }
                 } catch (e: Exception) {
                     captionPlayStatus = CaptionPlayStatus.ERROR
-                    captionErrorText = "Failed to parse subtitles for Ep $episode"
+                    captionErrorText = if (isMovie) "Failed to parse subtitles" else "Failed to parse subtitles for Ep $episode"
                 } finally {
                     downloadingSubtitleId = null
                 }
             }.onFailure { err ->
                 captionPlayStatus = CaptionPlayStatus.ERROR
-                captionErrorText = err.message ?: "Failed to download subtitles for Ep $episode"
+                captionErrorText = err.message ?: if (isMovie) "Failed to download subtitles" else "Failed to download subtitles for Ep $episode"
                 downloadingSubtitleId = null
             }
         } else {
@@ -1317,11 +1361,18 @@ fun CinePlayerView(
     LaunchedEffect(isInPip) {
         if (isInPip) {
             showControls = false
+            // Keep playing when entering PiP
+            exoPlayer?.playWhenReady = true
+            isPlaying = true
         } else {
             val act = context as? ComponentActivity
-            if (act != null && (act.isFinishing || act.lifecycle.currentState < androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            if (act != null && act.isFinishing) {
                 exoPlayer?.pause()
                 isPlaying = false
+            } else {
+                // Smoothly continue playback when coming back from PiP
+                exoPlayer?.playWhenReady = true
+                isPlaying = true
             }
         }
     }
@@ -1337,16 +1388,18 @@ fun CinePlayerView(
     }
 
     // Stream Sniffer for Embed URLs
-    LaunchedEffect(streamUrl) {
+    LaunchedEffect(streamUrl, externalAudioUrl, isChunkedAdaptiveVideo) {
         if (streamUrl.isBlank()) return@LaunchedEffect
         if (currentPositionMs > 1000L && streamChangeResumeMs == null) {
             streamChangeResumeMs = currentPositionMs
         }
         // Mini player handoff: same episode/stream already playing -> adopt it, skip sniffing
-        MiniPlayerManager.peek(anilistId, episode, streamUrl)?.let { reuse ->
-            engineMode = PlayerEngineMode.NATIVE_EXO
-            sniffedStream = reuse.sniffed
-            return@LaunchedEffect
+        if (!isTrailerMode) {
+            MiniPlayerManager.peek(anilistId, episode, streamUrl)?.let { reuse ->
+                engineMode = PlayerEngineMode.NATIVE_EXO
+                sniffedStream = reuse.sniffed
+                return@LaunchedEffect
+            }
         }
         // Stop previous server playback immediately
         exoPlayer?.let { p ->
@@ -1389,9 +1442,9 @@ fun CinePlayerView(
     }
 
     // Initialize ExoPlayer when NATIVE_EXO is active
-    LaunchedEffect(engineMode, sniffedStream) {
+    LaunchedEffect(engineMode, sniffedStream, externalAudioUrl, externalAudioUserAgent, externalAudioTrackOnly, isChunkedAdaptiveVideo) {
         if (engineMode == PlayerEngineMode.NATIVE_EXO && sniffedStream != null && sniffedStream?.streamUrl?.isNotBlank() == true) {
-            val adopted = MiniPlayerManager.claim(anilistId, episode, streamUrl)
+            val adopted = if (isTrailerMode) null else MiniPlayerManager.claim(anilistId, episode, streamUrl)
             if (adopted == null) {
                 exoPlayer?.release()
                 listenerRefs.clear()
@@ -1410,13 +1463,22 @@ fun CinePlayerView(
             val isWebMb = isMovieBoxStream && (
                     streamHost.contains("bcdnxw") || streamHost.contains("hakunaymatata.com/bt") ||
                     streamUrl.contains("bcdnxw") || streamUrl.contains("hakunaymatata.com/bt") ||
-                    stream.streamUrl.contains("bcdnxw") || stream.streamUrl.contains("hakunaymatata.com/bt")
+                    stream.streamUrl.contains("bcdnxw") || stream.streamUrl.contains("hakunaymatata.com/bt") ||
+                    streamHost.contains("123moviesfree") || streamHost.contains("sflix")
             )
             val isNativeMb = isMovieBoxStream && !isWebMb
 
             val effectiveHeaders = stream.headers.toMutableMap()
             effectiveHeaders.putAll(headers)
-            if (effectiveHeaders.containsKey("Referer") && !effectiveHeaders["Referer"].isNullOrBlank()) {
+            if (isTrailerMode) {
+                effectiveHeaders.clear()
+                headers.forEach { (k, v) -> if (v.isNotBlank()) effectiveHeaders[k] = v }
+            } else if (isNativeMb) {
+                // Native Mobile MovieBox CDN: MUST have ExoPlayer User-Agent and NO Referer/Origin to avoid 428/429
+                effectiveHeaders["User-Agent"] = "ExoPlayerLib/2.19.1"
+                effectiveHeaders.remove("Referer")
+                effectiveHeaders.remove("Origin")
+            } else if (effectiveHeaders.containsKey("Referer") && !effectiveHeaders["Referer"].isNullOrBlank()) {
                 // If a Referer is already specified (e.g. Web CDN mirrors for TV series like Peaky Blinders & One Piece), ALWAYS preserve it!
                 effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
                 effectiveHeaders.remove("Origin")
@@ -1424,11 +1486,6 @@ fun CinePlayerView(
                 // Web CDN mirror (series like Peaky Blinders & One Piece): MUST have browser User-Agent AND active Referer to avoid 428/429
                 effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
                 effectiveHeaders["Referer"] = headers["Referer"] ?: stream.headers["Referer"] ?: "https://123moviesfree.club/"
-                effectiveHeaders.remove("Origin")
-            } else if (isNativeMb) {
-                // Native Mobile MovieBox CDN: MUST have ExoPlayer User-Agent and NO Referer/Origin to avoid 428
-                effectiveHeaders["User-Agent"] = "ExoPlayerLib/2.19.1"
-                effectiveHeaders.remove("Referer")
                 effectiveHeaders.remove("Origin")
             } else if (isLocalProxy) {
                 // Already proxied through StreamProxyServer
@@ -1439,20 +1496,31 @@ fun CinePlayerView(
                 if (!effectiveHeaders.containsKey("Referer")) effectiveHeaders["Referer"] = "https://megaplay.buzz/"
                 if (!effectiveHeaders.containsKey("Origin")) effectiveHeaders["Origin"] = "https://megaplay.buzz"
             } else {
+                val isOpenDirectCdn = isDirectStream && (
+                    streamHost.contains("r2.dev") ||
+                    streamHost.contains("r2.cloudflarestorage.com") ||
+                    streamHost.contains("googleusercontent.com") ||
+                    streamHost.contains("pixeldrain") ||
+                    streamHost.contains("workers.dev")
+                )
                 if (!effectiveHeaders.containsKey("User-Agent")) {
                     effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
                 }
-                if (!effectiveHeaders.containsKey("Referer")) {
-                    effectiveHeaders["Referer"] = if (embedHost.isNotBlank()) "https://$embedHost/" else if (streamHost.isNotBlank()) "https://$streamHost/" else "https://vidnest.fun/"
-                }
-                if (!effectiveHeaders.containsKey("Origin")) {
-                    effectiveHeaders["Origin"] = if (embedHost.isNotBlank()) "https://$embedHost" else if (streamHost.isNotBlank()) "https://$streamHost" else "https://vidnest.fun"
+                if (!isOpenDirectCdn) {
+                    if (!effectiveHeaders.containsKey("Referer")) {
+                        effectiveHeaders["Referer"] = if (embedHost.isNotBlank()) "https://$embedHost/" else if (streamHost.isNotBlank()) "https://$streamHost/" else "https://vidnest.fun/"
+                    }
+                    if (!effectiveHeaders.containsKey("Origin")) {
+                        effectiveHeaders["Origin"] = if (embedHost.isNotBlank()) "https://$embedHost" else if (streamHost.isNotBlank()) "https://$streamHost" else "https://vidnest.fun"
+                    }
+                } else {
+                    effectiveHeaders.remove("Origin")
                 }
             }
 
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA)
-                .setConnectTimeoutMs(15000)
+                .setConnectTimeoutMs(12000)
                 .setReadTimeoutMs(20000)
                 .setAllowCrossProtocolRedirects(true)
                 .setKeepPostFor302Redirects(true)
@@ -1460,20 +1528,22 @@ fun CinePlayerView(
             httpFactory.setDefaultRequestProperties(effectiveHeaders)
 
             val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory)
+            val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
 
             // High-speed tuned LoadControl matching HLS.js lowLatencyMode & fast buffer
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 15_000,
                     /* maxBufferMs = */ 45_000,
-                    /* bufferForPlaybackMs = */ 250,
-                    /* bufferForPlaybackAfterRebufferMs = */ 500
+                    /* bufferForPlaybackMs = */ 350,
+                    /* bufferForPlaybackAfterRebufferMs = */ 750
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(30_000, false)
                 .build()
 
-            val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
+            val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
@@ -1500,11 +1570,13 @@ fun CinePlayerView(
                     .build()
             }
 
-            // Playback: Remote CDN streams route through local StreamProxyServer (Capacitor CORS bypass)
+            // Playback: Direct OS-level requests (no browser CORS in native Android). MP4s always direct; HLS uses headers natively with proxy fallback.
             val playUrl = stream.streamUrl
             val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://")
             val isAlreadyProxy = playUrl.startsWith("http://127.0.0.1") || playUrl.startsWith("http://localhost")
-            val finalPlayUrl = if (isLocalFile || isAlreadyProxy) {
+            val isHlsStream = stream.isHls || playUrl.contains(".m3u8", ignoreCase = true)
+            val isMp4Stream = playUrl.contains(".mp4", ignoreCase = true) || !isHlsStream
+            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isMp4Stream || isTrailerMode) {
                 playUrl
             } else {
                 StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
@@ -1517,7 +1589,6 @@ fun CinePlayerView(
             }
 
             val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
-            val isHlsStream = stream.isHls || playUrl.contains(".m3u8", ignoreCase = true)
             val cleanPlayUrl = playUrl.substringBefore("?")
             if (cleanPlayUrl.endsWith(".ts", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP2T)
@@ -1529,34 +1600,80 @@ fun CinePlayerView(
             if (subtitleConfigs.isNotEmpty()) {
                 mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
             }
+            val mediaArtist = when {
+                isTrailerMode -> "Trailer"
+                isMovie -> episodeTitle?.takeIf {
+                    it.isNotBlank() && !it.equals("Episode 1", ignoreCase = true) && !it.equals(title, ignoreCase = true)
+                } ?: "Movie"
+                isSeries -> "S$season · Ep $episode" + (episodeTitle?.takeIf { it.isNotBlank() }?.let { " - $it" } ?: "")
+                else -> "Episode $episode" + (episodeTitle?.let { " - $it" } ?: "")
+            }
             val mediaMetadata = androidx.media3.common.MediaMetadata.Builder()
                 .setTitle(title)
                 .setDisplayTitle(title)
-                .setArtist("Episode $episode" + (episodeTitle?.let { " - $it" } ?: ""))
+                .setArtist(mediaArtist)
                 .setArtworkUri(nextEpisodeImage?.let { Uri.parse(it) })
                 .build()
             mediaItemBuilder.setMediaMetadata(mediaMetadata)
             val mediaItem = mediaItemBuilder.build()
 
-            if (adopted == null) {
-                // Initialize audio track selection preference based on dub/sub mode
-                val initialAudioLang = if (isDub) "en" else "ja"
-                player.trackSelectionParameters = player.trackSelectionParameters
-                    .buildUpon()
-                    .setPreferredAudioLanguage(initialAudioLang)
-                    .build()
-
-                if (isHlsStream) {
-                    // Chunkless preparation for instant start matching Hls.js in test_shaka_player.html
-                    val hlsSource = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
-                        .setAllowChunklessPreparation(!isLocalFile)
-                        .createMediaSource(mediaItem)
-                    player.setMediaSource(hlsSource)
-                } else {
-                    val progressiveSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSourceFactory)
-                        .createMediaSource(mediaItem)
-                    player.setMediaSource(progressiveSource)
+            val buildPlayableSource: (MediaItem, androidx.media3.datasource.DataSource.Factory, Boolean) -> androidx.media3.exoplayer.source.MediaSource =
+                { item, factory, useHls ->
+                    if (useHls) {
+                        androidx.media3.exoplayer.hls.HlsMediaSource.Factory(factory)
+                            .setAllowChunklessPreparation(!isLocalFile)
+                            .createMediaSource(item)
+                    } else {
+                        val videoFactory = if (isChunkedAdaptiveVideo && isDirectStream && !isLocalFile) {
+                            com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(factory)
+                        } else {
+                            factory
+                        }
+                        val videoSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(videoFactory, extractorsFactory)
+                            .createMediaSource(item)
+                        val activeAudioUrl = externalAudioUrl?.takeIf { it.isNotBlank() && isDirectStream && !isLocalFile }
+                        if (activeAudioUrl != null) {
+                            val audioBaseFactory = if (!externalAudioUserAgent.isNullOrBlank()) {
+                                val audioHttp = DefaultHttpDataSource.Factory()
+                                    .setUserAgent(externalAudioUserAgent)
+                                    .setConnectTimeoutMs(15000)
+                                    .setReadTimeoutMs(20000)
+                                    .setAllowCrossProtocolRedirects(true)
+                                androidx.media3.datasource.DefaultDataSource.Factory(context, audioHttp)
+                            } else {
+                                factory
+                            }
+                            val audioFactory = if (externalAudioTrackOnly) {
+                                audioBaseFactory
+                            } else {
+                                com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(audioBaseFactory)
+                            }
+                            val audioItem = MediaItem.Builder().setUri(Uri.parse(activeAudioUrl)).build()
+                            val rawAudioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(audioFactory)
+                                .createMediaSource(audioItem)
+                            val audioSource: androidx.media3.exoplayer.source.MediaSource = if (externalAudioTrackOnly) {
+                                androidx.media3.exoplayer.source.FilteringMediaSource(rawAudioSource, C.TRACK_TYPE_AUDIO)
+                            } else {
+                                rawAudioSource
+                            }
+                            androidx.media3.exoplayer.source.MergingMediaSource(true, false, videoSource, audioSource)
+                        } else {
+                            videoSource
+                        }
+                    }
                 }
+
+            if (adopted == null) {
+                if (!isTrailerMode) {
+                    // Initialize audio track selection preference based on dub/sub mode
+                    val initialAudioLang = if (isDub) "en" else "ja"
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setPreferredAudioLanguage(initialAudioLang)
+                        .build()
+                }
+
+                player.setMediaSource(buildPlayableSource(mediaItem, dataSourceFactory, isHlsStream))
                 player.setPlaybackSpeed(1.0f)
             }
 
@@ -1602,13 +1719,13 @@ fun CinePlayerView(
 
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = PlayerPlaybackPlugin.isPlayingOrIntended(player)
-                    if (!playing) {
+                    if (!playing && !isTrailerMode) {
                         com.nyyrox.aniverse.data.discord.DiscordRpcService.pausePresence()
                     }
                 }
 
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                    if (videoSize.width > 0 && videoSize.height > 0) {
+                    if (!isTrailerMode && videoSize.width > 0 && videoSize.height > 0) {
                         (context as? ComponentActivity)?.let { act ->
                             MainActivity.updatePipParams(
                                 act,
@@ -1640,16 +1757,24 @@ fun CinePlayerView(
                             for (tIdx in 0 until group.length) {
                                 val format = group.getTrackFormat(tIdx)
                                 val lang = format.language ?: "und"
-                                val label = formatAudioTrackLabel(format, audios.size)
-                                audios.add(
-                                    AudioTrackInfo(
-                                        groupIndex = gIdx,
-                                        trackIndex = tIdx,
-                                        label = label,
-                                        language = lang,
-                                        isSelected = group.isTrackSelected(tIdx)
+                                val baseLabel = formatAudioTrackLabel(format, audios.size)
+                                val label = if (audios.any { it.label.equals(baseLabel, ignoreCase = true) }) {
+                                    "$baseLabel #${audios.size + 1}"
+                                } else {
+                                    baseLabel
+                                }
+                                val supported = group.isTrackSupported(tIdx)
+                                if (supported || group.isTrackSelected(tIdx) || audios.isEmpty()) {
+                                    audios.add(
+                                        AudioTrackInfo(
+                                            groupIndex = gIdx,
+                                            trackIndex = tIdx,
+                                            label = if (!supported) "$label (Unsupported)" else label,
+                                            language = lang,
+                                            isSelected = group.isTrackSelected(tIdx)
+                                        )
                                     )
-                                )
+                                }
                             }
                         } else if (trackType == C.TRACK_TYPE_VIDEO) {
                             for (tIdx in 0 until group.length) {
@@ -1696,13 +1821,18 @@ fun CinePlayerView(
                     subtitleTracks = emptyList() // HLS stream tracks omitted per user instruction
 
                     // Auto-apply audio track preference (User selection priority > DUB vs SUB defaults)
-                    if (audios.isNotEmpty()) {
+                    if (!hasUserSelectedAudioInSession && audios.isNotEmpty()) {
                         val targetAudio = if (preferredAudioLanguage.isNotBlank()) {
                             audios.firstOrNull {
                                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.contains(preferredAudioLanguage, ignoreCase = true)
                             }
+                        } else if (isMovie || isSeries) {
+                            audios.firstOrNull {
+                                it.language.startsWith("en", ignoreCase = true) ||
+                                it.label.contains("english", ignoreCase = true)
+                            } ?: audios.firstOrNull()
                         } else if (isDub || props.audioMode?.contains("DUB", ignoreCase = true) == true) {
                             // In DUB mode: default to English track if user hasn't explicitly selected
                             audios.firstOrNull {
@@ -1778,32 +1908,22 @@ fun CinePlayerView(
                             val rawUrl = stream.streamUrl
                             android.util.Log.w("CinePlayerView", "Proxy failed ($code), trying direct remote CDN stream: $rawUrl")
                             val directItem = mediaItem.buildUpon().setUri(Uri.parse(rawUrl)).build()
-                            val directSource = if (isHlsStream) {
-                                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
-                                    .createMediaSource(directItem)
-                            } else {
-                                androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSourceFactory)
-                                    .createMediaSource(directItem)
-                            }
+                            val directSource = buildPlayableSource(directItem, dataSourceFactory, isHlsStream)
                             playbackErrorCode = null
                             player.setMediaSource(directSource)
                             player.prepare()
                             player.playWhenReady = true
                             return
-                        } else {
+                        } else if (!isTrailerMode) {
                             // Direct failed, fallback via local StreamProxyServer (Capacitor CORS bypass)
                             val proxyUrl = StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
                             android.util.Log.w("CinePlayerView", "Direct stream failed ($code), trying fallback via StreamProxyServer: $proxyUrl")
                             val fallbackItem = mediaItem.buildUpon().setUri(Uri.parse(proxyUrl)).build()
-                            val fallbackSource = if (isHlsStream) {
-                                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(
-                                    androidx.media3.datasource.DefaultDataSource.Factory(context)
-                                ).createMediaSource(fallbackItem)
-                            } else {
-                                androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
-                                    androidx.media3.datasource.DefaultDataSource.Factory(context)
-                                ).createMediaSource(fallbackItem)
-                            }
+                            val fallbackSource = buildPlayableSource(
+                                fallbackItem,
+                                androidx.media3.datasource.DefaultDataSource.Factory(context),
+                                isHlsStream
+                            )
                             playbackErrorCode = null
                             player.setMediaSource(fallbackSource)
                             player.prepare()
@@ -1840,31 +1960,38 @@ fun CinePlayerView(
                 // paused adopt: force a frame onto the new surface
                 if (!player.playWhenReady) PlayerPlaybackPlugin.seekTo(player, player.currentPosition)
             }
-            com.nyyrox.aniverse.service.ActivePlayerHolder.attach(
-                exoPlayer = player,
-                skipNext = if (hasNextEpisode) onNextEpisode else null,
-                skipPrev = if (hasPreviousEpisode) onPreviousEpisode else null,
-                hasNextEp = hasNextEpisode,
-                hasPrevEp = hasPreviousEpisode
-            )
-            val attachIntent = Intent(context, com.nyyrox.aniverse.service.PlayerNotificationService::class.java).apply {
-                action = com.nyyrox.aniverse.service.PlayerNotificationService.ACTION_ATTACH
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                try { context.startForegroundService(attachIntent) } catch (_: Exception) { context.startService(attachIntent) }
-            } else {
-                context.startService(attachIntent)
+            if (!isTrailerMode) {
+                val effHasNext = !isMovie && hasNextEpisode
+                val effHasPrev = !isMovie && hasPreviousEpisode
+                com.nyyrox.aniverse.service.ActivePlayerHolder.attach(
+                    exoPlayer = player,
+                    skipNext = if (effHasNext) onNextEpisode else null,
+                    skipPrev = if (effHasPrev) onPreviousEpisode else null,
+                    hasNextEp = effHasNext,
+                    hasPrevEp = effHasPrev
+                )
+                val attachIntent = Intent(context, com.nyyrox.aniverse.service.PlayerNotificationService::class.java).apply {
+                    action = com.nyyrox.aniverse.service.PlayerNotificationService.ACTION_ATTACH
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try { context.startForegroundService(attachIntent) } catch (_: Exception) { context.startService(attachIntent) }
+                } else {
+                    context.startService(attachIntent)
+                }
             }
         }
     }
 
-    LaunchedEffect(exoPlayer, hasNextEpisode, hasPreviousEpisode) {
+    LaunchedEffect(exoPlayer, hasNextEpisode, hasPreviousEpisode, isTrailerMode, isMovie) {
+        if (isTrailerMode) return@LaunchedEffect
+        val effHasNext = !isMovie && hasNextEpisode
+        val effHasPrev = !isMovie && hasPreviousEpisode
         exoPlayer?.let {
             com.nyyrox.aniverse.service.ActivePlayerHolder.updateNavigation(
-                hasNextEp = hasNextEpisode,
-                hasPrevEp = hasPreviousEpisode,
-                skipNext = if (hasNextEpisode) onNextEpisode else null,
-                skipPrev = if (hasPreviousEpisode) onPreviousEpisode else null
+                hasNextEp = effHasNext,
+                hasPrevEp = effHasPrev,
+                skipNext = if (effHasNext) onNextEpisode else null,
+                skipPrev = if (effHasPrev) onPreviousEpisode else null
             )
             val updateIntent = Intent(context, com.nyyrox.aniverse.service.PlayerNotificationService::class.java).apply {
                 action = com.nyyrox.aniverse.service.PlayerNotificationService.ACTION_UPDATE
@@ -2001,6 +2128,11 @@ fun CinePlayerView(
                     })
                 } catch (_: Exception) {}
                 com.nyyrox.aniverse.data.discord.DiscordRpcService.clearPresence()
+                val parkSubtitle = when (req.movieType) {
+                    "movie" -> "Movie"
+                    "tv" -> "S${req.season} · Ep $episode" + (episodeTitle?.let { " · $it" } ?: "")
+                    else -> "Episode $episode" + (episodeTitle?.let { " - $it" } ?: "")
+                }
                 MiniPlayerManager.park(
                     MiniPlayerManager.Parked(
                         player = p0,
@@ -2011,8 +2143,10 @@ fun CinePlayerView(
                         streamUrl = streamUrl,
                         sniffed = st,
                         title = title,
-                        subtitle = "Episode $episode" + (episodeTitle?.let { " - $it" } ?: ""),
-                        onProgress = onProgressUpdate
+                        subtitle = parkSubtitle,
+                        onProgress = onProgressUpdate,
+                        movieType = req.movieType,
+                        season = req.season
                     ),
                     context
                 )
@@ -2021,7 +2155,8 @@ fun CinePlayerView(
         }
     }
 
-    LaunchedEffect(performPark, exoPlayer, sniffedStream, engineMode) {
+    LaunchedEffect(performPark, exoPlayer, sniffedStream, engineMode, isTrailerMode) {
+        if (isTrailerMode) return@LaunchedEffect
         if (exoPlayer != null && sniffedStream != null && engineMode == PlayerEngineMode.NATIVE_EXO) {
             MiniPlayerManager.parkNow = performPark
         } else {
@@ -2030,10 +2165,22 @@ fun CinePlayerView(
     }
 
     // Clean up on dispose & save final timestamp (or hand the player to the mini player)
-    DisposableEffect(streamUrl) {
+    DisposableEffect(streamUrl, isTrailerMode) {
         onDispose {
-            MiniPlayerManager.parkNow = null
             val p0 = exoPlayer
+            if (isTrailerMode) {
+                exoPlayer = null
+                if (p0 != null) {
+                    try {
+                        listenerRefs.forEach { p0.removeListener(it) }
+                        listenerRefs.clear()
+                        p0.stop()
+                        p0.release()
+                    } catch (_: Exception) {}
+                }
+                return@onDispose
+            }
+            MiniPlayerManager.parkNow = null
             if (p0 != null && MiniPlayerManager.parked?.player !== p0) {
                 val req = MiniPlayerManager.freshRequest()
                 val st = sniffedStream
@@ -2056,6 +2203,11 @@ fun CinePlayerView(
                         })
                     } catch (_: Exception) {}
                     com.nyyrox.aniverse.data.discord.DiscordRpcService.clearPresence()
+                    val parkSubtitle = when (req.movieType) {
+                        "movie" -> "Movie"
+                        "tv" -> "S${req.season} · Ep $episode" + (episodeTitle?.let { " · $it" } ?: "")
+                        else -> "Episode $episode" + (episodeTitle?.let { " - $it" } ?: "")
+                    }
                     MiniPlayerManager.park(
                         MiniPlayerManager.Parked(
                             player = p0,
@@ -2066,8 +2218,10 @@ fun CinePlayerView(
                             streamUrl = streamUrl,
                             sniffed = st,
                             title = title,
-                            subtitle = "Episode $episode" + (episodeTitle?.let { " - $it" } ?: ""),
-                            onProgress = onProgressUpdate
+                            subtitle = parkSubtitle,
+                            onProgress = onProgressUpdate,
+                            movieType = req.movieType,
+                            season = req.season
                         ),
                         context
                     )
@@ -2108,7 +2262,7 @@ fun CinePlayerView(
                 ) {
                     CxLoader(
                         accentColor = playerCustomization.accentColor.color,
-                        subtitle = if (isDirectStream) "Direct HD" else null
+                        subtitle = if (isDirectStream) "Loading..." else null
                     )
                 }
             }
@@ -2298,18 +2452,22 @@ fun CinePlayerView(
                                             when (dragMode) {
                                                 1 -> {
                                                     // Horizontal Seek
-                                                    val dur = durationMs.coerceAtLeast(0L)
-                                                    val maxSwipeMs = if (dur > 0L) minOf(180_000L, dur / 3L).coerceAtLeast(60_000L) else 90_000L
-                                                    val frac = (deltaX / size.width.toFloat()).coerceIn(-1f, 1f)
-                                                    val deltaMs = (frac * maxSwipeMs).toLong()
-                                                    val targetMs = if (dur > 0L) {
-                                                        (initialSeekPosMs + deltaMs).coerceIn(0L, dur)
+                                                    if (isPartyGuest) {
+                                                        isSwipeSeeking = false
                                                     } else {
-                                                        (initialSeekPosMs + deltaMs).coerceAtLeast(0L)
+                                                        val dur = durationMs.coerceAtLeast(0L)
+                                                        val maxSwipeMs = if (dur > 0L) minOf(180_000L, dur / 3L).coerceAtLeast(60_000L) else 90_000L
+                                                        val frac = (deltaX / size.width.toFloat()).coerceIn(-1f, 1f)
+                                                        val deltaMs = (frac * maxSwipeMs).toLong()
+                                                        val targetMs = if (dur > 0L) {
+                                                            (initialSeekPosMs + deltaMs).coerceIn(0L, dur)
+                                                        } else {
+                                                            (initialSeekPosMs + deltaMs).coerceAtLeast(0L)
+                                                        }
+                                                        swipeSeekDeltaMs = deltaMs
+                                                        swipeSeekTargetMs = targetMs
+                                                        isSwipeSeeking = true
                                                     }
-                                                    swipeSeekDeltaMs = deltaMs
-                                                    swipeSeekTargetMs = targetMs
-                                                    isSwipeSeeking = true
                                                 }
                                                 2 -> {
                                                     // Right side drag: adjusts Volume (Volume HUD appears on Left)
@@ -2388,6 +2546,10 @@ fun CinePlayerView(
                                             val doubleTapSeekAllowed = g.masterEnabled && g.doubleTapSeekEnabled
 
                                             if ((isRightSide || isLeftSide) && doubleTapSeekAllowed) {
+                                                if (isPartyGuest) {
+                                                    android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                    return@awaitEachGesture
+                                                }
                                                 singleTapJob?.cancel()
                                                 singleTapJob = null
                                                 lastTapTime = now
@@ -2562,21 +2724,21 @@ fun CinePlayerView(
                         )
                     }
 
-                    // UP NEXT POPUP (Triggers 1 minute before episode ends)
+                    // UP NEXT POPUP (Triggers 11 seconds before episode ends when Next Episode Preview is enabled)
                     val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
-                    val isNearEnd = durationMs > 0L && remainingMs in 1000L..60000L && currentPositionMs > 15_000L
+                    val isNearEnd = durationMs > 0L && remainingMs in 1000L..11_000L && currentPositionMs > 15_000L
 
-                    // Smooth animated progress timeline across 60 seconds
-                    val targetProgress = if (durationMs > 0L) (1f - (remainingMs.toFloat() / 60000f)).coerceIn(0f, 1f) else 0f
+                    // Smooth animated progress timeline across 11 seconds
+                    val targetProgress = if (durationMs > 0L) (1f - (remainingMs.toFloat() / 11_000f)).coerceIn(0f, 1f) else 0f
                     val smoothProgress by animateFloatAsState(
                         targetValue = targetProgress,
                         animationSpec = tween(durationMillis = 400, easing = LinearEasing),
                         label = "UpNextSmoothProgress"
                     )
-                    val timeLeftSeconds = (remainingMs / 1000L).coerceIn(0L, 60L)
+                    val timeLeftSeconds = (remainingMs / 1000L).coerceIn(0L, 11L)
 
                     AnimatedVisibility(
-                        visible = isNearEnd && hasNextEpisode && !isUpNextCanceled && !isInPip,
+                        visible = nextEpisodePreviewEnabled && !isMovie && !isTrailerMode && isNearEnd && hasNextEpisode && !isUpNextCanceled && !isInPip,
                         enter = fadeIn(animationSpec = tween(350, easing = FastOutSlowInEasing)) +
                                 slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(400, easing = FastOutSlowInEasing)) +
                                 scaleIn(initialScale = 0.92f, animationSpec = tween(400, easing = FastOutSlowInEasing)),
@@ -2590,8 +2752,7 @@ fun CinePlayerView(
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 300.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xE610131E))
+                                .cineFrostedSurface(RoundedCornerShape(14.dp))
                         ) {
                             Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
                                 Row(
@@ -2624,14 +2785,14 @@ fun CinePlayerView(
                                             modifier = Modifier
                                                 .size(80.dp, 45.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF1E2230)),
+                                                .background(Color(0xFF121214)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Episode ${episode + 1}",
+                                            text = if (isSeries) "Season $season · Episode ${episode + 1}" else "Episode ${episode + 1}",
                                             color = Color(0x99FFFFFF),
                                             fontSize = 11.sp
                                         )
@@ -2810,7 +2971,7 @@ fun CinePlayerView(
                                 )
                             }
                             Text(
-                                text = "${formatTime(swipeSeekTargetMs)} / ${formatTime(durationMs)}",
+                                text = "${formatTime(swipeSeekTargetMs, durationMs >= 3600_000L)} / ${formatTime(durationMs, durationMs >= 3600_000L)}",
                                 color = Color.White,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black,
@@ -3061,13 +3222,7 @@ fun CinePlayerView(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .padding(horizontal = 20.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xF20D101C))
-                                    .border(
-                                        1.dp,
-                                        Color(0x35FFFFFF),
-                                        RoundedCornerShape(16.dp)
-                                    )
+                                    .cineFrostedSurface(RoundedCornerShape(16.dp))
                                     .padding(horizontal = 20.dp, vertical = 18.dp)
                             ) {
                                 Column(
@@ -3200,7 +3355,7 @@ fun CinePlayerView(
                             CxLoader(
                                 modifier = Modifier.align(Alignment.Center),
                                 accentColor = playerCustomization.accentColor.color,
-                                subtitle = if (isDirectStream) "Direct HD" else null
+                                subtitle = if (isDirectStream) "Loading..." else null
                             )
                         } else {
                             CircularProgressIndicator(
@@ -3270,58 +3425,85 @@ fun CinePlayerView(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    if (!isFullscreen && onCollapseToMiniPlayer != null) {
+                                    if (isTrailerMode) {
                                         CxPillIcon(
-                                            icon = Icons.Default.KeyboardArrowDown,
-                                            contentDescription = "Collapse to Mini-player",
-                                            onClick = { onCollapseToMiniPlayer() }
-                                        )
-                                    } else if (isFullscreen) {
-                                        CxPillIcon(
-                                            icon = Icons.Default.ArrowBack,
-                                            contentDescription = "Exit Fullscreen",
-                                            onClick = { onToggleFullscreen() }
-                                        )
-                                    }
-                                    if (props.onDownload != null) {
-                                        CxPillIcon(
-                                            icon = when {
-                                                props.isDownloaded -> Icons.Default.DownloadDone
-                                                props.isDownloading -> Icons.Default.Downloading
-                                                else -> Icons.Default.Download
-                                            },
-                                            contentDescription = if (props.isDownloaded) "Downloaded" else if (props.isDownloading) "Downloading" else "Download",
-                                            tint = if (props.isDownloaded) Color(0xFF4CAF50) else if (props.isDownloading) Color(0xFFFFB300) else Color.White,
-                                            onClick = { props.onDownload.invoke() }
-                                        )
-                                    }
-                                    CxPillIcon(
-                                        icon = Icons.Outlined.Settings,
-                                        contentDescription = "Settings",
-                                        onClick = { morphAnchor = it
-                                            activeSettingsTab = PlayerSettingsTab.MAIN
-                                            showPlayerSettingsModal = true
-                                            controlsTimeoutKey++
-                                        }
-                                    )
-                                    CxPillIcon(
-                                        icon = Icons.Outlined.PictureInPictureAlt,
-                                        contentDescription = "Picture in Picture",
-                                        onClick = {
-                                            (context as? ComponentActivity)?.let { act ->
-                                                MainActivity.enterPip(act)
+                                            icon = if (isFullscreen) Icons.Default.ArrowBack else Icons.Default.Close,
+                                            contentDescription = if (isFullscreen) "Exit Fullscreen" else "Close Trailer",
+                                            onClick = {
+                                                if (isFullscreen) onToggleFullscreen() else onBack()
                                             }
+                                        )
+                                        CxPillIcon(
+                                            icon = Icons.Outlined.Settings,
+                                            contentDescription = "Settings",
+                                            onClick = { morphAnchor = it
+                                                activeSettingsTab = PlayerSettingsTab.MAIN
+                                                showPlayerSettingsModal = true
+                                                controlsTimeoutKey++
+                                            }
+                                        )
+                                    } else {
+                                        if (!isFullscreen && onCollapseToMiniPlayer != null) {
+                                            CxPillIcon(
+                                                icon = Icons.Default.KeyboardArrowDown,
+                                                contentDescription = "Collapse to Mini-player",
+                                                onClick = { onCollapseToMiniPlayer() }
+                                            )
+                                        } else if (isFullscreen) {
+                                            CxPillIcon(
+                                                icon = Icons.Default.ArrowBack,
+                                                contentDescription = "Exit Fullscreen",
+                                                onClick = { onToggleFullscreen() }
+                                            )
                                         }
-                                    )
-                                    CxPillIcon(
-                                        icon = Icons.Outlined.HighQuality,
-                                        contentDescription = "Quality",
-                                        onClick = { morphAnchor = it
-                                            activeSettingsTab = PlayerSettingsTab.QUALITY
-                                            showPlayerSettingsModal = true
-                                            controlsTimeoutKey++
+                                        if (props.onDownload != null) {
+                                            CxPillIcon(
+                                                icon = when {
+                                                    props.isDownloaded -> Icons.Default.DownloadDone
+                                                    props.isDownloading -> Icons.Default.Downloading
+                                                    else -> Icons.Default.Download
+                                                },
+                                                contentDescription = if (props.isDownloaded) "Downloaded" else if (props.isDownloading) "Downloading" else "Download",
+                                                tint = if (props.isDownloaded) Color(0xFF4CAF50) else if (props.isDownloading) Color(0xFFFFB300) else Color.White,
+                                                onClick = { props.onDownload.invoke() }
+                                            )
                                         }
-                                    )
+                                        if (onWatchTogetherClick != null) {
+                                            CxPillIcon(
+                                                icon = Icons.Default.Groups,
+                                                contentDescription = "Watch Together",
+                                                tint = if (watchPartyActive) Color(0xFF34D399) else Color.White,
+                                                onClick = { onWatchTogetherClick.invoke() }
+                                            )
+                                        }
+                                        CxPillIcon(
+                                            icon = Icons.Outlined.Settings,
+                                            contentDescription = "Settings",
+                                            onClick = { morphAnchor = it
+                                                activeSettingsTab = PlayerSettingsTab.MAIN
+                                                showPlayerSettingsModal = true
+                                                controlsTimeoutKey++
+                                            }
+                                        )
+                                        CxPillIcon(
+                                            icon = Icons.Outlined.PictureInPictureAlt,
+                                            contentDescription = "Picture in Picture",
+                                            onClick = {
+                                                (context as? ComponentActivity)?.let { act ->
+                                                    MainActivity.enterPip(act)
+                                                }
+                                            }
+                                        )
+                                        CxPillIcon(
+                                            icon = Icons.Outlined.HighQuality,
+                                            contentDescription = "Quality",
+                                            onClick = { morphAnchor = it
+                                                activeSettingsTab = PlayerSettingsTab.QUALITY
+                                                showPlayerSettingsModal = true
+                                                controlsTimeoutKey++
+                                            }
+                                        )
+                                    }
 CxPillIcon(
                                         icon = if (isScreenLocked) playerCustomization.themePack.lockIcon else playerCustomization.themePack.unlockIcon,
                                         contentDescription = "Lock Screen",
@@ -3367,22 +3549,26 @@ CxPillIcon(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
                         ) {
-                                if (centerLayout == CenterControlsLayout.STANDARD_5 || centerLayout == CenterControlsLayout.WIDE_SPACED) {
+                                if (!isTrailerMode && !isMovie && (centerLayout == CenterControlsLayout.STANDARD_5 || centerLayout == CenterControlsLayout.WIDE_SPACED)) {
                                     CxIconButton(
                                         onClick = {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@CxIconButton
+                                            }
                                             showControls = true
                                             isAutoHideTransition = false
                                             controlsTimeoutKey++
                                             onPreviousEpisode()
                                         },
-                                        enabled = hasPreviousEpisode,
+                                        enabled = hasPreviousEpisode && !isPartyGuest,
                                         size = if (glassCompact) 32.dp else 38.dp,
                                         modifier = Modifier.offset { IntOffset((playerCustomization.hudLayout.prevEpDeltaX * 800f).roundToInt(), (playerCustomization.hudLayout.prevEpDeltaY * 400f).roundToInt()) }.scale(playerCustomization.hudLayout.prevEpScale)
                                     ) {
                                         Icon(
                                             imageVector = playerCustomization.themePack.prevIcon,
                                             contentDescription = "Previous Episode",
-                                            tint = Color(0xE6FFFFFF),
+                                            tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                             modifier = Modifier.size(if (glassCompact) 15.dp else 18.dp)
                                         )
                                     }
@@ -3391,6 +3577,10 @@ CxPillIcon(
                                 if (centerLayout != CenterControlsLayout.PLAY_ONLY) {
                                     CxIconButton(
                                         onClick = {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@CxIconButton
+                                            }
                                             showControls = true
                                             isAutoHideTransition = false
                                             controlsTimeoutKey++
@@ -3419,7 +3609,7 @@ CxPillIcon(
                                             CxSeekIcon(
                                                 isForward = false,
                                                 modifier = Modifier.size(if (glassCompact) 22.dp else 28.dp),
-                                                tint = Color(0xE6FFFFFF),
+                                                tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                                 fontSize = if (glassCompact) 8.sp else 9.5.sp
                                             )
                                         } else {
@@ -3432,7 +3622,7 @@ CxPillIcon(
                                             Icon(
                                                 imageVector = seekIcon,
                                                 contentDescription = "Rewind 10s",
-                                                tint = Color(0xE6FFFFFF),
+                                                tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                                 modifier = Modifier.size(if (glassCompact) 18.dp else 22.dp)
                                             )
                                         }
@@ -3469,6 +3659,10 @@ CxPillIcon(
                                 if (centerLayout != CenterControlsLayout.PLAY_ONLY) {
                                     CxIconButton(
                                         onClick = {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@CxIconButton
+                                            }
                                             showControls = true
                                             isAutoHideTransition = false
                                             controlsTimeoutKey++
@@ -3497,7 +3691,7 @@ CxPillIcon(
                                             CxSeekIcon(
                                                 isForward = true,
                                                 modifier = Modifier.size(if (glassCompact) 22.dp else 28.dp),
-                                                tint = Color(0xE6FFFFFF),
+                                                tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                                 fontSize = if (glassCompact) 8.sp else 9.5.sp
                                             )
                                         } else {
@@ -3510,29 +3704,33 @@ CxPillIcon(
                                             Icon(
                                                 imageVector = seekIcon,
                                                 contentDescription = "Forward 10s",
-                                                tint = Color(0xE6FFFFFF),
+                                                tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                                 modifier = Modifier.size(if (glassCompact) 18.dp else 22.dp)
                                             )
                                         }
                                     }
                                 }
 
-                                if (centerLayout == CenterControlsLayout.STANDARD_5 || centerLayout == CenterControlsLayout.WIDE_SPACED) {
+                                if (!isTrailerMode && !isMovie && (centerLayout == CenterControlsLayout.STANDARD_5 || centerLayout == CenterControlsLayout.WIDE_SPACED)) {
                                     CxIconButton(
                                         onClick = {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@CxIconButton
+                                            }
                                             showControls = true
                                             isAutoHideTransition = false
                                             controlsTimeoutKey++
                                             onNextEpisode()
                                         },
-                                        enabled = hasNextEpisode,
+                                        enabled = hasNextEpisode && !isPartyGuest,
                                         size = if (glassCompact) 32.dp else 38.dp,
                                         modifier = Modifier.offset { IntOffset((playerCustomization.hudLayout.nextEpDeltaX * 800f).roundToInt(), (playerCustomization.hudLayout.nextEpDeltaY * 400f).roundToInt()) }.scale(playerCustomization.hudLayout.nextEpScale)
                                     ) {
                                         Icon(
                                             imageVector = playerCustomization.themePack.nextIcon,
                                             contentDescription = "Next Episode",
-                                            tint = Color(0xE6FFFFFF),
+                                            tint = Color(0xE6FFFFFF).copy(alpha = if (isPartyGuest) 0.4f else 1f),
                                             modifier = Modifier.size(if (glassCompact) 15.dp else 18.dp)
                                         )
                                     }
@@ -3577,8 +3775,10 @@ CxPillIcon(
                                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                                 label = "animatedSeekbarHeight"
                             )
-                            // Episode info hierarchy (full width with generous breathing room)
-                            val hasCustomEpName = !episodeTitle.isNullOrBlank() && !episodeTitle.equals("Episode $episode", ignoreCase = true)
+                            // Episode / Movie info hierarchy (full width with generous breathing room)
+                            val hasCustomEpName = !episodeTitle.isNullOrBlank() &&
+                                !episodeTitle.equals("Episode $episode", ignoreCase = true) &&
+                                !episodeTitle.equals(title, ignoreCase = true)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                             Column(
                                 modifier = Modifier
@@ -3586,7 +3786,16 @@ CxPillIcon(
                                     .padding(horizontal = 4.dp)
                             ) {
                                 Text(
-                                    text = if (hasCustomEpName) "Episode $episode: $episodeTitle" else "Episode $episode",
+                                    text = when {
+                                        isTrailerMode -> episodeTitle?.takeIf { it.isNotBlank() } ?: "Trailer"
+                                        isMovie -> episodeTitle?.takeIf {
+                                            it.isNotBlank() && !it.equals("Episode 1", ignoreCase = true) && !it.equals(title, ignoreCase = true)
+                                        } ?: "Movie"
+                                        isSeries && hasCustomEpName -> "S$season · Ep $episode · $episodeTitle"
+                                        isSeries -> "S$season · Ep $episode"
+                                        hasCustomEpName -> "Episode $episode: $episodeTitle"
+                                        else -> "Episode $episode"
+                                    },
                                     fontSize = if (glassCompact) 11.sp else 12.5.sp,
                                     color = Color(0xB3FFFFFF),
                                     fontWeight = FontWeight.Medium,
@@ -3624,41 +3833,62 @@ CxPillIcon(
                                 )
                             }
 
-                            // Audio Track Button
-                            val isAudioSelected = audioTracks.any { it.isSelected } || isDub
-                            CxActionButton(
-                                size = rightBtnSize,
-                                onClick = {
-                                    showControls = true
-                                    controlsTimeoutKey++
-                                    activeSettingsTab = PlayerSettingsTab.AUDIO
-                                    showPlayerSettingsModal = true
+                            if (qualityTracks.isNotEmpty() || externalQualityTracks.isNotEmpty()) {
+                                CxActionButton(
+                                    size = rightBtnSize,
+                                    onClick = {
+                                        showControls = true
+                                        controlsTimeoutKey++
+                                        activeSettingsTab = PlayerSettingsTab.QUALITY
+                                        showPlayerSettingsModal = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.HighQuality,
+                                        contentDescription = "Quality",
+                                        tint = if (preferredQualityHeight > 0 || externalQualityTracks.any { it.isSelected }) playerCustomization.accentColor.color else Color.White,
+                                        modifier = Modifier.size(rightIconSize)
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.GraphicEq,
-                                    contentDescription = "Audio Tracks",
-                                    tint = if (isAudioSelected) playerCustomization.accentColor.color else Color.White,
-                                    modifier = Modifier.size(rightIconSize)
-                                )
                             }
 
-                            // Subtitles Button
-                            val isCaptionActive = isCaptionsEnabled && (activeCuesText != null || activeLoadedSubtitleUrl != null || subtitleTracks.any { it.isSelected })
-                            CxActionButton(
-                                size = rightBtnSize,
-                                onClick = {
-                                    showControls = true
-                                    controlsTimeoutKey++
-                                    showCaptionModal = true
+                            if (!isTrailerMode) {
+                                // Audio Track Button
+                                val isAudioSelected = audioTracks.any { it.isSelected } || isDub
+                                CxActionButton(
+                                    size = rightBtnSize,
+                                    onClick = {
+                                        showControls = true
+                                        controlsTimeoutKey++
+                                        activeSettingsTab = PlayerSettingsTab.AUDIO
+                                        showPlayerSettingsModal = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.GraphicEq,
+                                        contentDescription = "Audio Tracks",
+                                        tint = if (isAudioSelected) playerCustomization.accentColor.color else Color.White,
+                                        modifier = Modifier.size(rightIconSize)
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Subtitles,
-                                    contentDescription = "Subtitles",
-                                    tint = if (isCaptionActive) playerCustomization.accentColor.color else Color.White,
-                                    modifier = Modifier.size(rightIconSize)
-                                )
+
+                                // Subtitles Button
+                                val isCaptionActive = isCaptionsEnabled && (activeCuesText != null || activeLoadedSubtitleUrl != null || subtitleTracks.any { it.isSelected })
+                                CxActionButton(
+                                    size = rightBtnSize,
+                                    onClick = {
+                                        showControls = true
+                                        controlsTimeoutKey++
+                                        showCaptionModal = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Subtitles,
+                                        contentDescription = "Subtitles",
+                                        tint = if (isCaptionActive) playerCustomization.accentColor.color else Color.White,
+                                        modifier = Modifier.size(rightIconSize)
+                                    )
+                                }
                             }
 
                             // Fullscreen
@@ -3689,7 +3919,7 @@ CxPillIcon(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = formatTime(if (isScrubbing) scrubPositionMs else currentPositionMs),
+                                    text = formatTime(if (isScrubbing) scrubPositionMs else currentPositionMs, durationMs >= 3600_000L),
                                     fontSize = 11.5.sp,
                                     color = Color.White.copy(alpha = 0.9f),
                                     fontWeight = FontWeight.SemiBold,
@@ -3749,12 +3979,12 @@ CxPillIcon(
                                             .align(Alignment.TopStart)
                                             .offset(y = (-12).dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0xEE0A0E1A))
-                                            .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(6.dp))
+                                            .background(Color(0xEB050506))
+                                            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(6.dp))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
-                                                text = formatTime(scrubPositionMs),
+                                                text = formatTime(scrubPositionMs, durationMs >= 3600_000L),
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.White.copy(alpha = 0.90f)
@@ -3765,7 +3995,12 @@ CxPillIcon(
                                 // Touch Slider (Transparent thumb so our custom circular pointer displays)
                                 Slider(
                                     value = playedFrac,
+                                    enabled = !isPartyGuest,
                                     onValueChange = { frac ->
+                                        if (isPartyGuest) {
+                                            android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                                            return@Slider
+                                        }
                                         controlsTimeoutKey++
                                         isScrubbing = true
                                         val newScrubMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
@@ -3777,6 +4012,10 @@ CxPillIcon(
                                         }
                                     },
                                     onValueChangeFinished = {
+                                        if (isPartyGuest) {
+                                            isScrubbing = false
+                                            return@Slider
+                                        }
                                         isScrubbing = false
                                         currentPositionMs = scrubPositionMs
                                         PlayerPlaybackPlugin.seekTo(exoPlayer, scrubPositionMs)
@@ -3794,14 +4033,26 @@ CxPillIcon(
                                     ),
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (isPartyGuest) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable(
+                                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                    )
+                                }
                                 }
 
                                 Text(
                                     text = if (showTimeRemaining && durationMs > 0L) {
                                         val rem = (durationMs - (if (isScrubbing) scrubPositionMs else currentPositionMs)).coerceAtLeast(0L)
-                                        "-${formatTime(rem)}"
+                                        "-${formatTime(rem, durationMs >= 3600_000L)}"
                                     } else {
-                                        formatTime(durationMs)
+                                        formatTime(durationMs, durationMs >= 3600_000L)
                                     },
                                     fontSize = 11.5.sp,
                                     color = Color.White.copy(alpha = 0.9f),
@@ -3844,6 +4095,7 @@ CxPillIcon(
         PlayerSettingsModal(
             activeTab = activeSettingsTab,
             onTabChange = { tab: PlayerSettingsTab -> activeSettingsTab = tab },
+            isTrailerMode = isTrailerMode,
             onDismiss = {
                 showPlayerSettingsModal = false
                 activeSettingsTab = PlayerSettingsTab.MAIN
@@ -3863,13 +4115,16 @@ CxPillIcon(
             onSelectQuality = { track: QualityTrackInfo ->
                 preferredQualityHeight = track.height
                 exoPlayer?.let { p ->
-                    val group = p.currentTracks.groups[track.groupIndex]
-                    p.trackSelectionParameters = p.trackSelectionParameters
-                        .buildUpon()
-                        .setOverrideForType(
+                    val builder = p.trackSelectionParameters.buildUpon()
+                    if (track.height <= 0 || track.groupIndex < 0) {
+                        builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    } else {
+                        val group = p.currentTracks.groups[track.groupIndex]
+                        builder.setOverrideForType(
                             TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
                         )
-                        .build()
+                    }
+                    p.trackSelectionParameters = builder.build()
                 }
             },
             resizeMode = resizeMode,
@@ -3883,6 +4138,7 @@ CxPillIcon(
             },
             audioTracks = audioTracks,
             onSelectAudio = { track: AudioTrackInfo ->
+                hasUserSelectedAudioInSession = true
                 val chosenLang = if (track.language.isNotBlank() && track.language != "und") track.language else track.label
                 preferredAudioLanguage = chosenLang
                 try {
@@ -3896,12 +4152,16 @@ CxPillIcon(
                         val lang = if (track.language.isNotBlank() && track.language != "und") track.language else null
                         p.trackSelectionParameters = p.trackSelectionParameters
                             .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                             .setOverrideForType(
                                 TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
                             )
                             .setPreferredAudioLanguage(lang)
                             .build()
+                        if (sniffedStream?.isHls != true && hasStartedPlayback && p.currentPosition > 500L) {
+                            p.seekTo(p.currentPosition)
+                        }
                     } catch (_: Exception) {}
                 }
             },
@@ -3911,6 +4171,13 @@ CxPillIcon(
                 storageManager.setAutoPlayNext(checked)
                 onToggleAutoPlayNext(checked)
             },
+            nextEpisodePreviewEnabled = nextEpisodePreviewEnabled,
+            onToggleNextEpisodePreview = { checked: Boolean ->
+                nextEpisodePreviewEnabled = checked
+                storageManager.setNextEpisodePreviewEnabled(checked)
+                if (checked) isUpNextCanceled = false
+            },
+            isMovie = isMovie,
             autoSkipIntroOutroEnabled = autoSkipIntroOutroEnabled,
             onToggleAutoSkipIntroOutro = { checked: Boolean ->
                 autoSkipIntroOutroEnabled = checked
@@ -3926,19 +4193,34 @@ CxPillIcon(
             availableServers = availableServers,
             currentStreamUrl = streamUrl,
             onSelectServer = { srv ->
-                isAutoServer = false
-                storageManager.setAutoServerEnabled(false)
-                props.onToggleAutoServer?.invoke(false)
-                onSelectServer?.invoke(srv)
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    isAutoServer = false
+                    storageManager.setAutoServerEnabled(false)
+                    props.onToggleAutoServer?.invoke(false)
+                    onSelectServer?.invoke(srv)
+                }
             },
             serverName = serverName,
             isDub = isDub,
             hasDubAvailable = hasDubAvailable,
-            onSwitchAudioStream = onSwitchAudioStream,
+            onSwitchAudioStream = { targetDub ->
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    onSwitchAudioStream?.invoke(targetDub)
+                }
+            },
+            isPartyGuest = isPartyGuest,
             externalAudioTracks = externalAudioTracks,
             onSelectAudioTrack = { opt ->
-                if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
-                onSelectAudioTrack?.invoke(opt)
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
+                    onSelectAudioTrack?.invoke(opt)
+                }
             },
             externalQualityTracks = externalQualityTracks,
             onSelectQualityTrack = { opt ->
@@ -3963,13 +4245,17 @@ CxPillIcon(
             try {
                 val queryTitle = captionSearchQuery.ifBlank { title }
                 val directSubs = try {
+                    val isCustomQuery = captionSearchQuery.isNotBlank() && !captionSearchQuery.trim().equals(title.trim(), ignoreCase = true)
                     SubtitleRepository.fetchAllSubtitles(
-                        anilistId = anilistId,
+                        anilistId = if (isCustomQuery) 0 else anilistId,
                         title = queryTitle,
                         episode = selectedSubEpisode,
                         season = selectedSubSeason,
+                        isMovie = isMovie,
                         audio = if (isDub) "dub" else "sub",
-                        activeServerName = serverName
+                        activeServerName = serverName,
+                        tmdbId = if (isCustomQuery) 0 else tmdbId,
+                        imdbId = if (isCustomQuery) null else imdbId
                     )
                 } catch (_: Exception) {
                     emptyList()
@@ -4001,11 +4287,9 @@ CxPillIcon(
         }
     }
 
-    val availableExternal = remember(externalSubtitles, searchedSubtitles, selectedSubEpisode, episode) {
-        if (searchedSubtitles.isNotEmpty()) {
-            searchedSubtitles
-        } else if (selectedSubEpisode == episode) {
-            externalSubtitles
+    val availableExternal = remember(externalSubtitles, searchedSubtitles, selectedSubEpisode, selectedSubSeason, episode, season) {
+        if (selectedSubEpisode == episode && selectedSubSeason == season) {
+            (externalSubtitles + searchedSubtitles).distinctBy { it.url }
         } else {
             searchedSubtitles
         }
@@ -4146,11 +4430,16 @@ CxPillIcon(
     }
 }
 
-private fun formatTime(millis: Long): String {
+private fun formatTime(millis: Long, forceHours: Boolean = false): String {
     val totalSeconds = (millis / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
-    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    return if (hours > 0 || forceHours) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
 }
 
 @Composable
@@ -4197,8 +4486,10 @@ private fun DialoguePanelModal(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ApplyCineDialogBlurAndInsets(blurRadiusPx = 26)
+        val blurActive = rememberCrossWindowBlur()
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = if (isFullscreen) Alignment.CenterEnd else Alignment.Center
@@ -4217,9 +4508,7 @@ private fun DialoguePanelModal(
                                 .fillMaxHeight(0.88f)
                         }
                     )
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF0D0F14).copy(alpha = 0.96f))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
+                    .cineFrostedSurface(RoundedCornerShape(20.dp), isBlurBehindActive = blurActive)
                     .padding(16.dp)
             ) {
                 Column(
@@ -4630,8 +4919,11 @@ private fun PlayerSettingsModal(
     onSelectAudio: (AudioTrackInfo) -> Unit,
     autoPlayNextEnabled: Boolean,
     onToggleAutoPlayNext: (Boolean) -> Unit,
+    nextEpisodePreviewEnabled: Boolean = false,
+    onToggleNextEpisodePreview: (Boolean) -> Unit = {},
     autoSkipIntroOutroEnabled: Boolean,
     onToggleAutoSkipIntroOutro: (Boolean) -> Unit,
+    isMovie: Boolean = false,
     isAutoServer: Boolean = true,
     onToggleAutoServer: (Boolean) -> Unit = {},
     availableServers: List<StreamServerOption> = emptyList(),
@@ -4641,6 +4933,7 @@ private fun PlayerSettingsModal(
     isDub: Boolean = false,
     hasDubAvailable: Boolean = true,
     onSwitchAudioStream: ((Boolean) -> Unit)? = null,
+    isPartyGuest: Boolean = false,
     externalAudioTracks: List<CinePlayerAudioOption> = emptyList(),
     onSelectAudioTrack: ((CinePlayerAudioOption) -> Unit)? = null,
     externalQualityTracks: List<CinePlayerQualityOption> = emptyList(),
@@ -4649,6 +4942,7 @@ private fun PlayerSettingsModal(
     onVideoFiltersChange: (VideoFiltersState) -> Unit = {},
     upscaleLevel: UpscaleLevel = UpscaleLevel.OFF,
     onUpscaleChange: (UpscaleLevel) -> Unit = {},
+    isTrailerMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -4697,24 +4991,32 @@ private fun PlayerSettingsModal(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            QuickTile(Icons.Outlined.Subtitles, "Captions", { onOpenCaptions() }, Modifier.weight(1f))
-                            QuickTile(Icons.Outlined.Speed, "${playbackSpeed}x", { onTabChange(PlayerSettingsTab.SPEED) }, Modifier.weight(1f))
-                            QuickTile(Icons.Outlined.GraphicEq, "Audio", { onTabChange(PlayerSettingsTab.AUDIO) }, Modifier.weight(1f))
-                            QuickTile(Icons.Outlined.HighQuality, "Quality", { onTabChange(PlayerSettingsTab.QUALITY) }, Modifier.weight(1f))
+                            if (isTrailerMode) {
+                                QuickTile(Icons.Outlined.Speed, "${playbackSpeed}x", { onTabChange(PlayerSettingsTab.SPEED) }, Modifier.weight(1f))
+                                QuickTile(Icons.Outlined.HighQuality, "Quality", { onTabChange(PlayerSettingsTab.QUALITY) }, Modifier.weight(1f))
+                                QuickTile(Icons.Default.AspectRatio, "Aspect Ratio", { onTabChange(PlayerSettingsTab.ORIENTATION) }, Modifier.weight(1f))
+                            } else {
+                                QuickTile(Icons.Outlined.Subtitles, "Captions", { onOpenCaptions() }, Modifier.weight(1f))
+                                QuickTile(Icons.Outlined.Speed, "${playbackSpeed}x", { onTabChange(PlayerSettingsTab.SPEED) }, Modifier.weight(1f))
+                                QuickTile(Icons.Outlined.GraphicEq, "Audio", { onTabChange(PlayerSettingsTab.AUDIO) }, Modifier.weight(1f))
+                                QuickTile(Icons.Outlined.HighQuality, "Quality", { onTabChange(PlayerSettingsTab.QUALITY) }, Modifier.weight(1f))
+                            }
                         }
 
-                        // 1. Server & Audio Track (Always visible in CinePlayer)
-                        val serverSubtitle = if (isAutoServer) {
-                            if (serverName.isNotBlank()) "Auto ($serverName)" else "Auto (Best)"
-                        } else {
-                            serverName.ifBlank { "Manual" }
+                        if (!isTrailerMode) {
+                            // 1. Server & Audio Track (Always visible in CinePlayer)
+                            val serverSubtitle = if (isAutoServer) {
+                                if (serverName.isNotBlank()) "Auto ($serverName)" else "Auto (Best)"
+                            } else {
+                                serverName.ifBlank { "Manual" }
+                            }
+                            SettingsItemRow(
+                                icon = Icons.Default.Dns,
+                                title = "Server & Audio",
+                                subtitle = serverSubtitle,
+                                onClick = { onTabChange(PlayerSettingsTab.SERVER) }
+                            )
                         }
-                        SettingsItemRow(
-                            icon = Icons.Default.Dns,
-                            title = "Server & Audio",
-                            subtitle = serverSubtitle,
-                            onClick = { onTabChange(PlayerSettingsTab.SERVER) }
-                        )
 
                         // 5. Aspect Ratio / Video Fit
                         val fitSubtitle = when (resizeMode) {
@@ -4765,94 +5067,139 @@ private fun PlayerSettingsModal(
                             onClick = { onTabChange(PlayerSettingsTab.GESTURES) }
                         )
 
-                        // 9. Player Themes & Colors
-                        SettingsItemRow(
-                            icon = Icons.Default.DashboardCustomize,
-                            title = "Themes",
-                            subtitle = currentCustomization.themePack.displayName,
-                            onClick = { onTabChange(PlayerSettingsTab.THEME_PACKS) }
-                        )
+                        if (!isTrailerMode) {
+                            // 9. Player Themes & Colors
+                            SettingsItemRow(
+                                icon = Icons.Default.DashboardCustomize,
+                                title = "Themes",
+                                subtitle = currentCustomization.themePack.displayName,
+                                onClick = { onTabChange(PlayerSettingsTab.THEME_PACKS) }
+                            )
 
-                        // 10. Auto-Play Next
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleAutoPlayNext(!autoPlayNextEnabled) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            // 10. Auto-Play Next
                             Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleAutoPlayNext(!autoPlayNextEnabled) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayCircle,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Auto-Play Next",
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayCircle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = if (autoPlayNextEnabled) "On" else "Off",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 11.5.sp
+                                    Column {
+                                        Text(
+                                            text = "Auto-Play Next",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (autoPlayNextEnabled) "On" else "Off",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                }
+                                CxSwitch(
+                                    checked = autoPlayNextEnabled,
+                                    onCheckedChange = { onToggleAutoPlayNext(it) }
+                                )
+                            }
+
+                            if (!isMovie) {
+                                // 10b. Next Episode Preview Popup (11s window)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onToggleNextEpisodePreview(!nextEpisodePreviewEnabled) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipNext,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Next Episode Preview",
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = if (nextEpisodePreviewEnabled) "On" else "Off",
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
+                                    }
+                                    CxSwitch(
+                                        checked = nextEpisodePreviewEnabled,
+                                        onCheckedChange = { onToggleNextEpisodePreview(it) }
                                     )
                                 }
                             }
-                            CxSwitch(
-                                checked = autoPlayNextEnabled,
-                                onCheckedChange = { onToggleAutoPlayNext(it) }
-                            )
-                        }
 
-                        // 11. Auto-Skip Intro/Outro
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleAutoSkipIntroOutro(!autoSkipIntroOutroEnabled) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            // 11. Auto-Skip Intro/Outro
                             Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleAutoSkipIntroOutro(!autoSkipIntroOutroEnabled) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.FastForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Auto-Skip Intro & Outro",
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FastForward,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = if (autoSkipIntroOutroEnabled) "On" else "Off",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 11.5.sp
-                                    )
+                                    Column {
+                                        Text(
+                                            text = "Auto-Skip Intro & Outro",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (autoSkipIntroOutroEnabled) "On" else "Off",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
                                 }
+                                CxSwitch(
+                                    checked = autoSkipIntroOutroEnabled,
+                                    onCheckedChange = { onToggleAutoSkipIntroOutro(it) }
+                                )
                             }
-                            CxSwitch(
-                                checked = autoSkipIntroOutroEnabled,
-                                onCheckedChange = { onToggleAutoSkipIntroOutro(it) }
-                            )
                         }
 
                         Spacer(Modifier.height(4.dp))
@@ -4909,8 +5256,32 @@ private fun PlayerSettingsModal(
                                 Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
                             }
                         } else {
+                            val isAutoMode = qualityTracks.all { !it.isSelected } || qualityTracks.none { it.isSelected }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isAutoMode) Color(0x1FFFFFFF) else Color.Transparent)
+                                    .clickable {
+                                        onSelectQuality(QualityTrackInfo(-1, -1, 0, 0, "Auto", false))
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Auto (Adaptive)",
+                                    color = if (isAutoMode) Color.White else Color(0xCCFFFFFF),
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isAutoMode) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (isAutoMode) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
                             qualityTracks.forEach { track ->
-                                val isSelected = track.isSelected
+                                val isSelected = !isAutoMode && track.isSelected
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -4926,12 +5297,12 @@ private fun PlayerSettingsModal(
                                 ) {
                                     Text(
                                         text = track.label,
-                                        color = if (isSelected) OttPrimary else Color.White,
+                                        color = if (isSelected) Color.White else Color(0xCCFFFFFF),
                                         fontSize = 14.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
                                     if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -4955,7 +5326,13 @@ private fun PlayerSettingsModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleAutoServer(!isAutoServer) }
+                                .clickable {
+                                    if (isPartyGuest) {
+                                        android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
+                                    onToggleAutoServer(!isAutoServer)
+                                }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -5109,14 +5486,21 @@ private fun PlayerSettingsModal(
                             }
                         } else {
                             availableServers.forEach { srv ->
-                                val isSelected = (!isAutoServer && (srv.streamUrl == currentStreamUrl || srv.serverName.equals(serverName, ignoreCase = true))) ||
-                                        (isAutoServer && srv.serverName.equals(serverName, ignoreCase = true))
+                                val isSelected = if (serverName.isNotBlank()) {
+                                    srv.serverName.equals(serverName, ignoreCase = true)
+                                } else {
+                                    srv.streamUrl.isNotBlank() && srv.streamUrl == currentStreamUrl
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
                                         .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
                                             onToggleAutoServer(false)
                                             onSelectServer(srv)
                                             onDismiss()
@@ -5257,6 +5641,10 @@ private fun PlayerSettingsModal(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
                                         .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
                                             onSelectAudioTrack?.invoke(track)
                                             onDismiss()
                                         }
@@ -5275,8 +5663,8 @@ private fun PlayerSettingsModal(
                                     }
                                 }
                             }
-                        } else if (audioTracks.size > 1) {
-                            // Multi-audio HLS tracks from ExoPlayer (Japanese, English, Hindi, Tamil, Telugu, etc.)
+                        } else if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
+                            // Multi-audio HLS / MKV tracks from ExoPlayer (Japanese, English, Hindi, Tamil, Telugu, etc.)
                             audioTracks.forEach { track ->
                                 val isSelected = track.isSelected
                                 Row(
@@ -5285,6 +5673,10 @@ private fun PlayerSettingsModal(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
                                         .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
                                             onSelectAudio(track)
                                             onDismiss()
                                         }
@@ -5303,7 +5695,7 @@ private fun PlayerSettingsModal(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (onSwitchAudioStream != null && !isMovie) {
                             // Sub vs Dub stream switching
                             val options = listOf(
                                 Triple(false, "Japanese (Sub)", true),
@@ -5317,6 +5709,10 @@ private fun PlayerSettingsModal(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
                                         .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
                                             if (isDub != targetDub) {
                                                 onSwitchAudioStream?.invoke(targetDub)
                                             }
@@ -6009,7 +6405,8 @@ private fun CxPill(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(Color(0x66000000))
+            .background(Color(0x52000000))
+            .border(0.5.dp, Color(0x18FFFFFF), CircleShape)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) { content() }
@@ -6050,8 +6447,8 @@ private fun CxIconButton(
             .size(size)
             .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
             .clip(CircleShape)
-            .background(Color(0x4D000000))
-            .border(0.5.dp, Color(0x1AFFFFFF), CircleShape)
+            .background(if (isHero) Color(0x66000000) else Color(0x52000000))
+            .border(0.5.dp, Color(0x22FFFFFF), CircleShape)
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
     ) { content() }
@@ -6117,7 +6514,12 @@ private fun CxActionButton(
     content: @Composable () -> Unit
 ) {
     Box(
-        modifier = modifier.size(size).clip(CircleShape).clickable { onClick() },
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0x52000000))
+            .border(0.5.dp, Color(0x22FFFFFF), CircleShape)
+            .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) { content() }
 }
@@ -6446,55 +6848,54 @@ private fun QuickTile(
 @Composable
 private fun PlayerPanel(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val wide = cfg.screenWidthDp >= 560 && cfg.screenWidthDp > cfg.screenHeightDp
-    val marginPx = with(density) { 12.dp.roundToPx() }
-    val bottomPx = with(density) { (if (wide) 72.dp else 8.dp).roundToPx() }
-    val provider = remember(wide, marginPx, bottomPx) {
-        object : androidx.compose.ui.window.PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: androidx.compose.ui.unit.IntRect,
-                windowSize: androidx.compose.ui.unit.IntSize,
-                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-                popupContentSize: androidx.compose.ui.unit.IntSize
-            ): androidx.compose.ui.unit.IntOffset {
-                val x = if (wide) windowSize.width - popupContentSize.width - marginPx
-                else (windowSize.width - popupContentSize.width) / 2
-                val y = (windowSize.height - popupContentSize.height - bottomPx).coerceAtLeast(marginPx)
-                return androidx.compose.ui.unit.IntOffset(x, y)
-            }
-        }
-    }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    androidx.compose.ui.window.Popup(
-        popupPositionProvider = provider,
+    Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        AnimatedVisibility(
-            visible = shown,
-            enter = fadeIn(tween(160)) + (if (wide) slideInHorizontally(tween(220)) { it / 8 } else slideInVertically(tween(240)) { it / 6 })
+        ApplyCineDialogBlurAndInsets(blurRadiusPx = 26)
+        val blurActive = rememberCrossWindowBlur()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         ) {
-            val shape = RoundedCornerShape(if (wide) 18.dp else 22.dp)
-            Column(
-                modifier = (if (wide) Modifier.width(320.dp) else Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-                    .heightIn(max = (cfg.screenHeightDp * (if (wide) 0.82f else 0.68f)).dp)
-                    .clip(shape)
-                    .background(Color(0xF2121520))
-                    .border(1.dp, Color(0x1FFFFFFF), shape),
-                horizontalAlignment = Alignment.CenterHorizontally
+            AnimatedVisibility(
+                visible = shown,
+                modifier = Modifier
+                    .align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
+                    .then(
+                        if (wide) {
+                            Modifier.padding(end = 12.dp, bottom = 72.dp)
+                        } else {
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        }
+                    ),
+                enter = fadeIn(tween(160)) + (if (wide) slideInHorizontally(tween(220)) { it / 8 } else slideInVertically(tween(240)) { it / 6 })
             ) {
-                if (!wide) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .size(width = 36.dp, height = 4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0x40FFFFFF))
-                    )
+                val shape = RoundedCornerShape(if (wide) 18.dp else 22.dp)
+                Column(
+                    modifier = (if (wide) Modifier.width(320.dp) else Modifier.fillMaxWidth())
+                        .heightIn(max = (cfg.screenHeightDp * (if (wide) 0.82f else 0.68f)).dp)
+                        .cineFrostedSurface(shape = shape, isBlurBehindActive = blurActive)
+                        .pointerInput(Unit) { detectTapGestures { } },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (!wide) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0x40FFFFFF))
+                        )
+                    }
+                    content()
                 }
-                content()
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.HorizontalDivider
@@ -176,6 +177,9 @@ private data class DrawerEntry(
 
 private val DrawerEntries = listOf(
     DrawerEntry(Icons.Default.Explore, "Browse Catalog", "Genres, seasons & year", "browse"),
+    DrawerEntry(Icons.Default.Groups, "Watch Together", "Watch in sync with friends", "party"),
+    DrawerEntry(Icons.Default.Forum, "Community Lounge", "Global chats, theories & reactions", "community"),
+    DrawerEntry(Icons.Default.Star, "Ascension & Quests", "Hunter ranks & leveling system", "ascension"),
     DrawerEntry(Icons.Default.Movie, "Movies & TV Series", "Films, shows & MovieBox", "movies"),
     DrawerEntry(Icons.Default.Schedule, "Airing Schedule", "Weekly release calendar", "airing"),
     DrawerEntry(Icons.Default.Bookmark, "My Library", "Saved anime, manga & novels", "library"),

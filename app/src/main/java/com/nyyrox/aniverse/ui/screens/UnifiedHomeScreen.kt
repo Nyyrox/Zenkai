@@ -1,0 +1,356 @@
+package com.nyyrox.aniverse.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nyyrox.aniverse.data.Anime
+import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.ui.components.LocalChromeScrollState
+import com.nyyrox.aniverse.viewmodel.MainViewModel
+import kotlin.math.roundToInt
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  Unified Home: one screen, category pills on top.
+//
+//    All     movies + series (TMDB) with anime shelves mixed in   (no manga / novel)
+//    Anime   the anime feed (HomeScreen.kt  -> AnimeHomeContent)
+//    Movies  movies only                    (MovieHomeScreen, mediaType = "movie")
+//    Series  TV series only                 (MovieHomeScreen, mediaType = "tv")
+//    Manga   MangaHomeScreen
+//    Novel   NovelHomeScreen
+//
+//  Layout: [status bar] [app top bar clearance] [pills] [selected feed, fills the rest].
+//  The pills are pinned above the feed (never drawn over it), so nothing can overlap the hero.
+// ═════════════════════════════════════════════════════════════════════════════
+
+internal enum class HomeCategory(val label: String) {
+    ALL("All"),
+    ANIME("Anime"),
+    MOVIES("Movies"),
+    SERIES("Series"),
+    MANGA("Manga"),
+    NOVEL("Novel")
+}
+
+@Composable
+fun HomeScreen(
+    vm: MainViewModel,
+    onAnimeClick: (Int) -> Unit,
+    onPlayClick: (animeId: Int, episode: Int) -> Unit,
+    onMovieClick: (id: Int, type: String, title: String?, poster: String?) -> Unit,
+    onPlayMovie: (id: Int, type: String, season: Int, episode: Int) -> Unit,
+    onSearchClick: () -> Unit = {},
+    onMangaClick: (String, String?, String?) -> Unit = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
+    onMangaReadClick: (mangaId: String, chapterId: String) -> Unit = { _, _ -> },
+    onNovelClick: (String, String?, String?) -> Unit = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
+    onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
+    onDownloadsClick: () -> Unit = {}
+) {
+    val p = rememberHomePalette()
+    val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
+    var category by rememberSaveable { mutableStateOf(HomeCategory.ALL) }
+
+    // Cloud sync used to live in the anime home; it must run whichever category is open.
+    LaunchedEffect(vm.authState) {
+        if (vm.authState is AuthState.LoggedIn) {
+            vm.pullFromCloud()
+            vm.loadNotifications(isSilent = true)
+        }
+    }
+
+    // "All" borrows anime shelves, so make sure the anime data is loaded. The Anime tab loads its own.
+    LaunchedEffect(category, isOnline) {
+        if (category == HomeCategory.ALL && isOnline && (vm.trending.isEmpty() || vm.homeError != null)) {
+            vm.loadHome()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(p.bg)) {
+        if (!isOnline) {
+            // Nothing to filter while offline: show the downloads view full-screen, no pills.
+            OfflineHomeScreenContent(
+                vm = vm,
+                onAnimeClick = onAnimeClick,
+                onPlayClick = onPlayClick,
+                onMangaClick = onMangaClick,
+                onMangaReadClick = onMangaReadClick,
+                onNovelClick = onNovelClick,
+                onNovelReadClick = onNovelReadClick,
+                onDownloadsClick = onDownloadsClick
+            )
+            return@Box
+        }
+
+        // Anime rows that get mixed into the "All" feed (placed by MovieHomeScreen's two hooks).
+        val allAnimeContinue: LazyListScope.() -> Unit = {
+            if (vm.history.isNotEmpty()) {
+                item(key = "all_continue_anime") {
+                    ContinueRow(
+                        animeHistory = vm.history, mangaHistory = emptyList(), novelHistory = emptyList(),
+                        p = p,
+                        stillFor = { id, ep -> vm.tmdbEpisodeStills["${id}_$ep"] },
+                        onLoadEpisodeStill = { id, ep -> vm.loadHistoryEpisodeStill(id, ep) },
+                        onPlayAnime = onPlayClick, onReadManga = { _, _ -> }, onReadNovel = { _, _ -> },
+                        onRemoveAnime = { vm.removeHistory(it) },
+                        onRemoveManga = { }, onRemoveNovel = { },
+                        title = "Continue Anime"
+                    )
+                }
+            }
+        }
+        val allAnimeShelves: LazyListScope.() -> Unit = {
+            animeShelf("all_anime_trending", "Trending Anime", "What everyone is watching", vm.trending, p, onAnimeClick)
+            animeShelf("all_anime_popular", "Popular Anime", "All-time fan favorites", vm.popular, p, onAnimeClick)
+            animeShelf("all_anime_top_rated", "Top Rated Anime", "Critically acclaimed", vm.topRated, p, onAnimeClick)
+            animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, onAnimeClick)
+        }
+
+        val chrome = LocalChromeScrollState.current
+        LaunchedEffect(category) { chrome?.reset() }
+        val headerExpand by animateFloatAsState(
+            targetValue = if (chrome?.topExpanded != false) 1f else 0f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "homeHeaderExpand"
+        )
+
+        Column(Modifier.fillMaxSize()) {
+            HomeCategoryBar(selected = category, p = p, expandFraction = headerExpand, onSelect = { category = it }, onSearchClick = onSearchClick)
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (category) {
+                    // One call site for all three, so switching between them reuses the screen and just reloads.
+                    HomeCategory.ALL, HomeCategory.MOVIES, HomeCategory.SERIES -> MovieHomeScreen(
+                        vm = vm,
+                        onMovieClick = onMovieClick,
+                        onPlayMovie = onPlayMovie,
+                        onSearchClick = onSearchClick,
+                        mediaType = when (category) {
+                            HomeCategory.MOVIES -> "movie"
+                            HomeCategory.SERIES -> "tv"
+                            else -> "all"
+                        },
+                        extraAfterContinue = if (category == HomeCategory.ALL) allAnimeContinue else null,
+                        extraAfterPopular = if (category == HomeCategory.ALL) allAnimeShelves else null
+                    )
+
+                    HomeCategory.ANIME -> AnimeHomeContent(
+                        vm = vm,
+                        onAnimeClick = onAnimeClick,
+                        onPlayClick = onPlayClick,
+                        onMangaClick = onMangaClick,
+                        onMangaReadClick = onMangaReadClick,
+                        onNovelClick = onNovelClick,
+                        onNovelReadClick = onNovelReadClick,
+                        onDownloadsClick = onDownloadsClick
+                    )
+
+                    HomeCategory.MANGA -> MangaHomeScreen(
+                        vm = vm,
+                        onMangaClick = onMangaClick,
+                        onReadClick = onMangaReadClick,
+                        onDownloadsClick = onDownloadsClick
+                    )
+
+                    HomeCategory.NOVEL -> NovelHomeScreen(
+                        vm = vm,
+                        onNovelClick = onNovelClick,
+                        onReadClick = onNovelReadClick,
+                        onDownloadsClick = onDownloadsClick
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.animeShelf(
+    key: String,
+    title: String,
+    subtitle: String,
+    list: List<Anime>,
+    p: HomePalette,
+    onAnimeClick: (Int) -> Unit
+) {
+    if (list.isEmpty()) return
+    item(key = key) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            SectionTitle(title, p, subtitle)
+            AnimeRow(list, p, onAnimeClick)
+        }
+    }
+}
+
+// ── Category pills ───────────────────────────────────────────────────────────
+
+/** Clears the status bar + the app's floating top bar, then one slim row of pills. */
+@Composable
+internal fun HomeCategoryBar(
+    selected: HomeCategory,
+    p: HomePalette,
+    expandFraction: Float = 1f,
+    onSelect: (HomeCategory) -> Unit,
+    onSearchClick: () -> Unit = {}
+) {
+    val listState = rememberLazyListState()
+
+    // On narrow screens the row scrolls; keep the chosen pill in view.
+    LaunchedEffect(selected) {
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == selected.ordinal }
+        val fullyVisible = item != null &&
+            item.offset >= info.viewportStartOffset &&
+            item.offset + item.size <= info.viewportEndOffset
+        if (!fullyVisible) listState.animateScrollToItem(selected.ordinal)
+    }
+
+    val clamped = expandFraction.coerceIn(0f, 1f)
+    Column(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val visibleHeight = (placeable.height * clamped).roundToInt()
+                    val slideY = -(placeable.height - visibleHeight)
+                    layout(placeable.width, visibleHeight) {
+                        placeable.placeRelative(0, slideY)
+                    }
+                }
+                .graphicsLayer { alpha = clamped }
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                // ── Brand Row: ZENKAI wordmark (left) + Search trigger (with clear spacing before 3x40dp top-right bubbles) ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 166.dp, top = 10.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Brand wordmark
+                    Text(
+                        text = "ZENKAI",
+                        color = p.text,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 2.sp,
+                        maxLines = 1
+                    )
+
+                    Spacer(Modifier.width(8.dp))
+
+                    // Search pill
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(p.chipBg)
+                            .clickable { onSearchClick() }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search",
+                            tint = p.text.copy(alpha = 0.65f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Search",
+                            color = p.text.copy(alpha = 0.55f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // ── Category pills ──
+                LazyRow(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(HomeCategory.entries, key = { it.name }) { cat ->
+                        CategoryPill(
+                            label = cat.label,
+                            selected = cat == selected,
+                            p = p,
+                            onClick = { onSelect(cat) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryPill(label: String, selected: Boolean, p: HomePalette, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) p.chipActiveBg else p.chipBg, label = "pillBg")
+    val fg by animateColorAsState(if (selected) p.chipActiveText else p.text, label = "pillFg")
+    Box(
+        Modifier
+            .pressable(onClick)
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}

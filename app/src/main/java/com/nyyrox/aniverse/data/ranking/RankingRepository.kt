@@ -93,7 +93,7 @@ object RankingRepository {
                 val name = displayName.ifBlank { username }
                 val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }
                 val frame = obj.optString("frame").takeIf { it.isNotBlank() && it != "null" }
-                val level = obj.optInt("level", 1).coerceAtLeast(1)
+                val level = minOf(obj.optInt("level", 1), 30).coerceAtLeast(1)
                 val totalXp = obj.optLong("total_xp", 0L).let {
                     if (it <= 0L) obj.optLong("exp", 0L) else it
                 }

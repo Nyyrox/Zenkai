@@ -167,6 +167,9 @@ data class PeerMember(
     val username: String,
     val displayName: String,
     val avatar: String? = null,
+    val effectId: String? = null,
+    val fontId: String? = null,
+    val colorId: String? = null,
     val isHost: Boolean = false,
     val p2pConnected: Boolean = false,
     val latencyMs: Int? = null,
@@ -180,6 +183,9 @@ data class WatchChatMessage(
     val senderName: String,
     val avatar: String?,
     val text: String,
+    val effectId: String? = null,
+    val fontId: String? = null,
+    val colorId: String? = null,
     val timestamp: Long,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -188,6 +194,9 @@ data class WatchChatMessage(
         put("senderName", senderName)
         put("avatar", avatar ?: JSONObject.NULL)
         put("text", text)
+        effectId?.let { put("effectId", it) }
+        fontId?.let { put("fontId", it) }
+        colorId?.let { put("colorId", it) }
         put("timestamp", timestamp)
     }
 
@@ -198,15 +207,29 @@ data class WatchChatMessage(
             senderName = o.optString("senderName", "Otaku"),
             avatar = o.optStringOrNull("avatar"),
             text = o.optString("text", ""),
+            effectId = o.optStringOrNull("effectId"),
+            fontId = o.optStringOrNull("fontId"),
+            colorId = o.optStringOrNull("colorId"),
             timestamp = o.optLong("timestamp", System.currentTimeMillis()),
         )
 
-        fun create(senderId: String, senderName: String, avatar: String?, text: String) = WatchChatMessage(
+        fun create(
+            senderId: String,
+            senderName: String,
+            avatar: String?,
+            text: String,
+            effectId: String? = null,
+            fontId: String? = null,
+            colorId: String? = null
+        ) = WatchChatMessage(
             id = "msg_${System.currentTimeMillis()}_${randomSuffix(4)}",
             senderId = senderId,
             senderName = senderName,
             avatar = avatar,
             text = text.trim(),
+            effectId = effectId,
+            fontId = fontId,
+            colorId = colorId,
             timestamp = System.currentTimeMillis(),
         )
     }
@@ -248,12 +271,18 @@ data class PartyUser(
     val username: String,
     val displayName: String,
     val avatar: String?,
+    val effectId: String? = null,
+    val fontId: String? = null,
+    val colorId: String? = null,
 ) {
     fun presenceJson(isHost: Boolean): JSONObject = JSONObject().apply {
         put("userId", id ?: JSONObject.NULL)
         put("username", username)
         put("displayName", displayName)
         put("avatar", avatar ?: JSONObject.NULL)
+        effectId?.let { put("effectId", it) }
+        fontId?.let { put("fontId", it) }
+        colorId?.let { put("colorId", it) }
         put("isHost", isHost)
         put("joinedAt", System.currentTimeMillis())
     }
@@ -288,6 +317,9 @@ object WtWire {
         username = p.optStringOrNull("username") ?: "User",
         displayName = p.optStringOrNull("displayName") ?: p.optStringOrNull("username") ?: "Otaku",
         avatar = p.optStringOrNull("avatar"),
+        effectId = p.optStringOrNull("effectId") ?: existing?.effectId,
+        fontId = p.optStringOrNull("fontId") ?: existing?.fontId,
+        colorId = p.optStringOrNull("colorId") ?: existing?.colorId,
         isHost = p.optBoolean("isHost", false),
         p2pConnected = existing?.p2pConnected ?: false,
         latencyMs = existing?.latencyMs,
@@ -426,6 +458,27 @@ object PartyLinks {
     fun movieRoomUrl(ref: MovieRoomRef, room: String): String {
         val q = StringBuilder("room=${enc(room)}&s=${ref.season}&e=${ref.episode}")
         if (ref.provider.isNotEmpty()) q.append("&p=").append(enc(ref.provider))
+        return "${WtProtocol.WEB_ORIGIN}/movies/watch/${ref.type}/${ref.id}?$q"
+    }
+
+    /** invite link for movies / TV shows */
+    fun movieInvite(
+        ref: MovieRoomRef,
+        room: String,
+        host: String,
+        title: String,
+        pfp: String? = null,
+    ): String {
+        val q = StringBuilder()
+            .append("room=").append(enc(room))
+            .append("&s=").append(ref.season)
+            .append("&e=").append(ref.episode)
+            .append("&host=").append(enc(host.take(40)))
+            .append("&t=").append(enc(title.take(120)))
+        if (ref.provider.isNotEmpty()) q.append("&p=").append(enc(ref.provider))
+        if (pfp != null && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(pfp)) {
+            q.append("&pfp=").append(enc(pfp))
+        }
         return "${WtProtocol.WEB_ORIGIN}/movies/watch/${ref.type}/${ref.id}?$q"
     }
 }

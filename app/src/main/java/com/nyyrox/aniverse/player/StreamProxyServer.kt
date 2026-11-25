@@ -526,16 +526,16 @@ object StreamProxyServer {
         while (hops < 6) {
             val urlObj = URL(currentUrl)
             val conn = urlObj.openConnection() as HttpURLConnection
-            conn.connectTimeout = 15000
-            conn.readTimeout = 25000
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
             conn.requestMethod = if (method == "HEAD") "HEAD" else "GET"
             conn.instanceFollowRedirects = false
 
             val host = urlObj.host
-            val isAsCdn = host.contains("as-cdn") || currentUrl.contains("as-cdn")
-            val isRundownOrFlix = host.contains("rundowncdn") || currentUrl.contains("rundowncdn") || host.contains("flixcloud") || currentUrl.contains("flixcloud")
-            val isMegaplayCdn = host.contains("eclipseharbor") || host.contains("nexabloom") || host.contains("megaplay") || host.contains("vidstream")
-            val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/")
+            val isAsCdn = host.contains("as-cdn") || currentUrl.contains("as-cdn") || host.contains("acdn.top") || currentUrl.contains("acdn.top") || host.contains("animesalt")
+            val isRundownOrFlix = host.contains("rundowncdn") || currentUrl.contains("rundowncdn") || host.contains("flixcloud") || currentUrl.contains("flixcloud") || host.contains("atomic4cdn") || host.contains("vividcdn") || host.contains("fallencdn")
+            val isMegaplayCdn = host.contains("eclipseharbor") || host.contains("nexabloom") || host.contains("megaplay") || host.contains("vidstream") || host.contains("stellarfrontier") || host.contains("silentforge") || host.contains("phantomharbor") || host.contains("shadowharbor") || host.contains("hiddenvertex") || host.contains("emeralddrift") || host.contains("shiora") || host.contains("akirax") || host.contains("imgnex") || host.contains("megap")
+            val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/") || host.contains("123moviesfree") || host.contains("sflix")
             val isNativeMb = (host.contains("hakunaymatata") || host.contains("aoneroom")) && !isWebMb
             val isMovieBoxCdn = isWebMb || isNativeMb
 
@@ -550,9 +550,9 @@ object StreamProxyServer {
             conn.setRequestProperty("Accept", "*/*")
 
             val effReferer = when {
+                isNativeMb -> null
                 !headers["Referer"].isNullOrBlank() -> headers["Referer"]
                 isWebMb -> "https://123moviesfree.club/"
-                isNativeMb -> null
                 isAsCdn -> "https://$host/"
                 isRundownOrFlix -> "https://flixcloud.cc/"
                 isMegaplayCdn -> "https://megaplay.buzz/"
@@ -607,7 +607,14 @@ object StreamProxyServer {
                  currentUrl.contains("yumezone") || currentUrl.contains("megacloud") ||
                  currentUrl.contains("vidstream") || currentUrl.contains("eclipseharbor") ||
                   currentUrl.contains("nexabloom") || currentUrl.contains("akirax") ||
-                  currentUrl.contains("stellarfrontier") ||
+                  currentUrl.contains("stellarfrontier") || currentUrl.contains("silentforge") ||
+                  currentUrl.contains("phantomharbor") || currentUrl.contains("shadowharbor") ||
+                  currentUrl.contains("hiddenvertex") || currentUrl.contains("emeralddrift") ||
+                  currentUrl.contains("shiora") || currentUrl.contains("imgnex") ||
+                  currentUrl.contains("atomic4cdn") || currentUrl.contains("vividcdn") ||
+                  currentUrl.contains("fallencdn") || currentUrl.contains("as-cdn") ||
+                  currentUrl.contains("acdn.top") || currentUrl.contains("animesalt") ||
+                  currentUrl.contains("bcdnxw") ||
                   currentUrl.contains("flixcloud") || currentUrl.contains("rundowncdn"))
             ) {
                 conn.disconnect()
@@ -616,7 +623,14 @@ object StreamProxyServer {
                         currentUrl.contains("vidstream") || currentUrl.contains("rapid-cloud") ||
                         currentUrl.contains("eclipseharbor") || currentUrl.contains("nexabloom") ||
                   currentUrl.contains("nexabloom") || currentUrl.contains("akirax") ||
-                  currentUrl.contains("stellarfrontier") ||
+                  currentUrl.contains("stellarfrontier") || currentUrl.contains("silentforge") ||
+                  currentUrl.contains("phantomharbor") || currentUrl.contains("shadowharbor") ||
+                  currentUrl.contains("hiddenvertex") || currentUrl.contains("emeralddrift") ||
+                  currentUrl.contains("shiora") || currentUrl.contains("imgnex") ||
+                  currentUrl.contains("atomic4cdn") || currentUrl.contains("vividcdn") ||
+                  currentUrl.contains("fallencdn") || currentUrl.contains("as-cdn") ||
+                  currentUrl.contains("acdn.top") || currentUrl.contains("animesalt") ||
+                  currentUrl.contains("bcdnxw") ||
                         (headers["Referer"] ?: "").contains("megaplay")
                 val isVidnest = currentUrl.contains("vidnest") || (headers["Referer"] ?: "").contains("vidnest")
                 val isTryEmbed = currentUrl.contains("tryembed") || (headers["Referer"] ?: "").contains("tryembed")

@@ -17,8 +17,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 169
-        versionName = "1.6.9"
+        versionCode = 171
+        versionName = "1.7.1"
         setProperty("archivesBaseName", "ZENKAI")
     }
 
@@ -153,4 +153,21 @@ dependencies {
 
     // AndroidX WorkManager (Background Notifications)
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    // TV & Adaptive Navigation
+    implementation("androidx.tv:tv-foundation:1.0.0-alpha12")
+    implementation("androidx.tv:tv-material:1.0.0")
+    implementation("androidx.compose.material3.adaptive:adaptive:1.0.0")
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite:1.3.1")
+
+    // Capacitor for React WebView integration
+    implementation(project(":capacitor-android"))
+
+    // Explicit transitive dependencies from capacitor-android (Groovy DSL -> Kotlin interop)
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.fragment:fragment:1.8.4")
+    implementation("androidx.activity:activity:1.12.0")
+    implementation("androidx.core:core:1.15.0")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.apache.cordova:framework:10.1.1")
 }

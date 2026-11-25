@@ -13,11 +13,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import com.nyyrox.aniverse.ui.components.LocalAppHazeState
+import com.nyyrox.aniverse.ui.components.LocalChromeScrollState
+import com.nyyrox.aniverse.ui.components.rememberLightweightBlurSupported
+import com.nyyrox.aniverse.ui.theme.rememberGlassEnabled
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.RepeatMode
@@ -85,6 +93,7 @@ import com.nyyrox.aniverse.ui.screens.AiringScreen
 import com.nyyrox.aniverse.ui.screens.AvatarPickerScreen
 import com.nyyrox.aniverse.ui.screens.BannerPickerScreen
 import com.nyyrox.aniverse.ui.screens.BrowseScreen
+import com.nyyrox.aniverse.ui.screens.DiscoverScreen
 import com.nyyrox.aniverse.ui.screens.AscensionScreen
 import com.nyyrox.aniverse.ui.screens.CommunityScreen
 import com.nyyrox.aniverse.ui.screens.MessagesInboxScreen
@@ -179,7 +188,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val isDetailOverlayOpen = vm.activeDetailAnimeId != null || vm.activeDetailMangaId != null || vm.activeDetailNovelSlug != null
     val isDetailRoute = currentRoute.startsWith("detail:") || currentRoute.startsWith("manga_detail:") || currentRoute.startsWith("novel_detail:") || currentRoute.startsWith("movie_detail:")
     val isPlayerRoute = currentRoute.startsWith("player:") || currentRoute.startsWith("movie_player:") || currentRoute.startsWith("manga_reader:") || currentRoute.startsWith("novel_reader:")
-    val isRootRoute = listOf("home", "movies", "manga", "novel", "airing", "profile", "community").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
+    val isRootRoute = listOf("home", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
 
     val detailId = if (currentRoute.startsWith("detail:")) {
         currentRoute.removePrefix("detail:").toIntOrNull() ?: 0
@@ -191,7 +200,11 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
     val playerId = playerParts.getOrNull(0)?.toIntOrNull() ?: 0
     val playerEpisode = playerParts.getOrNull(1)?.toIntOrNull() ?: 1
-    val playerProviderId = playerParts.getOrNull(2)
+    val playerProviderId = playerParts.getOrNull(2)?.takeIf { it.isNotBlank() }
+    val remainingPartyParts = playerParts.drop(3).filter { it.isNotBlank() }
+    val playerPartyParam = remainingPartyParts.firstOrNull()
+    val playerPartyRoomId = if (!playerPartyParam.isNullOrBlank() && playerPartyParam != "host") playerPartyParam.trim().lowercase() else null
+    val playerHostPartyOnStart = playerPartyParam == "host"
 
     val moviePlayerParts = if (currentRoute.startsWith("movie_player:")) {
         currentRoute.removePrefix("movie_player:").split(":")
@@ -200,6 +213,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val moviePlayerType = moviePlayerParts.getOrNull(1) ?: "movie"
     val moviePlayerSeason = moviePlayerParts.getOrNull(2)?.toIntOrNull() ?: 1
     val moviePlayerEpisode = moviePlayerParts.getOrNull(3)?.toIntOrNull() ?: 1
+    val moviePlayerPartyParam = moviePlayerParts.drop(4).firstOrNull()?.takeIf { it.isNotBlank() }
+    val moviePlayerPartyRoomId = if (!moviePlayerPartyParam.isNullOrBlank() && moviePlayerPartyParam != "host") moviePlayerPartyParam.trim().lowercase() else null
+    val moviePlayerHostPartyOnStart = moviePlayerPartyParam == "host"
 
     val mangaReaderParts = if (currentRoute.startsWith("manga_reader:")) {
         val payload = currentRoute.removePrefix("manga_reader:")
@@ -240,7 +256,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         }
     }
 
-    // Mini player "expand" -> open the full player for the parked episode
+    // Mini player "expand" -> open the full player for the parked episode or movie/series
     DisposableEffect(Unit) {
         com.nyyrox.aniverse.player.MiniPlayerManager.onExpand = { id, ep, prov ->
             if (!navStack.last().startsWith("player:")) {
@@ -248,7 +264,15 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                 push("player:$id:$ep:${prov.orEmpty()}")
             }
         }
-        onDispose { com.nyyrox.aniverse.player.MiniPlayerManager.onExpand = null }
+        com.nyyrox.aniverse.player.MiniPlayerManager.onExpandMovie = { mId, mType, mSeason, mEp ->
+            if (!navStack.last().startsWith("movie_player:")) {
+                push("movie_player:$mId:$mType:$mSeason:$mEp")
+            }
+        }
+        onDispose {
+            com.nyyrox.aniverse.player.MiniPlayerManager.onExpand = null
+            com.nyyrox.aniverse.player.MiniPlayerManager.onExpandMovie = null
+        }
     }
 
     fun switchTab(tab: String) {
@@ -262,8 +286,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                 "movies" -> {}
                 "manga" -> vm.loadMangaHome()
                 "novel" -> vm.loadNovelHome()
-                "browse" -> if (vm.browse.isEmpty()) vm.loadBrowse()
+                "browse" -> {}
                 "airing" -> if (vm.airing.isEmpty()) vm.loadAiring()
+                "party" -> {}
                 "profile" -> vm.refreshStorageData()
                 "watchlist", "library" -> vm.refreshStorageData()
             }
@@ -438,6 +463,27 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             null
                         } else if (targetType == "downloads") {
                             "downloads"
+                        } else if (targetType == "watch") {
+                            val aId = targetId?.toIntOrNull()
+                                ?: uri.getQueryParameter("animeId")?.toIntOrNull()
+                                ?: segments.firstOrNull { it.all { c -> c.isDigit() } }?.toIntOrNull()
+                            val room = uri.getQueryParameter("room")?.trim()?.lowercase()
+                            val ep = uri.getQueryParameter("ep")?.toIntOrNull() ?: 1
+                            if (aId != null && !room.isNullOrBlank()) {
+                                "player:$aId:$ep::$room"
+                            } else if (aId != null) {
+                                "player:$aId:$ep:"
+                            } else {
+                                "party"
+                            }
+                        } else if (targetType == "party" || targetType == "watch_together") {
+                            val room = uri.getQueryParameter("room")?.trim()?.lowercase()
+                                ?: targetId?.takeIf { !it.all { c -> c.isDigit() } }?.trim()?.lowercase()
+                            val aId = uri.getQueryParameter("animeId")?.toIntOrNull()
+                                ?: targetId?.toIntOrNull()
+                                ?: segments.firstOrNull { it.all { c -> c.isDigit() } }?.toIntOrNull()
+                            val ep = uri.getQueryParameter("ep")?.toIntOrNull() ?: 1
+                            if (aId != null && !room.isNullOrBlank()) "player:$aId:$ep::$room" else "party"
                         } else if ((targetType == "direct_chat" || targetType == "dm") && !targetId.isNullOrBlank()) {
                             "direct_chat:$targetId"
                         } else if (targetType == "anime" && targetId?.toIntOrNull() != null) {
@@ -460,10 +506,30 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
                         null
                     }
+                    segments.size >= 4 && segments[0].equals("movies", true) && segments[1].equals("watch", true) -> {
+                        val mType = segments[2].lowercase(java.util.Locale.US)
+                        val mId = segments[3].toIntOrNull()
+                        val roomParam = uri.getQueryParameter("room")?.trim()?.lowercase()
+                        val s = uri.getQueryParameter("s")?.toIntOrNull() ?: 1
+                        val e = uri.getQueryParameter("e")?.toIntOrNull() ?: 1
+                        if (mId != null && (mType == "movie" || mType == "tv")) {
+                            if (!roomParam.isNullOrBlank()) "movie_player:$mId:$mType:$s:$e:$roomParam"
+                            else "movie_player:$mId:$mType:$s:$e"
+                        } else null
+                    }
+                    segments.size >= 3 && segments[0].equals("movies", true) -> {
+                        val mType = segments[1].lowercase(java.util.Locale.US)
+                        val mId = segments[2].toIntOrNull()
+                        if (mId != null && (mType == "movie" || mType == "tv")) "movie_detail:$mId:$mType" else null
+                    }
                     segments.size >= 2 -> {
                         val section = segments[0].lowercase(java.util.Locale.US)
                         val id = segments[1]
-                        if (section == "anime" && id.toIntOrNull() != null) {
+                        val roomParam = uri.getQueryParameter("room")
+                        if ((section == "watch" || section == "anime") && !roomParam.isNullOrBlank() && id.toIntOrNull() != null) {
+                            val ep = uri.getQueryParameter("ep")?.toIntOrNull() ?: 1
+                            "player:$id:$ep::$roomParam"
+                        } else if (section == "anime" && id.toIntOrNull() != null) {
                             "detail:$id"
                         } else if (section == "manga" && id.isNotBlank()) {
                             "manga_detail:$id"
@@ -472,9 +538,17 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         } else null
                     }
                     deepLinkUri.startsWith("detail:") || deepLinkUri.startsWith("manga_detail:") ||
-                    deepLinkUri.startsWith("novel_detail:") || deepLinkUri.startsWith("direct_chat:") ||
-                    deepLinkUri.startsWith("player:") -> deepLinkUri
-                    deepLinkUri == "community" || deepLinkUri == "notifications" || deepLinkUri.startsWith("notifications:") || deepLinkUri == "downloads" -> deepLinkUri
+                    deepLinkUri.startsWith("novel_detail:") || deepLinkUri.startsWith("movie_detail:") ||
+                    deepLinkUri.startsWith("direct_chat:") || deepLinkUri.startsWith("player:") ||
+                    deepLinkUri.startsWith("movie_player:") -> deepLinkUri
+                    deepLinkUri == "community" || deepLinkUri == "notifications" || deepLinkUri.startsWith("notifications:") || deepLinkUri == "downloads" || deepLinkUri == "party" || deepLinkUri == "watch_together" -> deepLinkUri
+                    uri.getQueryParameter("room") != null -> {
+                        val room = uri.getQueryParameter("room")
+                        val aId = uri.getQueryParameter("animeId")?.toIntOrNull()
+                            ?: segments.firstOrNull { it.all { c -> c.isDigit() } }?.toIntOrNull()
+                        val ep = uri.getQueryParameter("ep")?.toIntOrNull() ?: 1
+                        if (aId != null && !room.isNullOrBlank()) "player:$aId:$ep::$room" else "party"
+                    }
                     deepLinkUri == "profile" -> {
                         switchTab("profile")
                         null
@@ -495,11 +569,18 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         val currentThemeColors = getThemeColors(vm.themeSettings.theme)
         val isReducedMotion = vm.themeSettings.isReducedMotionEnabled
         val appBackdropLayer = com.styropyr0.prismal.sources.rememberPrismalGlassLayer()
+        val glassEnabled = rememberGlassEnabled()
+        val lightweightBlur = rememberLightweightBlurSupported()
+        val appHazeState = remember(glassEnabled, lightweightBlur) {
+            if (!glassEnabled && lightweightBlur) HazeState() else null
+        }
 
         CompositionLocalProvider(
             LocalOverscrollConfiguration provides null,
             LocalSharedPosterCoordinator provides sharedPosterCoordinator,
-            com.styropyr0.prismal.LocalPrismalBackdrop provides appBackdropLayer
+            com.styropyr0.prismal.LocalPrismalBackdrop provides appBackdropLayer,
+            LocalAppHazeState provides appHazeState,
+            LocalChromeScrollState provides chrome
         ) {
             AniverseTheme {
                 Surface(
@@ -516,6 +597,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             .fillMaxSize()
                             .nestedScroll(chrome.connection)
                             .prismalGlassLayer(appBackdropLayer)
+                            .then(if (appHazeState != null) Modifier.hazeSource(appHazeState) else Modifier)
                     ) {
                         AnimatedContent(
                             targetState = currentRoute,
@@ -538,6 +620,12 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         vm = vm,
                                         onAnimeClick = { vm.openAnimeDetail(it) },
                                         onPlayClick = { id, ep -> push("player:$id:$ep:") },
+                                        onMovieClick = { id, type, title, poster ->
+                                            vm.openMovieDetail(id, type, title, poster)
+                                            push("movie_detail:$id:$type")
+                                        },
+                                        onPlayMovie = { id, type, season, episode -> push("movie_player:$id:$type:$season:$episode") },
+                                        onSearchClick = { push("search") },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
                                         onMangaReadClick = { mId, chId ->
                                             val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mId)
@@ -585,10 +673,18 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                 }
 
                                 screen == "browse" -> {
-                                    BrowseScreen(
+                                    DiscoverScreen(
                                         vm = vm,
+                                        initialTab = "anime",
                                         onBack = if (navStack.size > 1 && navStack.last() == "browse") { { pop() } } else null,
-                                        onAnimeClick = { vm.openAnimeDetail(it) }
+                                        onAnimeClick = { vm.openAnimeDetail(it) },
+                                        onMovieClick = { id, type, title, poster ->
+                                            vm.openMovieDetail(id, type, title, poster)
+                                            push("movie_detail:$id:$type")
+                                        },
+                                        onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
+                                        onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
+                                        bottomPadding = 100.dp,
                                     )
                                 }
 
@@ -596,9 +692,11 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     val initialTab = when {
                                         screen.endsWith(":manga") -> "manga"
                                         screen.endsWith(":novel") -> "novel"
+                                        screen.endsWith(":movie") || screen.endsWith(":movies") -> "movies"
+                                        screen.endsWith(":tv") || screen.endsWith(":series") -> "series"
                                         else -> "anime"
                                     }
-                                    SearchScreen(
+                                    DiscoverScreen(
                                         vm = vm,
                                         initialTab = initialTab,
                                         onBack = { pop() },
@@ -608,7 +706,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                             push("movie_detail:$id:$type")
                                         },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
-                                        onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) }
+                                        onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
+                                        bottomPadding = 100.dp,
                                     )
                                 }
 
@@ -651,7 +750,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         vm = vm,
                                         onBack = { switchTab("home") },
                                         onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
-                                        onOpenUserProfile = { uname -> push("public_profile:$uname") }
+                                        onOpenUserProfile = { uname -> push("public_profile:$uname") },
+                                        onOpenAscension = { push("ascension") }
                                     )
                                 }
 
@@ -717,6 +817,51 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onBack = { pop() },
                                         onOpenChat = { partnerId -> push("direct_chat:$partnerId") },
                                         onOpenUserProfile = { uname -> push("public_profile:$uname") }
+                                    )
+                                }
+
+                                screen == "party" || screen == "watch_together" -> {
+                                    LaunchedEffect(Unit) { vm.loadMovieHistory() }
+                                    val combinedRecent = remember(vm.history, vm.movieHistory) {
+                                        val animeEntries = vm.history.map { item ->
+                                            item.timestamp to com.nyyrox.aniverse.party.PartyHostItem(
+                                                animeId = item.animeId,
+                                                title = item.displayTitle,
+                                                episode = item.lastEpisode,
+                                                image = item.episodeStill ?: item.banner ?: item.cover,
+                                                mediaType = "anime",
+                                                season = 1
+                                            )
+                                        }
+                                        val movieEntries = vm.movieHistory.map { m ->
+                                            m.timestamp to com.nyyrox.aniverse.party.PartyHostItem(
+                                                animeId = m.id,
+                                                title = m.title,
+                                                episode = m.episode,
+                                                image = m.backdropUrl ?: m.posterUrl,
+                                                mediaType = m.type.lowercase(),
+                                                season = m.season
+                                            )
+                                        }
+                                        (animeEntries + movieEntries)
+                                            .sortedByDescending { it.first }
+                                            .take(6)
+                                            .map { it.second }
+                                    }
+                                    com.nyyrox.aniverse.party.WatchPartyScreen(
+                                        recent = combinedRecent,
+                                        onBack = {
+                                            if (navStack.size > 1) pop() else switchTab("home")
+                                        },
+                                        onBrowse = { push("browse") },
+                                        openPlayer = { aId, ep, room ->
+                                            val partyTag = room?.trim()?.lowercase() ?: "host"
+                                            push("player:$aId:$ep::$partyTag")
+                                        },
+                                        openMoviePlayer = { mId, mType, s, e, room ->
+                                            val partyTag = room?.trim()?.lowercase() ?: "host"
+                                            push("movie_player:$mId:$mType:$s:$e:$partyTag")
+                                        }
                                     )
                                 }
 
@@ -861,6 +1006,13 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     val knownHistory = vm.movieHistory.firstOrNull { it.id == mId && it.type.equals(mType, ignoreCase = true) }
                                     val cachedTitle = vm.pendingMovieTitleHint ?: knownItem?.displayTitle ?: knownHistory?.title
                                     val cachedPoster = vm.pendingMoviePosterHint ?: knownItem?.cover ?: knownHistory?.poster
+                                    val isMovieCovered = currentRoute.startsWith("player:") ||
+                                        currentRoute.startsWith("movie_player:") ||
+                                        currentRoute.startsWith("manga_reader:") ||
+                                        currentRoute.startsWith("novel_reader:") ||
+                                        vm.activeDetailAnimeId != null ||
+                                        vm.activeDetailMangaId != null ||
+                                        vm.activeDetailNovelSlug != null
                                     MovieDetailsScreen(
                                         id = mId,
                                         type = mType,
@@ -874,7 +1026,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                             push("movie_detail:$id:$type")
                                         },
                                         cachedTitle = cachedTitle,
-                                        cachedPoster = cachedPoster
+                                        cachedPoster = cachedPoster,
+                                        isCovered = isMovieCovered
                                     )
                                 }
 
@@ -891,6 +1044,12 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         // ── IN-PLACE DETAIL OVERLAYS (Continuous, zero unmounting) ──
                         // 1. Anime Detail Overlay
                         val activeAnimeId = vm.activeDetailAnimeId
+                        val isDetailCovered = currentRoute.startsWith("player:") ||
+                            currentRoute.startsWith("movie_player:") ||
+                            currentRoute.startsWith("manga_reader:") ||
+                            currentRoute.startsWith("novel_reader:") ||
+                            vm.activeDetailMangaId != null ||
+                            vm.activeDetailNovelSlug != null
                         AnimatedVisibility(
                             visible = activeAnimeId != null,
                             enter = fadeIn(tween(200)),
@@ -911,7 +1070,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         playerOpenedFromDetail = true
                                         push("player:$id:$ep:${prov.id}")
                                     },
-
+                                    isCovered = isDetailCovered
                                 )
                             }
                         }
@@ -1012,6 +1171,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     animeId = playerId,
                                     initialEpisode = playerEpisode,
                                     initialProviderId = playerProviderId,
+                                    partyRoomId = playerPartyRoomId,
+                                    hostPartyOnStart = playerHostPartyOnStart,
                                     onBack = {
                                         if (!playerOpenedFromDetail && vm.activeDetailAnimeId != null) {
                                             vm.closeAnimeDetail()
@@ -1035,6 +1196,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     type = moviePlayerType,
                                     initialSeason = moviePlayerSeason,
                                     initialEpisode = moviePlayerEpisode,
+                                    partyRoomId = moviePlayerPartyRoomId,
+                                    hostPartyOnStart = moviePlayerHostPartyOnStart,
+                                    onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
                                     onBack = { pop() }
                                 )
                             }
@@ -1091,7 +1255,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
                     }
 
-                    // Fixed Glassmorphic Bottom Dock (5 primary tabs: Home, Browse, Manga, Novel, Profile)
+                    // Fixed Glassmorphic Bottom Dock (4 primary tabs: Home, Browse, Schedule, Party + Community button)
                     if (isRootRoute) {
                         OttBottomDock(
                             currentRoute = currentRoute,
@@ -1102,18 +1266,28 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             backdrop = appBackdropLayer,
                             collapsed = chrome.bottomCollapsed,
                             onExpand = { chrome.expandBottom() },
-                            onSearchClick = {
-                                push(if (currentRoute == "manga") "search:manga" else if (currentRoute == "novel") "search:novel" else "search")
-                            },
+                            onCommunityClick = { push("community") },
+                            onSearchClick = { push("search") },
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
 
-                    // Dedicated Circular Notification and Profile Buttons pinned at top-right
-                    if (isRootRoute && currentRoute != "profile" && currentRoute != "browse" && currentRoute != "movies") {
+                    // Dedicated Circular Notification, Download and Profile Buttons pinned at top-right
+                    val topChromeVisible = currentRoute != "home" || chrome.topExpanded
+                    val topChromeProgress by animateFloatAsState(
+                        targetValue = if (topChromeVisible) 1f else 0f,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        label = "topChromeVisible"
+                    )
+                    if (isRootRoute && currentRoute != "profile" && currentRoute != "browse" && topChromeProgress > 0.01f) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .graphicsLayer {
+                                    val t = topChromeProgress.coerceIn(0f, 1f)
+                                    translationY = -72.dp.toPx() * (1f - t)
+                                    alpha = t
+                                }
                                 .statusBarsPadding()
                                 .padding(end = 16.dp, top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1162,6 +1336,59 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 }
 }
 
+
+@Composable
+private fun OttCommunityBubble(
+    p: com.nyyrox.aniverse.ui.screens.HomePalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 40.dp
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "communityBubblePress"
+    )
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = source,
+                indication = null
+            ) {
+                com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(p.flatFill)
+                .border(1.dp, p.glassBorder, androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Forum,
+                contentDescription = "Zenkai Lounge",
+                tint = p.textMuted,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
 
 @Composable
 private fun OttNotificationBubble(
@@ -1244,6 +1471,8 @@ private fun OttDownloadBubble(
         }
     }
     val isDownloading = activeTasks.isNotEmpty()
+    val dlAccent = if (p.dark) Color(0xFFC82236) else Color(0xFFB91C2E)
+    val dlTrack = if (p.dark) Color(0x28FFFFFF) else Color(0x1F000000)
 
     val rawProgress = remember(activeTasks) {
         if (activeTasks.isEmpty()) 0f
@@ -1265,20 +1494,10 @@ private fun OttDownloadBubble(
     )
     val percent = (animatedProgress * 100).toInt().coerceIn(0, 100)
 
-    val targetWidth = if (isDownloading) 72.dp else 40.dp
-    val animatedWidth by androidx.compose.animation.core.animateDpAsState(
-        targetValue = targetWidth,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
-        label = "dlBubbleWidth"
-    )
-
     val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "dlPulse")
     val pulseY by infiniteTransition.animateFloat(
-        initialValue = -2.5f,
-        targetValue = 2.5f,
+        initialValue = -1.8f,
+        targetValue = 1.8f,
         animationSpec = androidx.compose.animation.core.infiniteRepeatable(
             animation = androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing),
             repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
@@ -1299,14 +1518,13 @@ private fun OttDownloadBubble(
 
     Box(
         modifier = modifier
-            .height(40.dp)
-            .width(animatedWidth)
+            .size(40.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(p.flatFill)
             .border(
                 width = 1.dp,
-                color = if (isDownloading) Color(0xFF38BDF8).copy(alpha = 0.6f) else p.glassBorder,
+                color = if (isDownloading) dlAccent.copy(alpha = 0.45f) else p.glassBorder,
                 shape = androidx.compose.foundation.shape.CircleShape
             )
             .clickable(interactionSource = source, indication = null) {
@@ -1316,35 +1534,31 @@ private fun OttDownloadBubble(
         contentAlignment = Alignment.Center
     ) {
         if (isDownloading) {
-            Row(
-                modifier = Modifier.padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        progress = { animatedProgress.coerceIn(0.05f, 1f) },
-                        modifier = Modifier.fillMaxSize(),
-                        color = Color(0xFF38BDF8),
-                        strokeWidth = 2.dp,
-                        trackColor = Color(0x3338BDF8)
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ArrowDownward,
-                        contentDescription = null,
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier
-                            .size(11.dp)
-                            .graphicsLayer { translationY = pulseY }
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
+            androidx.compose.material3.CircularProgressIndicator(
+                progress = { animatedProgress.coerceIn(0.06f, 1f) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.5.dp),
+                color = dlAccent,
+                strokeWidth = 2.4.dp,
+                trackColor = dlTrack
+            )
+            if (percent > 0) {
                 Text(
                     text = "$percent%",
-                    color = Color(0xFF38BDF8),
-                    fontSize = 11.5.sp,
+                    color = p.text,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.ArrowDownward,
+                    contentDescription = "Downloading",
+                    tint = dlAccent,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { translationY = pulseY }
                 )
             }
         } else {
