@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.player
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -266,30 +267,18 @@ val CaptionPresetsList: List<CaptionStylePreset> = listOf(
 data class SubtitleFontInfo(
     val name: String,
     val category: String,
+    val fallbackFamily: FontFamily
+) {
     val fontFamily: FontFamily
-)
+        get() = CaptionFontManager.resolveFamily(name)
+}
 
-val SubtitleFontsList: List<SubtitleFontInfo> = listOf(
-    SubtitleFontInfo("Inter", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Roboto", "Sans", FontFamily.Default),
-    SubtitleFontInfo("Outfit", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Nunito", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Poppins", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Montserrat", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Open Sans", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Lato", "Sans", FontFamily.SansSerif),
-    SubtitleFontInfo("Merriweather", "Serif", FontFamily.Serif),
-    SubtitleFontInfo("Playfair", "Serif", FontFamily.Serif),
-    SubtitleFontInfo("JetBrains Mono", "Mono", FontFamily.Monospace),
-    SubtitleFontInfo("Fira Code", "Mono", FontFamily.Monospace),
-    SubtitleFontInfo("Bebas Neue", "Display", FontFamily.SansSerif),
-    SubtitleFontInfo("Oswald", "Display", FontFamily.SansSerif),
-    SubtitleFontInfo("Caveat", "Handwriting", FontFamily.Cursive),
-    SubtitleFontInfo("Pacifico", "Handwriting", FontFamily.Cursive)
-)
+val SubtitleFontsList: List<SubtitleFontInfo> = CaptionFontManager.specs.map { spec ->
+    SubtitleFontInfo(spec.name, spec.category, spec.fallbackFamily)
+}
 
 fun resolveFontFamily(name: String): FontFamily {
-    return SubtitleFontsList.find { it.name.equals(name, ignoreCase = true) }?.fontFamily ?: FontFamily.Default
+    return CaptionFontManager.resolveFamily(name)
 }
 
 // =========================================================================
@@ -852,8 +841,23 @@ fun CaptionSettingsModal(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val modalContext = LocalContext.current
     var activeTab by remember { mutableStateOf(CaptionSettingsTab.PRESETS) }
     var selectedFontCategory by remember { mutableStateOf("All") }
+
+    LaunchedEffect(Unit) {
+        CaptionFontManager.init(modalContext)
+    }
+
+    LaunchedEffect(captionConfig.fontFamilyName) {
+        CaptionFontManager.ensureDownloaded(modalContext, captionConfig.fontFamilyName)
+    }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == CaptionSettingsTab.FONT) {
+            CaptionFontManager.downloadAllMissing(modalContext)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1328,38 +1332,95 @@ private fun FontTabContent(
     selectedCategory: String,
     onSelectCategory: (String) -> Unit
 ) {
+    val ctx = LocalContext.current
     val categories = listOf("All", "Sans", "Serif", "Mono", "Display", "Handwriting")
     val filteredFonts = remember(selectedCategory) {
         if (selectedCategory == "All") SubtitleFontsList
         else SubtitleFontsList.filter { it.category.equals(selectedCategory, ignoreCase = true) }
     }
 
+    val downloadedCount = filteredFonts.count {
+        CaptionFontManager.getState(it.name) == CaptionFontDownloadState.DOWNLOADED
+    }
+    val downloadingAny = filteredFonts.any {
+        CaptionFontManager.getState(it.name) == CaptionFontDownloadState.DOWNLOADING
+    }
+    val allDownloaded = filteredFonts.isNotEmpty() && downloadedCount == filteredFonts.size
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Category Pills (Smooth horizontal scrollable row with single-line chips - never wraps Serif!)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            categories.forEach { cat ->
-                val isSelected = selectedCategory.equals(cat, ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
-                        .clickable { onSelectCategory(cat) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
+            // Category Pills (Smooth horizontal scrollable row with single-line chips)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                categories.forEach { cat ->
+                    val isSelected = selectedCategory.equals(cat, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
+                            .clickable { onSelectCategory(cat) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cat,
+                            color = if (isSelected) Color.White else Color(0xB3FFFFFF),
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (allDownloaded) Color(0x1E34D399) else Color(0x1EFFFFFF))
+                    .border(
+                        1.dp,
+                        if (allDownloaded) Color(0x4434D399) else Color(0x26FFFFFF),
+                        RoundedCornerShape(8.dp)
+                    )
+                    .clickable(enabled = !allDownloaded && !downloadingAny) {
+                        CaptionFontManager.downloadAllMissing(ctx)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (downloadingAny && !allDownloaded) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.6.dp,
+                            color = Color.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (allDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                            contentDescription = null,
+                            tint = if (allDownloaded) Color(0xFF6EE7B7) else Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                     Text(
-                        text = cat,
-                        color = if (isSelected) Color.White else Color(0xB3FFFFFF),
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        text = if (allDownloaded) "Ready" else if (downloadingAny) "$downloadedCount/${filteredFonts.size}" else "Get All",
+                        color = if (allDownloaded) Color(0xFF6EE7B7) else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -1374,43 +1435,101 @@ private fun FontTabContent(
         ) {
             filteredFonts.forEach { font ->
                 val isSelected = captionConfig.fontFamilyName.equals(font.name, ignoreCase = true)
+                val dlState = CaptionFontManager.getState(font.name)
+                val resolvedFamily = resolveFontFamily(font.name)
+                val selectAndDownload: () -> Unit = {
+                    onConfigChange(captionConfig.copy(fontFamilyName = font.name))
+                    if (dlState != CaptionFontDownloadState.DOWNLOADED) {
+                        CaptionFontManager.ensureDownloaded(ctx, font.name, forceRetry = true) { ok ->
+                            if (!ok) {
+                                Toast.makeText(
+                                    ctx,
+                                    "Could not download ${font.name} font. Check internet and tap retry.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isSelected) Color(0x18FFFFFF) else Color.Transparent)
-                        .clickable {
-                            onConfigChange(captionConfig.copy(fontFamilyName = font.name))
-                        }
+                        .clickable { selectAndDownload() }
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = font.name,
-                        fontFamily = font.fontFamily,
+                        fontFamily = resolvedFamily,
                         color = if (isSelected) Color.White else Color(0xD9FFFFFF),
                         fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(0.45f)
                     )
                     Row(
+                        modifier = Modifier.weight(0.55f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                     ) {
                         Text(
                             text = "The quick brown fox",
-                            fontFamily = font.fontFamily,
+                            fontFamily = resolvedFamily,
                             color = if (isSelected) Color.White.copy(alpha = 0.9f) else Color(0xFF888E9E),
                             fontSize = 12.5.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        when (dlState) {
+                            CaptionFontDownloadState.DOWNLOADING -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = Color.White
+                                )
+                            }
+                            CaptionFontDownloadState.DOWNLOADED -> {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.DownloadDone,
+                                        contentDescription = "Downloaded",
+                                        tint = Color(0xFF6EE7B7).copy(alpha = 0.75f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                            CaptionFontDownloadState.FAILED -> {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Retry Download",
+                                    tint = Color(0xFFFCA5A5),
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clickable { selectAndDownload() }
+                                )
+                            }
+                            CaptionFontDownloadState.NOT_DOWNLOADED -> {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Download Font",
+                                    tint = Color(0xFF888E9E),
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clickable { selectAndDownload() }
+                                )
+                            }
                         }
                     }
                 }

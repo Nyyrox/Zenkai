@@ -33,16 +33,31 @@ class WatchPartyController private constructor(
     val hostOnly = MutableStateFlow(record.hostOnlyControl)
     val chat = MutableStateFlow<List<WatchChatMessage>>(emptyList())
     val reactions = MutableSharedFlow<WatchReaction>(extraBufferCapacity = 16)
+    val targetAudioTrack = MutableStateFlow<AudioTrackRef?>(null)
 
     /** the screen applies remote changes through these; server is the sender's provider id */
     var onEpisode: (Int) -> Unit = {}
     var onServer: (String) -> Unit = {}
     var onDub: (Boolean) -> Unit = {}
     var onDubId: ((String) -> Unit)? = null
+    var onAudioTrack: (AudioTrackRef) -> Unit = {}
 
     private var player: ExoPlayer? = null
     private var externalUntil = 0L
     private var known = current()
+    private var authoritativeHost: HostState? = if (!isHost) {
+        HostState(
+            episode = record.episode,
+            server = canonicalServerKey(record.server).takeIf { it.isNotBlank() },
+            audio = record.audio.lowercase().takeIf { it.isNotBlank() },
+        )
+    } else null
+    private var lastSentAudioTrack: AudioTrackRef? = null
+    private var lastEpDispatchMs = 0L
+    private var lastSrvDispatchMs = 0L
+    private var lastAudDispatchMs = 0L
+    private var lastDubDispatchMs = 0L
+    private var lastTrkDispatchMs = 0L
     private val drift = DriftCheck()
 
     private val canSend get() = isHost || !hostOnly.value
@@ -79,9 +94,11 @@ class WatchPartyController private constructor(
         scope.launch {
             var lastTouchMs = System.currentTimeMillis()
             var beatTick = 0
+            var verifyTick = 0
             while (isActive) {
                 delay(WtProtocol.HEARTBEAT_MS)
                 beatTick++
+                verifyTick++
                 if (isHost) {
                     // When P2P DataChannels cover all peers, 3s heartbeats are free;
                     // when using Supabase Broadcast fallback, send heartbeat every 9s to save Realtime egress.
@@ -92,6 +109,13 @@ class WatchPartyController private constructor(
                     if (now - lastTouchMs >= WtProtocol.TOUCH_ROOM_MS) {
                         lastTouchMs = now
                         launch(Dispatchers.IO) { WatchRoomRepository.touchWatchRoom(roomId) }
+                    }
+                } else {
+                    // Periodically verify actual loaded player server & audio match the host after async loads settle
+                    authoritativeHost?.let { hostTarget ->
+                        launch(Dispatchers.Main) {
+                            verifyAndReconcile(hostTarget, forceImmediate = (verifyTick % 2 == 0))
+                        }
                     }
                 }
             }
@@ -122,7 +146,11 @@ class WatchPartyController private constructor(
                 type = type,
                 currentTime = p.currentPosition / 1000.0,
                 paused = !p.playWhenReady,
-                episode = s?.episode, server = s?.server, audio = s?.audio, dub = s?.dub,
+                episode = s?.episode,
+                server = s?.server?.let { canonicalServerKey(it) },
+                audio = s?.audio,
+                dub = s?.dub,
+                audioTrack = s?.audioTrack,
                 senderId = room.peerId,
             )
         )
@@ -173,6 +201,27 @@ class WatchPartyController private constructor(
         room.sendSync(SyncPayload(SyncType.CHANGE_AUDIO, audio = known.audio ?: "dub", dub = clean, senderId = room.peerId))
     }
 
+    fun localAudioTrack(track: AudioTrackRef?) {
+        if (track == null || (track.label.isBlank() && track.lang.isBlank())) return
+        if (PartySync.sameTrack(lastSentAudioTrack, track) && known.audioTrack != null) return
+        lastSentAudioTrack = track
+        val inferred = PartySync.inferAudioModeFromTrack(track)
+        known = known.copy(audioTrack = track, audio = inferred ?: known.audio)
+        if (!canSend) return
+        val audioStr = inferred ?: current().audio
+        room.sendSync(
+            SyncPayload(
+                type = SyncType.CHANGE_AUDIO_TRACK,
+                audio = audioStr,
+                audioTrack = track,
+                senderId = room.peerId,
+            )
+        )
+        if (inferred != null && inferred != record.audio.lowercase()) {
+            persist { WatchRoomRepository.updateWatchRoom(roomId, audio = inferred) }
+        }
+    }
+
     fun setHostOnly(v: Boolean) {
         if (!isHost) return
         hostOnly.value = v
@@ -204,22 +253,50 @@ class WatchPartyController private constructor(
     private fun receive(p: SyncPayload) {
         scope.launch(Dispatchers.Main) {
             when (p.type) {
-                SyncType.CHANGE_EP -> p.episode?.let { if (it != known.episode) applyEpisode(it) }
-                SyncType.CHANGE_SERVER -> p.server?.let {
-                    val srv = canonicalServerKey(it)
-                    if (srv != canonicalServerKey(known.server)) applyServer(srv)
+                SyncType.CHANGE_EP -> p.episode?.let { ep ->
+                    authoritativeHost = (authoritativeHost ?: current()).copy(episode = ep)
+                    if (ep != current().episode) applyEpisode(ep)
+                }
+                SyncType.CHANGE_SERVER -> p.server?.let { raw ->
+                    val srv = canonicalServerKey(raw)
+                    if (srv.isNotBlank()) {
+                        authoritativeHost = (authoritativeHost ?: current()).copy(server = srv)
+                        if (srv != canonicalServerKey(current().server)) applyServer(srv)
+                    }
                 }
                 SyncType.CHANGE_AUDIO -> {
-                    p.audio?.let {
-                        val aud = it.lowercase()
-                        if (aud != known.audio?.lowercase()) applyAudio(aud)
-                    }
-                    p.dub?.takeIf { it.isNotBlank() }?.let { d ->
-                        if (d != known.dub) applyDubId(d)
+                    val aud = p.audio?.lowercase()?.takeIf { it.isNotBlank() }
+                    val dub = p.dub?.takeIf { it.isNotBlank() }
+                    authoritativeHost = (authoritativeHost ?: current()).copy(
+                        audio = aud ?: authoritativeHost?.audio,
+                        dub = dub ?: authoritativeHost?.dub,
+                    )
+                    if (aud != null && aud != current().audio?.lowercase()) applyAudio(aud)
+                    if (dub != null && dub != current().dub) applyDubId(dub)
+                }
+                SyncType.CHANGE_AUDIO_TRACK -> p.audioTrack?.let { tr ->
+                    val inferred = PartySync.inferAudioModeFromTrack(tr)
+                    val targetAudio = p.audio?.lowercase()?.takeIf { it.isNotBlank() } ?: inferred
+                    authoritativeHost = (authoritativeHost ?: current()).copy(
+                        audioTrack = tr,
+                        audio = targetAudio ?: authoritativeHost?.audio,
+                    )
+                    applyAudioTrack(tr)
+                    val actual = current()
+                    if (!actual.isMultiAudioStream && targetAudio != null && targetAudio != actual.audio?.lowercase()) {
+                        applyAudio(targetAudio)
                     }
                 }
-                SyncType.CHANGE_SHOW, SyncType.CHANGE_AUDIO_TRACK -> Unit
+                SyncType.CHANGE_SHOW -> Unit
                 SyncType.HEARTBEAT, SyncType.STATE -> {
+                    val existing = authoritativeHost
+                    authoritativeHost = HostState(
+                        episode = p.episode ?: existing?.episode,
+                        server = p.server?.let { canonicalServerKey(it) }?.takeIf { it.isNotBlank() } ?: existing?.server,
+                        audio = p.audio?.lowercase()?.takeIf { it.isNotBlank() } ?: existing?.audio,
+                        dub = p.dub?.takeIf { it.isNotBlank() } ?: existing?.dub,
+                        audioTrack = p.audioTrack ?: existing?.audioTrack,
+                    )
                     if (!followState(p)) playback(p)
                 }
                 else -> playback(p)
@@ -227,40 +304,148 @@ class WatchPartyController private constructor(
         }
     }
 
-    private fun applyEpisode(ep: Int) { known = known.copy(episode = ep); room.episodeForLink = ep; onEpisode(ep) }
-    private fun applyServer(id: String) { val canonical = canonicalServerKey(id); known = known.copy(server = canonical); onServer(canonical) }
-    private fun applyAudio(a: String) { val aud = a.lowercase(); known = known.copy(audio = aud); onDub(aud == "dub") }
-    private fun applyDubId(d: String) { known = known.copy(dub = d); onDubId?.invoke(d) }
+    private fun applyEpisode(ep: Int) {
+        lastEpDispatchMs = System.currentTimeMillis()
+        known = known.copy(episode = ep)
+        room.episodeForLink = ep
+        onEpisode(ep)
+    }
 
-    /** true while the host is on a different episode/server/audio, so position is not worth correcting yet */
+    private fun applyServer(id: String) {
+        val canonical = canonicalServerKey(id)
+        lastSrvDispatchMs = System.currentTimeMillis()
+        known = known.copy(server = canonical)
+        onServer(canonical)
+    }
+
+    private fun applyAudio(a: String) {
+        val aud = a.lowercase()
+        lastAudDispatchMs = System.currentTimeMillis()
+        known = known.copy(audio = aud)
+        onDub(aud == "dub")
+    }
+
+    private fun applyDubId(d: String) {
+        lastDubDispatchMs = System.currentTimeMillis()
+        known = known.copy(dub = d)
+        onDubId?.invoke(d)
+    }
+
+    private fun applyAudioTrack(tr: AudioTrackRef) {
+        lastTrkDispatchMs = System.currentTimeMillis()
+        known = known.copy(audioTrack = tr)
+        targetAudioTrack.value = tr
+        onAudioTrack(tr)
+    }
+
+    /**
+     * Checks live active player state against the authoritative host state (`authoritativeHost`).
+     * Ensures server switches, external dub/MP4 audio switches, and single-HLS track switches settle and match.
+     */
+    private fun verifyAndReconcile(target: HostState, forceImmediate: Boolean = false) {
+        if (isHost && hostOnly.value) return
+        val actual = current()
+        val now = System.currentTimeMillis()
+        val cooldown = 5_000L
+
+        // Let in-flight stream fetches finish (up to 15s) before re-triggering a switch
+        if (actual.isLoadingStream && (now - lastSrvDispatchMs < 15_000L) && (now - lastAudDispatchMs < 15_000L)) {
+            return
+        }
+
+        val hEp = target.episode
+        if (hEp != null && hEp != actual.episode && (now - lastEpDispatchMs >= cooldown)) {
+            applyEpisode(hEp)
+            return
+        }
+
+        val hServer = canonicalServerKey(target.server)
+        val aServer = canonicalServerKey(actual.server)
+        if (hServer.isNotBlank() && hServer != aServer) {
+            if (forceImmediate && now - lastSrvDispatchMs >= cooldown || now - lastSrvDispatchMs >= cooldown) {
+                applyServer(hServer)
+            }
+            return
+        }
+
+        val hDub = target.dub?.takeIf { it.isNotBlank() }
+        if (hDub != null && hDub != actual.dub && (now - lastDubDispatchMs >= cooldown)) {
+            applyDubId(hDub)
+        }
+
+        val hTrack = target.audioTrack
+        val hAudio = target.audio?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: PartySync.inferAudioModeFromTrack(hTrack)
+        val aAudio = actual.audio?.lowercase()
+
+        if (hTrack != null && (actual.isMultiAudioStream || actual.audioTrack != null)) {
+            if (!PartySync.sameTrack(actual.audioTrack, hTrack) && (now - lastTrkDispatchMs >= 3_500L)) {
+                applyAudioTrack(hTrack)
+            }
+        } else if (hAudio != null && hAudio != aAudio) {
+            if (actual.isMultiAudioStream) {
+                val synTrack = AudioTrackRef(
+                    label = if (hAudio == "dub") "English" else "Japanese",
+                    lang = if (hAudio == "dub") "en" else "ja"
+                )
+                if (!PartySync.sameTrack(actual.audioTrack, synTrack) && (now - lastTrkDispatchMs >= 3_500L)) {
+                    applyAudioTrack(synTrack)
+                }
+            } else if (now - lastAudDispatchMs >= cooldown) {
+                applyAudio(hAudio)
+            }
+        }
+    }
+
+    /** true while the host is on a different episode, so position is not worth correcting yet */
     private fun followState(p: SyncPayload): Boolean {
+        val actual = current()
         val pEp = p.episode
         val pServer = canonicalServerKey(p.server)
-        val pAudio = p.audio?.lowercase()
+        val pAudio = p.audio?.lowercase()?.takeIf { it.isNotBlank() } ?: PartySync.inferAudioModeFromTrack(p.audioTrack)
         val pDub = p.dub?.takeIf { it.isNotBlank() }
-        val kServer = canonicalServerKey(known.server)
-        val kAudio = known.audio?.lowercase()
+        val pTrack = p.audioTrack
+        val aServer = canonicalServerKey(actual.server)
+        val aAudio = actual.audio?.lowercase()
 
-        val epDiff = pEp != null && pEp != known.episode
-        val srvDiff = pServer.isNotBlank() && pServer != kServer
-        val audDiff = !pAudio.isNullOrBlank() && pAudio != kAudio
-        val dubDiff = pDub != null && pDub != known.dub
+        val epDiff = pEp != null && pEp != actual.episode
+        val srvDiff = pServer.isNotBlank() && pServer != aServer
+        val dubDiff = pDub != null && pDub != actual.dub
+        val trkDiff = !srvDiff && pTrack != null && (actual.isMultiAudioStream || actual.audioTrack != null) &&
+            !PartySync.sameTrack(actual.audioTrack, pTrack)
+        val audDiff = !pAudio.isNullOrBlank() && pAudio != aAudio &&
+            (!actual.isMultiAudioStream || pTrack == null)
 
         val diff = listOfNotNull(
             if (epDiff) "e$pEp" else null,
             if (srvDiff) "s$pServer" else null,
             if (audDiff) "a$pAudio" else null,
-            if (dubDiff) "d$pDub" else null
+            if (dubDiff) "d$pDub" else null,
+            if (trkDiff) "t${pTrack?.lang}:${pTrack?.label}" else null
         ).joinToString("|")
 
+        val now = System.currentTimeMillis()
         if (diff.isNotEmpty() && drift.check(diff)) {
-            if (epDiff) applyEpisode(pEp!!)
-            if (srvDiff) applyServer(pServer)
-            if (audDiff) applyAudio(pAudio!!)
-            if (dubDiff) applyDubId(pDub!!)
+            if (epDiff && now - lastEpDispatchMs >= 4_000L) applyEpisode(pEp!!)
+            if (srvDiff && now - lastSrvDispatchMs >= 5_000L) applyServer(pServer)
+            if (dubDiff && now - lastDubDispatchMs >= 5_000L) applyDubId(pDub!!)
+            if (trkDiff && now - lastTrkDispatchMs >= 3_500L) {
+                applyAudioTrack(pTrack!!)
+            } else if (audDiff) {
+                if (actual.isMultiAudioStream) {
+                    val synTrack = AudioTrackRef(
+                        label = if (pAudio == "dub") "English" else "Japanese",
+                        lang = if (pAudio == "dub") "en" else "ja"
+                    )
+                    if (!PartySync.sameTrack(actual.audioTrack, synTrack) && now - lastTrkDispatchMs >= 3_500L) {
+                        applyAudioTrack(synTrack)
+                    }
+                } else if (now - lastAudDispatchMs >= 5_000L) {
+                    applyAudio(pAudio!!)
+                }
+            }
         }
         // ONLY block playback sync while host is loading a different episode!
-        // Server or audio differences must NEVER prevent time/playback synchronization.
         return epDiff
     }
 
@@ -298,6 +483,11 @@ class WatchPartyController private constructor(
                 s.contains("vidstream") || s == "hd-3" -> "vidstream"
                 s.contains("megaplay") || s == "hd-2" -> "megaplay"
                 s.contains("acdn") || s.contains("salt") -> "acdn"
+                s == "hdhub4u" -> "hdhub4u"
+                s == "moviesdrive" -> "moviesdrive"
+                s == "bollyflix" -> "bollyflix"
+                s == "rogmovies" -> "rogmovies"
+                s == "moviebox" -> "moviebox"
                 else -> s
             }
         }

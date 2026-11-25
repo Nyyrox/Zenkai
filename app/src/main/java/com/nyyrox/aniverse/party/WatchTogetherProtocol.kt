@@ -162,6 +162,9 @@ data class HostState(
     val server: String?,
     val audio: String?,
     val dub: String? = null,
+    val audioTrack: AudioTrackRef? = null,
+    val isMultiAudioStream: Boolean = false,
+    val isLoadingStream: Boolean = false,
 )
 
 data class PeerMember(
@@ -518,15 +521,52 @@ class DriftCheck {
 object PartySync {
     private fun norm(s: String?) = (s ?: "").lowercase().replace(Regex("[^a-z0-9]"), "")
 
-    /** two audio renditions are the same when the language or the label matches */
+    fun canonicalLang(raw: String?): String {
+        val n = norm(raw)
+        if (n.isEmpty() || n == "und") return ""
+        return when {
+            n == "en" || n == "eng" || n.startsWith("english") -> "en"
+            n == "ja" || n == "jp" || n == "jpn" || n.startsWith("japanese") -> "ja"
+            n == "hi" || n == "hin" || n.startsWith("hindi") -> "hi"
+            n == "es" || n == "spa" || n.startsWith("spanish") -> "es"
+            n == "fr" || n == "fre" || n == "fra" || n.startsWith("french") -> "fr"
+            n == "de" || n == "ger" || n == "deu" || n.startsWith("german") -> "de"
+            n == "pt" || n == "por" || n.startsWith("portuguese") -> "pt"
+            n == "ko" || n == "kor" || n.startsWith("korean") -> "ko"
+            n == "zh" || n == "chi" || n == "zho" || n.startsWith("chinese") || n.startsWith("mandarin") -> "zh"
+            n == "ta" || n == "tam" || n.startsWith("tamil") -> "ta"
+            n == "te" || n == "tel" || n.startsWith("telugu") -> "te"
+            else -> n
+        }
+    }
+
+    /** Infers "sub" or "dub" from an audio track's language code or label, or null for non-Japanese/English dubs/tracks. */
+    fun inferAudioModeFromTrack(track: AudioTrackRef?): String? {
+        if (track == null) return null
+        val lang = canonicalLang(track.lang)
+        val lbl = track.label.lowercase()
+        return when {
+            lang == "ja" || lbl.contains("native") || lbl.contains("japanese") || lbl.contains("original") || lbl.contains("(sub)") -> "sub"
+            lang == "en" || lbl.contains("english") || lbl.contains("(dub)") || lbl.endsWith(" dub") -> "dub"
+            else -> null
+        }
+    }
+
+    /** two audio renditions are the same when canonical language or label matches */
     fun sameTrack(a: AudioTrackRef?, b: AudioTrackRef?): Boolean {
         if (a == null || b == null) return true
-        val la = norm(a.lang)
-        val lb = norm(b.lang)
-        if (la.isNotEmpty() && la == lb) return true
+        val la = canonicalLang(a.lang)
+        val lb = canonicalLang(b.lang)
+        if (la.isNotEmpty() && lb.isNotEmpty() && la == lb) return true
         val ba = norm(a.label)
         val bb = norm(b.label)
-        return ba.isNotEmpty() && ba == bb
+        if (ba.isNotEmpty() && bb.isNotEmpty() && (ba == bb || ba.contains(bb) || bb.contains(ba))) return true
+        val ma = inferAudioModeFromTrack(a)
+        val mb = inferAudioModeFromTrack(b)
+        if (ma != null && mb != null && la.isEmpty() != lb.isEmpty()) {
+            return ma == mb
+        }
+        return false
     }
 
     /** where the host should be right now (seconds), compensating for packet age while playing */

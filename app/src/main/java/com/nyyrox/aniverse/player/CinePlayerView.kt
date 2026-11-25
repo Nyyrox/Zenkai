@@ -626,6 +626,7 @@ data class CinePlayerProps(
     val onSwitchAudioStream: ((Boolean) -> Unit)? = null,
     val externalAudioTracks: List<CinePlayerAudioOption> = emptyList(),
     val onSelectAudioTrack: ((CinePlayerAudioOption) -> Unit)? = null,
+    val onActiveAudioTracksState: ((selectedTrack: AudioTrackInfo?, isMultiAudio: Boolean) -> Unit)? = null,
     val externalQualityTracks: List<CinePlayerQualityOption> = emptyList(),
     val onSelectQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
     val externalAudioUrl: String? = null,
@@ -694,6 +695,7 @@ fun CinePlayerView(
     val onSwitchAudioStream = props.onSwitchAudioStream
     val externalAudioTracks = props.externalAudioTracks
     val onSelectAudioTrack = props.onSelectAudioTrack
+    val onActiveAudioTracksState = props.onActiveAudioTracksState
     val externalQualityTracks = props.externalQualityTracks
     val onSelectQualityTrack = props.onSelectQualityTrack
     val externalAudioUrl = props.externalAudioUrl
@@ -713,7 +715,17 @@ fun CinePlayerView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val liveChatConfig = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLiveChatAllowed = props.watchPartyController != null &&
+        isFullscreen &&
+        (liveChatConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            liveChatConfig.screenWidthDp > liveChatConfig.screenHeightDp)
     var isLiveChatOpen by remember(props.watchPartyController) { mutableStateOf(false) }
+    LaunchedEffect(isLiveChatAllowed) {
+        if (!isLiveChatAllowed && isLiveChatOpen) {
+            isLiveChatOpen = false
+        }
+    }
     val partyChatList = props.watchPartyController?.chat?.collectAsState()?.value.orEmpty()
     val partyMicActive = props.watchPartyController?.room?.micActive?.collectAsState()?.value ?: false
     var lastSeenChatCount by remember(props.watchPartyController) { mutableIntStateOf(0) }
@@ -988,6 +1000,12 @@ fun CinePlayerView(
     var activeCuesText by remember(episode, season) { mutableStateOf<String?>(null) }
     var isCaptionsEnabled by remember { mutableStateOf(true) }
     var captionConfig by remember { mutableStateOf(CaptionCustomization()) }
+    LaunchedEffect(Unit) {
+        CaptionFontManager.init(context)
+    }
+    LaunchedEffect(captionConfig.fontFamilyName) {
+        CaptionFontManager.ensureDownloaded(context, captionConfig.fontFamilyName)
+    }
     var captionPlayStatus by remember { mutableStateOf(CaptionPlayStatus.OFF) }
     var activeCaptionTitle by remember { mutableStateOf("Off") }
     var activeLoadedSubtitleUrl by remember(episode, season) { mutableStateOf<String?>(null) }
@@ -1132,9 +1150,52 @@ fun CinePlayerView(
         }
     }
 
-    // Apply preferred audio track when audio tracks become available or preference changes
-    LaunchedEffect(preferredAudioLanguage, audioTracks, hasUserSelectedAudioInSession) {
+    val partyTargetAudioTrack = props.watchPartyController?.targetAudioTrack?.collectAsState()?.value
+
+    fun applyExoAudioTrack(p: ExoPlayer, track: AudioTrackInfo) {
+        try {
+            val grp = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return
+            val lang = if (track.language.isNotBlank() && track.language != "und") track.language else null
+            p.trackSelectionParameters = p.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setOverrideForType(
+                    TrackSelectionOverride(grp.mediaTrackGroup, track.trackIndex)
+                )
+                .setPreferredAudioLanguage(lang)
+                .build()
+        } catch (_: Exception) {}
+    }
+
+    fun matchPartyAudioTrack(
+        tracks: List<AudioTrackInfo>,
+        target: com.nyyrox.aniverse.party.AudioTrackRef
+    ): AudioTrackInfo? {
+        return tracks.firstOrNull {
+            com.nyyrox.aniverse.party.PartySync.sameTrack(
+                com.nyyrox.aniverse.party.AudioTrackRef(it.label, it.language),
+                target
+            )
+        }
+    }
+
+    // Apply preferred audio track when audio tracks become available or preference changes (suppressed when WatchParty Host controls audio)
+    LaunchedEffect(preferredAudioLanguage, audioTracks, hasUserSelectedAudioInSession, isPartyGuest, partyTargetAudioTrack) {
         val p = exoPlayer ?: return@LaunchedEffect
+        val partyCtrl = props.watchPartyController
+        if (partyCtrl != null && partyTargetAudioTrack != null && (!partyCtrl.isHost || !partyCtrl.hostOnly.value)) {
+            val hostMatch = matchPartyAudioTrack(audioTracks, partyTargetAudioTrack)
+            if (hostMatch != null && !hostMatch.isSelected) {
+                applyExoAudioTrack(p, hostMatch)
+                audioTracks = audioTracks.map {
+                    it.copy(isSelected = it.groupIndex == hostMatch.groupIndex && it.trackIndex == hostMatch.trackIndex)
+                }
+                onActiveAudioTracksState?.invoke(hostMatch, audioTracks.size > 1)
+            }
+            return@LaunchedEffect
+        }
+        if (isPartyGuest) return@LaunchedEffect
         if (!hasUserSelectedAudioInSession && preferredAudioLanguage.isNotBlank() && audioTracks.isNotEmpty()) {
             val targetAudio = audioTracks.firstOrNull {
                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
@@ -1142,18 +1203,7 @@ fun CinePlayerView(
                 it.label.contains(preferredAudioLanguage, ignoreCase = true)
             }
             if (targetAudio != null && !targetAudio.isSelected) {
-                try {
-                    val grp = p.currentTracks.groups[targetAudio.groupIndex]
-                    val lang = if (targetAudio.language.isNotBlank() && targetAudio.language != "und") targetAudio.language else null
-                    p.trackSelectionParameters = p.trackSelectionParameters
-                        .buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .setOverrideForType(
-                            TrackSelectionOverride(grp.mediaTrackGroup, targetAudio.trackIndex)
-                        )
-                        .setPreferredAudioLanguage(lang)
-                        .build()
-                } catch (_: Exception) {}
+                applyExoAudioTrack(p, targetAudio)
             }
         }
     }
@@ -1850,10 +1900,26 @@ fun CinePlayerView(
                     audioTracks = filteredAudios
                     qualityTracks = qualities.sortedByDescending { it.height }
                     subtitleTracks = emptyList() // HLS stream tracks omitted per user instruction
+                    onActiveAudioTracksState?.invoke(
+                        filteredAudios.firstOrNull { it.isSelected },
+                        filteredAudios.size > 1
+                    )
 
-                    // Auto-apply audio track preference (User selection priority > DUB vs SUB defaults)
-                    if (!hasUserSelectedAudioInSession && audios.isNotEmpty()) {
-                        val targetAudio = if (preferredAudioLanguage.isNotBlank()) {
+                    val partyTargetNow = props.watchPartyController?.targetAudioTrack?.value
+                    val shouldFollowPartyTrack = props.watchPartyController != null &&
+                        partyTargetNow != null &&
+                        (!props.watchPartyController.isHost || !props.watchPartyController.hostOnly.value)
+
+                    if (shouldFollowPartyTrack && partyTargetNow != null && filteredAudios.isNotEmpty()) {
+                        val hostMatch = matchPartyAudioTrack(filteredAudios, partyTargetNow)
+                        if (hostMatch != null) {
+                            if (!hostMatch.isSelected) {
+                                applyExoAudioTrack(player, hostMatch)
+                            }
+                            onActiveAudioTracksState?.invoke(hostMatch, filteredAudios.size > 1)
+                        }
+                    } else if (!hasUserSelectedAudioInSession && audios.isNotEmpty()) {
+                        val targetAudio = if (!isPartyGuest && preferredAudioLanguage.isNotBlank()) {
                             audios.firstOrNull {
                                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
@@ -1881,18 +1947,7 @@ fun CinePlayerView(
                         }
 
                         if (targetAudio != null && !targetAudio.isSelected) {
-                            try {
-                                val grp = tracks.groups[targetAudio.groupIndex]
-                                val lang = if (targetAudio.language.isNotBlank() && targetAudio.language != "und") targetAudio.language else null
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                                    .setOverrideForType(
-                                        TrackSelectionOverride(grp.mediaTrackGroup, targetAudio.trackIndex)
-                                    )
-                                    .setPreferredAudioLanguage(lang)
-                                    .build()
-                            } catch (_: Exception) {}
+                            applyExoAudioTrack(player, targetAudio)
                         }
                     }
 
@@ -2300,13 +2355,13 @@ fun CinePlayerView(
 
             PlayerEngineMode.NATIVE_EXO -> {
                 val partyCtrl = props.watchPartyController
-                val showLiveChatSplit = partyCtrl != null && isLiveChatOpen && !isInPip && !isTrailerMode
+                val showLiveChatSplit = partyCtrl != null && isLiveChatOpen && isLiveChatAllowed && !isInPip && !isTrailerMode
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val targetSplitWidth = when {
                         !showLiveChatSplit -> 0.dp
-                        maxWidth >= 700.dp -> (maxWidth * 0.36f).coerceIn(290.dp, 368.dp)
-                        maxWidth >= 500.dp -> (maxWidth * 0.42f).coerceIn(255.dp, 320.dp)
-                        else -> (maxWidth * 0.56f).coerceIn(220.dp, 270.dp)
+                        maxWidth >= 700.dp -> (maxWidth * 0.32f).coerceIn(245.dp, 315.dp)
+                        maxWidth >= 500.dp -> (maxWidth * 0.36f).coerceIn(220.dp, 275.dp)
+                        else -> (maxWidth * 0.44f).coerceIn(200.dp, 245.dp)
                     }
                     val animatedSplitWidth by animateDpAsState(
                         targetValue = targetSplitWidth,
@@ -3529,25 +3584,27 @@ fun CinePlayerView(
                                         }
                                         if (props.watchPartyController != null) {
                                             val liveCtrl = props.watchPartyController
-                                            Box {
-                                                CxPillIcon(
-                                                    icon = if (isLiveChatOpen) Icons.Default.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                                                    contentDescription = "Live Chat",
-                                                    tint = if (isLiveChatOpen) Color(0xFFE11D48) else Color.White,
-                                                    onClick = {
-                                                        isLiveChatOpen = !isLiveChatOpen
-                                                        controlsTimeoutKey++
-                                                    }
-                                                )
-                                                if (unreadLiveChatCount > 0) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .padding(top = 2.dp, end = 2.dp)
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFFE11D48))
+                                            if (isLiveChatAllowed) {
+                                                Box {
+                                                    CxPillIcon(
+                                                        icon = if (isLiveChatOpen) Icons.Default.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                                        contentDescription = "Live Chat",
+                                                        tint = if (isLiveChatOpen) Color(0xFFE11D48) else Color.White,
+                                                        onClick = {
+                                                            isLiveChatOpen = !isLiveChatOpen
+                                                            controlsTimeoutKey++
+                                                        }
                                                     )
+                                                    if (unreadLiveChatCount > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(top = 2.dp, end = 2.dp)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFFE11D48))
+                                                        )
+                                                    }
                                                 }
                                             }
                                             CxPillIcon(
@@ -4173,7 +4230,7 @@ CxPillIcon(
                 }
                 }
 
-                    if (animatedSplitWidth > 1.dp && partyCtrl != null) {
+                    if (animatedSplitWidth > 1.dp && isLiveChatAllowed && !isInPip && !isTrailerMode && partyCtrl != null) {
                         com.nyyrox.aniverse.party.LiveStreamChatPanel(
                             party = partyCtrl,
                             onOpenRoomSheet = onWatchTogetherClick,
@@ -4182,7 +4239,7 @@ CxPillIcon(
                                 .align(Alignment.CenterEnd)
                                 .width(animatedSplitWidth)
                                 .fillMaxHeight()
-                                .padding(top = 8.dp, bottom = 8.dp, end = 8.dp)
+                                .padding(top = 6.dp, bottom = 6.dp, end = 6.dp)
                         )
                     }
                 }
@@ -4258,23 +4315,18 @@ CxPillIcon(
                     }
                 } catch (_: Exception) {}
                 exoPlayer?.let { p ->
-                    try {
-                        val group = p.currentTracks.groups[track.groupIndex]
-                        val lang = if (track.language.isNotBlank() && track.language != "und") track.language else null
-                        p.trackSelectionParameters = p.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                            .setOverrideForType(
-                                TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
-                            )
-                            .setPreferredAudioLanguage(lang)
-                            .build()
-                        if (sniffedStream?.isHls != true && hasStartedPlayback && p.currentPosition > 500L) {
-                            p.seekTo(p.currentPosition)
-                        }
-                    } catch (_: Exception) {}
+                    applyExoAudioTrack(p, track)
+                    if (sniffedStream?.isHls != true && hasStartedPlayback && p.currentPosition > 500L) {
+                        p.seekTo(p.currentPosition)
+                    }
                 }
+                audioTracks = audioTracks.map {
+                    it.copy(isSelected = it.groupIndex == track.groupIndex && it.trackIndex == track.trackIndex)
+                }
+                onActiveAudioTracksState?.invoke(track, audioTracks.size > 1)
+                props.watchPartyController?.localAudioTrack(
+                    com.nyyrox.aniverse.party.AudioTrackRef(track.label, track.language)
+                )
             },
             autoPlayNextEnabled = autoPlayNextEnabled,
             onToggleAutoPlayNext = { checked: Boolean ->
@@ -5504,6 +5556,10 @@ private fun PlayerSettingsModal(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (!isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
                                     .clickable {
+                                        if (isPartyGuest) {
+                                            android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                            return@clickable
+                                        }
                                         if (isDub) {
                                             onSwitchAudioStream?.invoke(false)
                                         }
@@ -5535,6 +5591,10 @@ private fun PlayerSettingsModal(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
                                     .clickable(enabled = dubAvailable) {
+                                        if (isPartyGuest) {
+                                            android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                            return@clickable
+                                        }
                                         if (!isDub && dubAvailable) {
                                             onSwitchAudioStream?.invoke(true)
                                         }

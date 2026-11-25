@@ -237,6 +237,15 @@ fun MoviePlayerScreen(
         mutableStateOf(false)
     }
 
+    var partyController by remember { mutableStateOf<WatchPartyController?>(null) }
+    var isPartyBusy by remember { mutableStateOf(false) }
+    var showPartySheet by remember { mutableStateOf(false) }
+    var partyPinnedServerId by remember(id, type) { mutableStateOf<String?>(null) }
+    var activeInternalAudioTrack by remember(id, type, currentSeason, currentEpisode) {
+        mutableStateOf<com.nyyrox.aniverse.party.AudioTrackRef?>(null)
+    }
+    var hasMultiAudioInPlayer by remember(id, type, currentSeason, currentEpisode) { mutableStateOf(false) }
+
     fun switchToServer(serverId: String) {
         val s = allServers.find { it.id == serverId }
         activeStreamJob?.cancel()
@@ -248,6 +257,7 @@ fun MoviePlayerScreen(
         isLoadingStream = s?.isDirect == true
         selectedServerId = serverId
         storage.savePreferredMovieServerId(id, type, serverId)
+        partyController?.localServer(MovieRooms.serverTag(type, serverId))
         Toast.makeText(context, "Switched to ${s?.label ?: "server"}", Toast.LENGTH_SHORT).show()
     }
 
@@ -362,8 +372,8 @@ fun MoviePlayerScreen(
                 } else {
                     streamResult = res
                     streamError = res?.error ?: "Could not load stream from ${srv.label}"
-                    // Auto-advance only when the default MovieBox server fails; NEVER bounce a user-chosen server back to MovieBox!
-                    if (srv.id == "moviebox") {
+                    // Auto-advance only when the default MovieBox server fails in solo mode; NEVER break WatchParty sync!
+                    if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
                         val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
                         if (embedFallback != null) {
                             Toast.makeText(context, "${srv.label} unavailable, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
@@ -382,7 +392,7 @@ fun MoviePlayerScreen(
             } catch (e: Exception) {
                 if (reqSeq != activeRequestSeq) return@launch
                 streamError = e.message ?: "Stream extraction error"
-                if (srv.id == "moviebox") {
+                if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
                     val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
                     if (embedFallback != null) {
                         Toast.makeText(context, "${srv.label} error, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
@@ -396,7 +406,11 @@ fun MoviePlayerScreen(
         }
     }
 
-    LaunchedEffect(id, type, currentSeason, currentEpisode, selectedDub, selectedServerId) {
+    LaunchedEffect(id, type, currentSeason, currentEpisode, selectedDub, selectedServerId, partyRoomId, partyController != null) {
+        if (!partyRoomId.isNullOrBlank() && partyController == null) {
+            isLoadingStream = true
+            return@LaunchedEffect
+        }
         if (currentServer.isDirect) {
             loadDirectStream(selectedServerId)
         } else {
@@ -408,9 +422,18 @@ fun MoviePlayerScreen(
     }
 
     // ── Watch Together State (aligned with PlayerScreen) ──
-    var partyController by remember { mutableStateOf<WatchPartyController?>(null) }
-    var isPartyBusy by remember { mutableStateOf(false) }
-    var showPartySheet by remember { mutableStateOf(false) }
+    val effectiveSelectedDub = selectedDub ?: streamResult?.dubs?.firstOrNull { it.selected }?.id
+    val liveMovieHostState by androidx.compose.runtime.rememberUpdatedState(
+        com.nyyrox.aniverse.party.HostState(
+            episode = MovieRooms.packEp(if (isTv) currentSeason else 1, if (isTv) currentEpisode else 1),
+            server = MovieRooms.serverTag(type, selectedServerId),
+            audio = if (selectedDub != null) "dub" else "sub",
+            dub = effectiveSelectedDub,
+            audioTrack = activeInternalAudioTrack,
+            isMultiAudioStream = hasMultiAudioInPlayer,
+            isLoadingStream = isLoadingStream,
+        )
+    )
 
     val userProfile = remember { storage.getUserProfile() }
     val partyUser = remember(userProfile) {
@@ -437,14 +460,7 @@ fun MoviePlayerScreen(
                     user = partyUser,
                     roomId = partyRoomId,
                     animeId = id,
-                    current = {
-                        com.nyyrox.aniverse.party.HostState(
-                            episode = MovieRooms.packEp(if (isTv) currentSeason else 1, if (isTv) currentEpisode else 1),
-                            server = MovieRooms.serverTag(type, selectedServerId),
-                            audio = if (selectedDub != null) "dub" else "sub",
-                            dub = selectedDub
-                        )
-                    }
+                    current = { liveMovieHostState }
                 )
             } catch (e: Exception) {
                 android.util.Log.e("MoviePlayerScreen", "Failed to join watch party", e)
@@ -464,14 +480,7 @@ fun MoviePlayerScreen(
                     user = partyUser,
                     animeId = id,
                     animeTitle = details?.title ?: "Watching",
-                    current = {
-                        com.nyyrox.aniverse.party.HostState(
-                            episode = MovieRooms.packEp(if (isTv) currentSeason else 1, if (isTv) currentEpisode else 1),
-                            server = MovieRooms.serverTag(type, selectedServerId),
-                            audio = if (selectedDub != null) "dub" else "sub",
-                            dub = selectedDub
-                        )
-                    }
+                    current = { liveMovieHostState }
                 )
             } catch (e: Exception) {
                 android.util.Log.e("MoviePlayerScreen", "Failed to host watch party", e)
@@ -489,9 +498,16 @@ fun MoviePlayerScreen(
                 if (initS > 0 && initS != currentSeason) currentSeason = initS
                 if (initE > 0 && initE != currentEpisode) currentEpisode = initE
             }
-            val initProv = MovieRooms.of(ctrl.initialServer, id, ctrl.initialEpisode)?.provider ?: ctrl.initialServer
-            if (initProv.isNotBlank() && allServers.any { it.id == initProv } && initProv != selectedServerId) {
-                selectedServerId = initProv
+            val initProvRaw = MovieRooms.of(ctrl.initialServer, id, ctrl.initialEpisode)?.provider
+                ?: ctrl.initialServer.substringAfterLast(':')
+            val initProvMatch = allServers.firstOrNull {
+                it.id.equals(initProvRaw, ignoreCase = true) || it.label.equals(initProvRaw, ignoreCase = true)
+            }
+            if (initProvMatch != null) {
+                partyPinnedServerId = initProvMatch.id
+                if (!initProvMatch.id.equals(selectedServerId, ignoreCase = true)) {
+                    selectedServerId = initProvMatch.id
+                }
             }
         }
         ctrl.onEpisode = { packed ->
@@ -502,9 +518,15 @@ fun MoviePlayerScreen(
             }
         }
         ctrl.onServer = { srvTag ->
-            val prov = MovieRooms.of(srvTag, id, 1)?.provider ?: srvTag
-            if (prov.isNotBlank() && allServers.any { it.id == prov } && prov != selectedServerId) {
-                selectedServerId = prov
+            val rawProv = MovieRooms.of(srvTag, id, 1)?.provider ?: srvTag.substringAfterLast(':')
+            val matched = allServers.firstOrNull {
+                it.id.equals(rawProv, ignoreCase = true) || it.label.equals(rawProv, ignoreCase = true)
+            }
+            if (matched != null) {
+                partyPinnedServerId = matched.id
+                if (!matched.id.equals(selectedServerId, ignoreCase = true)) {
+                    selectedServerId = matched.id
+                }
             }
         }
         ctrl.onDubId = { dubId ->
@@ -512,16 +534,34 @@ fun MoviePlayerScreen(
                 selectedDub = dubId
             }
         }
+        ctrl.onDub = { wantDub ->
+            val dubsList = streamResult?.dubs.orEmpty()
+            val match = if (wantDub) {
+                dubsList.firstOrNull { it.label.contains("english", ignoreCase = true) || it.label.contains("dub", ignoreCase = true) }
+            } else {
+                dubsList.firstOrNull { it.label.contains("original", ignoreCase = true) || it.label.contains("sub", ignoreCase = true) || it.selected }
+                    ?: dubsList.firstOrNull()
+            }
+            if (match != null && match.id != selectedDub) {
+                selectedDub = match.id
+            }
+        }
     }
 
     LaunchedEffect(currentSeason, currentEpisode) {
-        partyController?.localEpisode(MovieRooms.packEp(if (isTv) currentSeason else 1, if (isTv) currentEpisode else 1))
+        if (partyController?.isHost == true) {
+            partyController?.localEpisode(MovieRooms.packEp(if (isTv) currentSeason else 1, if (isTv) currentEpisode else 1))
+        }
     }
     LaunchedEffect(selectedServerId) {
-        partyController?.localServer(MovieRooms.serverTag(type, selectedServerId))
+        if (partyController?.isHost == true) {
+            partyController?.localServer(MovieRooms.serverTag(type, selectedServerId))
+        }
     }
-    LaunchedEffect(selectedDub) {
-        partyController?.localDub(selectedDub)
+    LaunchedEffect(selectedDub, effectiveSelectedDub) {
+        if (partyController?.isHost == true) {
+            partyController?.localDub(effectiveSelectedDub)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -1080,6 +1120,12 @@ fun MoviePlayerScreen(
                                             partyController?.localDub(track.id)
                                             Toast.makeText(context, "Loading ${track.label}...", Toast.LENGTH_SHORT).show()
                                         }
+                                    },
+                                    onActiveAudioTracksState = { selTrack, isMulti ->
+                                        activeInternalAudioTrack = selTrack?.let {
+                                            com.nyyrox.aniverse.party.AudioTrackRef(it.label, it.language)
+                                        }
+                                        hasMultiAudioInPlayer = isMulti
                                     },
                                     externalQualityTracks = externalQualityTracks,
                                     onSelectQualityTrack = { qual ->

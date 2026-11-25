@@ -967,11 +967,11 @@ fun LiveStreamChatPanel(
     }
 
     val activeSpeakers = remember(peers) { peers.count { it.isMicActive } }
-    val panelShape = RoundedCornerShape(22.dp)
+    val panelShape = RoundedCornerShape(16.dp)
 
     Column(
         modifier = modifier
-            .shadow(14.dp, panelShape)
+            .shadow(12.dp, panelShape)
             .clip(panelShape)
             .background(Color(0xF5121317))
             .border(width = 1.dp, color = BorderDark, shape = panelShape)
@@ -982,34 +982,35 @@ fun LiveStreamChatPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(CardBg)
-                .border(width = 0.8.dp, color = Color(0xFF262830), shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .border(width = 0.8.dp, color = Color(0xFF262830), shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Box(
                 Modifier
-                    .size(7.5.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(if (connStatus == ConnectionStatus.P2P) Color(0xFF34D399) else Color(0xFFA1A1AA))
             )
             Text(
-                "LIVE CHAT",
+                "CHAT",
                 color = Color(0xFFF4F4F6),
-                fontSize = 11.5.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.9.sp,
+                letterSpacing = 0.6.sp,
+                maxLines = 1,
             )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(SurfaceGrey)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
             ) {
                 Text(
                     "${peers.size}",
                     color = Color(0xFFD4D4DB),
-                    fontSize = 10.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1018,7 +1019,7 @@ fun LiveStreamChatPanel(
             // Quick Mic Toggle directly in split chat header
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         when {
                             micActive -> Color(0xFF1F3B2E)
@@ -1029,7 +1030,7 @@ fun LiveStreamChatPanel(
                     .border(
                         1.dp,
                         if (micActive) Color(0xFF34D399) else BorderDark,
-                        RoundedCornerShape(12.dp)
+                        RoundedCornerShape(10.dp)
                     )
                     .clickable {
                         if (micActive) {
@@ -1041,20 +1042,20 @@ fun LiveStreamChatPanel(
                             else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Icon(
                     if (micActive) Icons.Default.Mic else Icons.Default.MicOff,
                     contentDescription = "Voice Mic",
                     tint = if (micActive) Color(0xFF6EE7B7) else Color(0xFFE4E4EA),
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(11.dp),
                 )
                 Text(
                     if (micActive) "ON" else if (activeSpeakers > 0) "$activeSpeakers" else "Mic",
                     color = if (micActive) Color(0xFF6EE7B7) else Color(0xFFE4E4EA),
-                    fontSize = 10.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1062,7 +1063,7 @@ fun LiveStreamChatPanel(
             if (onOpenRoomSheet != null) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(SurfaceGrey)
                         .border(0.8.dp, BorderDark, CircleShape)
@@ -1073,14 +1074,14 @@ fun LiveStreamChatPanel(
                         Icons.Default.Groups,
                         contentDescription = "Room Options",
                         tint = Color(0xFFE4E4EA),
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(12.dp),
                     )
                 }
             }
 
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(SurfaceGrey)
                     .border(0.8.dp, BorderDark, CircleShape)
@@ -1091,12 +1092,12 @@ fun LiveStreamChatPanel(
                     Icons.Default.Close,
                     contentDescription = "Close Live Chat",
                     tint = Color(0xFFE4E4EA),
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(12.dp),
                 )
             }
         }
 
-        // ── Scrollable Live Messages Stream (Spacious dark-grey cards) ──
+        // ── Scrollable Live Messages Stream (Compact dark-grey cards) ──
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -1106,39 +1107,39 @@ fun LiveStreamChatPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(20.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(SurfaceGrey)
-                            .border(1.dp, BorderDark, RoundedCornerShape(14.dp)),
+                            .border(1.dp, BorderDark, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Default.ChatBubbleOutline,
                             contentDescription = null,
                             tint = Color(0xFFD4D4DC),
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        "Live stream chat",
+                        "Live chat ready",
                         color = Color(0xFFF4F4F6),
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "Messages send over WebRTC P2P when connected, with WebSocket fallback.",
+                        "Send a message or reaction",
                         color = TextDim,
-                        fontSize = 11.sp,
+                        fontSize = 9.5.sp,
                         textAlign = TextAlign.Center,
-                        lineHeight = 15.5.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                        lineHeight = 13.sp,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             } else {
@@ -1146,9 +1147,9 @@ fun LiveStreamChatPanel(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 8.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(chat, key = { it.id }) { msg ->
                         val isMe = msg.senderId == party.room.peerId
@@ -1156,10 +1157,10 @@ fun LiveStreamChatPanel(
                             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp))
                         }
                         val bubbleShape = RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 16.dp,
-                            bottomStart = if (isMe) 16.dp else 5.dp,
-                            bottomEnd = if (isMe) 5.dp else 16.dp,
+                            topStart = 12.dp,
+                            topEnd = 12.dp,
+                            bottomStart = if (isMe) 12.dp else 4.dp,
+                            bottomEnd = if (isMe) 4.dp else 12.dp,
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1167,8 +1168,8 @@ fun LiveStreamChatPanel(
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             if (!isMe) {
-                                Avatar(msg.avatar, msg.senderName, 26)
-                                Spacer(Modifier.width(8.dp))
+                                Avatar(msg.avatar, msg.senderName, 20)
+                                Spacer(Modifier.width(6.dp))
                             }
                             Column(
                                 modifier = Modifier.weight(1f, fill = false),
@@ -1176,7 +1177,7 @@ fun LiveStreamChatPanel(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (!isMe) {
                                         com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
@@ -1184,15 +1185,15 @@ fun LiveStreamChatPanel(
                                             effectId = msg.effectId,
                                             fontId = msg.fontId,
                                             colorId = msg.colorId,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     } else {
-                                        Text("You", color = Color(0xFFB8BCC8), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("You", color = Color(0xFFB8BCC8), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    Text(msgTime, color = TextDim.copy(alpha = 0.8f), fontSize = 9.5.sp)
+                                    Text(msgTime, color = TextDim.copy(alpha = 0.8f), fontSize = 8.sp)
                                 }
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Box(
                                     modifier = Modifier
                                         .clip(bubbleShape)
@@ -1208,13 +1209,13 @@ fun LiveStreamChatPanel(
                                             if (isMe) BorderLightGrey else BorderDark,
                                             bubbleShape
                                         )
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
                                 ) {
                                     Text(
                                         msg.text,
                                         color = Color(0xFFF4F4F6),
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 16.5.sp,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 13.5.sp,
                                     )
                                 }
                             }
@@ -1228,28 +1229,28 @@ fun LiveStreamChatPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(CardBg)
-                .border(1.dp, BorderDark, RoundedCornerShape(18.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(EMOJIS) { emoji ->
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(SurfaceGrey)
-                            .border(0.8.dp, BorderDark, RoundedCornerShape(10.dp))
+                            .border(0.8.dp, BorderDark, RoundedCornerShape(8.dp))
                             .clickable { party.sendReaction(emoji) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(emoji, fontSize = 14.sp)
+                        Text(emoji, fontSize = 11.5.sp)
                     }
                 }
             }
@@ -1257,25 +1258,25 @@ fun LiveStreamChatPanel(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(SurfaceGrey)
-                        .border(1.dp, if (messageText.isNotBlank()) BorderLightGrey else BorderDark, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 13.dp),
+                        .border(1.dp, if (messageText.isNotBlank()) BorderLightGrey else BorderDark, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (messageText.isEmpty()) {
-                        Text("Write a message...", color = TextDim, fontSize = 12.sp)
+                        Text("Message...", color = TextDim, fontSize = 10.sp)
                     }
                     BasicTextField(
                         value = messageText,
                         onValueChange = { if (it.length <= 300) messageText = it },
-                        textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                        textStyle = TextStyle(color = Color.White, fontSize = 10.5.sp),
                         cursorBrush = SolidColor(Color.White),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -1294,7 +1295,7 @@ fun LiveStreamChatPanel(
 
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(if (messageText.isNotBlank()) Color(0xFFE5E7EB) else SurfaceGrey)
                         .border(
@@ -1315,7 +1316,7 @@ fun LiveStreamChatPanel(
                         Icons.Default.Send,
                         contentDescription = "Send",
                         tint = if (messageText.isNotBlank()) Color(0xFF111216) else TextDim,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(13.dp),
                     )
                 }
             }
