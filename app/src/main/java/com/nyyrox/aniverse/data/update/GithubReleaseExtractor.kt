@@ -37,7 +37,7 @@ object GithubReleaseExtractor {
     private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=8"
     private const val WEB_RELEASES_LATEST_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
     private const val PREFS_NAME = "zk_github_update_cache"
-    private const val CHECK_COOLDOWN_MS = 20 * 60 * 1000L
+    private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val apiClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -134,10 +134,13 @@ object GithubReleaseExtractor {
             }
 
             // 1. Primary: GitHub Releases REST API
+            var apiRelease: ZenkaiRelease? = null
+            var apiRaw: String? = null
             try {
                 val req = Request.Builder()
                     .url(LATEST_API_URL)
                     .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache")
                     .header("User-Agent", "Zenkai-Android-Updater")
                     .build()
                 apiClient.newCall(req).execute().use { resp ->
@@ -146,24 +149,47 @@ object GithubReleaseExtractor {
                         val obj = JSONObject(raw)
                         val rel = parseReleaseJson(obj)
                         if (rel.tag.isNotBlank()) {
-                            prefs?.edit()
-                                ?.putLong("latest_checked_at", System.currentTimeMillis())
-                                ?.putString("latest_json", raw)
-                                ?.apply()
-                            return@withContext rel
+                            apiRelease = rel
+                            apiRaw = raw
                         }
                     }
                 }
             } catch (_: Exception) {}
 
-            // 2. Fallback: GitHub Web Release redirect + expanded_assets HTML APK extractor (immune to REST API rate limits)
-            try {
-                val webRel = fetchLatestViaWebHtmlFallback()
-                if (webRel != null) {
-                    prefs?.edit()?.putLong("latest_checked_at", System.currentTimeMillis())?.apply()
-                    return@withContext webRel
-                }
-            } catch (_: Exception) {}
+            // If REST API failed OR returned a CDN-cached older tag, check GitHub web redirect (no-cache, no API rate limit)
+            val cachedTagMatches = apiRelease?.let {
+                prefs?.getString("latest_tag", null) == it.tag
+            } ?: false
+            if (apiRelease == null || forceRefresh || cachedTagMatches) {
+                try {
+                    val webRel = fetchLatestViaWebHtmlFallback()
+                    if (webRel != null) {
+                        val apiVer = apiRelease?.tag
+                        if (apiRelease != null && apiVer != null && webRel.tag.equals(apiVer, ignoreCase = true)) {
+                            prefs?.edit()
+                                ?.putLong("latest_checked_at", System.currentTimeMillis())
+                                ?.putString("latest_tag", apiRelease!!.tag)
+                                ?.putString("latest_json", apiRaw)
+                                ?.apply()
+                            return@withContext apiRelease
+                        }
+                        prefs?.edit()
+                            ?.putLong("latest_checked_at", System.currentTimeMillis())
+                            ?.putString("latest_tag", webRel.tag)
+                            ?.apply()
+                        return@withContext webRel
+                    }
+                } catch (_: Exception) {}
+            }
+
+            apiRelease?.let { rel ->
+                prefs?.edit()
+                    ?.putLong("latest_checked_at", System.currentTimeMillis())
+                    ?.putString("latest_tag", rel.tag)
+                    ?.putString("latest_json", apiRaw)
+                    ?.apply()
+                return@withContext rel
+            }
 
             // 3. Stale cache last resort
             prefs?.getString("latest_json", null)?.let { cachedRaw ->
@@ -212,16 +238,38 @@ object GithubReleaseExtractor {
             }
         } catch (_: Exception) {}
 
-        // Clean plain-text fallback description if HTML body contains markdown-body
         val titleMatch = Regex("""<h1[^>]*class="[^"]*d-inline[^"]*"[^>]*>(.*?)</h1>""", RegexOption.DOT_MATCHES_ALL)
             .find(pageHtml)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
             ?: "Zenkai $tag"
+        val bodyHtml = Regex("""<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+            .find(pageHtml)?.groupValues?.get(1).orEmpty()
+        val parsedBody = if (bodyHtml.isNotBlank()) {
+            bodyHtml
+                .replace(Regex("""<h[1-4][^>]*>""", RegexOption.IGNORE_CASE), "\n### ")
+                .replace(Regex("""</h[1-4]>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "\n- ")
+                .replace(Regex("""</li>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<(strong|b)[^>]*>(.*?)</(strong|b)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "**$2**")
+                .replace(Regex("""<code[^>]*>(.*?)</code>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "`$1`")
+                .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""<[^>]+>"""), "")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .lines()
+                .map { it.trimEnd() }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+        } else ""
+        val relDate = Regex("""<relative-time[^>]*datetime="(\d{4}-\d{2}-\d{2})""").find(pageHtml)?.groupValues?.get(1).orEmpty()
 
         return ZenkaiRelease(
             tag = tag,
             name = titleMatch,
-            body = "",
-            date = "",
+            body = parsedBody,
+            date = relDate,
             downloadUrl = apkUrl,
             htmlUrl = finalUrl,
             assetName = apkName,

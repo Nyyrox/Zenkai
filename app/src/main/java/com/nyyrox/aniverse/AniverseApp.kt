@@ -330,16 +330,31 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     var pendingUpdateRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
+    var lastUpdateCheckAtMs by remember { mutableStateOf(0L) }
 
     LaunchedEffect(Unit) {
         vm.loadInitial()
         try {
-            val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context)
+            lastUpdateCheckAtMs = System.currentTimeMillis()
+            val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
             val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
             if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
                 pendingUpdateRelease = latest
             }
         } catch (_: Exception) {}
+    }
+
+    LaunchedEffect(vm.isAppInForeground) {
+        if (vm.isAppInForeground && pendingUpdateRelease == null && (System.currentTimeMillis() - lastUpdateCheckAtMs) >= 5 * 60 * 1000L) {
+            try {
+                lastUpdateCheckAtMs = System.currentTimeMillis()
+                val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
+                val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+                if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
+                    pendingUpdateRelease = latest
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     LaunchedEffect(deepLinkUri) {
