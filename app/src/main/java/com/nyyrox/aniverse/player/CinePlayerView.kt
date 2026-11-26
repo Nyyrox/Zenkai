@@ -1039,6 +1039,9 @@ fun CinePlayerView(
     var preferredAudioLanguage by remember { mutableStateOf("") }
     var hasUserSelectedAudioInSession by remember(streamUrl) { mutableStateOf(false) }
     var preferredQualityHeight by remember { mutableIntStateOf(0) }
+    var tempStepDownMaxHeight by remember(streamUrl) { mutableIntStateOf(0) }
+    var userSelectedHlsInStream by remember(streamUrl) { mutableIntStateOf(0) }
+    var userChangedGlobalQuality by remember { mutableStateOf(false) }
     var hasLoadedPreferences by remember { mutableStateOf(false) }
 
     // Automatic buffer-triggered quality step-down for slow streams & low-end devices
@@ -1130,7 +1133,7 @@ fun CinePlayerView(
             }
             if (nextH < curH) {
                 hasSteppedDownCurrentUrl = true
-                preferredQualityHeight = nextH
+                tempStepDownMaxHeight = nextH
                 player.trackSelectionParameters = player.trackSelectionParameters
                     .buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
@@ -1200,8 +1203,11 @@ fun CinePlayerView(
                 preferredSubLanguage = savedSubLang
             }
             val savedHeight = UserPreferences.getPreferredQualityHeightSync(context)
-            if (savedHeight > 0) {
+            if (savedHeight > 480) {
                 preferredQualityHeight = savedHeight
+            } else if (savedHeight in 1..480) {
+                // Heal stale low-resolution caps left by earlier automatic buffer step-downs
+                UserPreferences.savePreferredQuality(context, 0, "Auto")
             }
             val savedConfig = UserPreferences.getCaptionConfig(context).first()
             captionConfig = CaptionCustomization(
@@ -1333,11 +1339,12 @@ fun CinePlayerView(
         }
     }
 
-    // Persist quality preference
-    LaunchedEffect(preferredQualityHeight, hasLoadedPreferences) {
-        if (hasLoadedPreferences && preferredQualityHeight > 0) {
+    // Persist quality preference only when user explicitly changed it
+    LaunchedEffect(preferredQualityHeight, hasLoadedPreferences, userChangedGlobalQuality) {
+        if (hasLoadedPreferences && userChangedGlobalQuality) {
             try {
-                UserPreferences.savePreferredQuality(context, preferredQualityHeight, "${preferredQualityHeight}p")
+                val label = if (preferredQualityHeight > 0) "${preferredQualityHeight}p" else "Auto"
+                UserPreferences.savePreferredQuality(context, preferredQualityHeight.coerceAtLeast(0), label)
             } catch (_: Exception) {}
         }
     }
@@ -1741,7 +1748,7 @@ fun CinePlayerView(
 
             val renderersFactory = ZenkaiPlayerEngine.createRenderersFactory(context)
             val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(4_500_000L)
+                .setInitialBitrateEstimate(8_000_000L)
                 .build()
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context, renderersFactory)
@@ -1866,8 +1873,14 @@ fun CinePlayerView(
                 }
 
             if (adopted == null) {
+                val initMaxH = when {
+                    tempStepDownMaxHeight > 0 -> tempStepDownMaxHeight
+                    latestExternalQualities.isEmpty() && preferredQualityHeight > 0 -> preferredQualityHeight
+                    else -> Int.MAX_VALUE
+                }
                 val trackParamsBuilder = player.trackSelectionParameters.buildUpon()
-                    .setMaxVideoSize(1920, if (preferredQualityHeight > 0) preferredQualityHeight else 1080)
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .setMaxVideoSize(Int.MAX_VALUE, initMaxH)
                 if (!isTrailerMode) {
                     val initialAudioLang = if (isDub) "en" else "ja"
                     trackParamsBuilder.setPreferredAudioLanguage(initialAudioLang)
@@ -1991,13 +2004,14 @@ fun CinePlayerView(
                         } else if (trackType == C.TRACK_TYPE_VIDEO) {
                             for (tIdx in 0 until group.length) {
                                 val format = group.getTrackFormat(tIdx)
-                                val h = format.height
-                                val label = if (h > 0) "${h}p" else "Stream ${qualities.size + 1}"
+                                val normH = com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
+                                    .normalizeDimensionsToHeight(format.width, format.height)
+                                val label = if (normH > 0) "${normH}p" else "Stream ${qualities.size + 1}"
                                 qualities.add(
                                     QualityTrackInfo(
                                         groupIndex = gIdx,
                                         trackIndex = tIdx,
-                                        height = h,
+                                        height = normH,
                                         bitrate = format.bitrate,
                                         label = label,
                                         isSelected = group.isTrackSelected(tIdx)
@@ -2113,10 +2127,14 @@ fun CinePlayerView(
                         }
                     }
 
-                    // Auto-apply saved video quality preference if available
-                    if (preferredQualityHeight > 0 && qualities.isNotEmpty()) {
-                        val matchingQuality = qualities.firstOrNull { it.height == preferredQualityHeight }
-                            ?: qualities.filter { it.height in 1..preferredQualityHeight }.maxByOrNull { it.height }
+                    // Auto-apply saved video quality preference only for Adaptive HLS without external mirrors, or active session choice
+                    val effectivePrefH = tempStepDownMaxHeight.takeIf { it > 0 }
+                        ?: userSelectedHlsInStream.takeIf { it > 0 }
+                        ?: preferredQualityHeight.takeIf { it > 0 && latestExternalQualities.isEmpty() }
+                        ?: 0
+                    if (effectivePrefH > 0 && qualities.isNotEmpty()) {
+                        val matchingQuality = qualities.firstOrNull { it.height == effectivePrefH }
+                            ?: qualities.filter { it.height in 1..effectivePrefH }.maxByOrNull { it.height }
                         if (matchingQuality != null && !matchingQuality.isSelected) {
                             try {
                                 val grp = tracks.groups[matchingQuality.groupIndex]
@@ -4179,7 +4197,7 @@ CxPillIcon(
                                     Icon(
                                         imageVector = Icons.Outlined.HighQuality,
                                         contentDescription = "Quality",
-                                        tint = if (preferredQualityHeight > 0 || externalQualityTracks.any { it.isSelected }) playerCustomization.accentColor.color else Color.White,
+                                        tint = if ((preferredQualityHeight > 0 && externalQualityTracks.isEmpty()) || userSelectedHlsInStream > 0 || externalQualityTracks.any { it.isSelected }) playerCustomization.accentColor.color else Color.White,
                                         modifier = Modifier.size(rightIconSize)
                                     )
                                 }
@@ -4465,12 +4483,18 @@ CxPillIcon(
             },
             qualityTracks = qualityTracks,
             onSelectQuality = { track: QualityTrackInfo ->
-                preferredQualityHeight = track.height
+                tempStepDownMaxHeight = 0
+                userSelectedHlsInStream = track.height.coerceAtLeast(0)
+                if (externalQualityTracks.isEmpty()) {
+                    preferredQualityHeight = track.height.coerceAtLeast(0)
+                    userChangedGlobalQuality = true
+                }
                 exoPlayer?.let { p ->
                     val builder = p.trackSelectionParameters.buildUpon()
                     if (track.height <= 0 || track.groupIndex < 0) {
+                        userSelectedHlsInStream = 0
                         builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                            .setMaxVideoSize(1920, 1080)
+                            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
                     } else {
                         val group = p.currentTracks.groups[track.groupIndex]
                         builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
@@ -4574,6 +4598,17 @@ CxPillIcon(
             externalQualityTracks = externalQualityTracks,
             onSelectQualityTrack = { opt ->
                 if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
+                tempStepDownMaxHeight = 0
+                userSelectedHlsInStream = 0
+                preferredQualityHeight = 0
+                userChangedGlobalQuality = true
+                exoPlayer?.let { p ->
+                    p.trackSelectionParameters = p.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                        .build()
+                }
                 onSelectQualityTrack?.invoke(opt)
             },
             videoFilters = videoFilters,
@@ -5305,6 +5340,26 @@ private fun DialoguePanelModal(
     }
 }
 
+/**
+ * Show synthetic Sub/Dub switcher only for MegaPlay and Vidstream anime servers that expose separate streams.
+ */
+internal fun shouldShowAnimeSubDubToggle(
+    onSwitchAudioStreamPresent: Boolean,
+    hasExternalAudioTracks: Boolean,
+    serverName: String,
+    availableServerIdsAndNames: List<Pair<String, String>> = emptyList()
+): Boolean {
+    if (!onSwitchAudioStreamPresent || hasExternalAudioTracks) return false
+    return serverName.contains("megaplay", ignoreCase = true) ||
+        serverName.contains("vidstream", ignoreCase = true) ||
+        availableServerIdsAndNames.any { (id, name) ->
+            (name.equals(serverName, ignoreCase = true) ||
+                id.equals(serverName, ignoreCase = true)) &&
+                (id.contains("megaplay", ignoreCase = true) ||
+                    id.contains("vidstream", ignoreCase = true))
+        }
+}
+
 @Composable
 private fun PlayerSettingsModal(
     activeTab: PlayerSettingsTab,
@@ -5351,6 +5406,12 @@ private fun PlayerSettingsModal(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val showAnimeSubDubToggle = shouldShowAnimeSubDubToggle(
+        onSwitchAudioStreamPresent = onSwitchAudioStream != null,
+        hasExternalAudioTracks = externalAudioTracks.isNotEmpty(),
+        serverName = serverName,
+        availableServerIdsAndNames = availableServers.map { it.serverId to it.serverName }
+    )
 
     PlayerPanel(onDismiss = onDismiss) {
         Box(
@@ -5417,7 +5478,7 @@ private fun PlayerSettingsModal(
                             }
                             SettingsItemRow(
                                 icon = Icons.Default.Dns,
-                                title = "Server & Audio",
+                                title = if (showAnimeSubDubToggle) "Server & Audio" else "Server",
                                 subtitle = serverSubtitle,
                                 onClick = { onTabChange(PlayerSettingsTab.SERVER) }
                             )
@@ -5696,6 +5757,29 @@ private fun PlayerSettingsModal(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                                 val isAutoMode = qualityTracks.none { it.isSelected }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isAutoMode) Color(0x1FFFFFFF) else Color.Transparent)
+                                        .clickable {
+                                            onSelectQuality(QualityTrackInfo(-1, -1, 0, 0, "Auto", false))
+                                            onDismiss()
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Auto (Adaptive)",
+                                        color = if (isAutoMode) OttPrimary else Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isAutoMode) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (isAutoMode) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                                 qualityTracks.forEach { track ->
                                     val isSelected = !isAutoMode && track.isSelected
                                     val mbpsLabel = if (track.bitrate > 0) {
@@ -5813,7 +5897,11 @@ private fun PlayerSettingsModal(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SubHeader(title = "Server & Audio", onBack = { onTabChange(PlayerSettingsTab.MAIN) }, onClose = onDismiss)
+                        SubHeader(
+                            title = if (showAnimeSubDubToggle) "Server & Audio" else "Server",
+                            onBack = { onTabChange(PlayerSettingsTab.MAIN) },
+                            onClose = onDismiss
+                        )
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
 
                         // 1. Auto-Select Master Row
@@ -5863,94 +5951,96 @@ private fun PlayerSettingsModal(
                             )
                         }
 
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+                        if (showAnimeSubDubToggle) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
 
-                        // 2. Audio Version (Sub / Dub)
-                        Text(
-                            text = "AUDIO VERSION",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
+                            // 2. Audio Version (Sub / Dub — strictly for MegaPlay & Vidstream anime servers)
+                            Text(
+                                text = "AUDIO VERSION",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Sub Button
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (!isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
-                                    .clickable {
-                                        if (isPartyGuest) {
-                                            android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                            return@clickable
-                                        }
-                                        if (isDub) {
-                                            onSwitchAudioStream?.invoke(false)
-                                        }
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                // Sub Button
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (!isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
+                                        .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
+                                            if (isDub) {
+                                                onSwitchAudioStream?.invoke(false)
+                                            }
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (!isDub) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(16.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!isDub) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(16.dp))
+                                        }
+                                        Text(
+                                            text = "Sub (Japanese)",
+                                            color = if (!isDub) OttPrimary else Color(0xCCFFFFFF),
+                                            fontSize = 13.sp,
+                                            fontWeight = if (!isDub) FontWeight.Bold else FontWeight.Medium
+                                        )
                                     }
-                                    Text(
-                                        text = "Sub (Japanese)",
-                                        color = if (!isDub) OttPrimary else Color(0xCCFFFFFF),
-                                        fontSize = 13.sp,
-                                        fontWeight = if (!isDub) FontWeight.Bold else FontWeight.Medium
-                                    )
                                 }
-                            }
 
-                            // Dub Button
-                            val dubAvailable = hasDubAvailable
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
-                                    .clickable(enabled = dubAvailable) {
-                                        if (isPartyGuest) {
-                                            android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                            return@clickable
+                                // Dub Button
+                                val dubAvailable = hasDubAvailable
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isDub) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
+                                        .clickable(enabled = dubAvailable) {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
+                                            if (!isDub && dubAvailable) {
+                                                onSwitchAudioStream?.invoke(true)
+                                            }
                                         }
-                                        if (!isDub && dubAvailable) {
-                                            onSwitchAudioStream?.invoke(true)
-                                        }
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (isDub) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(16.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isDub) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(16.dp))
+                                        }
+                                        Text(
+                                            text = if (dubAvailable) "Dub (English)" else "Dub (N/A)",
+                                            color = when {
+                                                !dubAvailable -> Color(0x40FFFFFF)
+                                                isDub -> OttPrimary
+                                                else -> Color(0xCCFFFFFF)
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isDub) FontWeight.Bold else FontWeight.Medium
+                                        )
                                     }
-                                    Text(
-                                        text = if (dubAvailable) "Dub (English)" else "Dub (N/A)",
-                                        color = when {
-                                            !dubAvailable -> Color(0x40FFFFFF)
-                                            isDub -> OttPrimary
-                                            else -> Color(0xCCFFFFFF)
-                                        },
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isDub) FontWeight.Bold else FontWeight.Medium
-                                    )
                                 }
                             }
                         }
@@ -5989,10 +6079,13 @@ private fun PlayerSettingsModal(
                             }
                         } else {
                             availableServers.forEach { srv ->
-                                val isSelected = if (serverName.isNotBlank()) {
-                                    srv.serverName.equals(serverName, ignoreCase = true)
+                                val isSelected = if (currentStreamUrl.isNotBlank() && srv.streamUrl == currentStreamUrl) {
+                                    true
+                                } else if (serverName.isNotBlank()) {
+                                    srv.serverName.equals(serverName, ignoreCase = true) ||
+                                        serverName.startsWith("${srv.serverName} ·", ignoreCase = true)
                                 } else {
-                                    srv.streamUrl.isNotBlank() && srv.streamUrl == currentStreamUrl
+                                    false
                                 }
                                 Row(
                                     modifier = Modifier
@@ -6134,8 +6227,8 @@ private fun PlayerSettingsModal(
                         SubHeader(title = "Audio Track", onBack = { onTabChange(PlayerSettingsTab.MAIN) }, onClose = onDismiss)
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
 
-                        if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
-                            if (externalAudioTracks.isNotEmpty() || (onSwitchAudioStream != null && !isMovie)) {
+                        if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && !showAnimeSubDubToggle)) {
+                            if (externalAudioTracks.isNotEmpty() || showAnimeSubDubToggle) {
                                 Text(
                                     text = "STREAM AUDIO TRACKS",
                                     color = Color(0xFF94A3B8),
@@ -6177,7 +6270,7 @@ private fun PlayerSettingsModal(
                             }
                         }
                         if (externalAudioTracks.isNotEmpty()) {
-                            if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
+                            if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && !showAnimeSubDubToggle)) {
                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
                                 Text(
                                     text = "SERVER DUBS / SOURCES",
@@ -6219,7 +6312,7 @@ private fun PlayerSettingsModal(
                                 }
                             }
                         }
-                        if (externalAudioTracks.isEmpty() && onSwitchAudioStream != null && !isMovie) {
+                        if (externalAudioTracks.isEmpty() && showAnimeSubDubToggle) {
                             if (audioTracks.size > 1) {
                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
                             }

@@ -74,10 +74,20 @@ fun IframePlayerView(
     onNextEpisode: (() -> Unit)? = null,
     onTimeUpdate: ((currentTime: Double, duration: Double) -> Unit)? = null,
     onPlayerEvent: ((event: String, currentTime: Double, duration: Double, isPaused: Boolean) -> Unit)? = null,
-    onStreamDetected: ((streamUrl: String, headers: Map<String, String>) -> Unit)? = null
+    onStreamDetected: ((streamUrl: String, headers: Map<String, String>) -> Unit)? = null,
+    onLoadError: ((String) -> Unit)? = null
 ) {
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pageLoadedOk by remember(embedUrl) { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(embedUrl) {
+        pageLoadedOk = false
+        kotlinx.coroutines.delay(18_000L)
+        if (!pageLoadedOk) {
+            onLoadError?.invoke("Server timed out while loading")
+        }
+    }
 
     fun buildIframeHtml(url: String): String {
         return """
@@ -363,9 +373,15 @@ fun IframePlayerView(
                                     })();
                                 """.trimIndent()
                                 view?.evaluateJavascript(autoPlayRecoveryJs, null)
+                                // Mark embed as loaded once HTML finishes so timeout guard cancels cleanly
+                                if (!url.isNullOrBlank() && url != "about:blank") {
+                                    pageLoadedOk = true
+                                }
+                                // Capacitor HTTP style CORS bypass ONLY for domains known to require custom header proxy;
+                                // modern movie embeds (VidLink, VidFast, VidCore, VidUp, VidZee, CineSrc, PrimeSrc)
+                                // use native Chromium HTTP/2 + cookies directly without single-thread intercept stalls.
                             }
 
-                            // Capacitor HTTP style CORS bypass: intercept OPTIONS preflight & cross-origin stream/API requests
                             override fun shouldInterceptRequest(
                                 view: WebView?,
                                 request: WebResourceRequest?
@@ -373,6 +389,22 @@ fun IframePlayerView(
                                 val req = request ?: return null
                                 val targetUrl = req.url?.toString().orEmpty()
                                 val method = req.method?.uppercase() ?: "GET"
+                                val embedHost = try { Uri.parse(embedUrl).host.orEmpty() } catch (_: Exception) { "" }
+                                val needsCorsProxy = embedHost.contains("megaplay", true) ||
+                                    embedHost.contains("megacloud", true) ||
+                                    embedHost.contains("vidnest", true) ||
+                                    embedHost.contains("animesalt", true) ||
+                                    embedHost.contains("as-cdn", true)
+
+                                val lowUrl = targetUrl.lowercase()
+                                val isMediaStream = (lowUrl.contains(".m3u8") || lowUrl.contains(".mp4") || (lowUrl.contains("playlist") && !lowUrl.contains(".html"))) && !lowUrl.contains(".js") && !lowUrl.contains(".css")
+                                if (isMediaStream) {
+                                    onStreamDetected?.invoke(targetUrl, req.requestHeaders.orEmpty())
+                                }
+
+                                if (!needsCorsProxy) {
+                                    return super.shouldInterceptRequest(view, request)
+                                }
 
                                 // 1. Handle OPTIONS preflight immediately with 204 No Content & CORS bypass headers
                                 if (method == "OPTIONS") {
@@ -394,12 +426,6 @@ fun IframePlayerView(
                                 }
 
                                 // 2. Intercept video streams and API fetches to bypass CORS restrictions
-                                val lowUrl = targetUrl.lowercase()
-                                val isMediaStream = (lowUrl.contains(".m3u8") || lowUrl.contains(".mp4") || (lowUrl.contains("playlist") && !lowUrl.contains(".html"))) && !lowUrl.contains(".js") && !lowUrl.contains(".css")
-                                if (isMediaStream) {
-                                    onStreamDetected?.invoke(targetUrl, req.requestHeaders.orEmpty())
-                                }
-
                                 val isStreamOrApi = isMediaStream || lowUrl.contains(".ts") ||
                                         lowUrl.contains(".m4s") || lowUrl.contains("/hls") ||
                                         lowUrl.contains("/api/") || lowUrl.contains("playlist")
@@ -522,7 +548,20 @@ fun IframePlayerView(
                                 request: WebResourceRequest?,
                                 error: WebResourceError?
                             ) {
-                                // Silently swallow sub-resource tracker/ad errors
+                                if (request?.isForMainFrame == true) {
+                                    onLoadError?.invoke(error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Server unreachable")
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
+                                val code = errorResponse?.statusCode ?: return
+                                if (request?.isForMainFrame == true && code >= 500) {
+                                    onLoadError?.invoke("Server returned HTTP $code")
+                                }
                             }
                         }
 

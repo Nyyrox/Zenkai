@@ -209,54 +209,35 @@ object MovieBoxResolver {
         var resolvedToken: String? = null
         var lastError: Throwable? = null
 
-        // 1. Primary mobile bootstrap with tight timeout
-        try {
-            val headers = buildAuthHeaders("GET", BOOTSTRAP_URL, null, null, devId)
-            val conn = (URL(BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 7000
-                instanceFollowRedirects = true
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
-            val code = conn.responseCode
-            val xUser = if (code in 200..299) {
-                conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
-            } else {
-                null
-            }
-            conn.disconnect()
-            if (!xUser.isNullOrBlank()) {
-                resolvedToken = JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }
-            }
-        } catch (e: Exception) {
-            lastError = e
-        }
-
-        // 2. CloudStream H5 API bootstrap fallback (fast & reliable when apig.inmoviebox.com 404s)
-        if (resolvedToken.isNullOrBlank()) {
-            try {
-                val conn = (URL(H5_BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 5000
-                    readTimeout = 6000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", WEB_USER_AGENT)
-                    setRequestProperty("Accept", "application/json")
+        coroutineScope {
+            val mobileJob = async {
+                withTimeoutOrNull(4000L) {
+                    runCatching {
+                        val headers = buildAuthHeaders("GET", BOOTSTRAP_URL, null, null, devId)
+                        val conn = (URL(BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 3500
+                            readTimeout = 3800
+                            instanceFollowRedirects = true
+                            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                        }
+                        val code = conn.responseCode
+                        val xUser = if (code in 200..299) {
+                            conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
+                        } else {
+                            null
+                        }
+                        conn.disconnect()
+                        if (!xUser.isNullOrBlank()) {
+                            JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }
+                        } else null
+                    }.onFailure { lastError = it }.getOrNull()
                 }
-                val code = conn.responseCode
-                val xUser = if (code in 200..299) {
-                    conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
-                } else {
-                    null
-                }
-                conn.disconnect()
-                if (!xUser.isNullOrBlank()) {
-                    resolvedToken = JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }
-                }
-            } catch (e: Exception) {
-                lastError = e
             }
+            val h5Job = async {
+                withTimeoutOrNull(4000L) { bootstrapH5Token() }
+            }
+            resolvedToken = h5Job.await() ?: mobileJob.await() ?: mobileJob.await()
         }
 
         val finalToken = resolvedToken
@@ -731,9 +712,17 @@ object MovieBoxResolver {
         val normAlts = altTitles.map { normalizeTitle(it) }
         val validNormTargets = listOfNotNull(normTarget, normOriginal) + normAlts
 
+        val stopWords = setOf("the", "a", "an", "of", "and", "or", "in", "on", "at", "to", "for", "by", "with", "from")
+
+        fun meaningfulTokens(norm: String): Set<String> {
+            val all = norm.split(" ").filter { it.length > 1 }
+            val filtered = all.filter { it !in stopWords }.toSet()
+            return filtered.ifEmpty { all.toSet() }
+        }
+
         fun tokenOverlap(a: String, b: String): Float {
-            val ta = a.split(" ").filter { it.length > 1 }.toSet()
-            val tb = b.split(" ").filter { it.length > 1 }.toSet()
+            val ta = meaningfulTokens(a)
+            val tb = meaningfulTokens(b)
             if (ta.isEmpty() || tb.isEmpty()) return 0f
             val shared = ta.intersect(tb).size
             return shared.toFloat() / maxOf(ta.size, tb.size)
@@ -741,19 +730,26 @@ object MovieBoxResolver {
 
         fun isTargetMatch(candTitle: String): Int {
             val cNorm = normalizeTitle(candTitle)
+            if (cNorm.isBlank()) return 0
+            val cCore = meaningfulTokens(cNorm)
             var best = 0
             for (target in validNormTargets) {
                 if (target.isBlank()) continue
                 if (cNorm == target) return 100
-                if (cNorm.startsWith(target) || target.startsWith(cNorm)) {
+                val tCore = meaningfulTokens(target)
+                val allTargetCoreMatched = tCore.isNotEmpty() && tCore.all { it in cCore }
+                if ((cNorm.startsWith("$target ") || target.startsWith("$cNorm ")) && allTargetCoreMatched) {
                     best = maxOf(best, 85)
                 }
-                if ((cNorm.contains(target) || target.contains(cNorm)) && tokenOverlap(cNorm, target) >= 0.6f) {
-                    best = maxOf(best, 70)
-                }
                 val overlap = tokenOverlap(cNorm, target)
-                if (overlap >= 0.75f) best = maxOf(best, 65)
-                else if (overlap >= 0.5f) best = maxOf(best, 40)
+                if ((cNorm.contains(target) || target.contains(cNorm)) && overlap >= 0.7f && allTargetCoreMatched) {
+                    best = maxOf(best, 75)
+                }
+                if (tCore.size <= 3 && allTargetCoreMatched && overlap >= 0.6f) {
+                    best = maxOf(best, 70)
+                } else if (overlap >= 0.75f && cCore.intersect(tCore).size >= minOf(2, tCore.size)) {
+                    best = maxOf(best, 65)
+                }
             }
             return best
         }
@@ -886,8 +882,19 @@ object MovieBoxResolver {
             val url: String,
             val size: Long,
             val duration: Double,
-            val referer: String? = null
+            val referer: String? = null,
+            val codec: String = ""
         )
+
+        fun normalizeCodecLabel(raw: String?): String {
+            val l = raw?.lowercase().orEmpty()
+            return when {
+                l.contains("hevc") || l.contains("h265") || l.contains("265") -> "HEVC"
+                l.contains("h264") || l.contains("avc") || l.contains("264") -> "H264"
+                l.contains("av1") -> "AV1"
+                else -> ""
+            }
+        }
 
         fun parseResolution(raw: String?, fallbackInt: Int = 1080): Pair<Int, String> {
             val s = raw?.trim().orEmpty()
@@ -974,7 +981,10 @@ object MovieBoxResolver {
         if (effectiveDetailPath.isBlank()) {
             effectiveDetailPath = fetchH5DetailPath(playSubjectId)
         }
-        val needWebStreams = targetType == "tv" || rawStreams.isEmpty()
+        val needWebStreams = targetType == "tv" ||
+            rawStreams.size < 3 ||
+            rawStreams.none { it.resolutionNum <= 720 } ||
+            rawStreams.none { it.resolutionNum >= 1080 }
         if (effectiveDetailPath.isNotBlank() && (needWebStreams || extractedSubtitles.isEmpty())) {
             try {
                 val token = runCatching { bootstrapToken() }.getOrNull() ?: bootstrapH5Token().orEmpty()
@@ -1040,13 +1050,14 @@ object MovieBoxResolver {
                                     val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
                                     val fallback = st.optInt("resolution", 1080)
                                     val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
+                                    val codecLbl = normalizeCodecLabel(st.optString("codecName").ifBlank { stUrl })
                                     // Edge CDN bcdnxw requires 123moviesfree.club Referer (fmoviesunblocked gets 429 on video CDN)
                                     val cdnRef = if (stUrl.contains("bcdnxw", ignoreCase = true) || domain.contains("123moviesfree")) {
                                         "https://123moviesfree.club/"
                                     } else {
                                         refererHeader
                                     }
-                                    collected.add(RawStream(qualLabel, resVal, stUrl, stSize, stDur, referer = cdnRef))
+                                    collected.add(RawStream(qualLabel, resVal, stUrl, stSize, stDur, referer = cdnRef, codec = codecLbl))
                                 }
                             }
                             MirrorFetch(domain, refererHeader, collected, caps, firstId, firstFmt)
@@ -1067,6 +1078,8 @@ object MovieBoxResolver {
                     ).awaitAll().filterNotNull()
                 }
 
+                val seenResCodecs = mutableSetOf<Pair<Int, String>>()
+                rawStreams.forEach { seenResCodecs.add(it.resolutionNum to it.codec) }
                 for (mf in mirrorJobs) {
                     for (cap in mf.captions) {
                         if (seenSubUrls.add(cap.url)) extractedSubtitles.add(cap)
@@ -1078,9 +1091,11 @@ object MovieBoxResolver {
                     }
                     if (needWebStreams) {
                         for (rs in mf.streams) {
-                            if (seenUrls.contains(rs.url) || seenQualities.contains(rs.resolutionNum)) continue
+                            val keyPair = rs.resolutionNum to rs.codec
+                            if (seenUrls.contains(rs.url) || seenResCodecs.contains(keyPair)) continue
                             seenUrls.add(rs.url)
                             seenQualities.add(rs.resolutionNum)
+                            seenResCodecs.add(keyPair)
                             rawStreams.add(rs)
                             activeReferer = rs.referer ?: mf.referer
                         }
@@ -1153,8 +1168,11 @@ object MovieBoxResolver {
             Log.d(TAG, "MovieBox extracted ${sortedSubtitles.size} native captions for '${matched.title}'")
         }
 
-        // Sort descending by resolution (2160p -> 1080p -> 720p -> 480p -> 360p)
-        rawStreams.sortByDescending { it.resolutionNum }
+        // Sort descending by resolution (2160p -> 1080p -> 720p -> 480p -> 360p), preferring HEVC/lighter encodes
+        rawStreams.sortWith(
+            compareByDescending<RawStream> { it.resolutionNum }
+                .thenBy { if (it.size > 0) it.size else Long.MAX_VALUE }
+        )
 
         if (rawStreams.isEmpty()) {
             if (playSubjectId != matched.subjectId) {
@@ -1172,14 +1190,21 @@ object MovieBoxResolver {
             throw IllegalStateException("No valid streams available on MovieBox for '${matched.title}'")
         }
 
-        // Build stream items with client proxy to prevent 428/429
+        // Build stream items with distinct quality labels (e.g. "1080p · HEVC" vs "1080p · H264")
         val isTv = targetType == "tv"
         val epTag = if (isTv) "S%02dE%02d".format(season, episode) else (if (!resolvedYear.isNullOrBlank()) "($resolvedYear)" else "")
         val activeDubObj = finalDubs.find { it.id == playSubjectId }
         val dubTag = if (activeDubObj != null && !activeDubObj.label.startsWith("Original")) "[${activeDubObj.label}]" else ""
 
+        val usedQualLabels = mutableMapOf<String, Int>()
         val formattedStreams = rawStreams.map { s ->
-            val fileBase = listOf(matched.title, epTag, dubTag, "[${s.quality}]").filter { it.isNotBlank() }.joinToString(" ").trim()
+            val hasDupRes = rawStreams.count { it.resolutionNum == s.resolutionNum } > 1
+            val baseQual = if (hasDupRes && s.codec.isNotBlank()) "${s.quality} · ${s.codec}" else s.quality
+            val qCnt = (usedQualLabels[baseQual] ?: 0) + 1
+            usedQualLabels[baseQual] = qCnt
+            val uniqueQuality = if (qCnt > 1) "$baseQual #$qCnt" else baseQual
+
+            val fileBase = listOf(matched.title, epTag, dubTag, "[$uniqueQuality]").filter { it.isNotBlank() }.joinToString(" ").trim()
             val downloadFileName = "$fileBase.mp4"
 
             // Web CDN (bcdnxw / bcdnw / H5 web streams) requires explicit Referer (e.g. 123moviesfree.club)
@@ -1201,7 +1226,7 @@ object MovieBoxResolver {
             }
 
             MovieStream(
-                quality = s.quality,
+                quality = uniqueQuality,
                 resolutionNum = s.resolutionNum,
                 format = "mp4",
                 size = s.size.takeIf { it > 0 },
@@ -1214,7 +1239,7 @@ object MovieBoxResolver {
             )
         }
 
-        val best = formattedStreams.first()
+        val best = pickOptimalAutoStream(formattedStreams) ?: formattedStreams.first()
 
         MovieStreamResult(
             success = true,

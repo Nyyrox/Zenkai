@@ -5,10 +5,12 @@ import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
 import com.nyyrox.aniverse.data.movie.MovieStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
+import com.nyyrox.aniverse.player.shouldShowAnimeSubDubToggle
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -89,13 +91,67 @@ class ExtractorAndServerUnitTest {
 
     @Test
     fun `single word query matching prevents Farzi from matching unrelated compound titles`() {
-        val method = CloudStreamMovieProviders::class.java.getDeclaredMethod("titlesLooselyMatch", String::class.java, String::class.java)
-        method.isAccessible = true
-        val exactSeriesMatch = method.invoke(CloudStreamMovieProviders, "Farzi (Season 1) Hindi Amazon Original", "Farzi") as Boolean
-        val wrongMovieMatch = method.invoke(CloudStreamMovieProviders, "Download Ek Farzi Love Story (2025) (Season 1)", "Farzi") as Boolean
+        val exactSeriesMatch = CloudStreamMovieProviders.titlesLooselyMatch("Farzi (Season 1) Hindi Amazon Original", "Farzi", 2023, isTv = true)
+        val wrongMovieMatch = CloudStreamMovieProviders.titlesLooselyMatch("Download Ek Farzi Love Story (2025) (Season 1)", "Farzi", 2023, isTv = true)
 
         assertTrue(exactSeriesMatch)
         assertFalse(wrongMovieMatch)
+    }
+
+    @Test
+    fun `titlesLooselyMatch blocks stopword false positives like Motu Patlu for Heart of the Beast`() {
+        assertFalse(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                "Motu Patlu and the Secret of Devils Heart (2022) Hindi 720p",
+                "Heart of the Beast",
+                2026
+            )
+        )
+        assertFalse(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                "1920: Horrors of the Heart (2023) Hindi WEB-DL",
+                "Heart of the Beast",
+                2026
+            )
+        )
+        assertTrue(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                "Download Heart of the Beast (2026) Dual Audio WEB-DL 1080p",
+                "Heart of the Beast",
+                2026
+            )
+        )
+    }
+
+    @Test
+    fun `resolution normalization and size inference avoid false 1080p labels on 480p and CinemaScope links`() {
+        assertNull(CloudStreamLinkExtractor.parseResolutionOrNull("https://hubcdn.club/file/QJYGPbxyz"))
+        assertEquals(480, CloudStreamLinkExtractor.inferResolutionFromSize(419_430_400L))
+        assertEquals(720, CloudStreamLinkExtractor.inferResolutionFromSize(950_000_000L))
+        assertEquals(1080, CloudStreamLinkExtractor.inferResolutionFromSize(1_900_000_000L))
+        assertEquals(1080, CloudStreamLinkExtractor.normalizeDimensionsToHeight(1920, 800))
+        assertEquals(2160, CloudStreamLinkExtractor.normalizeDimensionsToHeight(3840, 1600))
+        assertEquals(1887436800L, CloudStreamLinkExtractor.extractBytesParam("https://cdn.example/dl?bytes=1887436800"))
+        assertEquals("BluRay HEVC", CloudStreamLinkExtractor.extractSpecTag("Movie 2026 1080p BluRay x265 HEVC 10bit"))
+    }
+
+    @Test
+    fun `fake Sub Dub toggle is restricted strictly to MegaPlay and Vidstream anime servers`() {
+        assertTrue(shouldShowAnimeSubDubToggle(true, false, "MegaPlay"))
+        assertTrue(shouldShowAnimeSubDubToggle(true, false, "Vidstream"))
+        assertTrue(
+            shouldShowAnimeSubDubToggle(
+                onSwitchAudioStreamPresent = true,
+                hasExternalAudioTracks = false,
+                serverName = "HD-2",
+                availableServerIdsAndNames = listOf("megaplay-direct-sub" to "HD-2")
+            )
+        )
+        assertFalse(shouldShowAnimeSubDubToggle(true, false, "ACDN"))
+        assertFalse(shouldShowAnimeSubDubToggle(true, false, "FlixCloud"))
+        assertFalse(shouldShowAnimeSubDubToggle(false, false, "MovieBox"))
+        assertFalse(shouldShowAnimeSubDubToggle(false, false, "MegaPlay"))
+        assertFalse(shouldShowAnimeSubDubToggle(true, true, "MegaPlay"))
     }
 
     @Test

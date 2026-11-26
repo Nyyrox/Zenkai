@@ -455,11 +455,11 @@ object MovieRepository {
                 embedUrl = if (isTv) "https://player.vidzee.wtf/embed/tv/$id/$season/$episode?lang=en" else "https://player.vidzee.wtf/embed/movie/$id?lang=en"
             ),
             MovieServerOption(
-                id = "videasy",
+                id = "vidlink",
                 label = "Iron Man (4K)",
                 tags = listOf("Multi audio", "4K"),
                 isDirect = false,
-                embedUrl = if (isTv) "https://player.videasy.to/tv/$id/$season/$episode?color=E50914&overlay=true&nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true" else "https://player.videasy.to/movie/$id?color=E50914&overlay=true&nextEpisode=true"
+                embedUrl = if (isTv) "https://vidlink.pro/tv/$id/$season/$episode" else "https://vidlink.pro/movie/$id"
             ),
             MovieServerOption(
                 id = "vidup",
@@ -473,7 +473,7 @@ object MovieRepository {
                 label = "Hulk",
                 tags = listOf("HD"),
                 isDirect = false,
-                embedUrl = if (isTv) "https://vidcore.net/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "https://vidcore.net/movie/$id?server=Crystal&autoPlay=true"
+                embedUrl = if (isTv) "https://vidcore.io/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "https://vidcore.io/movie/$id?server=Crystal&autoPlay=true"
             ),
             MovieServerOption(
                 id = "vidsrc-ru",
@@ -483,18 +483,18 @@ object MovieRepository {
                 embedUrl = if (isTv) "https://vidsrcme.ru/embed/tv/$id/$season/$episode" else "https://vidsrcme.ru/embed/movie/$id"
             ),
             MovieServerOption(
-                id = "vidlove",
+                id = "vidfast",
                 label = "Hawkeye",
-                tags = listOf("Fast"),
+                tags = listOf("4K", "Fast"),
                 isDirect = false,
-                embedUrl = if (isTv) "https://player.vidlove.cc/embed/tv/$id/$season/$episode" else "https://player.vidlove.cc/embed/movie/$id"
+                embedUrl = if (isTv) "https://vidfast.vc/tv/$id/$season/$episode" else "https://vidfast.vc/movie/$id"
             ),
             MovieServerOption(
-                id = "1embed",
+                id = "vidsrc-su",
                 label = "Spider-Man",
                 tags = listOf("HD"),
                 isDirect = false,
-                embedUrl = if (isTv) "https://1embed.cc/embed/tv/$id/$season/$episode" else "https://1embed.cc/embed/movie/$id"
+                embedUrl = if (isTv) "https://vidsrc.su/embed/tv/$id/$season/$episode" else "https://vidsrc.su/embed/movie/$id"
             ),
             MovieServerOption(
                 id = "cinesrc",
@@ -539,7 +539,8 @@ object MovieRepository {
                     season = season,
                     episode = episode,
                     title = title,
-                    imdbId = imdbId
+                    imdbId = imdbId,
+                    year = year
                 )
             }.getOrNull()
             return@withContext direct ?: MovieStreamResult(
@@ -552,9 +553,9 @@ object MovieRepository {
             )
         }
 
-        // 1. Native on-device MovieBox resolver (capped at 18s so fallback triggers promptly)
+        // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
         try {
-            val nativeRes = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+            val nativeRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
                 MovieBoxResolver.resolveStream(
                     tmdbId = id,
                     type = type,
@@ -591,8 +592,8 @@ object MovieRepository {
                 .build()
 
             val quickClient = httpClient.newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(4, TimeUnit.SECONDS)
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
                 .build()
 
             quickClient.newCall(req).execute().use { resp ->
@@ -615,7 +616,8 @@ object MovieRepository {
                 season = season,
                 episode = episode,
                 title = title,
-                imdbId = imdbId
+                imdbId = imdbId,
+                year = year
             )
         }.getOrNull()
         if (easyFallback != null && easyFallback.success && easyFallback.streamUrl.isNotBlank()) {

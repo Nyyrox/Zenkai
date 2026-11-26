@@ -418,6 +418,7 @@ fun PlayerScreen(
         mutableStateOf<com.nyyrox.aniverse.data.movie.MovieStreamResult?>(null)
     }
     var selectedTmdbQuality by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
+    var selectedTmdbStreamUrl by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
     var selectedTmdbDub by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
     var failedTmdbUrls by remember(anime.id, currentEpisode, currentProvider.id) { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -425,10 +426,12 @@ fun PlayerScreen(
         serverKey: String,
         serverLabel: String,
         res: com.nyyrox.aniverse.data.movie.MovieStreamResult,
-        preferredQual: String? = selectedTmdbQuality
+        preferredQual: String? = selectedTmdbQuality,
+        preferredStreamUrl: String? = selectedTmdbStreamUrl
     ) {
         val streams = res.streams
-        val picked = (if (preferredQual != null) streams.find { it.quality.equals(preferredQual, ignoreCase = true) } else null)
+        val picked = (if (!preferredStreamUrl.isNullOrBlank()) streams.find { it.streamUrl == preferredStreamUrl } else null)
+            ?: (if (preferredQual != null) streams.find { it.quality.equals(preferredQual, ignoreCase = true) } else null)
             ?: com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(streams)
             ?: streams.firstOrNull()
         val chosenUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
@@ -1856,7 +1859,8 @@ fun PlayerScreen(
                             if (activeTmdbRes != null && altStream != null) {
                                 failedTmdbUrls = failedTmdbUrls + currentUrlNow
                                 selectedTmdbQuality = altStream.quality
-                                applyTmdbMovieResult(currentProvider.id, currentProvider.name, activeTmdbRes, altStream.quality)
+                                selectedTmdbStreamUrl = altStream.streamUrl
+                                applyTmdbMovieResult(currentProvider.id, currentProvider.name, activeTmdbRes, altStream.quality, altStream.streamUrl)
                             } else if (!storageManager.isAutoServerEnabled() || partyController?.isPartyGuest == true) {
                                 // Manual server or WatchParty guest: DO NOT auto-switch servers on failure!
                                 android.util.Log.d("PlayerScreen", "Auto-server disabled or guest locked: keeping $currentServerType")
@@ -1960,6 +1964,8 @@ fun PlayerScreen(
                             manualSelectedServer = null
 
                             if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedOpt.serverId)) {
+                                selectedTmdbStreamUrl = null
+                                selectedTmdbQuality = null
                                 val srvKey = selectedOpt.serverId.lowercase()
                                 storageManager.savePreferredServerId(srvKey)
                                 vm.setPreferredServer(srvKey)
@@ -2087,13 +2093,18 @@ fun PlayerScreen(
                             }
                             hasMultiAudioInPlayer = isMulti
                         },
-                        externalQualityTracks = remember(tmdbMovieResult?.streams, selectedTmdbQuality, activeStreamUrl) {
+                        externalQualityTracks = remember(tmdbMovieResult?.streams, selectedTmdbQuality, selectedTmdbStreamUrl, activeStreamUrl) {
                             (tmdbMovieResult?.streams ?: emptyList()).map { s ->
                                 val sizeText = s.sizeLabel ?: s.size?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
+                                val isSel = if (!selectedTmdbStreamUrl.isNullOrBlank()) {
+                                    s.streamUrl == selectedTmdbStreamUrl
+                                } else {
+                                    activeStreamUrl == s.streamUrl
+                                }
                                 com.nyyrox.aniverse.player.CinePlayerQualityOption(
                                     id = s.quality,
                                     label = s.quality + (sizeText?.let { " ($it)" } ?: ""),
-                                    isSelected = (selectedTmdbQuality != null && s.quality.equals(selectedTmdbQuality, ignoreCase = true)) || (activeStreamUrl == s.streamUrl),
+                                    isSelected = isSel,
                                     streamUrl = s.streamUrl,
                                     resolutionNum = s.resolutionNum,
                                     sizeLabel = sizeText,
@@ -2103,7 +2114,8 @@ fun PlayerScreen(
                         },
                         onSelectQualityTrack = if (tmdbMovieResult != null) { qual ->
                             selectedTmdbQuality = qual.id
-                            tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, qual.id) }
+                            selectedTmdbStreamUrl = qual.streamUrl
+                            tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, qual.id, qual.streamUrl) }
                         } else null,
                         tmdbId = animeTmdbTarget?.tmdbId ?: tmdbIdState ?: 0,
                         imdbId = animeTmdbTarget?.imdbId,

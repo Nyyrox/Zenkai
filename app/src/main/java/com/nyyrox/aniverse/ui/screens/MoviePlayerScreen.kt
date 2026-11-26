@@ -148,6 +148,7 @@ fun MoviePlayerScreen(
     var currentEpisode by remember(id, type) { mutableIntStateOf(if (isTv) initialEpisode.coerceAtLeast(1) else 1) }
     var selectedDub by remember(id, type) { mutableStateOf<String?>(null) }
     var selectedQuality by remember(id, type) { mutableStateOf<String?>(null) }
+    var selectedStreamUrl by remember(id, type) { mutableStateOf<String?>(null) }
 
     val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     val downloadManager = remember { DownloadManager.getInstance(context) }
@@ -236,6 +237,12 @@ fun MoviePlayerScreen(
     var slowExtractionElapsed by remember(id, type, currentSeason, currentEpisode, selectedServerId, selectedDub) {
         mutableStateOf(false)
     }
+    var embedError by remember(selectedServerId, currentSeason, currentEpisode) {
+        mutableStateOf<String?>(null)
+    }
+    var embedReloadNonce by remember(selectedServerId, currentSeason, currentEpisode) {
+        mutableIntStateOf(0)
+    }
 
     var partyController by remember { mutableStateOf<WatchPartyController?>(null) }
     var isPartyBusy by remember { mutableStateOf(false) }
@@ -252,7 +259,9 @@ fun MoviePlayerScreen(
         activeRequestSeq++
         streamResult = null
         streamError = null
+        embedError = null
         selectedQuality = null
+        selectedStreamUrl = null
         slowExtractionElapsed = false
         isLoadingStream = s?.isDirect == true
         selectedServerId = serverId
@@ -365,6 +374,10 @@ fun MoviePlayerScreen(
                 if (res?.success == true) {
                     streamResult = res
                     val currentQuals = res.streams.map { it.quality }
+                    val currentUrls = res.streams.map { it.streamUrl }
+                    if (selectedStreamUrl != null && selectedStreamUrl !in currentUrls) {
+                        selectedStreamUrl = null
+                    }
                     if (selectedQuality !in currentQuals) {
                         selectedQuality = null
                     }
@@ -572,15 +585,28 @@ fun MoviePlayerScreen(
     }
 
     // Stream & track models
-    val activeStream: MovieStream? = remember(streamResult, selectedQuality) {
+    val activeStream: MovieStream? = remember(streamResult, selectedQuality, selectedStreamUrl) {
         val list = streamResult?.streams ?: emptyList()
-        if (selectedQuality != null) {
-            list.find { it.quality.equals(selectedQuality, ignoreCase = true) } ?: list.firstOrNull()
+        if (selectedStreamUrl != null) {
+            list.find { it.streamUrl == selectedStreamUrl }
         } else {
-            com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(list) ?: list.firstOrNull()
-        }
+            null
+        } ?: if (selectedQuality != null) {
+            list.find { it.quality.equals(selectedQuality, ignoreCase = true) }
+        } else {
+            null
+        } ?: com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(list) ?: list.firstOrNull()
     }
     val currentStreamUrl = activeStream?.streamUrl?.ifBlank { streamResult?.streamUrl.orEmpty() } ?: streamResult?.streamUrl.orEmpty()
+    val activeServerDisplay = if (currentServer.id == "moviebox" &&
+        streamResult?.success == true &&
+        !streamResult?.server.isNullOrBlank() &&
+        !streamResult?.server.equals("MovieBox", ignoreCase = true)
+    ) {
+        "${currentServer.label} · ${streamResult?.server}"
+    } else {
+        currentServer.label
+    }
 
     var extraTmdbSubtitles by remember(id, type, currentSeason, currentEpisode) {
         mutableStateOf<List<SubtitleTrack>>(emptyList())
@@ -636,13 +662,18 @@ fun MoviePlayerScreen(
         }
     }
 
-    val externalQualityTracks = remember(streamResult?.streams, selectedQuality, currentStreamUrl) {
+    val externalQualityTracks = remember(streamResult?.streams, selectedQuality, selectedStreamUrl, currentStreamUrl) {
         (streamResult?.streams ?: emptyList()).map { s ->
             val sizeText = s.sizeLabel ?: s.size?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
+            val isSel = if (!selectedStreamUrl.isNullOrBlank()) {
+                s.streamUrl == selectedStreamUrl
+            } else {
+                currentStreamUrl == s.streamUrl
+            }
             CinePlayerQualityOption(
                 id = s.quality,
                 label = s.quality + (sizeText?.let { " ($it)" } ?: ""),
-                isSelected = (selectedQuality != null && s.quality.equals(selectedQuality, ignoreCase = true)) || (currentStreamUrl == s.streamUrl),
+                isSelected = isSel,
                 streamUrl = s.streamUrl,
                 resolutionNum = s.resolutionNum,
                 sizeLabel = sizeText,
@@ -827,149 +858,150 @@ fun MoviePlayerScreen(
                         MiniPlayerManager.peek(syntheticPlayerId, if (isTv) currentEpisode else 1, currentStreamUrl) != null
                     }
 
-                    if (MiniPlayerManager.expanding) {
-                        Box(Modifier.fillMaxSize().background(Color.Black))
-                    } else if (currentServer.isDirect) {
-                        var showLoadingServerDialog by remember { mutableStateOf(false) }
+                    var showLoadingServerDialog by remember { mutableStateOf(false) }
 
-                        @Composable
-                        fun LoadingTopControlsOverlay() {
-                            Row(
+                    @Composable
+                    fun LoadingTopControlsOverlay() {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .clickable {
+                                        if (isFullscreen) toggleFullscreen() else handleExit()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                                        .clickable { showLoadingServerDialog = true }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Dns,
+                                        contentDescription = "Switch Server",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = activeServerDisplay,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable {
-                                            if (isFullscreen) toggleFullscreen() else handleExit()
-                                        },
+                                        .clickable { toggleFullscreen() },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        Icons.Default.ArrowBack,
-                                        contentDescription = "Back",
+                                        if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        contentDescription = "Fullscreen",
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(Color.Black.copy(alpha = 0.65f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-                                            .clickable { showLoadingServerDialog = true }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Dns,
-                                            contentDescription = "Switch Server",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = currentServer.label,
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.55f))
-                                            .clickable { toggleFullscreen() },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                            contentDescription = "Fullscreen",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
+                    }
 
-                        if (showLoadingServerDialog) {
-                            AlertDialog(
-                                onDismissRequest = { showLoadingServerDialog = false },
-                                containerColor = Color(0xFF141418),
-                                titleContentColor = Color.White,
-                                title = {
-                                    Text("Switch Server", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                },
-                                text = {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 320.dp)
-                                            .verticalScroll(rememberScrollState()),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        allServers.forEach { srv ->
-                                            val isSel = srv.id == selectedServerId
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(
-                                                        if (isSel) Color.White.copy(alpha = 0.14f)
-                                                        else Color.White.copy(alpha = 0.05f)
-                                                    )
-                                                    .clickable {
-                                                        showLoadingServerDialog = false
-                                                        if (partyController?.isPartyGuest == true) {
-                                                            Toast.makeText(context, "Only the party host can switch servers", Toast.LENGTH_SHORT).show()
-                                                        } else {
-                                                            switchToServer(srv.id)
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = srv.label,
-                                                    color = if (isSel) Color.White else Color(0xFFD0D0D8),
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                    if (showLoadingServerDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showLoadingServerDialog = false },
+                            containerColor = Color(0xFF141418),
+                            titleContentColor = Color.White,
+                            title = {
+                                Text("Switch Server", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            },
+                            text = {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 320.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    allServers.forEach { srv ->
+                                        val isSel = srv.id == selectedServerId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isSel) Color.White.copy(alpha = 0.14f)
+                                                    else Color.White.copy(alpha = 0.05f)
                                                 )
-                                                if (isSel) {
-                                                    Icon(
-                                                        Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
+                                                .clickable {
+                                                    showLoadingServerDialog = false
+                                                    if (partyController?.isPartyGuest == true) {
+                                                        Toast.makeText(context, "Only the party host can switch servers", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        switchToServer(srv.id)
+                                                    }
                                                 }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = srv.label,
+                                                color = if (isSel) Color.White else Color(0xFFD0D0D8),
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            if (isSel) {
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
                                         }
                                     }
-                                },
-                                confirmButton = {
-                                    TextButton(onClick = { showLoadingServerDialog = false }) {
-                                        Text("Close", color = Color.White)
-                                    }
                                 }
-                            )
-                        }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showLoadingServerDialog = false }) {
+                                    Text("Close", color = Color.White)
+                                }
+                            }
+                        )
+                    }
+
+                    if (MiniPlayerManager.expanding) {
+                        Box(Modifier.fillMaxSize().background(Color.Black))
+                    } else if (currentServer.isDirect) {
 
                         if (isLoadingStream && !adopting) {
                             Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -1122,7 +1154,7 @@ fun MoviePlayerScreen(
                                             switchToServer(srvOpt.serverId)
                                         }
                                     },
-                                    serverName = currentServer.label,
+                                    serverName = activeServerDisplay,
                                     externalAudioTracks = externalAudioTracks,
                                     onSelectAudioTrack = { track ->
                                         if (partyController?.isPartyGuest == true) {
@@ -1142,6 +1174,7 @@ fun MoviePlayerScreen(
                                     externalQualityTracks = externalQualityTracks,
                                     onSelectQualityTrack = { qual ->
                                         selectedQuality = qual.id
+                                        selectedStreamUrl = qual.streamUrl
                                         Toast.makeText(context, "Switched to ${qual.id}", Toast.LENGTH_SHORT).show()
                                     },
                                     onDownload = { handleDownloadClick() },
@@ -1176,6 +1209,7 @@ fun MoviePlayerScreen(
                                         if (nextUntried != null) {
                                             failedStreamUrls = failedStreamUrls + currentStreamUrl
                                             selectedQuality = nextUntried.quality
+                                            selectedStreamUrl = nextUntried.streamUrl
                                             Toast.makeText(context, "Trying alternate ${currentServer.label} link (${nextUntried.quality})...", Toast.LENGTH_SHORT).show()
                                         } else {
                                             streamError = "${currentServer.label} link failed to play. Try another server."
@@ -1193,12 +1227,69 @@ fun MoviePlayerScreen(
                             )
                         }
                     } else {
-                        IframePlayerView(
-                            embedUrl = currentServer.embedUrl,
-                            modifier = Modifier.fillMaxSize(),
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { toggleFullscreen() }
-                        )
+                        if (embedError != null) {
+                            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(20.dp)
+                                    ) {
+                                        Text(
+                                            text = "${currentServer.label}: ${embedError ?: "Server failed to load"}",
+                                            color = Color(0xFFB4B4BC),
+                                            fontSize = 13.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .background(Color.White)
+                                                    .clickable {
+                                                        embedError = null
+                                                        embedReloadNonce++
+                                                    }
+                                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Default.Refresh, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                Text("Retry", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            val fallback = allServers.dropWhile { it.id != currentServer.id }.drop(1)
+                                                .firstOrNull { it.isDirect || it.embedUrl.isNotBlank() }
+                                                ?: allServers.firstOrNull { it.id != currentServer.id && (it.isDirect || it.embedUrl.isNotBlank()) }
+                                            if (fallback != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .background(Color(0xFF222226))
+                                                        .clickable { switchToServer(fallback.id) }
+                                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                                ) {
+                                                    Text("Switch to ${fallback.label}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(Modifier.align(Alignment.TopCenter)) {
+                                    LoadingTopControlsOverlay()
+                                }
+                            }
+                        } else {
+                            key(currentServer.embedUrl, embedReloadNonce) {
+                                IframePlayerView(
+                                    embedUrl = currentServer.embedUrl,
+                                    modifier = Modifier.fillMaxSize(),
+                                    isFullscreen = isFullscreen,
+                                    onToggleFullscreen = { toggleFullscreen() },
+                                    onLoadError = { err -> embedError = err }
+                                )
+                            }
+                        }
                     }
 
                     if (partyController != null) {
