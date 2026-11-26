@@ -5,7 +5,11 @@ import android.util.Log
 import com.nyyrox.aniverse.data.tmdb.TmdbRepository
 import com.nyyrox.aniverse.player.StreamProxyServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -13,6 +17,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.Normalizer
@@ -34,16 +39,19 @@ object MovieBoxResolver {
     private const val SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
     private const val SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
     private const val MODERN_USER_AGENT = "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
-    private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
+    private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
     private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
     private const val BOOTSTRAP_HOST = "https://apig.inmoviebox.com"
     private const val BOOTSTRAP_URL = "$BOOTSTRAP_HOST/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
+    private const val H5_API_BASE = "https://h5-api.aoneroom.com"
+    private const val H5_BOOTSTRAP_URL = "$H5_API_BASE/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox"
+    private const val H5_WEB_BASE = "https://h5.aoneroom.com"
 
     private val WEB_DOMAINS = listOf(
         "https://123moviesfree.club",
+        "https://fmoviesunblocked.net",
         "https://sflix.film",
-        "https://movieboxonline.net",
-        "https://moviebox.ph"
+        "https://movieboxonline.net"
     )
 
     private val VALID_DUB_REGEX = Regex("hindi|tamil|telugu|kannada|malayalam|bengali|marathi|punjabi|english|spanish|esla|portuguese|ptbr|french|german|italian|russian|japanese|korean|chinese|mandarin|cantonese|arabic|turkish|thai|indonesian|vietnamese|tagalog|filipino|dub|dual\\s*audio|multi\\s*audio", RegexOption.IGNORE_CASE)
@@ -198,46 +206,73 @@ object MovieBoxResolver {
         }
 
         val devId = getDeviceId()
-        val headers = buildAuthHeaders("GET", BOOTSTRAP_URL, null, null, devId)
+        var resolvedToken: String? = null
+        var lastError: Throwable? = null
 
-        val conn = (URL(BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10000
-            readTimeout = 15000
-            instanceFollowRedirects = true
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+        // 1. Primary mobile bootstrap with tight timeout
+        try {
+            val headers = buildAuthHeaders("GET", BOOTSTRAP_URL, null, null, devId)
+            val conn = (URL(BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 7000
+                instanceFollowRedirects = true
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            val code = conn.responseCode
+            val xUser = if (code in 200..299) {
+                conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
+            } else {
+                null
+            }
             conn.disconnect()
-            throw IllegalStateException("MovieBox bootstrap failed with HTTP $code: $errText")
+            if (!xUser.isNullOrBlank()) {
+                resolvedToken = JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }
+            }
+        } catch (e: Exception) {
+            lastError = e
         }
 
-        val xUser = conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
-        conn.disconnect()
-
-        if (xUser.isNullOrBlank()) {
-            throw IllegalStateException("MovieBox bootstrap returned no x-user header")
+        // 2. CloudStream H5 API bootstrap fallback (fast & reliable when apig.inmoviebox.com 404s)
+        if (resolvedToken.isNullOrBlank()) {
+            try {
+                val conn = (URL(H5_BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", WEB_USER_AGENT)
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = conn.responseCode
+                val xUser = if (code in 200..299) {
+                    conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
+                } else {
+                    null
+                }
+                conn.disconnect()
+                if (!xUser.isNullOrBlank()) {
+                    resolvedToken = JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
         }
 
-        val json = JSONObject(xUser)
-        val token = json.optString("token")
-        if (token.isBlank()) {
-            throw IllegalStateException("Empty token in MovieBox bootstrap response")
-        }
+        val finalToken = resolvedToken
+            ?: throw IllegalStateException("MovieBox bootstrap failed: ${lastError?.message ?: "empty x-user token"}")
 
-        cachedToken = token
+        cachedToken = finalToken
         tokenExpiresAt = System.currentTimeMillis() + (2 * 3600 * 1000L)
-        Log.d(TAG, "MovieBox token bootstrapped successfully: ${token.take(15)}...")
-        token
+        Log.d(TAG, "MovieBox token bootstrapped successfully: ${finalToken.take(15)}...")
+        finalToken
     }
 
     private suspend fun apiRequest(
         method: String,
         pathOrUrl: String,
-        bodyStr: String? = null
+        bodyStr: String? = null,
+        retryCount: Int = 0
     ): JSONObject = withContext(Dispatchers.IO) {
         val fullUrl = if (pathOrUrl.startsWith("http")) pathOrUrl else "$NATIVE_API_BASE$pathOrUrl"
         val token = bootstrapToken()
@@ -245,8 +280,8 @@ object MovieBoxResolver {
 
         val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = method.uppercase()
-            connectTimeout = 12000
-            readTimeout = 18000
+            connectTimeout = 6000
+            readTimeout = 9000
             instanceFollowRedirects = true
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -261,11 +296,11 @@ object MovieBoxResolver {
         }
 
         val code = conn.responseCode
-        if (code == 401 || code == 441 || code == 407) {
+        if (retryCount == 0 && (code == 401 || code == 441 || code == 407)) {
             cachedToken = null
             conn.disconnect()
-            Log.w(TAG, "MovieBox API returned HTTP $code, retrying with fresh bootstrap token")
-            return@withContext apiRequest(method, pathOrUrl, bodyStr)
+            Log.w(TAG, "MovieBox API returned HTTP $code, retrying once with fresh bootstrap token")
+            return@withContext apiRequest(method, pathOrUrl, bodyStr, retryCount + 1)
         }
 
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -315,6 +350,101 @@ object MovieBoxResolver {
             }
         }
         list
+    }
+
+    private suspend fun bootstrapH5Token(): String? = withContext(Dispatchers.IO) {
+        val cur = cachedToken
+        if (!cur.isNullOrEmpty() && System.currentTimeMillis() < tokenExpiresAt) {
+            return@withContext cur
+        }
+        runCatching {
+            val conn = (URL(H5_BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 6000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", WEB_USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val xUser = if (code in 200..299) {
+                conn.getHeaderField("x-user") ?: conn.getHeaderField("X-User")
+            } else null
+            conn.disconnect()
+            val tok = xUser?.let { JSONObject(it).optString("token") }?.takeIf { it.isNotBlank() }
+            if (tok != null) {
+                cachedToken = tok
+                tokenExpiresAt = System.currentTimeMillis() + (2 * 3600 * 1000L)
+            }
+            tok
+        }.getOrNull()
+    }
+
+    private suspend fun searchMovieBoxH5(query: String, targetType: String): List<MbCandidate> = withContext(Dispatchers.IO) {
+        val tok = bootstrapH5Token() ?: return@withContext emptyList()
+        val escaped = query.replace("\"", "\\\"").trim()
+        val subjectType = if (targetType == "tv") 2 else 1
+        suspend fun runSearch(sType: Int): List<MbCandidate> {
+            val payload = """{"keyword":"$escaped","page":1,"perPage":20,"subjectType":$sType}"""
+            val conn = (URL("$H5_API_BASE/wefeed-h5api-bff/subject/search").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 7000
+                doOutput = true
+                setRequestProperty("User-Agent", WEB_USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.5")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Referer", H5_API_BASE)
+                setRequestProperty("X-Client-Info", """{"timezone":"Africa/Nairobi"}""")
+                setRequestProperty("Authorization", "Bearer $tok")
+            }
+            conn.outputStream.use { os -> os.write(payload.toByteArray(Charsets.UTF_8)); os.flush() }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: "{}"
+            conn.disconnect()
+            if (code !in 200..299) return emptyList()
+            val root = JSONObject(text)
+            val dataObj = root.optJSONObject("data")?.let { d -> d.optJSONObject("data") ?: d }
+            val items = dataObj?.optJSONArray("items") ?: JSONArray()
+            val out = mutableListOf<MbCandidate>()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val sub = item.optJSONObject("subject") ?: item
+                val subId = sub.optString("subjectId")
+                val subTitle = sub.optString("title")
+                val subType = if (sub.optInt("subjectType", subjectType) == 1) "movie" else "tv"
+                val relDate = sub.optString("releaseDate")
+                val detailPath = sub.optString("detailPath")
+                    .ifBlank { sub.optString("detailUrl").substringAfterLast("/", "") }
+                    .ifBlank { item.optString("detailPath") }
+                if (subId.isNotBlank() && subTitle.isNotBlank()) {
+                    out.add(MbCandidate(subId, subTitle, subType, relDate.takeIf { it.isNotBlank() }, detailPath))
+                }
+            }
+            return out
+        }
+        val first = runCatching { runSearch(subjectType) }.getOrDefault(emptyList())
+        first.ifEmpty { runCatching { runSearch(0) }.getOrDefault(emptyList()) }
+    }
+
+    private suspend fun fetchH5DetailPath(subjectId: String): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$H5_WEB_BASE/wefeed-h5-bff/web/post/list/subject?id=$subjectId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 5500
+                setRequestProperty("User-Agent", WEB_USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+            conn.disconnect()
+            if (text.isBlank()) return@runCatching ""
+            val items = JSONObject(text).optJSONObject("data")?.optJSONArray("items") ?: return@runCatching ""
+            items.optJSONObject(0)?.optJSONObject("subject")?.optString("detailPath", "").orEmpty()
+        }.getOrDefault("")
     }
 
     private data class MbDetails(
@@ -432,7 +562,8 @@ object MovieBoxResolver {
                     id = "mb_${subId}_${url.hashCode().toUInt().toString(16)}",
                     label = displayLabel,
                     language = normLang,
-                    url = url
+                    url = url,
+                    source = "MovieBox"
                 )
             )
         }
@@ -664,11 +795,13 @@ object MovieBoxResolver {
         val allCandidates = mutableListOf<MbCandidate>()
         val seenSubIds = mutableSetOf<String>()
         for (q in searchQueries) {
-            try {
-                val res = searchMovieBox(q)
-                res.forEach { if (seenSubIds.add(it.subjectId)) allCandidates += it }
-                if (res.any { scoreCandidate(it) >= 70 }) break
-            } catch (_: Exception) {}
+            coroutineScope {
+                val nativeDef = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBox(q) }.orEmpty() }.getOrDefault(emptyList()) }
+                val h5Def = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBoxH5(q, targetType) }.orEmpty() }.getOrDefault(emptyList()) }
+                val combined = nativeDef.await() + h5Def.await()
+                combined.forEach { if (seenSubIds.add(it.subjectId)) allCandidates += it }
+            }
+            if (allCandidates.any { scoreCandidate(it) >= 70 }) break
         }
 
         if (allCandidates.isEmpty()) {
@@ -682,8 +815,16 @@ object MovieBoxResolver {
 
         Log.d(TAG, "Matched candidate: '${matched.title}' (ID: ${matched.subjectId})")
 
-        // 3. Discover Dubs
-        val details = getMovieBoxDetails(matched.subjectId)
+        // 3. Discover Dubs (tolerate native subject-api errors so H5 web engine still resolves!)
+        val details = runCatching {
+            withTimeoutOrNull(7000L) { getMovieBoxDetails(matched.subjectId) }
+        }.getOrNull() ?: MbDetails(
+            subjectId = matched.subjectId,
+            title = matched.title,
+            detailPath = matched.detailPath,
+            resourceDetectors = JSONArray(),
+            dubs = emptyList()
+        )
         val formattedDubs = mutableListOf<MovieDub>()
         formattedDubs.add(MovieDub(matched.subjectId, "Original", selected = (dubId == null || dubId == matched.subjectId), detailPath = matched.detailPath))
 
@@ -731,7 +872,12 @@ object MovieBoxResolver {
         val finalDubs = formattedDubs.map { it.copy(selected = (it.id == playSubjectId)) }
 
         // 4. Extract Streams from resourceDetectors
-        val activeDetails = if (playSubjectId == matched.subjectId) details else getMovieBoxDetails(playSubjectId)
+        val activeDetails = if (playSubjectId == matched.subjectId) {
+            details
+        } else {
+            runCatching { withTimeoutOrNull(7000L) { getMovieBoxDetails(playSubjectId) } }.getOrNull()
+                ?: MbDetails(playSubjectId, matched.title, playDetailPath, JSONArray(), emptyList())
+        }
         val detectors = activeDetails.resourceDetectors
 
         data class RawStream(
@@ -739,7 +885,8 @@ object MovieBoxResolver {
             val resolutionNum: Int,
             val url: String,
             val size: Long,
-            val duration: Double
+            val duration: Double,
+            val referer: String? = null
         )
 
         fun parseResolution(raw: String?, fallbackInt: Int = 1080): Pair<Int, String> {
@@ -822,99 +969,141 @@ object MovieBoxResolver {
         var captionStreamId: String? = null
         var captionFormat = "MP4"
 
-        // Query Web CDN mirrors for streams (TV shows / fallback) and streamId for caption extraction (both Movie & TV)
-        val effectiveDetailPath = playDetailPath.ifBlank { activeDetails.detailPath }
+        // Query Web CDN mirrors & CloudStream H5 API concurrently for fast Series/Movie playback + captions
+        var effectiveDetailPath = playDetailPath.ifBlank { activeDetails.detailPath }
+        if (effectiveDetailPath.isBlank()) {
+            effectiveDetailPath = fetchH5DetailPath(playSubjectId)
+        }
         val needWebStreams = targetType == "tv" || rawStreams.isEmpty()
         if (effectiveDetailPath.isNotBlank() && (needWebStreams || extractedSubtitles.isEmpty())) {
             try {
-                val token = bootstrapToken()
+                val token = runCatching { bootstrapToken() }.getOrNull() ?: bootstrapH5Token().orEmpty()
                 val querySe = if (targetType == "tv") season else 0
                 val queryEp = if (targetType == "tv") episode else 0
-                for (domain in WEB_DOMAINS) {
-                    try {
-                        val encPath = java.net.URLEncoder.encode(effectiveDetailPath, "UTF-8")
-                        val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath&streamSignType=0&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                        val refUrl = "$domain/movies/$effectiveDetailPath?id=$playSubjectId&type=/movie/detail&detailSe=&detailEp=&lang=en"
+                val encPath = URLEncoder.encode(effectiveDetailPath, "UTF-8")
 
-                        val urlObj = URL(playUrl)
-                        val conn = urlObj.openConnection() as HttpURLConnection
-                        conn.connectTimeout = 5000
-                        conn.readTimeout = 6000
-                        conn.requestMethod = "GET"
-                        conn.setRequestProperty("User-Agent", WEB_USER_AGENT)
-                        conn.setRequestProperty("Referer", refUrl)
-                        conn.setRequestProperty("Accept", "application/json")
-                        conn.setRequestProperty("x-client-info", """{"timezone":"Asia/Calcutta"}""")
-                        conn.setRequestProperty("x-request-lang", "en")
-                        conn.setRequestProperty("x-vip-restrict", "0")
-                        conn.setRequestProperty("x-no-high-risk-restrict", "0")
-                        conn.setRequestProperty("x-source", "moviebox")
-                        conn.setRequestProperty("Authorization", "Bearer $token")
+                data class MirrorFetch(
+                    val domain: String,
+                    val referer: String,
+                    val streams: List<RawStream>,
+                    val captions: List<MovieSubtitle>,
+                    val streamId: String?,
+                    val format: String
+                )
 
-                        val code = conn.responseCode
-                        if (code in 200..299) {
-                            val text = conn.inputStream.bufferedReader().use { it.readText() }
-                            val dataObj = JSONObject(text).optJSONObject("data")
-                            parseExtCaptionsArray(dataObj?.optJSONArray("captions") ?: dataObj?.optJSONArray("subtitles"), extractedSubtitles, seenSubUrls)
-                            val sArr = dataObj?.optJSONArray("streams")
-                            if (sArr != null && sArr.length() > 0) {
-                                for (k in 0 until sArr.length()) {
-                                    val st = sArr.optJSONObject(k) ?: continue
-                                    if (captionStreamId.isNullOrBlank()) {
-                                        captionStreamId = st.optString("id").takeIf { it.isNotBlank() }
-                                        captionFormat = st.optString("format", "MP4").ifBlank { "MP4" }
-                                        captionDomain = domain
+                suspend fun queryMirror(domain: String, urlPath: String, refererHeader: String, originHeader: String? = null): MirrorFetch? =
+                    withTimeoutOrNull(6000L) {
+                        runCatching {
+                            val refPage = "$domain/spa/videoPlayPage/movies/$effectiveDetailPath?id=$playSubjectId&type=/movie/detail"
+                            val conn = (URL("$domain$urlPath").openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 4500
+                                readTimeout = 5500
+                                requestMethod = "GET"
+                                setRequestProperty("User-Agent", WEB_USER_AGENT)
+                                setRequestProperty("Referer", refPage)
+                                if (!originHeader.isNullOrBlank()) setRequestProperty("Origin", originHeader)
+                                setRequestProperty("Accept", "application/json")
+                                setRequestProperty("x-client-info", """{"timezone":"Africa/Nairobi"}""")
+                                setRequestProperty("x-request-lang", "en")
+                                setRequestProperty("x-source", "moviebox")
+                                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                            }
+                            val code = conn.responseCode
+                            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+                            conn.disconnect()
+                            if (code !in 200..299 || !text.trimStart().startsWith("{")) return@runCatching null
+
+                            val root = JSONObject(text)
+                            val dataObj = root.optJSONObject("data")?.let { d -> d.optJSONObject("data") ?: d }
+                                ?: return@runCatching null
+                            val caps = mutableListOf<MovieSubtitle>()
+                            val localSeenSub = mutableSetOf<String>()
+                            parseExtCaptionsArray(dataObj.optJSONArray("captions") ?: dataObj.optJSONArray("subtitles"), caps, localSeenSub)
+
+                            val collected = mutableListOf<RawStream>()
+                            var firstId: String? = null
+                            var firstFmt = "MP4"
+                            val arrays = listOfNotNull(dataObj.optJSONArray("streams"), dataObj.optJSONArray("downloads"))
+                            for (arr in arrays) {
+                                for (k in 0 until arr.length()) {
+                                    val st = arr.optJSONObject(k) ?: continue
+                                    if (firstId.isNullOrBlank()) {
+                                        firstId = st.optString("id").takeIf { it.isNotBlank() }
+                                        firstFmt = st.optString("format", "MP4").ifBlank { "MP4" }
                                     }
                                     if (!needWebStreams) continue
+                                    if (st.optBoolean("vipLocked", false)) continue
                                     val stUrl = st.optString("url")
                                     val stDur = st.optDouble("duration", 0.0)
                                     val stSize = st.optLong("size", 0L)
-                                    if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
+                                    if (isFakeStream(stUrl, stDur, stSize)) continue
                                     val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
                                     val fallback = st.optInt("resolution", 1080)
                                     val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
-                                    if (seenQualities.contains(resVal)) continue
-
-                                    seenUrls.add(stUrl)
-                                    seenQualities.add(resVal)
-                                    rawStreams.add(
-                                        RawStream(
-                                            quality = qualLabel,
-                                            resolutionNum = resVal,
-                                            url = stUrl,
-                                            size = stSize,
-                                            duration = stDur
-                                        )
-                                    )
-                                }
-                                if (captionStreamId != null && (!needWebStreams || rawStreams.isNotEmpty())) {
-                                    if (needWebStreams && rawStreams.isNotEmpty()) activeReferer = "$domain/"
-                                    conn.disconnect()
-                                    break
+                                    // Edge CDN bcdnxw requires 123moviesfree.club Referer (fmoviesunblocked gets 429 on video CDN)
+                                    val cdnRef = if (stUrl.contains("bcdnxw", ignoreCase = true) || domain.contains("123moviesfree")) {
+                                        "https://123moviesfree.club/"
+                                    } else {
+                                        refererHeader
+                                    }
+                                    collected.add(RawStream(qualLabel, resVal, stUrl, stSize, stDur, referer = cdnRef))
                                 }
                             }
+                            MirrorFetch(domain, refererHeader, collected, caps, firstId, firstFmt)
+                        }.getOrNull()
+                    }
+
+                val h5Params = if (targetType == "tv") {
+                    "subjectId=$playSubjectId&se=$season&ep=$episode&detailPath=$encPath"
+                } else {
+                    "subjectId=$playSubjectId&detailPath=$encPath"
+                }
+                val mirrorJobs = coroutineScope {
+                    listOf(
+                        async { queryMirror("https://123moviesfree.club", "/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath&streamSignType=0&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1", "https://123moviesfree.club/") },
+                        async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/play?$h5Params", "https://123moviesfree.club/", "https://fmoviesunblocked.net") },
+                        async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/download?$h5Params", "https://123moviesfree.club/", "https://fmoviesunblocked.net") },
+                        async { queryMirror("https://movieboxonline.net", "/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath", "https://movieboxonline.net/") }
+                    ).awaitAll().filterNotNull()
+                }
+
+                for (mf in mirrorJobs) {
+                    for (cap in mf.captions) {
+                        if (seenSubUrls.add(cap.url)) extractedSubtitles.add(cap)
+                    }
+                    if (captionStreamId.isNullOrBlank() && !mf.streamId.isNullOrBlank()) {
+                        captionStreamId = mf.streamId
+                        captionFormat = mf.format
+                        captionDomain = mf.domain
+                    }
+                    if (needWebStreams) {
+                        for (rs in mf.streams) {
+                            if (seenUrls.contains(rs.url) || seenQualities.contains(rs.resolutionNum)) continue
+                            seenUrls.add(rs.url)
+                            seenQualities.add(rs.resolutionNum)
+                            rawStreams.add(rs)
+                            activeReferer = rs.referer ?: mf.referer
                         }
-                        conn.disconnect()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Web CDN mirror $domain fetch error: ${e.message}")
                     }
                 }
 
-                if (!captionStreamId.isNullOrBlank()) {
-                    val webCaps = fetchMovieBoxCaptions(
-                        domain = captionDomain,
-                        subjectId = playSubjectId,
-                        streamId = captionStreamId!!,
-                        format = captionFormat,
-                        detailPath = effectiveDetailPath,
-                        token = token
-                    )
+                if (!captionStreamId.isNullOrBlank() && extractedSubtitles.isEmpty()) {
+                    val webCaps = withTimeoutOrNull(5000L) {
+                        fetchMovieBoxCaptions(
+                            domain = captionDomain,
+                            subjectId = playSubjectId,
+                            streamId = captionStreamId!!,
+                            format = captionFormat,
+                            detailPath = effectiveDetailPath,
+                            token = token
+                        )
+                    }.orEmpty()
                     for (cap in webCaps) {
                         if (seenSubUrls.add(cap.url)) extractedSubtitles.add(cap)
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Web bootstrapToken error: ${e.message}")
+                Log.w(TAG, "Web bootstrapToken/H5 error: ${e.message}")
             }
         }
 
@@ -993,10 +1182,11 @@ object MovieBoxResolver {
             val fileBase = listOf(matched.title, epTag, dubTag, "[${s.quality}]").filter { it.isNotBlank() }.joinToString(" ").trim()
             val downloadFileName = "$fileBase.mp4"
 
-            // Web CDN (bcdnxw / series like Peaky Blinders & One Piece) requires active referer (e.g. 123moviesfree.club)
-            // Native mobile CDN (bcdn / movies) requires no referer and ExoPlayer UA
+            // Web CDN (bcdnxw / bcdnw / H5 web streams) requires explicit Referer (e.g. 123moviesfree.club)
+            // Native mobile CDN (api3 mobile without referer) requires no Referer and ExoPlayer UA
             val host = try { android.net.Uri.parse(s.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-            val isWebCdn = host.contains("bcdnxw") || host.contains("123moviesfree") || host.contains("sflix") || s.url.contains("/bt/")
+            val hasWebReferer = !s.referer.isNullOrBlank()
+            val isWebCdn = hasWebReferer || host.contains("bcdnxw") || host.contains("123moviesfree") || host.contains("sflix") || s.url.contains("/bt/")
             val isNativeCdn = !isWebCdn && (host.contains("hakunaymatata") || host.contains("aoneroom"))
 
             val streamHeaders = when {
@@ -1004,7 +1194,7 @@ object MovieBoxResolver {
                     "User-Agent" to "ExoPlayerLib/2.19.1"
                 )
                 isWebCdn -> mapOf(
-                    "Referer" to (if (activeReferer.isNotBlank()) activeReferer else "https://123moviesfree.club/"),
+                    "Referer" to (s.referer?.takeIf { it.isNotBlank() } ?: activeReferer.ifBlank { "https://123moviesfree.club/" }),
                     "User-Agent" to com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA
                 )
                 else -> emptyMap()

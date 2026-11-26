@@ -29,7 +29,9 @@ internal data class ExtractedVideoLink(
     val format: String = "mp4",
     val headers: Map<String, String> = emptyMap(),
     val isSeekable: Boolean = false,
-    val responseMs: Long = Long.MAX_VALUE
+    val responseMs: Long = Long.MAX_VALUE,
+    val sizeBytes: Long? = null,
+    val sizeLabel: String? = null
 )
 
 /**
@@ -287,6 +289,16 @@ internal object CloudStreamLinkExtractor {
         )
     }
 
+    private suspend fun fastRaceHtml(primaryUrl: String, fallbackUrl: String?, referer: String? = null): Pair<String, String>? {
+        val alt = fallbackUrl?.takeIf { it.isNotBlank() && !it.equals(primaryUrl, ignoreCase = true) }
+            ?: return httpGet(primaryUrl, referer)?.let { primaryUrl to it }
+        // Try dynamic urls.json mirror FIRST since provider short-links often point to deprecated domains that time out
+        val altHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(alt, referer) }
+        if (!altHtml.isNullOrBlank()) return alt to altHtml
+        val primHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(primaryUrl, referer) }
+        return if (!primHtml.isNullOrBlank()) primaryUrl to primHtml else null
+    }
+
     suspend fun extractHubCloud(sourceName: String, url: String): List<ExtractedVideoLink> {
         return try {
             val origBase = baseOrigin(url)
@@ -298,11 +310,12 @@ internal object CloudStreamLinkExtractor {
                 url
             }
 
-            // Try the exact live URL first before falling back to urls.json mirror
+            // Try the exact live URL first if same base or quick-fetch with 7.5s cap, then dynamic mirror
+            val firstHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(url) }
             var effectiveTarget = url
-            var step1Html = httpGet(url)
+            var step1Html = firstHtml
             if (step1Html.isNullOrBlank() && altUrl != url) {
-                step1Html = httpGet(altUrl)
+                step1Html = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(altUrl) }
                 if (!step1Html.isNullOrBlank()) effectiveTarget = altUrl
             }
             if (step1Html.isNullOrBlank()) return emptyList()
@@ -332,11 +345,13 @@ internal object CloudStreamLinkExtractor {
                 step2Url = effectiveBase.trimEnd('/') + "/" + step2Url.trimStart('/')
             }
 
-            val step2Html = httpGet(step2Url, referer = effectiveTarget) ?: return emptyList()
+            val step2Html = kotlinx.coroutines.withTimeoutOrNull(8000L) { httpGet(step2Url, referer = effectiveTarget) } ?: return emptyList()
             val step2Doc = Jsoup.parse(step2Html, step2Url)
             val headerTitle = step2Doc.select("div.card-header").text().trim()
+            val sizeNodeText = step2Doc.select("i#size, span#size").text().trim()
             val qualityNum = parseResolution(headerTitle.ifBlank { step2Url })
             val qualityLabel = formatQualityLabel(qualityNum)
+            val parsedSize = parseSizeInfo(sizeNodeText.ifBlank { headerTitle })
             val results = mutableListOf<ExtractedVideoLink>()
 
             val anchors = step2Doc.select("h2 a.btn[href], a.btn[href], a#download[href]")
@@ -344,6 +359,7 @@ internal object CloudStreamLinkExtractor {
                 val text = a.text().trim()
                 val href = a.attr("abs:href").ifBlank { a.attr("href") }.trim()
                 if (href.isBlank() || !href.startsWith("http")) continue
+                val btnSize = parseSizeInfo(text) ?: parsedSize
 
                 when {
                     text.contains("FSL", ignoreCase = true) ||
@@ -351,7 +367,10 @@ internal object CloudStreamLinkExtractor {
                         text.contains("Download File", ignoreCase = true) ||
                         text.contains("Direct", ignoreCase = true) -> {
                         if (!isArchiveOrJunk(href)) {
-                            val hdrs = if (href.contains("r2.cloudflarestorage.com", true) || href.contains("r2.dev", true)) {
+                            val isDirectCloud = href.contains("r2.cloudflarestorage.com", true) ||
+                                href.contains("r2.dev", true) ||
+                                href.contains("workers.dev", true)
+                            val hdrs = if (isDirectCloud) {
                                 mapOf("User-Agent" to CHROME_UA)
                             } else {
                                 mapOf("Referer" to step2Url, "User-Agent" to CHROME_UA)
@@ -364,7 +383,9 @@ internal object CloudStreamLinkExtractor {
                                 resolutionNum = qualityNum,
                                 format = inferFormat(href.ifBlank { headerTitle }),
                                 headers = hdrs,
-                                isSeekable = true
+                                isSeekable = true,
+                                sizeBytes = btnSize?.first,
+                                sizeLabel = btnSize?.second
                             )
                         }
                     }
@@ -386,7 +407,9 @@ internal object CloudStreamLinkExtractor {
                             resolutionNum = qualityNum,
                             format = inferFormat(headerTitle),
                             headers = mapOf("User-Agent" to CHROME_UA),
-                            isSeekable = true
+                            isSeekable = true,
+                            sizeBytes = btnSize?.first,
+                            sizeLabel = btnSize?.second
                         )
                     }
                     text.contains("10Gbps", ignoreCase = true) ||
@@ -395,7 +418,15 @@ internal object CloudStreamLinkExtractor {
                         var current = href
                         var ref = step2Url
                         for (hop in 0 until 4) {
-                            val nextLoc = resolveRedirectLocation(current, ref) ?: break
+                            val nextLoc = resolveRedirectLocation(current, ref) ?: run {
+                                val hopHtml = httpGet(current, ref)
+                                if (!hopHtml.isNullOrBlank()) {
+                                    Regex("""window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]|location\.replace\(['"]([^'"]+)['"]\)|var\s+(?:url|link)\s*=\s*['"]([^'"]+)['"]""")
+                                        .find(hopHtml)?.let { mr ->
+                                            mr.groupValues[1].ifBlank { mr.groupValues[2] }.ifBlank { mr.groupValues[3] }
+                                        }?.takeIf { it.startsWith("http") }
+                                } else null
+                            } ?: break
                             ref = current
                             current = nextLoc
                             if (current.contains("link=") || current.contains("googleusercontent") || current.contains("r2.", true)) break
@@ -417,7 +448,9 @@ internal object CloudStreamLinkExtractor {
                                 resolutionNum = qualityNum,
                                 format = inferFormat(headerTitle.ifBlank { cleanLink }),
                                 headers = mapOf("User-Agent" to CHROME_UA),
-                                isSeekable = true
+                                isSeekable = true,
+                                sizeBytes = btnSize?.first,
+                                sizeLabel = btnSize?.second
                             )
                         }
                     }
@@ -430,170 +463,170 @@ internal object CloudStreamLinkExtractor {
         }
     }
 
-    suspend fun extractGdFlix(sourceName: String, url: String): List<ExtractedVideoLink> {
-        return try {
+    suspend fun extractGdFlix(sourceName: String, url: String): List<ExtractedVideoLink> = coroutineScope {
+        try {
             val origBase = baseOrigin(url)
             val latestBase = getDynamicBaseUrl("gdflix", origBase)
             val altUrl = if (origBase.isNotBlank() && !origBase.equals(latestBase, ignoreCase = true)) {
                 url.replaceFirst(origBase, latestBase)
             } else {
-                url
+                null
             }
 
-            var targetUrl = url
-            var html = httpGet(url)
-            if (html.isNullOrBlank() && altUrl != url) {
-                html = httpGet(altUrl)
-                if (!html.isNullOrBlank()) targetUrl = altUrl
-            }
-            if (html.isNullOrBlank()) return emptyList()
+            // Try dynamic latestBase FIRST (e.g. new10.gdflix.io instead of timing out 12s on gdflix.dev)
+            val pair = fastRaceHtml(url, altUrl) ?: return@coroutineScope emptyList()
+            val targetUrl = pair.first
+            val html = pair.second
 
             val effectiveBase = baseOrigin(targetUrl).ifBlank { latestBase }
             val doc = Jsoup.parse(html, targetUrl)
             val fileName = doc.select("ul > li.list-group-item:contains(Name)").text()
                 .substringAfter("Name :", "").trim()
+            val sizeText = doc.select("ul > li.list-group-item:contains(Size)").text()
+                .substringAfter("Size :", "").trim()
+            val parsedFileSize = parseSizeInfo(sizeText.ifBlank { fileName })
             val qualityNum = parseResolution(fileName.ifBlank { targetUrl })
             val qualityLabel = formatQualityLabel(qualityNum)
-            val results = mutableListOf<ExtractedVideoLink>()
 
             val anchors = doc.select("div.text-center a[href], a.btn[href]")
-            for (a in anchors) {
-                val text = a.text().trim()
-                val href = a.attr("href").trim()
-                if (href.isBlank()) continue
-                val absHref = if (href.startsWith("http")) href else effectiveBase.trimEnd('/') + "/" + href.trimStart('/')
+            val linkLists = anchors.map { a ->
+                async {
+                    kotlinx.coroutines.withTimeoutOrNull(9000L) {
+                        val text = a.text().trim()
+                        val href = a.attr("href").trim()
+                        if (href.isBlank()) return@withTimeoutOrNull emptyList()
+                        val absHref = if (href.startsWith("http")) href else effectiveBase.trimEnd('/') + "/" + href.trimStart('/')
+                        val localResults = mutableListOf<ExtractedVideoLink>()
 
-                when {
-                    text.contains("CLOUD DOWNLOAD", ignoreCase = true) ||
-                        text.contains("[R2]", ignoreCase = true) -> {
-                        if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
-                            results += ExtractedVideoLink(
-                                source = sourceName,
-                                label = "$sourceName · $qualityLabel (R2 Cloud)",
-                                url = encodeSpaces(absHref),
-                                qualityLabel = qualityLabel,
-                                resolutionNum = qualityNum,
-                                format = inferFormat(fileName.ifBlank { absHref }),
-                                headers = mapOf("User-Agent" to CHROME_UA),
-                                isSeekable = true
-                            )
-                        }
-                    }
-                    text.contains("FSL", ignoreCase = true) ||
-                        text.contains("DIRECT DL", ignoreCase = true) ||
-                        text.contains("DIRECT SERVER", ignoreCase = true) -> {
-                        if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
-                            results += ExtractedVideoLink(
-                                source = sourceName,
-                                label = "$sourceName · $qualityLabel ($text)",
-                                url = encodeSpaces(absHref),
-                                qualityLabel = qualityLabel,
-                                resolutionNum = qualityNum,
-                                format = inferFormat(fileName.ifBlank { absHref }),
-                                headers = mapOf("Referer" to targetUrl, "User-Agent" to CHROME_UA),
-                                isSeekable = true
-                            )
-                        }
-                    }
-                    text.contains("Instant DL", ignoreCase = true) || absHref.contains("instadl.", ignoreCase = true) -> {
-                        if (absHref.contains("url=")) {
-                            val direct = runCatching {
-                                java.net.URLDecoder.decode(absHref.substringAfter("url=").substringBefore("&"), "UTF-8")
-                            }.getOrNull()
-                            if (!direct.isNullOrBlank() && direct.startsWith("http") && !isArchiveOrJunk(direct)) {
-                                results += ExtractedVideoLink(
+                        when {
+                            text.contains("CLOUD DOWNLOAD", ignoreCase = true) ||
+                                text.contains("[R2]", ignoreCase = true) -> {
+                                if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
+                                    localResults += ExtractedVideoLink(
+                                        source = sourceName,
+                                        label = "$sourceName · $qualityLabel (R2 Cloud)",
+                                        url = encodeSpaces(absHref),
+                                        qualityLabel = qualityLabel,
+                                        resolutionNum = qualityNum,
+                                        format = inferFormat(fileName.ifBlank { absHref }),
+                                        headers = mapOf("User-Agent" to CHROME_UA),
+                                        isSeekable = true,
+                                        sizeBytes = parsedFileSize?.first,
+                                        sizeLabel = parsedFileSize?.second
+                                    )
+                                }
+                            }
+                            text.contains("FSL", ignoreCase = true) ||
+                                text.contains("DIRECT DL", ignoreCase = true) ||
+                                text.contains("DIRECT SERVER", ignoreCase = true) -> {
+                                if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
+                                    localResults += ExtractedVideoLink(
+                                        source = sourceName,
+                                        label = "$sourceName · $qualityLabel ($text)",
+                                        url = encodeSpaces(absHref),
+                                        qualityLabel = qualityLabel,
+                                        resolutionNum = qualityNum,
+                                        format = inferFormat(fileName.ifBlank { absHref }),
+                                        headers = mapOf("Referer" to targetUrl, "User-Agent" to CHROME_UA),
+                                        isSeekable = true,
+                                        sizeBytes = parsedFileSize?.first,
+                                        sizeLabel = parsedFileSize?.second
+                                    )
+                                }
+                            }
+                            text.contains("Instant DL", ignoreCase = true) || absHref.contains("instadl.", ignoreCase = true) -> {
+                                if (absHref.contains("url=")) {
+                                    val direct = runCatching {
+                                        java.net.URLDecoder.decode(absHref.substringAfter("url=").substringBefore("&"), "UTF-8")
+                                    }.getOrNull()
+                                    if (!direct.isNullOrBlank() && direct.startsWith("http") && !isArchiveOrJunk(direct)) {
+                                        localResults += ExtractedVideoLink(
+                                            source = sourceName,
+                                            label = "$sourceName · $qualityLabel (Instant)",
+                                            url = encodeSpaces(direct),
+                                            qualityLabel = qualityLabel,
+                                            resolutionNum = qualityNum,
+                                            format = inferFormat(fileName.ifBlank { direct }),
+                                            headers = mapOf("User-Agent" to CHROME_UA),
+                                            isSeekable = true,
+                                            sizeBytes = parsedFileSize?.first,
+                                            sizeLabel = parsedFileSize?.second
+                                        )
+                                    }
+                                } else {
+                                    localResults += extractInstantDlRedirect(sourceName, absHref, targetUrl, fileName)
+                                        .map { it.copy(sizeBytes = it.sizeBytes ?: parsedFileSize?.first, sizeLabel = it.sizeLabel ?: parsedFileSize?.second) }
+                                }
+                            }
+                            absHref.contains("pixeldra", ignoreCase = true) || text.contains("PixelDrain", ignoreCase = true) -> {
+                                val pBase = baseOrigin(absHref).ifBlank { "https://pixeldrain.dev" }
+                                val finalPxl = if (absHref.contains("/api/file/")) absHref else "$pBase/api/file/${absHref.substringAfterLast("/")}"
+                                localResults += ExtractedVideoLink(
                                     source = sourceName,
-                                    label = "$sourceName · $qualityLabel (Instant)",
-                                    url = encodeSpaces(direct),
+                                    label = "$sourceName · $qualityLabel (Pixeldrain)",
+                                    url = encodeSpaces(finalPxl),
                                     qualityLabel = qualityLabel,
                                     resolutionNum = qualityNum,
-                                    format = inferFormat(fileName.ifBlank { direct }),
+                                    format = inferFormat(fileName),
                                     headers = mapOf("User-Agent" to CHROME_UA),
-                                    isSeekable = true
+                                    isSeekable = true,
+                                    sizeBytes = parsedFileSize?.first,
+                                    sizeLabel = parsedFileSize?.second
                                 )
                             }
-                        } else {
-                            results += extractInstantDlRedirect(sourceName, absHref, targetUrl, fileName)
-                        }
-                    }
-                    absHref.contains("pixeldra", ignoreCase = true) || text.contains("PixelDrain", ignoreCase = true) -> {
-                        val pBase = baseOrigin(absHref).ifBlank { "https://pixeldrain.dev" }
-                        val finalPxl = if (absHref.contains("/api/file/")) absHref else "$pBase/api/file/${absHref.substringAfterLast("/")}"
-                        results += ExtractedVideoLink(
-                            source = sourceName,
-                            label = "$sourceName · $qualityLabel (Pixeldrain)",
-                            url = encodeSpaces(finalPxl),
-                            qualityLabel = qualityLabel,
-                            resolutionNum = qualityNum,
-                            format = inferFormat(fileName),
-                            headers = mapOf("User-Agent" to CHROME_UA),
-                            isSeekable = true
-                        )
-                    }
-                    text.contains("GoFile", ignoreCase = true) || absHref.contains("gofile.", ignoreCase = true) -> {
-                        if (absHref.contains("gofile.", ignoreCase = true)) {
-                            results += extractGoFile(sourceName, absHref, qualityNum, fileName)
-                        } else {
-                            val goHtml = httpGet(absHref, referer = targetUrl)
-                            val goLink = goHtml?.let {
-                                Jsoup.parse(it, absHref).selectFirst("div.row div.row a[href], a[href*='gofile.']")?.attr("abs:href")
+                            text.contains("GoFile", ignoreCase = true) || absHref.contains("gofile.", ignoreCase = true) -> {
+                                if (absHref.contains("gofile.", ignoreCase = true)) {
+                                    localResults += extractGoFile(sourceName, absHref, qualityNum, fileName)
+                                } else {
+                                    val goHtml = httpGet(absHref, referer = targetUrl)
+                                    val goLink = goHtml?.let {
+                                        Jsoup.parse(it, absHref).selectFirst("div.row div.row a[href], a[href*='gofile.']")?.attr("abs:href")
+                                    }
+                                    if (!goLink.isNullOrBlank()) {
+                                        localResults += extractGoFile(sourceName, goLink, qualityNum, fileName)
+                                    }
+                                }
                             }
-                            if (!goLink.isNullOrBlank()) {
-                                results += extractGoFile(sourceName, goLink, qualityNum, fileName)
-                            }
-                        }
-                    }
-                    text.contains("GD Index", ignoreCase = true) || text.contains("FAST CLOUD", ignoreCase = true) -> {
-                        // CSX div.card-body link first
-                        val fcHtml = httpGet(absHref, referer = targetUrl)
-                        if (!fcHtml.isNullOrBlank()) {
-                            Jsoup.parse(fcHtml, absHref).select("div.card-body a[href], a[href*='workers.dev'], a[href*='cloudpaglu']").forEach { btn ->
-                                val link = btn.attr("abs:href").ifBlank { btn.attr("href") }
-                                val isRawMkv = link.contains("cloudpaglu", true) && (link.contains(".mkv", true) || link.contains(".mp4", true))
-                                if (link.startsWith("http") && (isRawMkv || !isArchiveOrJunk(link)) &&
-                                    !link.contains("about-us", true) && !link.contains("/login", true)
-                                ) {
-                                    results += ExtractedVideoLink(
-                                        source = sourceName,
-                                        label = "$sourceName · $qualityLabel (FastCloud)",
-                                        url = encodeSpaces(link),
-                                        qualityLabel = qualityLabel,
-                                        resolutionNum = qualityNum,
-                                        format = if (link.contains(".mkv", true)) "mkv" else inferFormat(fileName.ifBlank { link }),
-                                        headers = mapOf("User-Agent" to CHROME_UA),
-                                        isSeekable = true
-                                    )
+                            text.contains("GD Index", ignoreCase = true) ||
+                                text.contains("FAST CLOUD", ignoreCase = true) ||
+                                absHref.contains("/cloud/", ignoreCase = true) -> {
+                                val cloudPageUrl = absHref.replace("/cflare/", "/cloud/", ignoreCase = true)
+                                val fcHtml = httpGet(cloudPageUrl, referer = targetUrl)
+                                if (!fcHtml.isNullOrBlank()) {
+                                    val fcDoc = Jsoup.parse(fcHtml, cloudPageUrl)
+                                    val fcCardSize = parseSizeInfo(fcDoc.select("div.card-header").text()) ?: parsedFileSize
+                                    fcDoc.select("div.card-body a[href], a.btn[href], a[href*='workers.dev'], a[href*='cloudpaglu']").forEach { btn ->
+                                        val link = btn.attr("abs:href").ifBlank { btn.attr("href") }
+                                        val isRawMkv = link.contains("cloudpaglu", true) && (link.contains(".mkv", true) || link.contains(".mp4", true))
+                                        if (link.startsWith("http") && (isRawMkv || !isArchiveOrJunk(link)) &&
+                                            !link.contains("about-us", true) && !link.contains("/login", true)
+                                        ) {
+                                            val bytesQ = Regex("""[?&]bytes=(\d+)""").find(link)?.groupValues?.get(1)?.toLongOrNull()
+                                            val effBytes = bytesQ ?: fcCardSize?.first
+                                            val effLabel = effBytes?.let { formatBytes(it) } ?: fcCardSize?.second
+                                            localResults += ExtractedVideoLink(
+                                                source = sourceName,
+                                                label = "$sourceName · $qualityLabel (FastCloud)",
+                                                url = encodeSpaces(link),
+                                                qualityLabel = qualityLabel,
+                                                resolutionNum = qualityNum,
+                                                format = if (link.contains(".mkv", true)) "mkv" else inferFormat(fileName.ifBlank { link }),
+                                                headers = mapOf("User-Agent" to CHROME_UA),
+                                                isSeekable = true,
+                                                sizeBytes = effBytes,
+                                                sizeLabel = effLabel
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                        for (t in listOf(1, 2)) {
-                            val sep = if (absHref.contains("?")) "&" else "?"
-                            val cfHtml = httpGet("${absHref}${sep}type=$t", referer = targetUrl) ?: continue
-                            val cfDoc = Jsoup.parse(cfHtml, absHref)
-                            cfDoc.select("a.btn[href], a[href*='workers.dev'], a[href*='cloudpaglu']").forEach { btn ->
-                                val link = btn.attr("abs:href").ifBlank { btn.attr("href") }
-                                val isRawCloudpagluMkv = link.contains("cloudpaglu", ignoreCase = true) &&
-                                    (link.contains(".mkv", ignoreCase = true) || link.contains(".mp4", ignoreCase = true))
-                                if (link.startsWith("http") && (isRawCloudpagluMkv || !isArchiveOrJunk(link)) &&
-                                    !link.contains("about-us", true) && !link.contains("/login", true)
-                                ) {
-                                    results += ExtractedVideoLink(
-                                        source = sourceName,
-                                        label = "$sourceName · $qualityLabel (Cloud $t)",
-                                        url = encodeSpaces(link),
-                                        qualityLabel = qualityLabel,
-                                        resolutionNum = qualityNum,
-                                        format = if (link.contains(".mkv", true)) "mkv" else inferFormat(fileName.ifBlank { link }),
-                                        headers = mapOf("User-Agent" to CHROME_UA),
-                                        isSeekable = true
-                                    )
-                                }
-                            }
-                        }
-                    }
+                        localResults
+                    }.orEmpty()
                 }
-            }
-            results.distinctBy { it.url }
+            }.awaitAll().flatten()
+
+            linkLists.distinctBy { it.url }
         } catch (e: Exception) {
             Log.w(TAG, "GDFlix extract failed for $url: ${e.message}")
             emptyList()
@@ -634,6 +667,7 @@ internal object CloudStreamLinkExtractor {
                 val obj = children.optJSONObject(keys.next()) ?: continue
                 val directLink = obj.optString("link").trim()
                 val name = obj.optString("name", fileNameHint)
+                val sizeB = obj.optLong("size", 0L).takeIf { it > 0L }
                 if (directLink.startsWith("http") && !isArchiveOrJunk(directLink)) {
                     val q = parseResolution(name).takeIf { it > 0 } ?: fallbackQuality
                     val qLabel = formatQualityLabel(q)
@@ -648,7 +682,9 @@ internal object CloudStreamLinkExtractor {
                             "User-Agent" to CHROME_UA,
                             "Cookie" to "accountToken=$token"
                         ),
-                        isSeekable = true
+                        isSeekable = true,
+                        sizeBytes = sizeB,
+                        sizeLabel = sizeB?.let { formatBytes(it) }
                     )
                 }
             }
@@ -828,6 +864,31 @@ internal object CloudStreamLinkExtractor {
         }
     }
 
+    fun parseSizeInfo(text: String?): Pair<Long, String>? {
+        val raw = text?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        val m = Regex("""(\d+(?:\.\d+)?)\s*(TB|GB|MB)\b""", RegexOption.IGNORE_CASE).find(raw) ?: return null
+        val num = m.groupValues[1].toDoubleOrNull() ?: return null
+        if (num <= 0.0) return null
+        val unit = m.groupValues[2].uppercase()
+        val mult = when (unit) {
+            "TB" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+            "GB" -> 1024.0 * 1024.0 * 1024.0
+            else -> 1024.0 * 1024.0
+        }
+        val bytes = (num * mult).toLong()
+        return bytes to (formatBytes(bytes) ?: "$num $unit")
+    }
+
+    fun formatBytes(bytes: Long): String? {
+        if (bytes <= 0L) return null
+        return when {
+            bytes >= 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f GB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+            bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.0f MB", bytes.toDouble() / (1024.0 * 1024.0))
+            else -> null
+        }
+    }
+
     fun parseResolution(text: String): Int {
         val l = text.lowercase()
         return when {
@@ -950,10 +1011,21 @@ internal object CloudStreamLinkExtractor {
                         }
                     }
                     val acceptRanges = resp.header("Accept-Ranges").orEmpty()
+                    val contentRange = resp.header("Content-Range").orEmpty()
+                    val totalFromRange = contentRange.substringAfter("/", "").trim().toLongOrNull()?.takeIf { it > 0L }
+                    val contentLen = resp.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 65536L }
+                    val discoveredBytes = link.sizeBytes ?: totalFromRange ?: if (resp.code == 200) contentLen else null
+                    val discoveredLabel = link.sizeLabel ?: discoveredBytes?.let { formatBytes(it) }
                     val seekable = isM3u || resp.code == 206 || acceptRanges.equals("bytes", ignoreCase = true)
                     val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                     val finalHeaders = if (useCustomHeaders) link.headers else mapOf("User-Agent" to CHROME_UA)
-                    link.copy(headers = finalHeaders, isSeekable = seekable, responseMs = elapsed)
+                    link.copy(
+                        headers = finalHeaders,
+                        isSeekable = seekable,
+                        responseMs = elapsed,
+                        sizeBytes = discoveredBytes,
+                        sizeLabel = discoveredLabel
+                    )
                 }
             }.getOrNull()
         }

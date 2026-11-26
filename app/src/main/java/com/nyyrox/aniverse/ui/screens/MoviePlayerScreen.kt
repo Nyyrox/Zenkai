@@ -577,7 +577,7 @@ fun MoviePlayerScreen(
         if (selectedQuality != null) {
             list.find { it.quality.equals(selectedQuality, ignoreCase = true) } ?: list.firstOrNull()
         } else {
-            list.maxByOrNull { it.resolutionNum ?: 0 } ?: list.firstOrNull()
+            com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(list) ?: list.firstOrNull()
         }
     }
     val currentStreamUrl = activeStream?.streamUrl?.ifBlank { streamResult?.streamUrl.orEmpty() } ?: streamResult?.streamUrl.orEmpty()
@@ -598,22 +598,31 @@ fun MoviePlayerScreen(
         } catch (_: Exception) {}
     }
 
-    val subtitleTracks: List<SubtitleTrack> = remember(streamResult, extraTmdbSubtitles) {
+    val subtitleTracks: List<SubtitleTrack> = remember(streamResult, extraTmdbSubtitles, currentServer.label) {
         val isOffline = streamResult?.server == "Offline Download"
-        val mbSubs = streamResult?.subtitles?.map { sub ->
+        val activeSrvLabel = streamResult?.server?.takeIf { it.isNotBlank() && !isOffline } ?: currentServer.label
+        val serverResultSubs = streamResult?.subtitles?.map { sub ->
+            val srcLabel = if (isOffline) {
+                "Downloaded"
+            } else {
+                sub.source?.takeIf { it.isNotBlank() } ?: activeSrvLabel
+            }
             SubtitleTrack(
                 id = sub.id,
                 url = sub.url,
                 language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(sub.language),
                 label = sub.label,
-                isDefault = sub.language.equals("English", ignoreCase = true),
-                source = if (isOffline) "Downloaded" else "MovieBox"
+                isDefault = sub.language.equals("English", ignoreCase = true) && !srcLabel.equals("OpenSubtitles", ignoreCase = true),
+                source = srcLabel
             )
         } ?: emptyList()
-        if (isOffline && mbSubs.isNotEmpty()) {
-            mbSubs.distinctBy { it.url }
+        val nativeServerSubs = serverResultSubs.filter { !it.source.equals("OpenSubtitles", ignoreCase = true) }
+        val fallbackResultSubs = serverResultSubs.filter { it.source.equals("OpenSubtitles", ignoreCase = true) }
+        if (isOffline && serverResultSubs.isNotEmpty()) {
+            serverResultSubs.distinctBy { it.url }
         } else {
-            (mbSubs + extraTmdbSubtitles).distinctBy { it.url }
+            // Strictly prioritize active server captions BEFORE OpenSubtitles
+            (nativeServerSubs + fallbackResultSubs + extraTmdbSubtitles).distinctBy { it.url }
         }
     }
 
@@ -629,10 +638,15 @@ fun MoviePlayerScreen(
 
     val externalQualityTracks = remember(streamResult?.streams, selectedQuality, currentStreamUrl) {
         (streamResult?.streams ?: emptyList()).map { s ->
+            val sizeText = s.sizeLabel ?: s.size?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
             CinePlayerQualityOption(
                 id = s.quality,
-                label = s.quality + (s.sizeLabel?.let { " ($it)" } ?: ""),
-                isSelected = (selectedQuality != null && s.quality.equals(selectedQuality, ignoreCase = true)) || (currentStreamUrl == s.streamUrl)
+                label = s.quality + (sizeText?.let { " ($it)" } ?: ""),
+                isSelected = (selectedQuality != null && s.quality.equals(selectedQuality, ignoreCase = true)) || (currentStreamUrl == s.streamUrl),
+                streamUrl = s.streamUrl,
+                resolutionNum = s.resolutionNum,
+                sizeLabel = sizeText,
+                sizeBytes = s.size
             )
         }
     }

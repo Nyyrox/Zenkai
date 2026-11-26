@@ -430,7 +430,10 @@ data class CinePlayerQualityOption(
     val id: String,
     val label: String,
     val isSelected: Boolean = false,
-    val streamUrl: String? = null
+    val streamUrl: String? = null,
+    val resolutionNum: Int? = null,
+    val sizeLabel: String? = null,
+    val sizeBytes: Long? = null
 )
 
 data class CaptionCustomization(
@@ -1037,6 +1040,111 @@ fun CinePlayerView(
     var hasUserSelectedAudioInSession by remember(streamUrl) { mutableStateOf(false) }
     var preferredQualityHeight by remember { mutableIntStateOf(0) }
     var hasLoadedPreferences by remember { mutableStateOf(false) }
+
+    // Automatic buffer-triggered quality step-down for slow streams & low-end devices
+    var autoLoweredUrls by remember(title, episode, season, serverName) { mutableStateOf<Set<String>>(emptySet()) }
+    var rebufferTimestamps by remember(streamUrl) { mutableStateOf<List<Long>>(emptyList()) }
+    var hasSteppedDownCurrentUrl by remember(streamUrl) { mutableStateOf(false) }
+    val latestExternalQualities by rememberUpdatedState(externalQualityTracks)
+    val latestQualityTracks by rememberUpdatedState(qualityTracks)
+    val latestOnSelectQualityTrack by rememberUpdatedState(onSelectQualityTrack)
+    val latestSniffedStream by rememberUpdatedState(sniffedStream)
+
+    fun parseHeightNum(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val low = text.lowercase(Locale.US)
+        if (low.contains("4k") || low.contains("2160")) return 2160
+        if (low.contains("1440")) return 1440
+        if (low.contains("1080")) return 1080
+        if (low.contains("720")) return 720
+        if (low.contains("480")) return 480
+        if (low.contains("360")) return 360
+        return Regex("""(\d{3,4})p""").find(low)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    LaunchedEffect(isBuffering, hasStartedPlayback) {
+        if (isBuffering && hasStartedPlayback) {
+            val now = System.currentTimeMillis()
+            rebufferTimestamps = (rebufferTimestamps.filter { now - it <= 25_000L } + now)
+        }
+    }
+
+    LaunchedEffect(isBuffering, isPlaying, exoPlayer, streamUrl, hasSteppedDownCurrentUrl, rebufferTimestamps.size) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (!isBuffering || !isPlaying || isTrailerMode || hasSteppedDownCurrentUrl) return@LaunchedEffect
+        if (engineMode != PlayerEngineMode.NATIVE_EXO || isPartyGuest) return@LaunchedEffect
+
+        val frequentRebuffers = rebufferTimestamps.size >= 3
+        if (!frequentRebuffers) {
+            delay(6_500L)
+            if (!isBuffering || !player.playWhenReady || hasSteppedDownCurrentUrl) return@LaunchedEffect
+        }
+
+        val currentPlayUrl = latestSniffedStream?.streamUrl ?: streamUrl
+        val extOpts = latestExternalQualities
+        val selectExt = latestOnSelectQualityTrack
+        if (extOpts.size > 1 && selectExt != null) {
+            val curOpt = extOpts.firstOrNull { it.isSelected || (it.streamUrl != null && it.streamUrl == currentPlayUrl) }
+            val curRes = curOpt?.resolutionNum ?: parseHeightNum(curOpt?.id) ?: 1080
+            val curSize = curOpt?.sizeBytes ?: Long.MAX_VALUE
+            val candidates = extOpts.filter { opt ->
+                opt.id != curOpt?.id &&
+                    (opt.streamUrl == null || (opt.streamUrl != currentPlayUrl && opt.streamUrl !in autoLoweredUrls))
+            }
+            val strictlyLower = candidates
+                .filter { (it.resolutionNum ?: parseHeightNum(it.id) ?: 0) < curRes }
+                .sortedWith(
+                    compareByDescending<CinePlayerQualityOption> { it.resolutionNum ?: parseHeightNum(it.id) ?: 0 }
+                        .thenBy { it.sizeBytes ?: Long.MAX_VALUE }
+                )
+                .firstOrNull()
+            val lighterSameRes = candidates
+                .filter { (it.resolutionNum ?: parseHeightNum(it.id) ?: curRes) <= curRes && (it.sizeBytes ?: Long.MAX_VALUE) < (curSize * 0.78).toLong() }
+                .minByOrNull { it.sizeBytes ?: Long.MAX_VALUE }
+            val nextOpt = strictlyLower ?: lighterSameRes
+            if (nextOpt != null) {
+                hasSteppedDownCurrentUrl = true
+                autoLoweredUrls = autoLoweredUrls + currentPlayUrl
+                if (player.currentPosition > 1000L) streamChangeResumeMs = player.currentPosition
+                val note = "Buffering · Adjusting to ${nextOpt.id}"
+                resumeToastText = note
+                scope.launch {
+                    delay(3200)
+                    if (resumeToastText == note) resumeToastText = null
+                }
+                selectExt(nextOpt)
+                return@LaunchedEffect
+            }
+        }
+
+        val hlsTracks = latestQualityTracks
+        if (hlsTracks.size > 1) {
+            val curH = player.videoSize.height.takeIf { it > 0 }
+                ?: hlsTracks.firstOrNull { it.isSelected }?.height
+                ?: 1080
+            val nextH = when {
+                curH > 1080 -> 1080
+                curH > 720 -> 720
+                curH > 480 -> 480
+                else -> 360
+            }
+            if (nextH < curH) {
+                hasSteppedDownCurrentUrl = true
+                preferredQualityHeight = nextH
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .setMaxVideoSize(Int.MAX_VALUE, nextH)
+                    .build()
+                val note = "Buffering · Adjusting quality to ${nextH}p"
+                resumeToastText = note
+                scope.launch {
+                    delay(3200)
+                    if (resumeToastText == note) resumeToastText = null
+                }
+            }
+        }
+    }
     var selectedSubSeason by remember(season) { mutableIntStateOf(season) }
     var selectedSubEpisode by remember(episode) { mutableIntStateOf(episode) }
     var subSyncMs by remember { mutableLongStateOf(0L) }
@@ -1254,25 +1362,31 @@ fun CinePlayerView(
         selectedSubSeason = season
         selectedSubEpisode = episode
 
-        // 2. Find best candidate from externalSubtitles (prioritizing active server captions) or fetch directly
+        // 2. Find best candidate from externalSubtitles (strictly prioritizing active server captions first) or fetch directly
         val activeServer = serverName.lowercase(Locale.US)
-        var candidateTrack = externalSubtitles.firstOrNull {
-            (it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)) &&
-            activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer)
-        } ?: externalSubtitles.firstOrNull {
-            (it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)) &&
-            (it.source.startsWith("Direct") || it.source == "Anikoto" || it.source == "FlixCloud" || it.source == "ACDN" || it.source == "MegaPlay" || it.source == "Vidstream")
-        } ?: externalSubtitles.firstOrNull {
-            it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)
-        } ?: externalSubtitles.firstOrNull {
-            (it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)) &&
-            activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer)
-        } ?: externalSubtitles.firstOrNull {
-            (it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)) &&
-            (it.source.startsWith("Direct") || it.source == "Anikoto" || it.source == "FlixCloud" || it.source == "ACDN" || it.source == "MegaPlay" || it.source == "Vidstream")
-        } ?: externalSubtitles.firstOrNull {
-            it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)
-        } ?: externalSubtitles.firstOrNull()
+        fun isActiveServerSub(tr: SubtitleTrack): Boolean {
+            val s = tr.source.lowercase(Locale.US)
+            if (s == "opensubtitles" || s.isBlank()) return false
+            return (activeServer.isNotBlank() && s.contains(activeServer)) ||
+                s == "downloaded" || s.startsWith("direct") || s == "moviebox" ||
+                s == "flixcloud" || s == "acdn" || s == "anikoto" || s == "megaplay" || s == "vidstream" ||
+                s == "hdhub4u" || s == "moviesdrive" || s == "bollyflix" || s == "rogmovies"
+        }
+        fun matchesLang(tr: SubtitleTrack, lang: String): Boolean =
+            tr.language.equals(lang, ignoreCase = true) || tr.label.contains(lang, ignoreCase = true)
+
+        fun pickPrioritySub(list: List<SubtitleTrack>): SubtitleTrack? =
+            list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) && matchesLang(it, preferredSubLanguage) }
+                ?: list.firstOrNull { isActiveServerSub(it) && matchesLang(it, preferredSubLanguage) }
+                ?: list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) && matchesLang(it, "English") }
+                ?: list.firstOrNull { isActiveServerSub(it) && matchesLang(it, "English") }
+                ?: list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) }
+                ?: list.firstOrNull { isActiveServerSub(it) }
+                ?: list.firstOrNull { matchesLang(it, preferredSubLanguage) }
+                ?: list.firstOrNull { matchesLang(it, "English") }
+                ?: list.firstOrNull()
+
+        var candidateTrack = pickPrioritySub(externalSubtitles)
 
         if (!isTrailerMode && candidateTrack == null && (anilistId > 0 || tmdbId > 0 || title.isNotBlank())) {
             captionPlayStatus = CaptionPlayStatus.DOWNLOADING
@@ -1288,23 +1402,7 @@ fun CinePlayerView(
                     tmdbId = tmdbId,
                     imdbId = imdbId
                 )
-                candidateTrack = fetched.firstOrNull {
-                    (it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)) &&
-                    activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer)
-                } ?: fetched.firstOrNull {
-                    (it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)) &&
-                    (it.source.startsWith("Direct") || it.source == "Anikoto" || it.source == "FlixCloud" || it.source == "ACDN" || it.source == "MegaPlay" || it.source == "Vidstream")
-                } ?: fetched.firstOrNull {
-                    it.language.equals(preferredSubLanguage, ignoreCase = true) || it.label.contains(preferredSubLanguage, ignoreCase = true)
-                } ?: fetched.firstOrNull {
-                    (it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)) &&
-                    activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer)
-                } ?: fetched.firstOrNull {
-                    (it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)) &&
-                    (it.source.startsWith("Direct") || it.source == "Anikoto" || it.source == "FlixCloud" || it.source == "ACDN" || it.source == "MegaPlay" || it.source == "Vidstream")
-                } ?: fetched.firstOrNull {
-                    it.language.equals("English", ignoreCase = true) || it.label.contains("English", ignoreCase = true)
-                } ?: fetched.firstOrNull()
+                candidateTrack = pickPrioritySub(fetched)
             } catch (_: Exception) {}
         }
 
@@ -1558,7 +1656,9 @@ fun CinePlayerView(
             val isMovieBoxStream = streamHost.contains("hakunaymatata") || streamHost.contains("aoneroom") ||
                     streamUrl.contains("hakunaymatata") || streamUrl.contains("aoneroom") ||
                     stream.streamUrl.contains("hakunaymatata") || stream.streamUrl.contains("aoneroom")
+            val hasExplicitMbReferer = !stream.headers["Referer"].isNullOrBlank() || !headers["Referer"].isNullOrBlank()
             val isWebMb = isMovieBoxStream && (
+                    hasExplicitMbReferer ||
                     streamHost.contains("bcdnxw") || streamHost.contains("hakunaymatata.com/bt") ||
                     streamUrl.contains("bcdnxw") || streamUrl.contains("hakunaymatata.com/bt") ||
                     stream.streamUrl.contains("bcdnxw") || stream.streamUrl.contains("hakunaymatata.com/bt") ||
@@ -1627,13 +1727,13 @@ fun CinePlayerView(
             )
             val extractorsFactory = ZenkaiPlayerEngine.createExtractorsFactory()
 
-            // High-speed CloudStream-tuned LoadControl + backBuffer + SeekParameters
+            // CloudStream-tuned LoadControl + adaptive TrackSelector + balanced initial bitrate
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 15_000,
                     /* maxBufferMs = */ 50_000,
-                    /* bufferForPlaybackMs = */ 350,
-                    /* bufferForPlaybackAfterRebufferMs = */ 750
+                    /* bufferForPlaybackMs = */ 500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_500
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(30_000, true)
@@ -1641,7 +1741,7 @@ fun CinePlayerView(
 
             val renderersFactory = ZenkaiPlayerEngine.createRenderersFactory(context)
             val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(12_000_000L)
+                .setInitialBitrateEstimate(4_500_000L)
                 .build()
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context, renderersFactory)
@@ -1766,14 +1866,13 @@ fun CinePlayerView(
                 }
 
             if (adopted == null) {
+                val trackParamsBuilder = player.trackSelectionParameters.buildUpon()
+                    .setMaxVideoSize(1920, if (preferredQualityHeight > 0) preferredQualityHeight else 1080)
                 if (!isTrailerMode) {
-                    // Initialize audio track selection preference based on dub/sub mode
                     val initialAudioLang = if (isDub) "en" else "ja"
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setPreferredAudioLanguage(initialAudioLang)
-                        .build()
+                    trackParamsBuilder.setPreferredAudioLanguage(initialAudioLang)
                 }
+                player.trackSelectionParameters = trackParamsBuilder.build()
 
                 player.setMediaSource(buildPlayableSource(mediaItem, dataSourceFactory, isHlsStream))
                 player.setPlaybackSpeed(1.0f)
@@ -4371,11 +4470,13 @@ CxPillIcon(
                     val builder = p.trackSelectionParameters.buildUpon()
                     if (track.height <= 0 || track.groupIndex < 0) {
                         builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                            .setMaxVideoSize(1920, 1080)
                     } else {
                         val group = p.currentTracks.groups[track.groupIndex]
-                        builder.setOverrideForType(
-                            TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
-                        )
+                        builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                            .setOverrideForType(
+                                TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
+                            )
                     }
                     p.trackSelectionParameters = builder.build()
                 }
@@ -4535,7 +4636,7 @@ CxPillIcon(
         }
     }
 
-    val availableExternal = remember(externalSubtitles, searchedSubtitles, subtitleTracks, selectedSubSeason, selectedSubEpisode, season, episode) {
+    val availableExternal = remember(externalSubtitles, searchedSubtitles, subtitleTracks, selectedSubSeason, selectedSubEpisode, season, episode, serverName) {
         val base = if (selectedSubEpisode == episode && selectedSubSeason == season) {
             (externalSubtitles + searchedSubtitles).distinctBy { it.url }
         } else {
@@ -4553,13 +4654,24 @@ CxPillIcon(
                 )
             }
         } else emptyList()
-        (base + embeddedAsTracks).distinctBy { it.url }
+        val srvLow = serverName.lowercase(Locale.US)
+        (base + embeddedAsTracks).distinctBy { it.url }.sortedBy { tr ->
+            val srcLow = tr.source.lowercase(Locale.US)
+            when {
+                srvLow.isNotBlank() && srcLow.contains(srvLow) -> 0
+                srcLow == "downloaded" -> 0
+                srcLow != "opensubtitles" && srcLow != "embedded" -> 1
+                srcLow == "embedded" -> 2
+                else -> 3
+            }
+        }
     }
 
     // Modern Subtitles Selector Modal (Image 1)
     if (showCaptionModal) {
         CxSubtitlesModal(
             availableSubtitles = availableExternal,
+            serverName = serverName,
             isCaptionsEnabled = isCaptionsEnabled,
             activeCaptionTitle = activeCaptionTitle,
             activeSubtitleUrl = activeLoadedSubtitleUrl,
@@ -5523,6 +5635,10 @@ private fun PlayerSettingsModal(
                             }
                             externalQualityTracks.forEach { track ->
                                 val isSelected = track.isSelected
+                                val displayTitle = track.label.replace(Regex("""\s*\([^)]*(?:MB|GB|TB)[^)]*\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+                                val storageBadge = track.sizeLabel
+                                    ?: track.sizeBytes?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
+                                    ?: Regex("""\(([^)]*(?:MB|GB|TB))\)""", RegexOption.IGNORE_CASE).find(track.label)?.groupValues?.get(1)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -5536,14 +5652,36 @@ private fun PlayerSettingsModal(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = track.label,
-                                        color = if (isSelected) OttPrimary else Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayTitle.ifBlank { track.id },
+                                            color = if (isSelected) OttPrimary else Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!storageBadge.isNullOrBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0x1AFFFFFF))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = storageBadge,
+                                                    color = if (isSelected) OttPrimary else Color(0xFFCBD5E1),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
@@ -5560,6 +5698,9 @@ private fun PlayerSettingsModal(
                                 val isAutoMode = qualityTracks.none { it.isSelected }
                                 qualityTracks.forEach { track ->
                                     val isSelected = !isAutoMode && track.isSelected
+                                    val mbpsLabel = if (track.bitrate > 0) {
+                                        String.format(Locale.US, "%.1f Mbps", track.bitrate / 1_000_000.0)
+                                    } else null
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -5579,8 +5720,21 @@ private fun PlayerSettingsModal(
                                             fontSize = 14.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                         )
-                                        if (isSelected) {
-                                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (mbpsLabel != null) {
+                                                Text(
+                                                    text = mbpsLabel,
+                                                    color = Color(0xFF94A3B8),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                            if (isSelected) {
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -6956,6 +7110,7 @@ private fun CxToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> 
 @Composable
 private fun CxSubtitlesModal(
     availableSubtitles: List<SubtitleTrack>,
+    serverName: String = "",
     isCaptionsEnabled: Boolean,
     activeCaptionTitle: String,
     activeSubtitleUrl: String?,
@@ -6971,11 +7126,30 @@ private fun CxSubtitlesModal(
     onDismiss: () -> Unit,
     anchor: Rect? = null
 ) {
-    val groups = remember(availableSubtitles) {
+    val groups = remember(availableSubtitles, serverName) {
+        val srvLow = serverName.lowercase(Locale.US)
         availableSubtitles
             .groupBy { SubtitleRepository.normalizeLanguage(it.language) }
+            .mapValues { (_, list) ->
+                list.sortedBy { tr ->
+                    val srcLow = tr.source.lowercase(Locale.US)
+                    when {
+                        srvLow.isNotBlank() && srcLow.contains(srvLow) -> 0
+                        srcLow == "downloaded" -> 0
+                        srcLow != "opensubtitles" && srcLow != "embedded" -> 1
+                        srcLow == "embedded" -> 2
+                        else -> 3
+                    }
+                }
+            }
             .toList()
-            .sortedWith(compareByDescending<Pair<String, List<SubtitleTrack>>> { it.first == "English" }.thenBy { it.first })
+            .sortedWith(
+                compareByDescending<Pair<String, List<SubtitleTrack>>> { (_, list) ->
+                    srvLow.isNotBlank() && list.any { it.source.lowercase(Locale.US).contains(srvLow) }
+                }
+                    .thenByDescending { it.first == "English" }
+                    .thenBy { it.first }
+            )
     }
     val activeLang = availableSubtitles
         .firstOrNull { isCaptionsEnabled && it.url == activeSubtitleUrl }

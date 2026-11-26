@@ -165,7 +165,8 @@ data class MovieSubtitle(
     val id: String,
     val label: String,
     val language: String,
-    val url: String
+    val url: String,
+    val source: String? = null
 )
 
 data class MovieStreamResult(
@@ -209,4 +210,26 @@ data class MovieHistoryItem(
 
     val backdropUrl: String?
         get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+}
+
+/**
+ * Selects a balanced starting stream for Auto mode:
+ * avoids heavyweight 4K (2160p) and multi-GB bloated files by default so low-end
+ * devices and slower connections start cleanly at 1080p/720p while keeping 4K
+ * selectable manually and allowing playback buffer step-down.
+ */
+fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
+    if (streams.isEmpty()) return null
+    val non4k = streams.filter { (it.resolutionNum ?: 1080) <= 1080 }
+    val pool = non4k.ifEmpty { streams }
+    return pool.minWithOrNull(
+        compareBy<MovieStream>(
+            // Prefer reasonable bitrates/sizes (<= 2.4 GB or unknown size/HLS) before multi-GB raw rips
+            { if (it.format.equals("hls", ignoreCase = true) || it.size == null || it.size <= 2_400_000_000L) 0 else 1 },
+            // Prefer highest resolution within pool (e.g. 1080 -> 720 -> 480 -> 360)
+            { -(it.resolutionNum ?: 1080) },
+            // Prefer lighter/faster encode when multiple variants share the same resolution
+            { it.size ?: Long.MAX_VALUE }
+        )
+    ) ?: streams.firstOrNull()
 }

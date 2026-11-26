@@ -429,20 +429,23 @@ fun PlayerScreen(
     ) {
         val streams = res.streams
         val picked = (if (preferredQual != null) streams.find { it.quality.equals(preferredQual, ignoreCase = true) } else null)
-            ?: streams.maxByOrNull { it.resolutionNum ?: 0 }
+            ?: com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(streams)
             ?: streams.firstOrNull()
         val chosenUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
         val chosenHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
-        val subs = res.subtitles.map { s ->
+        val rawSubs = res.subtitles.map { s ->
+            val src = s.source?.takeIf { it.isNotBlank() } ?: serverLabel
             com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
                 id = s.id,
                 url = s.url,
                 language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
                 label = s.label,
-                isDefault = s.language.equals("English", ignoreCase = true),
-                source = serverLabel
+                isDefault = s.language.equals("English", ignoreCase = true) && !src.equals("OpenSubtitles", ignoreCase = true),
+                source = src
             )
         }
+        val subs = rawSubs.filter { !it.source.equals("OpenSubtitles", ignoreCase = true) } +
+            rawSubs.filter { it.source.equals("OpenSubtitles", ignoreCase = true) }
         val prov = com.nyyrox.aniverse.data.Provider(
             serverKey,
             serverLabel,
@@ -2086,10 +2089,15 @@ fun PlayerScreen(
                         },
                         externalQualityTracks = remember(tmdbMovieResult?.streams, selectedTmdbQuality, activeStreamUrl) {
                             (tmdbMovieResult?.streams ?: emptyList()).map { s ->
+                                val sizeText = s.sizeLabel ?: s.size?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
                                 com.nyyrox.aniverse.player.CinePlayerQualityOption(
                                     id = s.quality,
-                                    label = s.quality + (s.sizeLabel?.let { " ($it)" } ?: ""),
-                                    isSelected = (selectedTmdbQuality != null && s.quality.equals(selectedTmdbQuality, ignoreCase = true)) || (activeStreamUrl == s.streamUrl)
+                                    label = s.quality + (sizeText?.let { " ($it)" } ?: ""),
+                                    isSelected = (selectedTmdbQuality != null && s.quality.equals(selectedTmdbQuality, ignoreCase = true)) || (activeStreamUrl == s.streamUrl),
+                                    streamUrl = s.streamUrl,
+                                    resolutionNum = s.resolutionNum,
+                                    sizeLabel = sizeText,
+                                    sizeBytes = s.size
                                 )
                             }
                         },

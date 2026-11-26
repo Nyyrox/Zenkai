@@ -79,26 +79,50 @@ internal object CloudStreamMovieProviders {
             ?: resolveImdbId(tmdbId, targetType)
             ?: return@withContext null
 
-        val order: List<Pair<String, suspend () -> List<ExtractedVideoLink>>> = listOf(
-            "hdhub4u" to { resolveHdHub4u(resolvedImdb, targetType, season, episode, title) },
-            "moviesdrive" to { resolveMoviesDrive(resolvedImdb, targetType, season, episode, title) },
-            "bollyflix" to { resolveBollyflix(resolvedImdb, targetType, season, episode, title) },
-            "rogmovies" to { resolveRogOrVega(resolvedImdb, targetType, season, episode, title) }
-        )
+        val tier1 = coroutineScope {
+            listOf(
+                async {
+                    "hdhub4u" to runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(14000L) {
+                            resolveHdHub4u(resolvedImdb, targetType, season, episode, title)
+                        }.orEmpty()
+                    }.getOrDefault(emptyList())
+                },
+                async {
+                    "moviesdrive" to runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(14000L) {
+                            resolveMoviesDrive(resolvedImdb, targetType, season, episode, title)
+                        }.orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+            ).awaitAll()
+        }
+        for ((srvId, links) in tier1) {
+            val res = buildResult(srvId, tmdbId, targetType, season, episode, title ?: "Playing", resolvedImdb, links)
+            if (res != null && res.success && res.streams.isNotEmpty()) return@withContext res
+        }
 
-        for ((srvId, resolver) in order) {
-            val links = runCatching { resolver() }.getOrDefault(emptyList())
-            val res = buildResult(
-                serverId = srvId,
-                tmdbId = tmdbId,
-                targetType = targetType,
-                season = season,
-                episode = episode,
-                title = title ?: "Playing",
-                imdbId = resolvedImdb,
-                links = links
-            )
-            if (res != null) return@withContext res
+        val tier2 = coroutineScope {
+            listOf(
+                async {
+                    "bollyflix" to runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(15000L) {
+                            resolveBollyflix(resolvedImdb, targetType, season, episode, title)
+                        }.orEmpty()
+                    }.getOrDefault(emptyList())
+                },
+                async {
+                    "rogmovies" to runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(15000L) {
+                            resolveRogOrVega(resolvedImdb, targetType, season, episode, title)
+                        }.orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+            ).awaitAll()
+        }
+        for ((srvId, links) in tier2) {
+            val res = buildResult(srvId, tmdbId, targetType, season, episode, title ?: "Playing", resolvedImdb, links)
+            if (res != null && res.success && res.streams.isNotEmpty()) return@withContext res
         }
         null
     }
@@ -200,6 +224,8 @@ internal object CloudStreamMovieProviders {
         if (cNorm == qNorm || cNorm.startsWith("$qNorm ") || qNorm.startsWith("$cNorm ")) return true
         val qTokens = qNorm.split(" ").filter { it.length > 1 }.toSet()
         val cTokens = cNorm.split(" ").filter { it.length > 1 }.toSet()
+        // Prevent single-word queries (e.g. "Farzi") from falsely matching unrelated titles ("Ek Farzi Love Story")
+        if (qTokens.size == 1 && cTokens.size > 1) return false
         if (qTokens.isEmpty() || cTokens.isEmpty()) return cNorm.contains(qNorm)
         val overlap = qTokens.intersect(cTokens).size.toFloat() / qTokens.size.toFloat()
         return overlap >= 0.75f
@@ -286,8 +312,8 @@ internal object CloudStreamMovieProviders {
                 } else {
                     if (!targetSeasonRegex.containsMatchIn(pageTitle)) continue
 
-                    val node: Element? = doc.select("h3, h4, h5, p").firstOrNull { epRegex.containsMatchIn(it.text()) }
-                    if (node != null) {
+                    val nodes = doc.select("h3, h4, h5, p").filter { epRegex.containsMatchIn(it.text()) }
+                    for (node in nodes.take(4)) {
                         node.select("a[href]").map { it.attr("abs:href") }.filter { isSupportedHost(it) }
                             .forEach { if (it !in candidateHrefs) candidateHrefs += it }
                         var sib = node.nextElementSibling()
@@ -356,11 +382,12 @@ internal object CloudStreamMovieProviders {
 
         suspend fun searchMoviesDrive(query: String, requireTitleMatch: Boolean): List<String> {
             val searchRaw = CloudStreamLinkExtractor.httpGet(
-                "$base/search.php?q=${URLEncoder.encode(query, "UTF-8")}",
+                "$base/search.php?q=${URLEncoder.encode(query, "UTF-8")}&per_page=20",
                 referer = "$base/"
             ) ?: return emptyList()
             val hits = runCatching { JSONObject(searchRaw).optJSONArray("hits") }.getOrNull()
                 ?: return emptyList()
+            val normClean = normalizeTitleForMatch(cleanTitle)
             val scoredPosts = mutableListOf<Pair<Int, String>>()
             for (i in 0 until hits.length()) {
                 val docObj = hits.optJSONObject(i)?.optJSONObject("document") ?: continue
@@ -376,6 +403,8 @@ internal object CloudStreamMovieProviders {
                 if (perm.isBlank()) continue
                 val full = if (perm.startsWith("http")) perm else "$base/${perm.trimStart('/')}"
                 var score = 0
+                val pNorm = normalizeTitleForMatch(postTitle)
+                if (normClean.isNotBlank() && (pNorm == normClean || pNorm.startsWith("$normClean "))) score += 25
                 if (titleClean.isNotBlank() && postTitle.contains(titleClean, ignoreCase = true)) score += 10
                 if (cleanTitle.isNotBlank() && postTitle.contains(cleanTitle, ignoreCase = true)) score += 8
                 if (type == "tv" && Regex("""(?i)(?:Season\s*0*$season|S0*$season)\b""").containsMatchIn(postTitle)) score += 6
@@ -383,6 +412,8 @@ internal object CloudStreamMovieProviders {
             }
             return scoredPosts.sortedByDescending { it.first }.map { it.second }
         }
+
+        val sizeHints = mutableMapOf<String, Pair<Long, String>>()
 
         suspend fun collectMdriveHosts(posts: List<String>, requireTitleCheck: Boolean): List<String> {
             val mdriveHostLinks = mutableListOf<String>()
@@ -402,34 +433,57 @@ internal object CloudStreamMovieProviders {
                     val sPad = season.toString().padStart(2, '0')
                     val ePad = episode.toString().padStart(2, '0')
                     val sRegex = Regex("""(?i)(?:Season\s*0*$season|S$sPad)\b""")
-                    val eRegex = Regex("""(?i)\bEp(?:isode)?\s*(?:0*$episode|$ePad)\b""")
+                    val eRegex = Regex("""(?i)\b(?:Ep|Episode)?\s*(?:0*$episode|$ePad)\b|\bEP?0*$episode\b""")
                     val anyEpRegex = Regex("""(?i)\bEp(?:isode)?\s*\d+\b""")
-                    val entries = doc.select("h5").filter { sRegex.containsMatchIn(it.text()) }
-                    for (entry in entries.take(4)) {
-                        var seasonPageUrl = entry.nextElementSibling()?.selectFirst("a[href]")?.attr("abs:href")
-                            ?: continue
-                        if (seasonPageUrl.contains("hubcloud.ist", ignoreCase = true)) {
-                            val latestHc = CloudStreamLinkExtractor.getDynamicBaseUrl("hubcloud", "https://hubcloud.mov")
-                            seasonPageUrl = seasonPageUrl.replaceFirst(Regex("""(?i)https?://[^/]+"""), latestHc)
+                    // Prefer Single Episode links over full-season Zip packs
+                    val candidates = doc.select("h5").filter { sRegex.containsMatchIn(it.text()) }
+                        .mapNotNull { entry ->
+                            var anchor = entry.nextElementSibling()?.selectFirst("a[href]")
+                            if (anchor == null) anchor = entry.selectFirst("a[href]")
+                            val href = anchor?.attr("abs:href")?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                            val aText = (anchor?.text().orEmpty() + " " + entry.text()).lowercase()
+                            val isZipOnly = aText.contains("zip") && !aText.contains("single") && !aText.contains("episode")
+                            val epHintSize = CloudStreamLinkExtractor.parseSizeInfo(entry.text())
+                            Triple(isZipOnly, href, epHintSize)
                         }
-                        val sHtml = CloudStreamLinkExtractor.httpGet(seasonPageUrl, referer = postUrl) ?: continue
-                        val sDoc = Jsoup.parse(sHtml, seasonPageUrl)
-                        val epHeader = sDoc.select("h5, span").firstOrNull { eRegex.containsMatchIn(it.text()) }
-                        var sib = epHeader?.nextElementSibling()
-                        var count = 0
-                        while (sib != null && count < 6) {
-                            val sibText = sib.text()
-                            if (anyEpRegex.containsMatchIn(sibText) || Regex("""(?i)\bSeason\s*\d+\b""").containsMatchIn(sibText)) {
-                                break
+                        .filterNot { it.first }
+                        .take(4)
+
+                    val resolved = candidates.map { (_, rawSeasonUrl, epHintSize) ->
+                        async {
+                            var seasonPageUrl = rawSeasonUrl
+                            if (seasonPageUrl.contains("hubcloud.ist", ignoreCase = true)) {
+                                val latestHc = CloudStreamLinkExtractor.getDynamicBaseUrl("hubcloud", "https://hubcloud.mov")
+                                seasonPageUrl = seasonPageUrl.replaceFirst(Regex("""(?i)https?://[^/]+"""), latestHc)
                             }
-                            sib.select("a[href]")
-                                .map { it.attr("abs:href") }
-                                .filter { isSupportedHost(it) }
-                                .forEach { if (it !in mdriveHostLinks) mdriveHostLinks += it }
-                            sib = sib.nextElementSibling()
-                            count++
+                            val sHtml = CloudStreamLinkExtractor.httpGet(seasonPageUrl, referer = postUrl) ?: return@async emptyList()
+                            val sDoc = Jsoup.parse(sHtml, seasonPageUrl)
+                            val epHeaders = sDoc.select("h5, h4, span").filter { eRegex.containsMatchIn(it.text()) }
+                            val found = mutableListOf<String>()
+                            for (epHeader in epHeaders) {
+                                val epSz = CloudStreamLinkExtractor.parseSizeInfo(epHeader.text()) ?: epHintSize
+                                var sib = epHeader.nextElementSibling()
+                                var count = 0
+                                while (sib != null && count < 6) {
+                                    val sibText = sib.text()
+                                    if (anyEpRegex.containsMatchIn(sibText) || Regex("""(?i)\bSeason\s*\d+\b""").containsMatchIn(sibText)) {
+                                        break
+                                    }
+                                    sib.select("a[href]")
+                                        .map { it.attr("abs:href") }
+                                        .filter { isSupportedHost(it) }
+                                        .forEach { linkUrl ->
+                                            if (epSz != null) sizeHints[linkUrl] = epSz
+                                            if (linkUrl !in found) found += linkUrl
+                                        }
+                                    sib = sib.nextElementSibling()
+                                    count++
+                                }
+                            }
+                            found
                         }
-                    }
+                    }.awaitAll().flatten()
+                    resolved.forEach { if (it !in mdriveHostLinks) mdriveHostLinks += it }
                 }
                 if (mdriveHostLinks.size >= 8) break
             }
@@ -451,8 +505,11 @@ internal object CloudStreamMovieProviders {
 
         mdriveHostLinks.distinct().take(8).map { link ->
             async {
+                val hint = sizeHints[link]
                 kotlinx.coroutines.withTimeoutOrNull(20000L) {
-                    CloudStreamLinkExtractor.extractAny("MoviesDrive", link, base)
+                    CloudStreamLinkExtractor.extractAny("MoviesDrive", link, base).map { v ->
+                        if (hint != null && v.sizeLabel.isNullOrBlank()) v.copy(sizeBytes = v.sizeBytes ?: hint.first, sizeLabel = hint.second) else v
+                    }
                 }.orEmpty()
             }
         }.awaitAll().flatten()
@@ -555,6 +612,8 @@ internal object CloudStreamMovieProviders {
             return href
         }
 
+        val sizeHints = mutableMapOf<String, Pair<Long, String>>()
+
         suspend fun collectBollyflixLinks(posts: List<String>, requireTitleCheck: Boolean): List<String> {
             val streamLinks = mutableListOf<String>()
             for (postUrl in posts) {
@@ -565,15 +624,16 @@ internal object CloudStreamMovieProviders {
                 val pageTitle = postDoc.selectFirst("h1")?.text().orEmpty() + " " + postDoc.title()
                 if (requireTitleCheck && !titlesLooselyMatch(pageTitle, cleanTitle)) continue
 
-                val tags = "div.thecontent h5, div.thecontent h4, div.post-single-content h5, div.post-single-content h4, div.entry-content h5, div.entry-content h4, article h5, article h4"
+                val tags = "div.thecontent h5, div.thecontent h4, div.thecontent h3, div.post-single-content h5, div.post-single-content h4, div.post-single-content h3, div.entry-content h5, div.entry-content h4, div.entry-content h3, article h5, article h4"
                 val entries = postDoc.select(tags).filter { el ->
                     val t = el.text()
-                    resRegex.matches(t) && !t.contains("Download", ignoreCase = true) && !t.contains("Trailer", ignoreCase = true)
-                }.take(4)
+                    resRegex.containsMatchIn(t) && !t.contains("Download", ignoreCase = true) && !t.contains("Trailer", ignoreCase = true)
+                }.take(6)
 
-                var candidateHrefs: List<String> = if (entries.isNotEmpty()) {
+                var candidateHrefs: List<Pair<String, Pair<Long, String>?>> = if (entries.isNotEmpty()) {
                     entries.map { entry ->
                         async {
+                            val entrySize = CloudStreamLinkExtractor.parseSizeInfo(entry.text())
                             kotlinx.coroutines.withTimeoutOrNull(15000L) {
                                 var href = entry.selectFirst("a[href]")?.attr("abs:href")
                                 if (href.isNullOrBlank()) {
@@ -591,7 +651,7 @@ internal object CloudStreamMovieProviders {
                                     }
                                 }
                                 val targetHref = href ?: return@withTimeoutOrNull null
-                                decodeSidexfee(targetHref)
+                                decodeSidexfee(targetHref) to entrySize
                             }
                         }
                     }.awaitAll().filterNotNull()
@@ -599,40 +659,49 @@ internal object CloudStreamMovieProviders {
                     // CSX fallback: a.maxbutton-download-links, a.dl, a.btnn
                     postDoc.select("a.maxbutton-download-links, a.dl, a.btnn")
                         .filter { el -> !el.text().contains("Zip", ignoreCase = true) }
-                        .take(4)
+                        .take(5)
                         .map { el ->
                             async {
                                 kotlinx.coroutines.withTimeoutOrNull(15000L) {
                                     val raw = el.attr("abs:href")
-                                    if (raw.startsWith("http")) decodeSidexfee(raw) else null
+                                    val sz = CloudStreamLinkExtractor.parseSizeInfo(el.text())
+                                    if (raw.startsWith("http")) decodeSidexfee(raw) to sz else null
                                 }
                             }
                         }.awaitAll().filterNotNull()
                 }
 
                 if (type == "movie") {
-                    candidateHrefs.forEach { if (it !in streamLinks) streamLinks += it }
+                    candidateHrefs.forEach { (u, sz) ->
+                        if (sz != null) sizeHints[u] = sz
+                        if (u !in streamLinks) streamLinks += u
+                    }
                 } else {
-                    val resolvedEps = candidateHrefs.map { seasonUrl ->
+                    val resolvedEps = candidateHrefs.map { (seasonUrl, sz) ->
                         async {
                             kotlinx.coroutines.withTimeoutOrNull(15000L) {
-                                val epHtml = CloudStreamLinkExtractor.httpGet(seasonUrl, referer = postUrl) ?: return@withTimeoutOrNull null
+                                val epHtml = CloudStreamLinkExtractor.httpGet(seasonUrl, referer = postUrl) ?: return@withTimeoutOrNull emptyList()
                                 val epDoc = Jsoup.parse(epHtml, seasonUrl)
                                 val epByText = epDoc.select("article h3 a[href], div.entry-content a[href], h3 a[href], h4 a[href], p a[href], a[href]")
-                                    .firstOrNull { epRegex.containsMatchIn(it.text()) }
-                                    ?.attr("abs:href")
+                                    .filter { !it.text().contains("Zip", ignoreCase = true) && epRegex.containsMatchIn(it.text()) }
+                                    .map { it.attr("abs:href") }
                                 // CSX index-based fallback when Bollyflix episode links don't include literal text
-                                val epByIndex = if (epByText.isNullOrBlank() && episode >= 1) {
-                                    epDoc.select("h3 > a[href], article h3 a[href]")
-                                        .filter { !it.text().contains("Zip", ignoreCase = true) }
-                                        .getOrNull(episode - 1)
-                                        ?.attr("abs:href")
-                                } else null
-                                (epByText ?: epByIndex)?.takeIf { it.startsWith("http") }
-                            }
+                                val epList = if (epByText.isEmpty() && episode >= 1) {
+                                    listOfNotNull(
+                                        epDoc.select("h3 > a[href], article h3 a[href]")
+                                            .filter { !it.text().contains("Zip", ignoreCase = true) }
+                                            .getOrNull(episode - 1)
+                                            ?.attr("abs:href")
+                                    )
+                                } else epByText
+                                epList.filter { it.startsWith("http") }.map { it to sz }
+                            }.orEmpty()
                         }
-                    }.awaitAll().filterNotNull()
-                    resolvedEps.forEach { if (it !in streamLinks) streamLinks += it }
+                    }.awaitAll().flatten()
+                    resolvedEps.forEach { (u, sz) ->
+                        if (sz != null) sizeHints[u] = sz
+                        if (u !in streamLinks) streamLinks += u
+                    }
                 }
                 if (streamLinks.isNotEmpty()) break
             }
@@ -644,10 +713,13 @@ internal object CloudStreamMovieProviders {
             streamLinks = collectBollyflixLinks(searchBollyflixPosts(cleanTitle, requireTitleMatch = true), requireTitleCheck = true)
         }
 
-        streamLinks.distinct().take(4).map { link ->
+        streamLinks.distinct().take(6).map { link ->
             async {
-                kotlinx.coroutines.withTimeoutOrNull(20000L) {
-                    CloudStreamLinkExtractor.extractAny("Bollyflix", link, base)
+                val hint = sizeHints[link]
+                kotlinx.coroutines.withTimeoutOrNull(24000L) {
+                    CloudStreamLinkExtractor.extractAny("Bollyflix", link, base).map { v ->
+                        if (hint != null && v.sizeLabel.isNullOrBlank()) v.copy(sizeBytes = v.sizeBytes ?: hint.first, sizeLabel = hint.second) else v
+                    }
                 }.orEmpty()
             }
         }.awaitAll().flatten()
@@ -670,8 +742,9 @@ internal object CloudStreamMovieProviders {
 
         suspend fun searchDomain(api: String, query: String, requireTitleMatch: Boolean): List<String> {
             val enc = URLEncoder.encode(query, "UTF-8")
+            val normClean = normalizeTitleForMatch(cleanTitle)
             val raw = kotlinx.coroutines.withTimeoutOrNull(8000L) {
-                CloudStreamLinkExtractor.httpGet("$api/search.php?q=$enc&page=1", referer = "$api/")
+                CloudStreamLinkExtractor.httpGet("$api/search.php?q=$enc&per_page=20&page=1", referer = "$api/")
             }
             val hits = raw?.let { runCatching { JSONObject(it).optJSONArray("hits") }.getOrNull() }
             if (hits != null && hits.length() > 0) {
@@ -690,6 +763,8 @@ internal object CloudStreamMovieProviders {
                     if (perm.isBlank()) continue
                     val full = if (perm.startsWith("http")) perm else "$api/${perm.trimStart('/')}"
                     var score = 0
+                    val pNorm = normalizeTitleForMatch(postTitle)
+                    if (normClean.isNotBlank() && (pNorm == normClean || pNorm.startsWith("$normClean "))) score += 25
                     if (titleClean.isNotBlank() && postTitle.contains(titleClean, ignoreCase = true)) score += 10
                     if (cleanTitle.isNotBlank() && postTitle.contains(cleanTitle, ignoreCase = true)) score += 8
                     if (type == "tv" && Regex("""(?i)(?:Season\s*0*$season|S0*$season)\b""").containsMatchIn(postTitle)) score += 6
@@ -713,6 +788,7 @@ internal object CloudStreamMovieProviders {
         }
 
         val domains = listOf(rogBase, vegaBase, vegaFallback).distinct()
+        val rogSizeHints = mutableMapOf<String, Pair<Long, String>>()
 
         suspend fun resolveAcrossDomains(query: String, requireTitleMatch: Boolean): Pair<String, List<String>> {
             val domainResults = domains.map { d -> async { d to searchDomain(d, query, requireTitleMatch) } }.awaitAll()
@@ -753,42 +829,86 @@ internal object CloudStreamMovieProviders {
                         }
                     } else {
                         val sRegex = Regex("""(?i)(?:Season\s*0*$season|S0*$season)\b""")
-                        val epRegex = Regex("""(?i)\b(?:Episodes?|Ep|E)\s*:?-?\s*0*$episode\b""")
+                        val epRegex = Regex("""(?i)(?:\bEpisodes?|\bEp|\bE)\s*:?\s*-?\s*0*$episode\b""")
                         val headers = doc.select("h5, h4, h3").filter { sRegex.containsMatchIn(it.text()) }
-                        for (h in headers.take(3)) {
-                            val epPageUrl = h.selectFirst("a[href]")?.attr("abs:href")
-                                ?: h.nextElementSibling()?.selectFirst("a[href]")?.attr("abs:href")
-                                ?: h.nextElementSibling()?.nextElementSibling()?.selectFirst("a[href]")?.attr("abs:href")
-                                ?: continue
-                            val epHtml = CloudStreamLinkExtractor.httpGet(epPageUrl, referer = postUrl) ?: continue
-                            val epDoc = Jsoup.parse(epHtml, epPageUrl)
-                            val epHeader = epDoc.select("h5, h4, h3, p").firstOrNull { epRegex.containsMatchIn(it.text()) }
-                            if (epHeader != null) {
-                                epHeader.select("a[href]").forEach { a ->
-                                    val link = a.attr("abs:href")
-                                    if (link.startsWith("http") && link !in resolvedTargets) resolvedTargets += link
-                                }
-                                var sib = epHeader.nextElementSibling()
-                                var steps = 0
-                                while (sib != null && steps < 3) {
-                                    if (sib.tagName().matches(Regex("h[2-5]"))) break
-                                    sib.select("a[href]").forEach { a ->
-                                        val link = a.attr("abs:href")
-                                        if (link.startsWith("http") && link !in resolvedTargets) resolvedTargets += link
-                                    }
-                                    sib = sib.nextElementSibling()
-                                    steps++
-                                }
-                            } else if (episode >= 1) {
-                                // CSX index-based vcloud/episode fallback when links don't say Episode N
-                                val idxLink = epDoc.select("p > a[href*='vcloud'], p > a[href*='hubcloud'], h3 > a[href], h4 > a[href]")
-                                    .filter { !it.text().contains("Zip", ignoreCase = true) }
-                                    .getOrNull(episode - 1)
-                                    ?.attr("abs:href")
-                                if (!idxLink.isNullOrBlank() && idxLink.startsWith("http") && idxLink !in resolvedTargets) {
-                                    resolvedTargets += idxLink
-                                }
+                        val epPageTasks = headers.take(5).flatMap { h ->
+                            val headerSizeHint = CloudStreamLinkExtractor.parseSizeInfo(h.text())
+                            val btnAnchors = mutableListOf<Element>()
+                            btnAnchors += h.select("a[href]")
+                            var sib = h.nextElementSibling()
+                            var steps = 0
+                            while (sib != null && steps < 2) {
+                                if (sib.tagName().matches(Regex("h[2-5]"))) break
+                                btnAnchors += sib.select("a[href]")
+                                sib = sib.nextElementSibling()
+                                steps++
                             }
+                            btnAnchors
+                                .filter { el ->
+                                    val txt = el.text().lowercase()
+                                    val href = el.attr("abs:href").lowercase()
+                                    href.startsWith("http") &&
+                                        !txt.contains("zip") &&
+                                        !txt.contains("batch") &&
+                                        !href.contains("gdtot")
+                                }
+                                .sortedBy { el ->
+                                    val txt = el.text().lowercase()
+                                    when {
+                                        txt.contains("v-cloud") || txt.contains("vcloud") || txt.contains("hubcloud") -> 0
+                                        txt.contains("no login") || txt.contains("single") || txt.contains("episode") -> 1
+                                        txt.contains("g-direct") || txt.contains("direct") -> 2
+                                        else -> 3
+                                    }
+                                }
+                                .distinctBy { it.attr("abs:href") }
+                                .take(2)
+                                .map { el -> el.attr("abs:href") to headerSizeHint }
+                        }
+
+                        val fetched = epPageTasks.map { (epPageUrl, headerSz) ->
+                            async {
+                                kotlinx.coroutines.withTimeoutOrNull(12000L) {
+                                    if (isSupportedHost(epPageUrl) && !epPageUrl.contains("nexdrive.", true)) {
+                                        return@withTimeoutOrNull listOf(epPageUrl to headerSz)
+                                    }
+                                    val epHtml = CloudStreamLinkExtractor.httpGet(epPageUrl, referer = postUrl) ?: return@withTimeoutOrNull emptyList()
+                                    val epDoc = Jsoup.parse(epHtml, epPageUrl)
+                                    val epHeaders = epDoc.select("h5, h4, h3, h2, p").filter { epRegex.containsMatchIn(it.text()) }
+                                    val pageFound = mutableListOf<Pair<String, Pair<Long, String>?>>()
+                                    for (epHeader in epHeaders) {
+                                        val sz = CloudStreamLinkExtractor.parseSizeInfo(epHeader.text()) ?: headerSz
+                                        epHeader.select("a[href]").map { it.attr("abs:href") }
+                                            .filter { it.startsWith("http") && !it.contains("gdtot", true) && !it.contains("filebee", true) }
+                                            .forEach { link -> pageFound += link to sz }
+                                        var sib = epHeader.nextElementSibling()
+                                        var steps = 0
+                                        while (sib != null && steps < 3) {
+                                            if (sib.tagName().matches(Regex("h[2-5]"))) break
+                                            sib.select("a[href]").map { it.attr("abs:href") }
+                                                .filter { it.startsWith("http") && !it.contains("gdtot", true) && !it.contains("filebee", true) }
+                                                .forEach { link -> pageFound += link to sz }
+                                            sib = sib.nextElementSibling()
+                                            steps++
+                                        }
+                                    }
+                                    if (pageFound.isEmpty() && episode >= 1) {
+                                        val idxLink = epDoc.select("p > a[href*='vcloud'], p > a[href*='hubcloud'], p > a[href*='fastdl'], h3 > a[href], h4 > a[href]")
+                                            .filter { !it.text().contains("Zip", ignoreCase = true) && !it.attr("abs:href").contains("gdtot", true) }
+                                            .getOrNull(episode - 1)
+                                            ?.attr("abs:href")
+                                        if (!idxLink.isNullOrBlank() && idxLink.startsWith("http")) {
+                                            pageFound += idxLink to headerSz
+                                        }
+                                    }
+                                    pageFound
+                                }.orEmpty()
+                            }
+                        }.awaitAll().flatten()
+
+                        fetched.forEach { (link, sz) ->
+                            if (sz != null && !rogSizeHints.containsKey(link)) rogSizeHints[link] = sz
+                            if (link !in resolvedTargets) resolvedTargets += link
                         }
                     }
                     if (resolvedTargets.isNotEmpty()) break
@@ -805,10 +925,13 @@ internal object CloudStreamMovieProviders {
             resolvedTargets = fallbackRes.second
         }
 
-        resolvedTargets.distinct().take(4).map { link ->
+        resolvedTargets.distinct().take(6).map { link ->
             async {
+                val hint = rogSizeHints[link]
                 kotlinx.coroutines.withTimeoutOrNull(20000L) {
-                    CloudStreamLinkExtractor.extractAny("RogMovies", link, activeBase)
+                    CloudStreamLinkExtractor.extractAny("RogMovies", link, activeBase).map { v ->
+                        if (hint != null && v.sizeLabel.isNullOrBlank()) v.copy(sizeBytes = v.sizeBytes ?: hint.first, sizeLabel = hint.second) else v
+                    }
                 }.orEmpty()
             }
         }.awaitAll().flatten()
@@ -857,7 +980,8 @@ internal object CloudStreamMovieProviders {
                         id = tr.id.ifBlank { "os_$idx" },
                         label = tr.label,
                         language = tr.language,
-                        url = tr.url
+                        url = tr.url,
+                        source = "OpenSubtitles"
                     )
                 }
             }.getOrDefault(emptyList())
@@ -879,6 +1003,8 @@ internal object CloudStreamMovieProviders {
                 quality = qualTag,
                 resolutionNum = link.resolutionNum,
                 format = link.format,
+                size = link.sizeBytes,
+                sizeLabel = link.sizeLabel,
                 streamUrl = link.url,
                 downloadUrl = link.url,
                 downloadFileName = "${title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_${link.resolutionNum}p.${if (link.format == "hls") "mp4" else link.format}",

@@ -552,18 +552,20 @@ object MovieRepository {
             )
         }
 
-        // 1. Native on-device MovieBox resolver
+        // 1. Native on-device MovieBox resolver (capped at 18s so fallback triggers promptly)
         try {
-            val nativeRes = MovieBoxResolver.resolveStream(
-                tmdbId = id,
-                type = type,
-                season = season,
-                episode = episode,
-                title = title,
-                year = year,
-                dubId = dubId
-            )
-            if (nativeRes.success && nativeRes.streamUrl.isNotBlank()) {
+            val nativeRes = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                MovieBoxResolver.resolveStream(
+                    tmdbId = id,
+                    type = type,
+                    season = season,
+                    episode = episode,
+                    title = title,
+                    year = year,
+                    dubId = dubId
+                )
+            }
+            if (nativeRes != null && nativeRes.success && nativeRes.streamUrl.isNotBlank()) {
                 android.util.Log.d("MovieRepository", "Native MovieBox stream resolved successfully: ${nativeRes.quality}")
                 return@withContext nativeRes
             }
@@ -716,7 +718,7 @@ object MovieRepository {
                         val subUrl = fixUrl(subObj.optString("url"))
                         if (subUrl.isNotBlank()) {
                             val normLang = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(subLang.ifBlank { subLabel })
-                            subtitles.add(MovieSubtitle(subId, subLabel, normLang, subUrl))
+                            subtitles.add(MovieSubtitle(subId, subLabel, normLang, subUrl, source = server))
                         }
                     }
                 }
