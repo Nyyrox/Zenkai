@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.filled.CalendarToday
@@ -373,9 +374,20 @@ fun ProfileScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showDiscordSheet by remember { mutableStateOf(false) }
     var showAniListSheet by remember { mutableStateOf(false) }
+    var showServersSheet by remember { mutableStateOf(false) }
+
+    val serverExtensionItems by com.nyyrox.aniverse.data.config.ServerExtensionManager.items.collectAsState()
+    val showServerUpdatesOption by com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.collectAsState()
+    val hasServerUpdates = showServerUpdatesOption && serverExtensionItems.any { it.hasUpdate }
 
     LaunchedEffect(Unit) {
         vm.refreshCloudProfile()
+        com.nyyrox.aniverse.data.config.ServerExtensionManager.init(context)
+        if (com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.value) {
+            com.nyyrox.aniverse.data.config.ServerExtensionManager.checkForUpdates(context) {
+                vm.refreshRemoteConfigNow()
+            }
+        }
     }
 
     val formatLastSync: (Long?) -> String = { timestamp ->
@@ -1259,6 +1271,7 @@ fun ProfileScreen(
                         ProfileFeatureEntry("Airing & Schedule", "Release calendar & episode countdowns", Icons.Default.Schedule, "airing"),
                         ProfileFeatureEntry("Saved Library", "Your watchlist, bookmarks & history", Icons.Default.Bookmark, "library"),
                         ProfileFeatureEntry("Discord Rich Presence", "Live watch activity & profile status", Icons.Default.PlayArrow, "discord_rpc"),
+                        ProfileFeatureEntry("Servers", if (hasServerUpdates) "Update available" else "Source extensions", Icons.Default.Dns, "servers"),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
 
@@ -1272,6 +1285,7 @@ fun ProfileScreen(
                                             "downloads" -> onNavigate?.invoke("downloads")
                                             "library" -> onSeeAllWatchlist?.invoke() ?: onNavigate?.invoke("library")
                                             "discord_rpc" -> showDiscordSheet = true
+                                            "servers" -> showServersSheet = true
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }
@@ -1294,17 +1308,37 @@ fun ProfileScreen(
                                 }
                                 Spacer(Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        if (item.route == "servers" && hasServerUpdates) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(colors.accent.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Update available",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.accent
+                                                )
+                                            }
+                                        }
+                                    }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = item.subtitle,
                                         fontSize = 12.sp,
-                                        color = textMuted,
+                                        color = if (item.route == "servers" && hasServerUpdates) colors.accent else textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -3593,6 +3627,14 @@ fun ProfileScreen(
                 vm = vm,
                 account = vm.aniListAccount,
                 onDismiss = { showAniListSheet = false }
+            )
+        }
+
+        // Source Extensions / Servers Sheet
+        if (showServersSheet) {
+            com.nyyrox.aniverse.ui.components.ServersSheet(
+                onRefreshRemoteConfig = { vm.refreshRemoteConfigNow() },
+                onDismiss = { showServersSheet = false }
             )
         }
     }

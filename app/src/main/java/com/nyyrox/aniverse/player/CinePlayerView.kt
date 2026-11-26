@@ -262,14 +262,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nyyrox.aniverse.service.PlayerNotificationService
@@ -371,10 +373,25 @@ private fun formatAudioTrackLabel(format: androidx.media3.common.Format, index: 
         else -> ""
     }
 
+    val codecTag = when (format.sampleMimeType?.lowercase(Locale.US)) {
+        MimeTypes.AUDIO_AC3 -> "AC3"
+        MimeTypes.AUDIO_E_AC3 -> "EAC3"
+        MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
+        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        MimeTypes.AUDIO_OPUS -> "Opus"
+        MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_VORBIS -> "Vorbis"
+        MimeTypes.AUDIO_ALAC -> "ALAC"
+        else -> ""
+    }
+    val codecSuffix = if (codecTag.isNotBlank()) " · $codecTag" else ""
+
     return if (!isGenericLabel && languageName.isNotBlank() && !rawLabel!!.contains(languageName, ignoreCase = true)) {
-        "$rawLabel ($languageName)$channelInfo"
+        "$rawLabel ($languageName)$channelInfo$codecSuffix"
     } else {
-        "$baseTitle$channelInfo"
+        "$baseTitle$channelInfo$codecSuffix"
     }
 }
 
@@ -865,8 +882,8 @@ fun CinePlayerView(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-    var isBuffering by remember { mutableStateOf(handoff == null) }
-    var hasStartedPlayback by remember { mutableStateOf(handoff != null) }   // true after the first frame is ready
+    var isBuffering by remember(streamUrl) { mutableStateOf(handoff == null) }
+    var hasStartedPlayback by remember(streamUrl) { mutableStateOf(handoff != null) }   // true after the first frame is ready
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedPositionMs by remember { mutableLongStateOf(0L) }
@@ -1599,35 +1616,39 @@ fun CinePlayerView(
                 }
             }
 
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA)
-                .setConnectTimeoutMs(12000)
-                .setReadTimeoutMs(20000)
-                .setAllowCrossProtocolRedirects(true)
-                .setKeepPostFor302Redirects(true)
+            val rawPlayUrl = stream.streamUrl
+            val isLocalRaw = rawPlayUrl.startsWith("/") || rawPlayUrl.startsWith("file://")
+            val isProxyRaw = rawPlayUrl.startsWith("http://127.0.0.1") || rawPlayUrl.startsWith("http://localhost")
+            val dataSourceFactory = ZenkaiPlayerEngine.createDataSourceFactory(
+                context = context,
+                headers = effectiveHeaders,
+                userAgent = effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA,
+                useCache = !isLocalRaw && !isTrailerMode && !isProxyRaw
+            )
+            val extractorsFactory = ZenkaiPlayerEngine.createExtractorsFactory()
 
-            httpFactory.setDefaultRequestProperties(effectiveHeaders)
-
-            val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory)
-            val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
-                .setConstantBitrateSeekingEnabled(true)
-
-            // High-speed tuned LoadControl matching HLS.js lowLatencyMode & fast buffer
+            // High-speed CloudStream-tuned LoadControl + backBuffer + SeekParameters
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 15_000,
-                    /* maxBufferMs = */ 45_000,
+                    /* maxBufferMs = */ 50_000,
                     /* bufferForPlaybackMs = */ 350,
                     /* bufferForPlaybackAfterRebufferMs = */ 750
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(30_000, false)
+                .setBackBuffer(30_000, true)
                 .build()
 
+            val renderersFactory = ZenkaiPlayerEngine.createRenderersFactory(context)
+            val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+                .setInitialBitrateEstimate(12_000_000L)
+                .build()
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-            val player = adopted?.player ?: ExoPlayer.Builder(context)
+            val player = adopted?.player ?: ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
+                .setBandwidthMeter(bandwidthMeter)
+                .setSeekParameters(SeekParameters(300_000L, 300_000L))
                 .build()
             if (adopted != null) hasAppliedInitialSeek = true // keep adopted position, don't re-seek to saved pos
 
@@ -1715,12 +1736,12 @@ fun CinePlayerView(
                         val activeAudioUrl = externalAudioUrl?.takeIf { it.isNotBlank() && isDirectStream && !isLocalFile }
                         if (activeAudioUrl != null) {
                             val audioBaseFactory = if (!externalAudioUserAgent.isNullOrBlank()) {
-                                val audioHttp = DefaultHttpDataSource.Factory()
-                                    .setUserAgent(externalAudioUserAgent)
-                                    .setConnectTimeoutMs(15000)
-                                    .setReadTimeoutMs(20000)
-                                    .setAllowCrossProtocolRedirects(true)
-                                androidx.media3.datasource.DefaultDataSource.Factory(context, audioHttp)
+                                ZenkaiPlayerEngine.createDataSourceFactory(
+                                    context = context,
+                                    headers = emptyMap(),
+                                    userAgent = externalAudioUserAgent,
+                                    useCache = true
+                                )
                             } else {
                                 factory
                             }
@@ -1759,12 +1780,24 @@ fun CinePlayerView(
             }
 
             val playerListener = object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    val d = player.duration
+                    if (d != C.TIME_UNSET && d > 0L) {
+                        durationMs = d
+                    }
+                }
+
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
                     isPlaying = PlayerPlaybackPlugin.isPlayingOrIntended(player)
+                    val d = player.duration
+                    if (d != C.TIME_UNSET && d > 0L) {
+                        durationMs = d
+                    }
                     if (state == Player.STATE_READY) {
                         hasStartedPlayback = true
-                        durationMs = player.duration.coerceAtLeast(0L)
+                        isBuffering = false
+                        durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs
                         val targetResume = streamChangeResumeMs ?: if (!hasAppliedInitialSeek) initialTimeMs else null
                         if (targetResume != null && targetResume > 1000L) {
                             val isNearEnd = durationMs > 0L && (targetResume >= durationMs - 25_000L || targetResume >= (durationMs * 0.90f).toLong())
@@ -1829,6 +1862,7 @@ fun CinePlayerView(
                 override fun onTracksChanged(tracks: Tracks) {
                     val audios = mutableListOf<AudioTrackInfo>()
                     val qualities = mutableListOf<QualityTrackInfo>()
+                    val embeddedSubs = mutableListOf<SubtitleTrackInfo>()
 
                     for (gIdx in 0 until tracks.groups.size) {
                         val group = tracks.groups[gIdx]
@@ -1845,17 +1879,15 @@ fun CinePlayerView(
                                     baseLabel
                                 }
                                 val supported = group.isTrackSupported(tIdx)
-                                if (supported || group.isTrackSelected(tIdx) || audios.isEmpty()) {
-                                    audios.add(
-                                        AudioTrackInfo(
-                                            groupIndex = gIdx,
-                                            trackIndex = tIdx,
-                                            label = if (!supported) "$label (Unsupported)" else label,
-                                            language = lang,
-                                            isSelected = group.isTrackSelected(tIdx)
-                                        )
+                                audios.add(
+                                    AudioTrackInfo(
+                                        groupIndex = gIdx,
+                                        trackIndex = tIdx,
+                                        label = if (!supported) "$label (Unsupported)" else label,
+                                        language = lang,
+                                        isSelected = group.isTrackSelected(tIdx)
                                     )
-                                }
+                                )
                             }
                         } else if (trackType == C.TRACK_TYPE_VIDEO) {
                             for (tIdx in 0 until group.length) {
@@ -1872,6 +1904,37 @@ fun CinePlayerView(
                                         isSelected = group.isTrackSelected(tIdx)
                                     )
                                 )
+                            }
+                        } else if (trackType == C.TRACK_TYPE_TEXT && (!isHlsStream || isMovie || isSeries || isLocalFile)) {
+                            for (tIdx in 0 until group.length) {
+                                val format = group.getTrackFormat(tIdx)
+                                val idStr = format.id.orEmpty()
+                                // Skip ExoPlayer side-loaded external subtitle configs we attached via MediaItem
+                                val rawLabel = format.label?.trim().orEmpty()
+                                val langCode = format.language ?: "und"
+                                val dispLang = try {
+                                    if (langCode != "und" && langCode.isNotBlank()) {
+                                        Locale(langCode).getDisplayLanguage(Locale.ENGLISH).replaceFirstChar { it.uppercase() }
+                                    } else ""
+                                } catch (_: Exception) { "" }
+                                val label = when {
+                                    rawLabel.isNotBlank() && dispLang.isNotBlank() && !rawLabel.contains(dispLang, ignoreCase = true) -> "$dispLang ($rawLabel)"
+                                    rawLabel.isNotBlank() -> rawLabel
+                                    dispLang.isNotBlank() -> dispLang
+                                    else -> "Embedded Track ${embeddedSubs.size + 1}"
+                                }
+                                // Skip if it matches an already attached external subtitle label+url
+                                if (!idStr.startsWith("http", ignoreCase = true)) {
+                                    embeddedSubs.add(
+                                        SubtitleTrackInfo(
+                                            groupIndex = gIdx,
+                                            trackIndex = tIdx,
+                                            label = label,
+                                            language = dispLang.ifBlank { langCode },
+                                            isSelected = group.isTrackSelected(tIdx)
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -1899,7 +1962,7 @@ fun CinePlayerView(
 
                     audioTracks = filteredAudios
                     qualityTracks = qualities.sortedByDescending { it.height }
-                    subtitleTracks = emptyList() // HLS stream tracks omitted per user instruction
+                    subtitleTracks = embeddedSubs
                     onActiveAudioTracksState?.invoke(
                         filteredAudios.firstOrNull { it.isSelected },
                         filteredAudios.size > 1
@@ -1996,6 +2059,8 @@ fun CinePlayerView(
                             val directItem = mediaItem.buildUpon().setUri(Uri.parse(rawUrl)).build()
                             val directSource = buildPlayableSource(directItem, dataSourceFactory, isHlsStream)
                             playbackErrorCode = null
+                            playbackErrorInfo = null
+                            isBuffering = true
                             player.setMediaSource(directSource)
                             player.prepare()
                             player.playWhenReady = true
@@ -2007,10 +2072,12 @@ fun CinePlayerView(
                             val fallbackItem = mediaItem.buildUpon().setUri(Uri.parse(proxyUrl)).build()
                             val fallbackSource = buildPlayableSource(
                                 fallbackItem,
-                                androidx.media3.datasource.DefaultDataSource.Factory(context),
+                                ZenkaiPlayerEngine.createDataSourceFactory(context, emptyMap(), StreamSniffer.TARGET_UA, useCache = false),
                                 isHlsStream
                             )
                             playbackErrorCode = null
+                            playbackErrorInfo = null
+                            isBuffering = true
                             player.setMediaSource(fallbackSource)
                             player.prepare()
                             player.playWhenReady = true
@@ -2106,12 +2173,26 @@ fun CinePlayerView(
                 }
 
                 // Update UI progress/seekbar throttled to 100ms for silky UI performance
+                val pbState = p.playbackState
+                if (pbState == Player.STATE_READY && isBuffering) {
+                    isBuffering = false
+                    hasStartedPlayback = true
+                } else if (pbState == Player.STATE_BUFFERING && !isBuffering) {
+                    isBuffering = true
+                }
+                if (p.isPlaying && !hasStartedPlayback) {
+                    hasStartedPlayback = true
+                }
+                val liveDur = p.duration
+                if (liveDur != C.TIME_UNSET && liveDur > 0L && liveDur != durationMs) {
+                    durationMs = liveDur
+                }
                 if (now - lastUiTimeSyncMs >= 100L || kotlin.math.abs(livePos - currentPositionMs) > 500L) {
                     currentPositionMs = livePos
                     bufferedPositionMs = p.bufferedPosition.coerceAtLeast(0L)
                     lastUiTimeSyncMs = now
-                    if (p.duration > 0) {
-                        durationMs = p.duration
+                    if (liveDur != C.TIME_UNSET && liveDur > 0L) {
+                        durationMs = liveDur
                         if (livePos > 0L && (now - lastProgressReport >= 1000L)) {
                             onProgressUpdate(livePos, durationMs)
                             lastProgressReport = now
@@ -4148,15 +4229,19 @@ CxPillIcon(
                                 // Touch Slider (Transparent thumb so our custom circular pointer displays)
                                 Slider(
                                     value = playedFrac,
-                                    enabled = !isPartyGuest,
+                                    enabled = !isPartyGuest && durationMs > 0L,
                                     onValueChange = { frac ->
                                         if (isPartyGuest) {
                                             android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
                                             return@Slider
                                         }
+                                        val effDur = durationMs.takeIf { it > 0L }
+                                            ?: exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                                            ?: 0L
+                                        if (effDur <= 0L) return@Slider
                                         controlsTimeoutKey++
                                         isScrubbing = true
-                                        val newScrubMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                                        val newScrubMs = (frac * effDur).toLong().coerceIn(0L, effDur)
                                         scrubPositionMs = newScrubMs
                                         if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
                                             val pos = (newScrubMs - subSyncMs).coerceAtLeast(0L)
@@ -4450,12 +4535,25 @@ CxPillIcon(
         }
     }
 
-    val availableExternal = remember(externalSubtitles, searchedSubtitles, selectedSubEpisode, selectedSubSeason, episode, season) {
-        if (selectedSubEpisode == episode && selectedSubSeason == season) {
+    val availableExternal = remember(externalSubtitles, searchedSubtitles, subtitleTracks, selectedSubSeason, selectedSubEpisode, season, episode) {
+        val base = if (selectedSubEpisode == episode && selectedSubSeason == season) {
             (externalSubtitles + searchedSubtitles).distinctBy { it.url }
         } else {
             searchedSubtitles
         }
+        val embeddedAsTracks = if (selectedSubEpisode == episode && selectedSubSeason == season) {
+            subtitleTracks.map { st ->
+                SubtitleTrack(
+                    id = "embedded_${st.groupIndex}_${st.trackIndex}",
+                    label = st.label,
+                    language = st.language,
+                    url = "embedded://${st.groupIndex}/${st.trackIndex}",
+                    isDefault = st.isSelected,
+                    source = "Embedded"
+                )
+            }
+        } else emptyList()
+        (base + embeddedAsTracks).distinctBy { it.url }
     }
 
     // Modern Subtitles Selector Modal (Image 1)
@@ -4471,6 +4569,38 @@ CxPillIcon(
             selectedSubtitleId = lastSelectedSubId,
             onSelectSubtitle = { sub ->
                 lastSelectedSubId = sub.id
+                if (sub.url.startsWith("embedded://")) {
+                    val parts = sub.url.removePrefix("embedded://").split("/")
+                    val gIdx = parts.getOrNull(0)?.toIntOrNull()
+                    val tIdx = parts.getOrNull(1)?.toIntOrNull()
+                    val p = exoPlayer
+                    val grp = if (p != null && gIdx != null) p.currentTracks.groups.getOrNull(gIdx) else null
+                    if (p != null && grp != null && tIdx != null) {
+                        activeLoadedCues = emptyList()
+                        activeCuesText = null
+                        activeLoadedSubtitleUrl = sub.url
+                        isCaptionsEnabled = true
+                        activeCaptionTitle = sub.label
+                        captionPlayStatus = CaptionPlayStatus.PLAYING
+                        captionErrorText = null
+                        downloadingSubtitleId = null
+                        preferredSubLanguage = sub.language
+                        p.trackSelectionParameters = p.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .setOverrideForType(TrackSelectionOverride(grp.mediaTrackGroup, tIdx))
+                            .build()
+                    }
+                    return@CxSubtitlesModal
+                }
+                exoPlayer?.let { p ->
+                    p.trackSelectionParameters = p.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                }
                 val previousTitle = activeCaptionTitle
                 val previousUrl = activeLoadedSubtitleUrl
                 captionPlayStatus = CaptionPlayStatus.DOWNLOADING
@@ -5381,6 +5511,16 @@ private fun PlayerSettingsModal(
 
                         if (externalQualityTracks.isNotEmpty()) {
                             // MP4 & external direct stream qualities (switches stream URL)
+                            if (qualityTracks.size > 1) {
+                                Text(
+                                    text = "STREAM SOURCES / MIRRORS",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                             externalQualityTracks.forEach { track ->
                                 val isSelected = track.isSelected
                                 Row(
@@ -5404,6 +5544,44 @@ private fun PlayerSettingsModal(
                                     )
                                     if (isSelected) {
                                         Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            if (qualityTracks.size > 1) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+                                Text(
+                                    text = "STREAM RESOLUTIONS (HLS)",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                                val isAutoMode = qualityTracks.none { it.isSelected }
+                                qualityTracks.forEach { track ->
+                                    val isSelected = !isAutoMode && track.isSelected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
+                                            .clickable {
+                                                onSelectQuality(track)
+                                                onDismiss()
+                                            }
+                                            .padding(vertical = 10.dp, horizontal = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = track.label,
+                                            color = if (isSelected) OttPrimary else Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                        if (isSelected) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
@@ -5802,40 +5980,17 @@ private fun PlayerSettingsModal(
                         SubHeader(title = "Audio Track", onBack = { onTabChange(PlayerSettingsTab.MAIN) }, onClose = onDismiss)
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
 
-                        if (externalAudioTracks.isNotEmpty()) {
-                            // External audio tracks (MovieBox dubs, multi-audio streams - switches stream on selection)
-                            externalAudioTracks.forEach { track ->
-                                val isSelected = track.isSelected
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
-                                        .clickable {
-                                            if (isPartyGuest) {
-                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                                return@clickable
-                                            }
-                                            onSelectAudioTrack?.invoke(track)
-                                            onDismiss()
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = track.label,
-                                        color = if (isSelected) OttPrimary else Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
-                                    }
-                                }
+                        if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
+                            if (externalAudioTracks.isNotEmpty() || (onSwitchAudioStream != null && !isMovie)) {
+                                Text(
+                                    text = "STREAM AUDIO TRACKS",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
                             }
-                        } else if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
-                            // Multi-audio HLS / MKV tracks from ExoPlayer (Japanese, English, Hindi, Tamil, Telugu, etc.)
                             audioTracks.forEach { track ->
                                 val isSelected = track.isSelected
                                 Row(
@@ -5866,7 +6021,54 @@ private fun PlayerSettingsModal(
                                     }
                                 }
                             }
-                        } else if (onSwitchAudioStream != null && !isMovie) {
+                        }
+                        if (externalAudioTracks.isNotEmpty()) {
+                            if (audioTracks.size > 1 || (audioTracks.isNotEmpty() && (isMovie || onSwitchAudioStream == null))) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+                                Text(
+                                    text = "SERVER DUBS / SOURCES",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                            externalAudioTracks.forEach { track ->
+                                val isSelected = track.isSelected
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) Color(0x1FFFFFFF) else Color.Transparent)
+                                        .clickable {
+                                            if (isPartyGuest) {
+                                                android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@clickable
+                                            }
+                                            onSelectAudioTrack?.invoke(track)
+                                            onDismiss()
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = track.label,
+                                        color = if (isSelected) OttPrimary else Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (isSelected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                        if (externalAudioTracks.isEmpty() && onSwitchAudioStream != null && !isMovie) {
+                            if (audioTracks.size > 1) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+                            }
                             // Sub vs Dub stream switching
                             val options = listOf(
                                 Triple(false, "Japanese (Sub)", true),

@@ -18,10 +18,12 @@ object ReAnimeResolver {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy {
+        com.nyyrox.aniverse.player.ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val streamCache = ConcurrentHashMap<String, DirectStreamResult>()
 
@@ -53,7 +55,7 @@ object ReAnimeResolver {
 
         // Tier 1: Client-Side Re:Anime Flix API + EncDec Decryption (Genuine FlixCloud with native + english-2 audio)
         try {
-            val reanimeStream = withTimeoutOrNull(8000L) {
+            val reanimeStream = withTimeoutOrNull(20_000L) {
                 resolveReanimeFlix(anilistId, episode, targetAudio, preferredServer)
             }
             if (reanimeStream != null && !reanimeStream.streamUrl.contains("slopnet")) {
@@ -80,6 +82,7 @@ object ReAnimeResolver {
             val flixReq = Request.Builder()
                 .url("https://reanime.to/api/flix/$anilistId/$episode")
                 .addHeader("User-Agent", USER_AGENT)
+                .addHeader("Referer", "https://reanime.to/")
                 .addHeader("Accept", "application/json")
                 .build()
 
@@ -142,6 +145,54 @@ object ReAnimeResolver {
         }
     }
 
+    private fun extractFlixCloudDataObject(html: String): String? {
+        // CSX FlixCloud approach: find script containing video_id / data:{ and count balanced braces
+        val doc = org.jsoup.Jsoup.parse(html)
+        val scriptText = doc.selectFirst("script:containsData(video_id)")?.data()
+            ?: doc.select("script").map { it.data() }.firstOrNull { it.contains("data:{") || it.contains("data: {") }
+            ?: html
+
+        val dataMatch = Regex("""(?:type\s*:\s*["']data["']\s*,\s*)?data\s*:\s*\{""").find(scriptText) ?: return null
+        val from = scriptText.indexOf('{', dataMatch.range.first)
+        if (from == -1) return null
+
+        var depth = 0
+        var inString = false
+        var stringChar = '\u0000'
+        var escaped = false
+        var end = -1
+
+        for (i in from until scriptText.length) {
+            val ch = scriptText[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == stringChar) {
+                    inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"', '\'' -> {
+                    inString = true
+                    stringChar = ch
+                }
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        end = i
+                        break
+                    }
+                }
+            }
+        }
+        if (end == -1) return null
+        return scriptText.substring(from, end + 1)
+    }
+
     private suspend fun resolveSingleFlixServer(
         serverObj: JSONObject,
         audio: String,
@@ -149,26 +200,34 @@ object ReAnimeResolver {
         episode: Int = 0
     ): DirectStreamResult? = withContext(Dispatchers.IO) {
         try {
-            val serverLabel = serverObj.optString("serverName", "FlixCloud")
             val dataLink = serverObj.optString("dataLink")
             if (dataLink.isBlank()) return@withContext null
 
-            // Fetch Flixcloud Embed Page
-            val embedReq = Request.Builder()
-                .url(dataLink)
-                .addHeader("User-Agent", USER_AGENT)
-                .addHeader("Referer", "https://reanime.to/")
-                .build()
-
-            val html = client.newCall(embedReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                resp.body.string()
+            // Fetch FlixCloud Embed Page (try FlixCloud referer first like CSX, fallback to ReAnime)
+            var html = ""
+            for (ref in listOf("https://flixcloud.cc/", "https://reanime.to/")) {
+                val embedReq = Request.Builder()
+                    .url(dataLink)
+                    .addHeader("User-Agent", USER_AGENT)
+                    .addHeader("Referer", ref)
+                    .build()
+                val fetched = runCatching {
+                    client.newCall(embedReq).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                    }
+                }.getOrDefault("")
+                if (fetched.isNotBlank()) {
+                    html = fetched
+                    break
+                }
             }
+            if (html.isBlank()) return@withContext null
 
-            val dataMatch = Regex("""type:\s*"data",\s*data:\s*(\{[\s\S]*?\})\s*,\s*uses:""").find(html)
-            val dataJsonStr = dataMatch?.groupValues?.get(1) ?: return@withContext null
-            // Fix unquoted JavaScript object keys (e.g. {f3adfb...:"...", iframe_domain:"..."})
-            val fixedJson = dataJsonStr.replace(Regex("""([{,])(\s*)([a-zA-Z_${'$'}][a-zA-Z0-9_${'$'}]*)(\s*:\s*)(?=["'\[{0-9tfn\-])"""), """$1$2"$3"$4""")
+            val dataJsonStr = extractFlixCloudDataObject(html) ?: return@withContext null
+            // Quote unquoted JS keys robustly and normalize single quotes/trailing commas
+            val fixedJson = dataJsonStr
+                .replace(Regex("""([{,])(\s*)([a-zA-Z0-9_${'$'}_]+)(\s*:)"""), """$1$2"$3"$4""")
+                .replace(Regex(""",(\s*[}\]])"""), "$1")
             val dataObj = JSONObject(fixedJson)
             val subtitlesArray = dataObj.optJSONArray("subtitles")
             dataObj.remove("subtitles")
@@ -178,29 +237,32 @@ object ReAnimeResolver {
             val tokenPayload = JSONObject().apply { put("data", dataObj) }.toString()
             val tokenReq = Request.Builder()
                 .url("https://enc-dec.app/api/dec-flixcloud?type=token")
+                .addHeader("User-Agent", USER_AGENT)
                 .post(tokenPayload.toRequestBody(jsonMedia))
                 .build()
 
             val tokenRespJson = client.newCall(tokenReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                JSONObject(resp.body.string())
+                JSONObject(resp.body?.string().orEmpty())
             }
 
             if (tokenRespJson.optInt("status") != 200) return@withContext null
             val tokenResult = tokenRespJson.optJSONObject("result") ?: return@withContext null
             val token = tokenResult.optString("token")
             val context = tokenResult.optJSONObject("context") ?: return@withContext null
+            if (token.isBlank()) return@withContext null
 
             // Fetch Token M3u8 Response from Flixcloud
             val m3u8Req = Request.Builder()
                 .url("https://flixcloud.cc/api/m3u8/$token")
                 .addHeader("User-Agent", USER_AGENT)
                 .addHeader("Referer", "https://flixcloud.cc/")
+                .addHeader("Origin", "https://flixcloud.cc")
                 .build()
 
             val streamData = client.newCall(m3u8Req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                JSONObject(resp.body.string())
+                JSONObject(resp.body?.string().orEmpty())
             }
 
             // Decrypt Stream URL via enc-dec.app
@@ -214,12 +276,13 @@ object ReAnimeResolver {
 
             val streamDecReq = Request.Builder()
                 .url("https://enc-dec.app/api/dec-flixcloud?type=stream")
+                .addHeader("User-Agent", USER_AGENT)
                 .post(streamPayload.toRequestBody(jsonMedia))
                 .build()
 
             val streamDecResp = client.newCall(streamDecReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                JSONObject(resp.body.string())
+                JSONObject(resp.body?.string().orEmpty())
             }
 
             if (streamDecResp.optInt("status") != 200) return@withContext null
@@ -254,6 +317,12 @@ object ReAnimeResolver {
                 }
             }
 
+            val flixHeaders = mapOf(
+                "User-Agent" to USER_AGENT,
+                "Referer" to "https://flixcloud.cc/",
+                "Origin" to "https://flixcloud.cc",
+                "Accept" to "*/*"
+            )
             val finalPlayableUrl = DirectStreamResolver.buildProxiedStreamUrl(manifestUrl, "https://flixcloud.cc/")
 
             val skipObj = dataObj.optJSONObject("skip") ?: streamData.optJSONObject("skip") ?: decResult.optJSONObject("skip")
@@ -295,10 +364,7 @@ object ReAnimeResolver {
                 streamUrl = finalPlayableUrl,
                 isHls = true,
                 audio = audio,
-                headers = mapOf(
-                    "User-Agent" to USER_AGENT,
-                    "Referer" to "https://flixcloud.cc/"
-                ),
+                headers = flixHeaders,
                 subtitles = subtitles,
                 introSkip = introSkip,
                 outroSkip = outroSkip,

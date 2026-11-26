@@ -119,6 +119,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storage = StorageManager(application.applicationContext)
 
+    init {
+        com.nyyrox.aniverse.data.config.ServerExtensionManager.init(application.applicationContext)
+    }
+
     // Light/dark choice is saved separately so it always survives restarts.
 
     private val themePrefs = application.getSharedPreferences("aniverse_theme_mode", Context.MODE_PRIVATE)
@@ -171,52 +175,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var multiProviders by mutableStateOf(com.nyyrox.aniverse.data.config.DynamicConfigManager.currentMultiProviders); private set
 
-    fun refreshStreamingServersAndConfigs() {
-
-        viewModelScope.launch {
-
-            try {
-
-                val servers = supabaseRepo.fetchStreamingServers()
-
-                if (servers.isNotEmpty()) {
-
-                    com.nyyrox.aniverse.data.config.DynamicConfigManager.updateProviders(servers)
-
-                    allProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentProviders
-
-                    subProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentSubProviders
-
-                    dubProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentDubProviders
-
-                    multiProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentMultiProviders
-
-                }
-
-            } catch (e: Exception) {
-
-                e.printStackTrace()
-
+    suspend fun refreshRemoteConfigNow() {
+        try {
+            val servers = supabaseRepo.fetchStreamingServers()
+            if (servers.isNotEmpty()) {
+                com.nyyrox.aniverse.data.config.DynamicConfigManager.updateProviders(servers)
+                allProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentProviders
+                subProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentSubProviders
+                dubProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentDubProviders
+                multiProviders = com.nyyrox.aniverse.data.config.DynamicConfigManager.currentMultiProviders
             }
-
-            try {
-
-                val configs = supabaseRepo.fetchWorkerConfigs()
-
-                if (configs.isNotEmpty()) {
-
-                    com.nyyrox.aniverse.data.config.DynamicConfigManager.updateWorkerConfigs(configs)
-
-                }
-
-            } catch (e: Exception) {
-
-                e.printStackTrace()
-
-            }
-
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
+        try {
+            val configs = supabaseRepo.fetchWorkerConfigs()
+            if (configs.isNotEmpty()) {
+                com.nyyrox.aniverse.data.config.DynamicConfigManager.updateWorkerConfigs(configs)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
 
+    fun refreshStreamingServersAndConfigs() {
+        viewModelScope.launch {
+            refreshRemoteConfigNow()
+        }
     }
 
     // Tracking Services State (AniList & MyAnimeList)

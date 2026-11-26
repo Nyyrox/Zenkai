@@ -429,8 +429,7 @@ fun PlayerScreen(
     ) {
         val streams = res.streams
         val picked = (if (preferredQual != null) streams.find { it.quality.equals(preferredQual, ignoreCase = true) } else null)
-            ?: streams.find { it.resolutionNum == 720 || it.quality.contains("720") }
-            ?: streams.find { it.resolutionNum == 1080 || it.quality.contains("1080") }
+            ?: streams.maxByOrNull { it.resolutionNum ?: 0 }
             ?: streams.firstOrNull()
         val chosenUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
         val chosenHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers

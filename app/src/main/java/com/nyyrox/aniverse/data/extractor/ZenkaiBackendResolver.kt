@@ -146,9 +146,14 @@ object ZenkaiBackendResolver {
                 }
 
                 // Proxy locally on the device (127.0.0.1) so ExoPlayer bypasses CORS and CDN referer checks
+                val extraHeaders = buildMap {
+                    put("Referer", referer)
+                    val originBase = referer.trimEnd('/')
+                    if (originBase.startsWith("http")) put("Origin", originBase)
+                }
                 val localStreamUrl = StreamProxyServer.buildProxyUrl(
                     targetUrl = rawStreamUrl,
-                    headers = mapOf("Referer" to referer)
+                    headers = extraHeaders
                 )
 
                 // Subtitles
@@ -207,7 +212,7 @@ object ZenkaiBackendResolver {
                     streamUrl = localStreamUrl,
                     isHls = true,
                     audio = audio,
-                    headers = mapOf("Referer" to referer),
+                    headers = extraHeaders,
                     subtitles = subsList,
                     introSkip = introSkip,
                     outroSkip = outroSkip,

@@ -577,9 +577,7 @@ fun MoviePlayerScreen(
         if (selectedQuality != null) {
             list.find { it.quality.equals(selectedQuality, ignoreCase = true) } ?: list.firstOrNull()
         } else {
-            list.find { it.resolutionNum == 720 || it.quality.contains("720") }
-                ?: list.find { it.resolutionNum == 1080 || it.quality.contains("1080") }
-                ?: list.firstOrNull()
+            list.maxByOrNull { it.resolutionNum ?: 0 } ?: list.firstOrNull()
         }
     }
     val currentStreamUrl = activeStream?.streamUrl?.ifBlank { streamResult?.streamUrl.orEmpty() } ?: streamResult?.streamUrl.orEmpty()

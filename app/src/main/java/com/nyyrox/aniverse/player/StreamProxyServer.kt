@@ -1,10 +1,11 @@
 package com.nyyrox.aniverse.player
 
 import android.util.Log
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -279,37 +280,35 @@ object StreamProxyServer {
         headers: Map<String, String>,
         output: OutputStream
     ) {
-        var conn: HttpURLConnection? = null
+        var resp: Response? = null
         try {
-            conn = openConnectionWithRedirects(targetUrl, headers, null, "GET")
-            val code = conn.responseCode
+            resp = executeWithRetries(targetUrl, headers, null, "GET")
+            val code = resp.code
             if (code !in 200..299) {
                 sendHttpError(output, code, "Upstream returned HTTP $code")
-                conn.disconnect()
+                resp.close()
                 return
             }
 
-            val contentType = conn.contentType?.lowercase().orEmpty()
-            val contentLength = conn.contentLengthLong
+            val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
+            val contentLength = resp.header("Content-Length")?.toLongOrNull() ?: -1L
             val isBinary = contentType.contains("video") || contentType.contains("mp4") || contentType.contains("octet-stream") || contentLength > 2 * 1024 * 1024L
             if (isBinary) {
-                // Upstream returned binary media instead of M3U8 text; stream directly to avoid OutOfMemoryError
-                conn.disconnect()
+                resp.close()
                 proxyMediaStream(targetUrl, headers, null, "GET", output)
                 return
             }
 
-            val rawText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            conn.disconnect()
+            val finalUrl = resp.request.url.toString()
+            val rawText = resp.body.string()
+            resp.close()
 
             val trimmedRaw = rawText.trim()
             if (!trimmedRaw.startsWith("#EXTM3U") && !trimmedRaw.contains("#EXT-X-") && !trimmedRaw.contains("#EXTINF")) {
-                // Not an M3U8 playlist text; stream directly
                 proxyMediaStream(targetUrl, headers, null, "GET", output)
                 return
             }
 
-            val finalUrl = conn.url.toString()
             // If the URL is an enc-dec parser proxy (e.g. enc-dec.app/api/parse-flixcloud?url=...),
             // relative URIs inside the playlist (like key.bin or segments) must resolve against the
             // embedded upstream stream URL, NOT the parser endpoint itself.
@@ -384,7 +383,7 @@ object StreamProxyServer {
 
         } catch (e: Exception) {
             Log.w(TAG, "M3U8 proxy error: ${e.message}")
-            try { conn?.disconnect() } catch (_: Exception) {}
+            try { resp?.close() } catch (_: Exception) {}
         }
     }
 
@@ -398,14 +397,14 @@ object StreamProxyServer {
         method: String,
         output: OutputStream
     ) {
-        var conn: HttpURLConnection? = null
+        var resp: Response? = null
         try {
-            conn = openConnectionWithRedirects(targetUrl, headers, rangeHeader, method)
-            val code = conn.responseCode
+            resp = executeWithRetries(targetUrl, headers, rangeHeader, method)
+            val code = resp.code
 
-            val upstreamType = conn.contentType?.lowercase().orEmpty()
+            val upstreamType = resp.header("Content-Type")?.lowercase().orEmpty()
             if ((upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) && method != "HEAD") {
-                conn.disconnect()
+                resp.close()
                 proxyM3u8Playlist(targetUrl, headers, output)
                 return
             }
@@ -413,7 +412,7 @@ object StreamProxyServer {
             val statusMsg = when (code) {
                 200 -> "OK"
                 206 -> "Partial Content"
-                else -> conn.responseMessage ?: "OK"
+                else -> resp.message.ifBlank { "OK" }
             }
 
             val headerSb = java.lang.StringBuilder()
@@ -460,20 +459,14 @@ object StreamProxyServer {
             }
             headerSb.append("Content-Type: $finalContentType\r\n")
 
-            val contentLength = conn.contentLengthLong
+            val contentLength = resp.header("Content-Length")?.toLongOrNull() ?: -1L
             if (contentLength > 0) {
                 headerSb.append("Content-Length: $contentLength\r\n")
             }
 
-            conn.getHeaderField("Content-Range")?.let {
-                headerSb.append("Content-Range: $it\r\n")
-            }
-            conn.getHeaderField("ETag")?.let {
-                headerSb.append("ETag: $it\r\n")
-            }
-            conn.getHeaderField("Last-Modified")?.let {
-                headerSb.append("Last-Modified: $it\r\n")
-            }
+            resp.header("Content-Range")?.let { headerSb.append("Content-Range: $it\r\n") }
+            resp.header("ETag")?.let { headerSb.append("ETag: $it\r\n") }
+            resp.header("Last-Modified")?.let { headerSb.append("Last-Modified: $it\r\n") }
 
             headerSb.append("Connection: close\r\n\r\n")
 
@@ -481,242 +474,195 @@ object StreamProxyServer {
             output.flush()
 
             if (method == "HEAD") {
-                conn.disconnect()
+                resp.close()
                 return
             }
 
-            val stream: InputStream = if (code in 200..299 || code == 206) {
-                conn.inputStream
-            } else {
-                conn.errorStream ?: run {
-                    conn.disconnect()
-                    return
-                }
-            }
+            val stream: InputStream = resp.body.byteStream()
 
             val buffer = ByteArray(65536)
             var read: Int
             try {
                 while (stream.read(buffer).also { read = it } != -1) {
                     output.write(buffer, 0, read)
-                    output.flush()
                 }
+                output.flush()
             } catch (_: SocketException) {
                 // Client closed socket upon seek/pause
             } finally {
                 try { stream.close() } catch (_: Exception) {}
-                conn.disconnect()
+                try { resp.close() } catch (_: Exception) {}
             }
 
         } catch (e: Exception) {
             Log.w(TAG, "Media proxy stream error: ${e.message}")
-            try { conn?.disconnect() } catch (_: Exception) {}
+            try { resp?.close() } catch (_: Exception) {}
         }
     }
 
-    private fun openConnectionWithRedirects(
+    private fun buildUpstreamRequest(
+        currentUrl: String,
+        headers: Map<String, String>,
+        rangeHeader: String?,
+        method: String,
+        overrideReferer: String? = null,
+        overrideOrigin: String? = null,
+        useOverride: Boolean = false
+    ): Request {
+        val urlObj = URL(currentUrl)
+        val host = urlObj.host
+        val isAsCdn = host.contains("as-cdn") || currentUrl.contains("as-cdn") || host.contains("acdn.top") || currentUrl.contains("acdn.top") || host.contains("animesalt")
+        val isRundownOrFlix = host.contains("rundowncdn") || currentUrl.contains("rundowncdn") || host.contains("flixcloud") || currentUrl.contains("flixcloud") || host.contains("atomic4cdn") || host.contains("vividcdn") || host.contains("fallencdn")
+        val isMegaplayCdn = host.contains("eclipseharbor") || host.contains("nexabloom") || host.contains("megaplay") || host.contains("vidstream") || host.contains("stellarfrontier") || host.contains("silentforge") || host.contains("phantomharbor") || host.contains("shadowharbor") || host.contains("hiddenvertex") || host.contains("emeralddrift") || host.contains("shiora") || host.contains("akirax") || host.contains("imgnex") || host.contains("megap")
+        val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/") || host.contains("123moviesfree") || host.contains("sflix")
+        val isNativeMb = (host.contains("hakunaymatata") || host.contains("aoneroom")) && !isWebMb
+        val isMovieBoxCdn = isWebMb || isNativeMb
+
+        val builder = Request.Builder().url(currentUrl)
+        if (method == "HEAD") builder.head() else builder.get()
+
+        if (isNativeMb) {
+            builder.header("User-Agent", "ExoPlayerLib/2.19.1")
+        } else {
+            builder.header("User-Agent", headers["User-Agent"] ?: StreamSniffer.TARGET_UA)
+            builder.header("Accept-Language", "en-US,en;q=0.9")
+        }
+        builder.header("Accept", "*/*")
+
+        val effReferer = if (useOverride) {
+            overrideReferer
+        } else when {
+            isNativeMb -> null
+            !headers["Referer"].isNullOrBlank() -> headers["Referer"]
+            isWebMb -> "https://123moviesfree.club/"
+            isAsCdn -> "https://$host/"
+            isRundownOrFlix -> "https://flixcloud.cc/"
+            isMegaplayCdn -> "https://megaplay.buzz/"
+            else -> null
+        }
+        val effOrigin = if (useOverride) {
+            if (isNativeMb) null else overrideOrigin
+        } else when {
+            !headers["Origin"].isNullOrBlank() -> headers["Origin"]
+            isMovieBoxCdn -> null
+            isAsCdn -> "https://$host"
+            isRundownOrFlix -> "https://flixcloud.cc"
+            isMegaplayCdn -> "https://megaplay.buzz"
+            else -> null
+        }
+
+        effReferer?.let { builder.header("Referer", it) }
+        effOrigin?.let { builder.header("Origin", it) }
+        if (!isMovieBoxCdn && !(useOverride && isWebMb)) {
+            headers["Cookie"]?.let { builder.header("Cookie", it) }
+        }
+        headers.forEach { (k, v) ->
+            val lk = k.lowercase()
+            if (lk != "referer" && lk != "origin" && lk != "cookie" && lk != "user-agent" && lk != "range" && lk != "x-is-hls") {
+                if (!isMovieBoxCdn || (!lk.startsWith("sec-") && lk != "accept-language")) {
+                    builder.header(k, v)
+                }
+            }
+        }
+        if (!rangeHeader.isNullOrEmpty()) {
+            builder.header("Range", rangeHeader)
+        }
+        return builder.build()
+    }
+
+    private fun executeWithRetries(
         targetUrl: String,
         headers: Map<String, String>,
         rangeHeader: String?,
         method: String
-    ): HttpURLConnection {
-        var currentUrl = targetUrl
-        var hops = 0
+    ): Response {
+        val http = ZenkaiPlayerEngine.sharedOkHttpClient
+        val primaryResp = http.newCall(buildUpstreamRequest(targetUrl, headers, rangeHeader, method)).execute()
+        val code = primaryResp.code
+        val currentUrl = primaryResp.request.url.toString()
 
-        while (hops < 6) {
-            val urlObj = URL(currentUrl)
-            val conn = urlObj.openConnection() as HttpURLConnection
-            conn.connectTimeout = 10000
-            conn.readTimeout = 15000
-            conn.requestMethod = if (method == "HEAD") "HEAD" else "GET"
-            conn.instanceFollowRedirects = false
+        if ((code == 403 || code == 404 || code == 401 || code == 428 || code == 429 || code == 503) &&
+            (headers.containsKey("Referer") || headers.containsKey("Origin") ||
+             currentUrl.contains("hakunaymatata") || currentUrl.contains("aoneroom") ||
+             currentUrl.contains("megaplay") || currentUrl.contains("vidnest") ||
+             currentUrl.contains("tryembed") || currentUrl.contains("zoko") ||
+             currentUrl.contains("4animo") || currentUrl.contains("recloud") ||
+             currentUrl.contains("yumezone") || currentUrl.contains("megacloud") ||
+             currentUrl.contains("vidstream") || currentUrl.contains("eclipseharbor") ||
+             currentUrl.contains("nexabloom") || currentUrl.contains("akirax") ||
+             currentUrl.contains("stellarfrontier") || currentUrl.contains("silentforge") ||
+             currentUrl.contains("phantomharbor") || currentUrl.contains("shadowharbor") ||
+             currentUrl.contains("hiddenvertex") || currentUrl.contains("emeralddrift") ||
+             currentUrl.contains("shiora") || currentUrl.contains("imgnex") ||
+             currentUrl.contains("atomic4cdn") || currentUrl.contains("vividcdn") ||
+             currentUrl.contains("fallencdn") || currentUrl.contains("as-cdn") ||
+             currentUrl.contains("acdn.top") || currentUrl.contains("animesalt") ||
+             currentUrl.contains("bcdnxw") ||
+             currentUrl.contains("flixcloud") || currentUrl.contains("rundowncdn"))
+        ) {
+            primaryResp.close()
+            val host = URL(currentUrl).host
+            val isMegaplay = currentUrl.contains("megaplay") || currentUrl.contains("megacloud") ||
+                    currentUrl.contains("vidstream") || currentUrl.contains("rapid-cloud") ||
+                    currentUrl.contains("eclipseharbor") || currentUrl.contains("nexabloom") ||
+                    currentUrl.contains("akirax") || currentUrl.contains("stellarfrontier") ||
+                    currentUrl.contains("silentforge") || currentUrl.contains("phantomharbor") ||
+                    currentUrl.contains("shadowharbor") || currentUrl.contains("hiddenvertex") ||
+                    currentUrl.contains("emeralddrift") || currentUrl.contains("shiora") ||
+                    currentUrl.contains("imgnex") || currentUrl.contains("atomic4cdn") ||
+                    currentUrl.contains("vividcdn") || currentUrl.contains("fallencdn") ||
+                    (headers["Referer"] ?: "").contains("megaplay")
+            val isVidnest = currentUrl.contains("vidnest") || (headers["Referer"] ?: "").contains("vidnest")
+            val isTryEmbed = currentUrl.contains("tryembed") || (headers["Referer"] ?: "").contains("tryembed")
+            val isZoko = currentUrl.contains("zoko") || (headers["Referer"] ?: "").contains("zoko")
+            val isReCloud = currentUrl.contains("4animo") || currentUrl.contains("recloud") || (headers["Referer"] ?: "").contains("4animo")
+            val isYumeZone = currentUrl.contains("yumezone") || currentUrl.contains("yumizone") || (headers["Referer"] ?: "").contains("yumezone")
+            val isAnimeSalt = currentUrl.contains("animesalt") || currentUrl.contains("as-cdn") || (headers["Referer"] ?: "").contains("animesalt")
+            val isFlixCloud = currentUrl.contains("flixcloud") || currentUrl.contains("rundowncdn") || (headers["Referer"] ?: "").contains("flixcloud")
 
-            val host = urlObj.host
-            val isAsCdn = host.contains("as-cdn") || currentUrl.contains("as-cdn") || host.contains("acdn.top") || currentUrl.contains("acdn.top") || host.contains("animesalt")
-            val isRundownOrFlix = host.contains("rundowncdn") || currentUrl.contains("rundowncdn") || host.contains("flixcloud") || currentUrl.contains("flixcloud") || host.contains("atomic4cdn") || host.contains("vividcdn") || host.contains("fallencdn")
-            val isMegaplayCdn = host.contains("eclipseharbor") || host.contains("nexabloom") || host.contains("megaplay") || host.contains("vidstream") || host.contains("stellarfrontier") || host.contains("silentforge") || host.contains("phantomharbor") || host.contains("shadowharbor") || host.contains("hiddenvertex") || host.contains("emeralddrift") || host.contains("shiora") || host.contains("akirax") || host.contains("imgnex") || host.contains("megap")
-            val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/") || host.contains("123moviesfree") || host.contains("sflix")
-            val isNativeMb = (host.contains("hakunaymatata") || host.contains("aoneroom")) && !isWebMb
-            val isMovieBoxCdn = isWebMb || isNativeMb
-
-            // Standard headers: Native MovieBox rejects browser UA with 428 and wants ExoPlayer UA without referer!
-            // Web MovieBox (series) wants standard browser UA with Referer: https://123moviesfree.club/
+            val retryStrategies = mutableListOf<Pair<String?, String?>>()
+            if (isMegaplay) {
+                retryStrategies.add("https://megaplay.buzz/" to "https://megaplay.buzz")
+                retryStrategies.add("https://megacloud.tv/" to "https://megacloud.tv")
+                retryStrategies.add("https://vidstream.pro/" to "https://vidstream.pro")
+            }
+            if (isVidnest) retryStrategies.add("https://vidnest.fun/" to "https://vidnest.fun")
+            if (isTryEmbed) retryStrategies.add("https://tryembed.us.cc/" to "https://tryembed.us.cc")
+            if (isZoko) retryStrategies.add("https://zokoanime.video/" to "https://zokoanime.video")
+            if (isReCloud) retryStrategies.add("https://cdn.4animo.xyz/" to "https://cdn.4animo.xyz")
+            if (isYumeZone) retryStrategies.add("https://yumezone.qzz.io/" to "https://yumezone.qzz.io")
+            if (isAnimeSalt) retryStrategies.add("https://animesalt.cc/" to "https://animesalt.cc")
+            if (isFlixCloud) {
+                retryStrategies.add("https://flixcloud.cc/" to "https://flixcloud.cc")
+                retryStrategies.add("https://reanime.to/" to "https://reanime.to")
+            }
+            val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/")
+            val isNativeMb = (currentUrl.contains("hakunaymatata") || currentUrl.contains("aoneroom")) && !isWebMb
             if (isNativeMb) {
-                conn.setRequestProperty("User-Agent", "ExoPlayerLib/2.19.1")
-            } else {
-                conn.setRequestProperty("User-Agent", headers["User-Agent"] ?: StreamSniffer.TARGET_UA)
-                conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                retryStrategies.add(null to null)
+                retryStrategies.add("https://123moviesfree.club/" to null)
+            } else if (isWebMb) {
+                retryStrategies.add("https://123moviesfree.club/" to null)
+                retryStrategies.add("https://sflix.film/" to null)
+                retryStrategies.add(null to null)
             }
-            conn.setRequestProperty("Accept", "*/*")
+            retryStrategies.add("https://$host/" to "https://$host")
+            retryStrategies.add(null to null)
 
-            val effReferer = when {
-                isNativeMb -> null
-                !headers["Referer"].isNullOrBlank() -> headers["Referer"]
-                isWebMb -> "https://123moviesfree.club/"
-                isAsCdn -> "https://$host/"
-                isRundownOrFlix -> "https://flixcloud.cc/"
-                isMegaplayCdn -> "https://megaplay.buzz/"
-                else -> null
-            }
-            val effOrigin = when {
-                !headers["Origin"].isNullOrBlank() -> headers["Origin"]
-                isMovieBoxCdn -> null
-                isAsCdn -> "https://$host"
-                isRundownOrFlix -> "https://flixcloud.cc"
-                isMegaplayCdn -> "https://megaplay.buzz"
-                else -> null
-            }
-
-            // Attach Referer and Origin
-            effReferer?.let { conn.setRequestProperty("Referer", it) }
-            effOrigin?.let { conn.setRequestProperty("Origin", it) }
-            if (!isMovieBoxCdn) {
-                headers["Cookie"]?.let { conn.setRequestProperty("Cookie", it) }
-            }
-
-            // Attach any other custom headers
-            headers.forEach { (k, v) ->
-                val lk = k.lowercase()
-                if (lk != "referer" && lk != "origin" && lk != "cookie" && lk != "user-agent" && lk != "range") {
-                    if (!isMovieBoxCdn || (!lk.startsWith("sec-") && lk != "accept-language")) {
-                        conn.setRequestProperty(k, v)
+            for ((ref, orig) in retryStrategies) {
+                try {
+                    val retryResp = http.newCall(
+                        buildUpstreamRequest(currentUrl, headers, rangeHeader, method, ref, orig, useOverride = true)
+                    ).execute()
+                    if (retryResp.code in 200..299 || retryResp.code == 206) {
+                        return retryResp
                     }
-                }
+                    retryResp.close()
+                } catch (_: Exception) {}
             }
-
-            if (!rangeHeader.isNullOrEmpty()) {
-                conn.setRequestProperty("Range", rangeHeader)
-            }
-
-            val code = conn.responseCode
-            if (code in 301..308) {
-                val location = conn.getHeaderField("Location")
-                if (!location.isNullOrEmpty()) {
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    conn.disconnect()
-                    hops++
-                    continue
-                }
-            }
-            if ((code == 403 || code == 404 || code == 401 || code == 428 || code == 429 || code == 503) &&
-                (headers.containsKey("Referer") || headers.containsKey("Origin") ||
-                 currentUrl.contains("hakunaymatata") || currentUrl.contains("aoneroom") ||
-                 currentUrl.contains("megaplay") || currentUrl.contains("vidnest") ||
-                 currentUrl.contains("tryembed") || currentUrl.contains("zoko") ||
-                 currentUrl.contains("4animo") || currentUrl.contains("recloud") ||
-                 currentUrl.contains("yumezone") || currentUrl.contains("megacloud") ||
-                 currentUrl.contains("vidstream") || currentUrl.contains("eclipseharbor") ||
-                  currentUrl.contains("nexabloom") || currentUrl.contains("akirax") ||
-                  currentUrl.contains("stellarfrontier") || currentUrl.contains("silentforge") ||
-                  currentUrl.contains("phantomharbor") || currentUrl.contains("shadowharbor") ||
-                  currentUrl.contains("hiddenvertex") || currentUrl.contains("emeralddrift") ||
-                  currentUrl.contains("shiora") || currentUrl.contains("imgnex") ||
-                  currentUrl.contains("atomic4cdn") || currentUrl.contains("vividcdn") ||
-                  currentUrl.contains("fallencdn") || currentUrl.contains("as-cdn") ||
-                  currentUrl.contains("acdn.top") || currentUrl.contains("animesalt") ||
-                  currentUrl.contains("bcdnxw") ||
-                  currentUrl.contains("flixcloud") || currentUrl.contains("rundowncdn"))
-            ) {
-                conn.disconnect()
-                val host = URL(currentUrl).host
-                val isMegaplay = currentUrl.contains("megaplay") || currentUrl.contains("megacloud") ||
-                        currentUrl.contains("vidstream") || currentUrl.contains("rapid-cloud") ||
-                        currentUrl.contains("eclipseharbor") || currentUrl.contains("nexabloom") ||
-                  currentUrl.contains("nexabloom") || currentUrl.contains("akirax") ||
-                  currentUrl.contains("stellarfrontier") || currentUrl.contains("silentforge") ||
-                  currentUrl.contains("phantomharbor") || currentUrl.contains("shadowharbor") ||
-                  currentUrl.contains("hiddenvertex") || currentUrl.contains("emeralddrift") ||
-                  currentUrl.contains("shiora") || currentUrl.contains("imgnex") ||
-                  currentUrl.contains("atomic4cdn") || currentUrl.contains("vividcdn") ||
-                  currentUrl.contains("fallencdn") || currentUrl.contains("as-cdn") ||
-                  currentUrl.contains("acdn.top") || currentUrl.contains("animesalt") ||
-                  currentUrl.contains("bcdnxw") ||
-                        (headers["Referer"] ?: "").contains("megaplay")
-                val isVidnest = currentUrl.contains("vidnest") || (headers["Referer"] ?: "").contains("vidnest")
-                val isTryEmbed = currentUrl.contains("tryembed") || (headers["Referer"] ?: "").contains("tryembed")
-                val isZoko = currentUrl.contains("zoko") || (headers["Referer"] ?: "").contains("zoko")
-                val isReCloud = currentUrl.contains("4animo") || currentUrl.contains("recloud") || (headers["Referer"] ?: "").contains("4animo")
-                val isYumeZone = currentUrl.contains("yumezone") || currentUrl.contains("yumizone") || (headers["Referer"] ?: "").contains("yumezone")
-                val isAnimeSalt = currentUrl.contains("animesalt") || currentUrl.contains("as-cdn") ||
-                        (headers["Referer"] ?: "").contains("animesalt")
-                val isFlixCloud = currentUrl.contains("flixcloud") || currentUrl.contains("rundowncdn") ||
-                        (headers["Referer"] ?: "").contains("flixcloud")
-
-                // Candidate header strategies to overcome CDN 403/404 restrictions
-                val retryStrategies = mutableListOf<Pair<String?, String?>>()
-                if (isMegaplay) {
-                    retryStrategies.add("https://megaplay.buzz/" to "https://megaplay.buzz")
-                    retryStrategies.add("https://megacloud.tv/" to "https://megacloud.tv")
-                    retryStrategies.add("https://vidstream.pro/" to "https://vidstream.pro")
-                }
-                if (isVidnest) {
-                    retryStrategies.add("https://vidnest.fun/" to "https://vidnest.fun")
-                }
-                if (isTryEmbed) {
-                    retryStrategies.add("https://tryembed.us.cc/" to "https://tryembed.us.cc")
-                }
-                if (isZoko) {
-                    retryStrategies.add("https://zokoanime.video/" to "https://zokoanime.video")
-                }
-                if (isReCloud) {
-                    retryStrategies.add("https://cdn.4animo.xyz/" to "https://cdn.4animo.xyz")
-                }
-                if (isYumeZone) {
-                    retryStrategies.add("https://yumezone.qzz.io/" to "https://yumezone.qzz.io")
-                }
-                if (isAnimeSalt) {
-                    retryStrategies.add("https://animesalt.cc/" to "https://animesalt.cc")
-                }
-                if (isFlixCloud) {
-                    retryStrategies.add("https://flixcloud.cc/" to "https://flixcloud.cc")
-                    retryStrategies.add("https://reanime.to/" to "https://reanime.to")
-                }
-                val isWebMb = currentUrl.contains("bcdnxw") || currentUrl.contains("hakunaymatata.com/bt/")
-                val isNativeMb = (currentUrl.contains("hakunaymatata") || currentUrl.contains("aoneroom")) && !isWebMb
-                if (isNativeMb) {
-                    retryStrategies.add(null to null) // Clean: No Referer or Origin
-                    retryStrategies.add("https://123moviesfree.club/" to null)
-                } else if (isWebMb) {
-                    retryStrategies.add("https://123moviesfree.club/" to null)
-                    retryStrategies.add("https://sflix.film/" to null)
-                    retryStrategies.add(null to null)
-                }
-                retryStrategies.add("https://$host/" to "https://$host")
-                retryStrategies.add(null to null) // Neutral: no Referer/Origin
-
-                for ((ref, orig) in retryStrategies) {
-                    try {
-                        val retryConn = URL(currentUrl).openConnection() as HttpURLConnection
-                        retryConn.connectTimeout = 12000
-                        retryConn.readTimeout = 20000
-                        retryConn.requestMethod = if (method == "HEAD") "HEAD" else "GET"
-                        retryConn.instanceFollowRedirects = true
-                        if (isNativeMb) {
-                            retryConn.setRequestProperty("User-Agent", "ExoPlayerLib/2.19.1")
-                        } else {
-                            retryConn.setRequestProperty("User-Agent", headers["User-Agent"] ?: StreamSniffer.TARGET_UA)
-                        }
-                        retryConn.setRequestProperty("Accept", "*/*")
-                        if (ref != null) retryConn.setRequestProperty("Referer", ref)
-                        if (orig != null && !isNativeMb) retryConn.setRequestProperty("Origin", orig)
-                        if (!isNativeMb && !isWebMb) {
-                            headers["Cookie"]?.let { retryConn.setRequestProperty("Cookie", it) }
-                        }
-                        if (!rangeHeader.isNullOrEmpty()) {
-                            retryConn.setRequestProperty("Range", rangeHeader)
-                        }
-                        val rCode = retryConn.responseCode
-                        if (rCode in 200..299 || rCode == 206) {
-                            return retryConn
-                        }
-                        retryConn.disconnect()
-                    } catch (_: Exception) {}
-                }
-            }
-            return conn
+            return http.newCall(buildUpstreamRequest(currentUrl, headers, rangeHeader, method, null, null, useOverride = true)).execute()
         }
-
-        return URL(currentUrl).openConnection() as HttpURLConnection
+        return primaryResp
     }
 
     private fun sendCorsOptionsResponse(output: OutputStream) {

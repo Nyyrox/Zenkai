@@ -367,18 +367,30 @@ object DirectStreamResolver {
             }
         }
 
-        // Fast-path: query the official web backend to resolve HLS in <1s with local APK proxying
+        val isVidstream = normId.contains("vidstream") || normId.contains("hd-3") || normId.contains("hd3")
+        val isMegaPlay = normId.contains("megaplay") || (normId.contains("anikoto") && !normId.contains("vidstream")) || normId.contains("hd-2") || normId.contains("hd2")
+        val isFlixCloud = normId.contains("flixcloud") || normId.contains("reanime") || normId.contains("hd-1") || normId.contains("hd1")
+
+        // For FlixCloud, resolve on the client device first (matches CSX & avoids worker IP mismatch)
+        if (isFlixCloud) {
+            val localFlix = ReAnimeResolver.resolveStream(anilistId, episode, audio, animeTitle, preferredServer = "FlixCloud")
+            if (localFlix != null && localFlix.streamUrl.isNotBlank()) {
+                val tagged = localFlix.copy(serverId = "flixcloud-$audio", serverName = "FlixCloud", audio = audio)
+                directStreamCache[cacheKey] = tagged
+                return@withContext tagged
+            }
+        }
+
+        // Fast-path: query the official web backend to resolve HLS quickly with local APK proxying
         try {
-            val backendResult = ZenkaiBackendResolver.fetchStream(anilistId, episode, providerId, isDub, animeTitle)
+            val backendResult = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                ZenkaiBackendResolver.fetchStream(anilistId, episode, providerId, isDub, animeTitle)
+            }
             if (backendResult != null && backendResult.streamUrl.isNotBlank()) {
                 directStreamCache[cacheKey] = backendResult
                 return@withContext backendResult
             }
         } catch (_: Exception) {}
-
-        val isVidstream = normId.contains("vidstream") || normId.contains("hd-3") || normId.contains("hd3")
-        val isMegaPlay = normId.contains("megaplay") || (normId.contains("anikoto") && !normId.contains("vidstream")) || normId.contains("hd-2") || normId.contains("hd2")
-        val isFlixCloud = normId.contains("flixcloud") || normId.contains("reanime") || normId.contains("hd-1") || normId.contains("hd1")
 
         val result = when {
             isAnimeSalt -> {
@@ -396,8 +408,9 @@ object DirectStreamResolver {
                     ?: AnikotoResolver.resolveStream(anilistId, episode, audio, animeTitle, server = "vidstream")
             }
             isFlixCloud -> {
-                // FlixCloud: Genuine Direct HLS via ReAnime Flix API (multi-audio: native + english-2)
+                // FlixCloud: client-side retry including sub track if dub wasn't labeled explicitly
                 ReAnimeResolver.resolveStream(anilistId, episode, audio, animeTitle, preferredServer = "FlixCloud")
+                    ?: if (isDub) ReAnimeResolver.resolveStream(anilistId, episode, "sub", animeTitle, preferredServer = "FlixCloud") else null
             }
             else -> {
                 // Default fallback
@@ -470,8 +483,17 @@ object DirectStreamResolver {
                 ServerType.VIDSTREAM -> "vidstream"
                 ServerType.MEGAPLAY -> "megaplay"
             }
+            if (preferredServer == ServerType.FLIXCLOUD) {
+                val localFlix = ReAnimeResolver.resolveStream(anilistId, episode, targetAudio, animeTitle, preferredServer = "FlixCloud")
+                if (localFlix != null && localFlix.streamUrl.isNotBlank()) {
+                    val prov = Provider("flixcloud-$targetAudio", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
+                    return@withContext PriorityStreamResult(ServerType.FLIXCLOUD, prov, localFlix)
+                }
+            }
             try {
-                val backendRes = ZenkaiBackendResolver.fetchStream(anilistId, episode, serverKey, isDub, animeTitle)
+                val backendRes = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                    ZenkaiBackendResolver.fetchStream(anilistId, episode, serverKey, isDub, animeTitle)
+                }
                 if (backendRes != null && backendRes.streamUrl.isNotBlank()) {
                     val prov = Provider(backendRes.serverId, backendRes.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
                     return@withContext PriorityStreamResult(preferredServer, prov, backendRes)
@@ -548,7 +570,16 @@ object DirectStreamResolver {
                 }
 
                 for ((st, srvKey) in candidateServers) {
-                    val stream = ZenkaiBackendResolver.fetchStream(anilistId, episode, srvKey, isDub, animeTitle)
+                    if (st == ServerType.FLIXCLOUD) {
+                        val localFlix = ReAnimeResolver.resolveStream(anilistId, episode, targetAudio, animeTitle, preferredServer = "FlixCloud")
+                        if (localFlix != null && localFlix.streamUrl.isNotBlank()) {
+                            val prov = Provider("flixcloud-$targetAudio", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
+                            return@withContext PriorityStreamResult(ServerType.FLIXCLOUD, prov, localFlix)
+                        }
+                    }
+                    val stream = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                        ZenkaiBackendResolver.fetchStream(anilistId, episode, srvKey, isDub, animeTitle)
+                    }
                     if (stream != null && stream.streamUrl.isNotBlank()) {
                         val prov = Provider(stream.serverId, stream.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
                         return@withContext PriorityStreamResult(st, prov, stream)
