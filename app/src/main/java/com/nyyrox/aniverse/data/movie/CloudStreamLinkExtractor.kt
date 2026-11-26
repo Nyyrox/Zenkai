@@ -245,6 +245,31 @@ internal object CloudStreamLinkExtractor {
             lower.contains("hubcdn.") -> extractHubCdn(sourceName, url, resolutionHint, sizeHint, specHint)
             lower.contains("instadl.") -> extractInstantDlRedirect(sourceName, url, referer, "", resolutionHint, sizeHint, specHint)
             lower.contains("fuckingfast.") -> extractBuzzServer(sourceName, url, resolutionHint, sizeHint, specHint)
+            lower.contains("dflinks.") -> extractDudeFilmsLinks(sourceName, url, referer, resolutionHint, sizeHint, specHint)
+            lower.contains("workers.dev") && !lower.contains("?id=") -> {
+                val q = parseResolutionOrNull(url)
+                    ?: resolutionHint
+                    ?: inferResolutionFromSize(sizeHint?.first)
+                    ?: 1080
+                val bytesFromUrl = extractBytesParam(url)
+                val effBytes = sizeHint?.first ?: bytesFromUrl
+                val effLabel = sizeHint?.second ?: effBytes?.let { formatBytes(it) }
+                listOf(
+                    ExtractedVideoLink(
+                        source = sourceName,
+                        label = "$sourceName (${formatQualityLabel(q)})",
+                        url = encodeSpaces(url),
+                        qualityLabel = formatQualityLabel(q),
+                        resolutionNum = q,
+                        format = inferFormat(url),
+                        headers = mapOf("User-Agent" to CHROME_UA),
+                        isSeekable = true,
+                        sizeBytes = effBytes,
+                        sizeLabel = effLabel,
+                        specTag = specHint
+                    )
+                )
+            }
             lower.contains("greenmount") || lower.contains("greenmotors") || lower.contains("techyboy") || lower.contains("cryptoinsights") || lower.contains("gadgetweb") -> {
                 val unmasked = decodeRedirectLinks(url)
                 if (unmasked.startsWith("http") && unmasked != url) {
@@ -349,6 +374,57 @@ internal object CloudStreamLinkExtractor {
         }
     }
 
+    private suspend fun extractDudeFilmsLinks(
+        sourceName: String,
+        url: String,
+        referer: String = "",
+        resolutionHint: Int? = null,
+        sizeHint: Pair<Long, String>? = null,
+        specHint: String = ""
+    ): List<ExtractedVideoLink> = coroutineScope {
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+            httpGet(url, referer.ifBlank { null })
+        } ?: return@coroutineScope emptyList()
+        val doc = Jsoup.parse(html, url)
+        val targets = doc.select("a[href]")
+            .map { it.attr("abs:href").trim() to it.text().trim() }
+            .filter { (href, txt) ->
+                val l = href.lowercase()
+                href.startsWith("http") &&
+                    !l.contains("filebee") &&
+                    !l.contains("t.me/") &&
+                    !isArchiveOrJunk(href) &&
+                    (l.contains("workers.dev") ||
+                        l.contains("gdlink.") ||
+                        l.contains("gdflix.") ||
+                        l.contains("hubcloud.") ||
+                        l.contains("vcloud.") ||
+                        l.contains("hubdrive.") ||
+                        l.contains("fastdl.") ||
+                        txt.contains("Worker", ignoreCase = true) ||
+                        txt.contains("HubCloud", ignoreCase = true) ||
+                        txt.contains("Google Drive", ignoreCase = true))
+            }
+            .distinctBy { it.first }
+            .take(6)
+
+        targets.map { (targetUrl, _) ->
+            async {
+                kotlinx.coroutines.withTimeoutOrNull(14000L) {
+                    extractAny(
+                        sourceName = sourceName,
+                        rawUrl = targetUrl,
+                        referer = url,
+                        depth = 1,
+                        resolutionHint = resolutionHint,
+                        sizeHint = sizeHint,
+                        specHint = specHint
+                    )
+                }.orEmpty()
+            }
+        }.awaitAll().flatten().distinctBy { it.url }
+    }
+
     private suspend fun extractInstantDlRedirect(
         sourceName: String,
         url: String,
@@ -390,7 +466,7 @@ internal object CloudStreamLinkExtractor {
                 resolutionNum = q,
                 format = if (fileNameHint.contains(".mkv", true)) "mkv" else inferFormat(fileNameHint.ifBlank { direct }),
                 headers = mapOf("User-Agent" to CHROME_UA),
-                isSeekable = true,
+                isSeekable = !direct.contains("googleusercontent.com", ignoreCase = true),
                 sizeBytes = effSizeBytes,
                 sizeLabel = effSizeLabel,
                 specTag = effSpec
@@ -650,7 +726,7 @@ internal object CloudStreamLinkExtractor {
             val anchors = doc.select("div.text-center a[href], a.btn[href]")
             val linkLists = anchors.map { a ->
                 async {
-                    kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                    kotlinx.coroutines.withTimeoutOrNull(15000L) {
                         val text = a.text().trim()
                         val href = a.attr("href").trim()
                         if (href.isBlank()) return@withTimeoutOrNull emptyList()
@@ -712,7 +788,7 @@ internal object CloudStreamLinkExtractor {
                                             resolutionNum = qualityNum,
                                             format = inferFormat(fileName.ifBlank { direct }),
                                             headers = mapOf("User-Agent" to CHROME_UA),
-                                            isSeekable = true,
+                                            isSeekable = !direct.contains("googleusercontent.com", ignoreCase = true),
                                             sizeBytes = effBytes,
                                             sizeLabel = effSizeLabel,
                                             specTag = fileSpecTag
@@ -780,7 +856,8 @@ internal object CloudStreamLinkExtractor {
                                     val fcCardSize = parseSizeInfo(fcDoc.select("div.card-header").text()) ?: parsedFileSize
                                     fcDoc.select("div.card-body a[href], a.btn[href], a[href*='workers.dev'], a[href*='cloudpaglu']").forEach { btn ->
                                         val link = btn.attr("abs:href").ifBlank { btn.attr("href") }
-                                        val isRawMkv = link.contains("cloudpaglu", true) && (link.contains(".mkv", true) || link.contains(".mp4", true))
+                                        val isRawMkv = (link.contains("cloudpaglu", true) || link.contains("workers.dev", true)) &&
+                                            (link.contains(".mkv", true) || link.contains(".mp4", true))
                                         if (link.startsWith("http") && (isRawMkv || !isArchiveOrJunk(link)) &&
                                             !link.contains("about-us", true) && !link.contains("/login", true)
                                         ) {
@@ -968,7 +1045,7 @@ internal object CloudStreamLinkExtractor {
                 resolutionNum = q,
                 format = "mkv",
                 headers = mapOf("User-Agent" to CHROME_UA),
-                isSeekable = true,
+                isSeekable = !googleDirect.contains("googleusercontent.com", ignoreCase = true),
                 sizeBytes = pageSz?.first,
                 sizeLabel = pageSz?.second,
                 specTag = pageSpec
@@ -1282,8 +1359,8 @@ internal object CloudStreamLinkExtractor {
     suspend fun filterPlayable(links: List<ExtractedVideoLink>): List<ExtractedVideoLink> = coroutineScope {
         if (links.isEmpty()) return@coroutineScope emptyList()
         val probeClient = client.newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
             .build()
 
         suspend fun probeOnce(link: ExtractedVideoLink, useCustomHeaders: Boolean): ExtractedVideoLink? {
@@ -1347,7 +1424,7 @@ internal object CloudStreamLinkExtractor {
 
         val checks = links.take(28).map { link ->
             async(Dispatchers.IO) {
-                kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                kotlinx.coroutines.withTimeoutOrNull(7500L) {
                     probeOnce(link, useCustomHeaders = true)
                         ?: if (link.headers.any { !it.key.equals("User-Agent", true) }) {
                             probeOnce(link, useCustomHeaders = false)

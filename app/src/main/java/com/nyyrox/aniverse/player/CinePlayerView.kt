@@ -69,6 +69,7 @@ import androidx.compose.foundation.clickable
 import com.nyyrox.aniverse.data.SkipInterval
 import com.nyyrox.aniverse.data.SubtitleCue
 import com.nyyrox.aniverse.data.aniskip.AniSkipRepository
+import com.nyyrox.aniverse.data.skip.TmdbSkipRepository
 import com.nyyrox.aniverse.data.subtitles.SubtitleParser
 import com.nyyrox.aniverse.data.subtitles.TranslationService
 import com.nyyrox.aniverse.data.subtitles.findCueAt
@@ -956,11 +957,13 @@ fun CinePlayerView(
         }
     }
 
-    // AniSkip & Server-Supplied Skip: Skip Intro & Outro intervals
-    var skipIntervals by remember(malId, episode, serverSkipIntervals) {
+    var hasShownUnseekableHint by remember(streamUrl) { mutableStateOf(false) }
+
+    // AniSkip, TMDB (TheIntroDB/IntroDB) & Server-Supplied Skip: Intro, Recap & Outro intervals
+    var skipIntervals by remember(malId, tmdbId, imdbId, season, episode, serverSkipIntervals) {
         mutableStateOf<List<SkipInterval>>(serverSkipIntervals)
     }
-    LaunchedEffect(malId, episode, durationMs, serverSkipIntervals, isTrailerMode) {
+    LaunchedEffect(malId, tmdbId, imdbId, isMovie, isSeries, season, episode, durationMs, serverSkipIntervals, isTrailerMode) {
         if (isTrailerMode) {
             skipIntervals = emptyList()
             return@LaunchedEffect
@@ -973,16 +976,44 @@ fun CinePlayerView(
             return@LaunchedEffect
         }
 
+        val fetchedIntervals = mutableListOf<SkipInterval>()
         if (malId != null && malId > 0 && episode > 0) {
             val epSec = if (durationMs > 0L) durationMs / 1000L else 0L
-            val intervals = AniSkipRepository.getSkipTimes(malId, episode, epSec)
+            fetchedIntervals += AniSkipRepository.getSkipTimes(malId, episode, epSec)
+        }
+        if (tmdbId > 0 || !imdbId.isNullOrBlank()) {
+            val needTmdb = fetchedIntervals.isEmpty() ||
+                fetchedIntervals.none { it.skipType == "op" || it.skipType == "mixed-op" } ||
+                fetchedIntervals.none { it.skipType == "ed" || it.skipType == "mixed-ed" }
+            if (needTmdb) {
+                val tmdbIntervals = TmdbSkipRepository.getSkipTimes(
+                    tmdbId = tmdbId,
+                    imdbId = imdbId,
+                    isTv = isSeries || !isMovie,
+                    season = season,
+                    episode = episode,
+                    durationMs = durationMs
+                )
+                for (ti in tmdbIntervals) {
+                    val normType = ti.skipType.lowercase(Locale.US)
+                    val dupIntro = normType == "op" && fetchedIntervals.any { it.skipType == "op" || it.skipType == "mixed-op" }
+                    val dupOutro = normType == "ed" && fetchedIntervals.any { it.skipType == "ed" || it.skipType == "mixed-ed" }
+                    val dupRecap = normType == "recap" && fetchedIntervals.any { it.skipType == "recap" }
+                    if (!dupIntro && !dupOutro && !dupRecap) {
+                        fetchedIntervals += ti
+                    }
+                }
+            }
+        }
 
-            // Merge serverSkipIntervals with AniSkip: stream server skip takes precedence for matching type
+        if (fetchedIntervals.isNotEmpty()) {
+            // Merge serverSkipIntervals with fetched intervals: stream server skip takes precedence for matching type
             val merged = mutableListOf<SkipInterval>()
             merged.addAll(serverSkipIntervals)
-            for (interval in intervals) {
-                val isIntro = interval.skipType.contains("op", ignoreCase = true)
-                val isOutro = interval.skipType.contains("ed", ignoreCase = true)
+            for (interval in fetchedIntervals) {
+                val t = interval.skipType.lowercase(Locale.US)
+                val isIntro = t.contains("op") || t.contains("intro")
+                val isOutro = t.contains("ed") || t.contains("outro") || t.contains("credits")
                 if (isIntro && hasServerIntro) continue
                 if (isOutro && hasServerOutro) continue
                 merged.add(interval)
@@ -2452,16 +2483,30 @@ fun CinePlayerView(
                 }
 
                 // Auto-skip Intro / Outro when enabled
-                if (autoSkipIntroOutroEnabled && skipIntervals.isNotEmpty() && !isScrubbing && !isSwipeSeeking) {
+                if (autoSkipIntroOutroEnabled && skipIntervals.isNotEmpty() && !isScrubbing && !isSwipeSeeking && p.isCurrentMediaItemSeekable) {
                     val matchingInterval = skipIntervals.firstOrNull { livePos in it.startTimeMs until it.endTimeMs }
                     if (matchingInterval != null) {
                         val key = "${matchingInterval.startTimeMs}_${matchingInterval.endTimeMs}"
                         if (lastAutoSkippedKey != key) {
                             lastAutoSkippedKey = key
-                            PlayerPlaybackPlugin.seekTo(p, matchingInterval.endTimeMs + 200L)
-                            val skipLabel = when (matchingInterval.skipType.lowercase(Locale.US)) {
-                                "op", "mixed-op" -> "Intro"
-                                "ed", "mixed-ed" -> "Outro"
+                            val normType = matchingInterval.skipType.lowercase(Locale.US)
+                            val isOutroType = normType == "ed" || normType == "mixed-ed" || normType == "outro" || normType == "credits"
+                            val dur = p.duration
+                            if (isOutroType && dur > 0L && matchingInterval.endTimeMs >= dur - 1500L && hasNextNow && !isNextTriggered) {
+                                isNextTriggered = true
+                                onNextNow()
+                            } else {
+                                val target = if (dur > 0L) {
+                                    minOf(matchingInterval.endTimeMs + 200L, (dur - 400L).coerceAtLeast(matchingInterval.startTimeMs))
+                                } else {
+                                    matchingInterval.endTimeMs + 200L
+                                }
+                                PlayerPlaybackPlugin.seekTo(p, target)
+                            }
+                            val skipLabel = when (normType) {
+                                "op", "mixed-op", "intro" -> "Intro"
+                                "ed", "mixed-ed", "outro", "credits" -> "Outro"
+                                "preview" -> "Preview"
                                 else -> "Recap"
                             }
                             resumeToastText = "Skipped $skipLabel"
@@ -2960,8 +3005,20 @@ fun CinePlayerView(
 
                                     if (dragMode == 1 && isSwipeSeeking) {
                                         try {
-                                            PlayerPlaybackPlugin.seekTo(exoPlayer, swipeSeekTargetMs)
-                                            currentPositionMs = swipeSeekTargetMs
+                                            val p = exoPlayer
+                                            if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
+                                                if (!hasShownUnseekableHint) {
+                                                    hasShownUnseekableHint = true
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            } else {
+                                                PlayerPlaybackPlugin.seekTo(p, swipeSeekTargetMs)
+                                                currentPositionMs = swipeSeekTargetMs
+                                            }
                                         } catch (_: Exception) {}
                                         isSwipeSeeking = false
                                         controlsTimeoutKey++
@@ -2987,36 +3044,47 @@ fun CinePlayerView(
                                                 lastTapX = startX
 
                                                 exoPlayer?.let { player ->
-                                                    try {
-                                                        if (isRightSide) {
-                                                            PlayerPlaybackPlugin.seekBy(player, 10000L)
-                                                            if (doubleTapSide == "RIGHT") {
-                                                                accumulatedSeekSeconds += 10
-                                                            } else {
-                                                                accumulatedSeekSeconds = 10
-                                                            }
-                                                            doubleTapSide = "RIGHT"
-                                                        } else {
-                                                            PlayerPlaybackPlugin.seekBy(player, -10000L)
-                                                            if (doubleTapSide == "LEFT") {
-                                                                accumulatedSeekSeconds += 10
-                                                            } else {
-                                                                accumulatedSeekSeconds = 10
-                                                            }
-                                                            doubleTapSide = "LEFT"
+                                                    if (player.playbackState == Player.STATE_READY && !player.isCurrentMediaItemSeekable) {
+                                                        if (!hasShownUnseekableHint) {
+                                                            hasShownUnseekableHint = true
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                                                android.widget.Toast.LENGTH_LONG
+                                                            ).show()
                                                         }
-                                                        doubleTapTriggerKey++
-                                                        controlsTimeoutKey++
-                                                        val curKey = doubleTapTriggerKey
-                                                        scope.launch {
-                                                            delay(1200)
-                                                            if (doubleTapTriggerKey == curKey) {
-                                                                doubleTapSide = null
-                                                                accumulatedSeekSeconds = 0
-                                                                controlsTimeoutKey++
+                                                    } else {
+                                                        try {
+                                                            if (isRightSide) {
+                                                                PlayerPlaybackPlugin.seekBy(player, 10000L)
+                                                                if (doubleTapSide == "RIGHT") {
+                                                                    accumulatedSeekSeconds += 10
+                                                                } else {
+                                                                    accumulatedSeekSeconds = 10
+                                                                }
+                                                                doubleTapSide = "RIGHT"
+                                                            } else {
+                                                                PlayerPlaybackPlugin.seekBy(player, -10000L)
+                                                                if (doubleTapSide == "LEFT") {
+                                                                    accumulatedSeekSeconds += 10
+                                                                } else {
+                                                                    accumulatedSeekSeconds = 10
+                                                                }
+                                                                doubleTapSide = "LEFT"
                                                             }
-                                                        }
-                                                    } catch (_: Exception) {}
+                                                            doubleTapTriggerKey++
+                                                            controlsTimeoutKey++
+                                                            val curKey = doubleTapTriggerKey
+                                                            scope.launch {
+                                                                delay(1200)
+                                                                if (doubleTapTriggerKey == curKey) {
+                                                                    doubleTapSide = null
+                                                                    accumulatedSeekSeconds = 0
+                                                                    controlsTimeoutKey++
+                                                                }
+                                                            }
+                                                        } catch (_: Exception) {}
+                                                    }
                                                 }
                                             } else if (!isRightSide && !isLeftSide) {
                                                 // Center double-tap: Toggle Play / Pause video
@@ -3491,16 +3559,44 @@ fun CinePlayerView(
                             .padding(bottom = if (showControls) 86.dp else 24.dp, end = 16.dp)
                     ) {
                         activeSkipInterval?.let { interval ->
-                            val label = when (interval.skipType.lowercase(Locale.US)) {
-                                "op", "mixed-op" -> "Skip Intro"
-                                "ed", "mixed-ed" -> "Skip Outro"
+                            val normType = interval.skipType.lowercase(Locale.US)
+                            val isOutroType = normType == "ed" || normType == "mixed-ed" || normType == "outro" || normType == "credits"
+                            val label = when (normType) {
+                                "op", "mixed-op", "intro" -> "Skip Intro"
+                                "ed", "mixed-ed", "outro", "credits" -> "Skip Outro"
                                 "recap" -> "Skip Recap"
+                                "preview" -> "Skip Preview"
                                 else -> "Skip"
                             }
 
                             CxPill(
                                 onClick = {
-                                    PlayerPlaybackPlugin.seekTo(exoPlayer, interval.endTimeMs + 200L)
+                                    val p = exoPlayer
+                                    if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
+                                        if (isOutroType && hasNextNow && !isNextTriggered) {
+                                            isNextTriggered = true
+                                            onNextNow()
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } else {
+                                        val dur = p?.duration ?: durationMs
+                                        if (isOutroType && dur > 0L && interval.endTimeMs >= dur - 1500L && hasNextNow && !isNextTriggered) {
+                                            isNextTriggered = true
+                                            onNextNow()
+                                        } else {
+                                            val target = if (dur > 0L) {
+                                                minOf(interval.endTimeMs + 200L, (dur - 400L).coerceAtLeast(interval.startTimeMs))
+                                            } else {
+                                                interval.endTimeMs + 200L
+                                            }
+                                            PlayerPlaybackPlugin.seekTo(p, target)
+                                        }
+                                    }
                                 }
                             ) {
                                 Row(
@@ -4568,7 +4664,8 @@ CxPillIcon(
                                         val endFrac = (interval.endTimeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                                         val widthFrac = (endFrac - startFrac).coerceAtLeast(0f)
                                         if (widthFrac > 0.005f) {
-                                            val isIntro = interval.skipType.equals("op", ignoreCase = true) || interval.skipType.equals("recap", ignoreCase = true)
+                                            val t = interval.skipType.lowercase(Locale.US)
+                                            val isIntro = t == "op" || t == "mixed-op" || t == "intro" || t == "recap"
                                             val highlightColor = if (isIntro) Color(0x60FFFFFF) else Color(0x35FFFFFF)
                                             Box(
                                                 modifier = Modifier
@@ -4633,8 +4730,21 @@ CxPillIcon(
                                             return@Slider
                                         }
                                         isScrubbing = false
+                                        val p = exoPlayer
+                                        if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
+                                            if (!hasShownUnseekableHint) {
+                                                hasShownUnseekableHint = true
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            controlsTimeoutKey++
+                                            return@Slider
+                                        }
                                         currentPositionMs = scrubPositionMs
-                                        PlayerPlaybackPlugin.seekTo(exoPlayer, scrubPositionMs)
+                                        PlayerPlaybackPlugin.seekTo(p, scrubPositionMs)
                                         controlsTimeoutKey++
                                         if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
                                             val pos = (scrubPositionMs - subSyncMs).coerceAtLeast(0L)

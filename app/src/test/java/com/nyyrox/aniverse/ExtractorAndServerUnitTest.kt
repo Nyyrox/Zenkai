@@ -282,5 +282,98 @@ class ExtractorAndServerUnitTest {
         val seekable10bit = unseekable10bit.copy(isSeekable = true, quality = "1080p · HEVC 10bit · R2")
         val best2 = pickOptimalAutoStream(listOf(seekable10bit, seekable8bit))
         assertEquals("1080p · BLURAY · FSL", best2?.quality)
+
+        // Among equal sizes/resolutions above heavy cap, prefers seekable 8-bit H.264 over 10bit HEVC
+        val h264ThreeFiveGb = MovieStream(
+            quality = "1080p · WEB-DL · Direct",
+            resolutionNum = 1080,
+            format = "mkv",
+            size = 3_770_000_000L,
+            streamUrl = "https://cloud-dl.example.workers.dev/dune_1080p.mkv",
+            downloadUrl = "https://cloud-dl.example.workers.dev/dune_1080p.mkv",
+            isSeekable = true
+        )
+        val hevcTenBitTwoFourGb = h264ThreeFiveGb.copy(
+            quality = "1080p · 10bit · Direct",
+            size = 2_410_000_000L
+        )
+        val unseekable720Google = MovieStream(
+            quality = "720p · Instant",
+            resolutionNum = 720,
+            format = "mkv",
+            size = 1_570_000_000L,
+            streamUrl = "https://video-downloads.googleusercontent.com/dune_720p.mkv",
+            downloadUrl = "https://video-downloads.googleusercontent.com/dune_720p.mkv",
+            isSeekable = false
+        )
+        assertEquals(
+            "1080p · WEB-DL · Direct",
+            pickOptimalAutoStream(listOf(unseekable720Google, hevcTenBitTwoFourGb, h264ThreeFiveGb))?.quality
+        )
+    }
+
+    @Test
+    fun `TmdbSkipRepository parses TheIntroDB v2 and IntroDB app segments with null and EOF bounds`() {
+        val v2Json = """
+            {
+              "tmdb_id": 66732,
+              "type": "tv",
+              "season": 1,
+              "episode": 1,
+              "intro": [{"start_ms": null, "end_ms": 52000}],
+              "recap": [{"start_ms": 0, "end_ms": 0}],
+              "credits": [{"start_ms": 2783450, "end_ms": null}]
+            }
+        """.trimIndent()
+        val appJson = """
+            {
+              "imdb_id": "tt4574334",
+              "intro": {"start_sec": 505, "end_sec": 555, "start_ms": 505000, "end_ms": 555000},
+              "outro": {"start_ms": 2783450, "end_ms": 2840000}
+            }
+        """.trimIndent()
+
+        val v2 = com.nyyrox.aniverse.data.skip.TmdbSkipRepository.parseTheIntroDbJson(v2Json)
+        assertEquals(2, v2.size) // 0..0 recap ignored, null start_ms -> 0, null end_ms preserved for credits
+        assertEquals(0L, v2[0].startMs)
+        assertEquals(52000L, v2[0].endMs)
+        assertEquals("op", v2[0].skipType)
+        assertNull(v2[1].endMs)
+        assertEquals("ed", v2[1].skipType)
+
+        val app = com.nyyrox.aniverse.data.skip.TmdbSkipRepository.parseIntroDbAppJson(appJson)
+        assertEquals(2, app.size)
+
+        val merged = com.nyyrox.aniverse.data.skip.TmdbSkipRepository.mergeRawSegments(v2, app)
+        // Before player duration loads, finite intro is emitted immediately
+        val early = com.nyyrox.aniverse.data.skip.TmdbSkipRepository.materializeIntervals(merged, 0L)
+        assertEquals(1, early.size)
+        assertEquals(52000L, early[0].endTimeMs)
+
+        // Once ExoPlayer duration is known, EOF credits resolves cleanly to episode duration
+        val ready = com.nyyrox.aniverse.data.skip.TmdbSkipRepository.materializeIntervals(merged, 2850000L)
+        assertEquals(2, ready.size)
+        assertEquals("ed", ready[1].skipType)
+        assertEquals(2850000L, ready[1].endTimeMs)
+    }
+
+    @Test
+    fun `titlesLooselyMatch handles multi-season TV series pack years cleanly`() {
+        assertTrue(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                candidateTitle = "Download Stranger Things (Season 1 – 5) [2025] Dual Audio",
+                queryTitle = "Stranger Things",
+                targetYear = 2016,
+                isTv = true
+            )
+        )
+        assertFalse(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                candidateTitle = "Stranger Things Tales From 85 (Season 1) (2025)",
+                queryTitle = "Stranger Things",
+                targetYear = 2016,
+                isTv = true
+            )
+        )
     }
 }

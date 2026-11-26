@@ -26,7 +26,7 @@ class ZenkaiNotificationWorker(
         return try {
             com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.init(applicationContext)
             val client = SupabaseManager.client
-            val currentUserId = client.auth.currentUserOrNull()?.id ?: return Result.success()
+            val currentUserId = client.auth.currentUserOrNull()?.id
 
             val notifications = repository.fetchNotifications(currentUserId, forceRefresh = true)
             if (notifications.isEmpty()) {

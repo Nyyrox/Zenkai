@@ -331,9 +331,28 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
     var pendingUpdateRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
     var lastUpdateCheckAtMs by remember { mutableStateOf(0L) }
+    var dismissedBroadcastId by remember { mutableStateOf<String?>(null) }
+    val activeBroadcastAnnouncement = remember(vm.notifications, pendingUpdateRelease, dismissedBroadcastId, currentRoute) {
+        if (pendingUpdateRelease != null || currentRoute.startsWith("player") || currentRoute.startsWith("movie_player") || currentRoute.startsWith("manga_reader") || currentRoute.startsWith("novel_reader")) {
+            null
+        } else {
+            val prefs = context.getSharedPreferences("zenkai_notifs_cache", android.content.Context.MODE_PRIVATE)
+            vm.notifications.firstOrNull { n ->
+                val isGlobalBroadcast = n.userId.isNullOrBlank() &&
+                    (n.type.equals("broadcast", ignoreCase = true) ||
+                        n.type.equals("announcement", ignoreCase = true) ||
+                        n.type.equals("global", ignoreCase = true))
+                isGlobalBroadcast &&
+                    !n.isRead &&
+                    n.id != dismissedBroadcastId &&
+                    !prefs.getBoolean("shown_broadcast_modal_${n.id}", false)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.loadInitial()
+        vm.loadNotifications(isSilent = true)
         try {
             lastUpdateCheckAtMs = System.currentTimeMillis()
             val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
@@ -1335,6 +1354,96 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         ZenkaiUpdateDialog(
                             release = release,
                             onDismiss = { pendingUpdateRelease = null }
+                        )
+                    }
+
+                    // Polite In-App Broadcast Announcement Modal (shown once per new Supabase broadcast)
+                    activeBroadcastAnnouncement?.let { broadcast ->
+                        val markBroadcastSeen = {
+                            dismissedBroadcastId = broadcast.id
+                            runCatching {
+                                context.getSharedPreferences("zenkai_notifs_cache", android.content.Context.MODE_PRIVATE)
+                                    .edit().putBoolean("shown_broadcast_modal_${broadcast.id}", true).apply()
+                            }
+                            vm.markNotificationAsRead(broadcast.id)
+                        }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { markBroadcastSeen() },
+                            containerColor = Color(0xFF14161F),
+                            titleContentColor = Color.White,
+                            textContentColor = Color(0xFFD6DAE6),
+                            title = {
+                                Text(
+                                    text = broadcast.title.ifBlank { "Zenkai Announcement" },
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = broadcast.message,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 20.sp,
+                                    color = Color(0xFFD6DAE6)
+                                )
+                            },
+                            confirmButton = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val shareTarget = broadcast.actionUrl?.takeIf { it.startsWith("http") }
+                                        ?: "https://github.com/Nyyrox/Zenkai/releases/latest"
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            markBroadcastSeen()
+                                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(
+                                                    android.content.Intent.EXTRA_TEXT,
+                                                    "Hey! Check out Zenkai for anime, movies & series (with Chromecast, offline folder downloads & Skip Intro/Outro). Grab the latest release here: $shareTarget"
+                                                )
+                                            }
+                                            runCatching {
+                                                context.startActivity(
+                                                    android.content.Intent.createChooser(shareIntent, "Share Zenkai with friends")
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        Text("Share", color = Color(0xFF38BDF8), fontWeight = FontWeight.SemiBold)
+                                    }
+                                    if (!broadcast.actionUrl.isNullOrBlank()) {
+                                        androidx.compose.material3.Button(
+                                            onClick = {
+                                                markBroadcastSeen()
+                                                runCatching {
+                                                    val intent = android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse(broadcast.actionUrl)
+                                                    ).apply {
+                                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    context.startActivity(intent)
+                                                }
+                                            },
+                                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                                containerColor = Color.White,
+                                                contentColor = Color.Black
+                                            )
+                                        ) {
+                                            Text(
+                                                text = broadcast.actionLabel?.ifBlank { "Open" } ?: "Open",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = { markBroadcastSeen() }) {
+                                    Text("Later", color = Color(0xFF94A3B8))
+                                }
+                            }
                         )
                     }
                 }

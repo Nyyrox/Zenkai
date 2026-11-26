@@ -152,6 +152,7 @@ fun MoviePlayerScreen(
     var isAutoQuality by remember(id, type) { mutableStateOf(true) }
 
     val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
+    var isAutoSkipIntroOutro by remember { mutableStateOf(storage.isAutoSkipIntroOutro()) }
     val downloadManager = remember { DownloadManager.getInstance(context) }
     val movieTasks by downloadManager.movieTasks.collectAsState()
     val downloadedMovies by downloadManager.downloadedMovies.collectAsState()
@@ -1244,6 +1245,11 @@ fun MoviePlayerScreen(
                                     },
                                     watchPartyController = partyController,
                                     onWatchTogetherClick = { showPartySheet = true },
+                                    isAutoSkipIntroOutro = isAutoSkipIntroOutro,
+                                    onToggleAutoSkipIntroOutro = { checked ->
+                                        isAutoSkipIntroOutro = checked
+                                        storage.setAutoSkipIntroOutro(checked)
+                                    },
                                     isMovie = isMovie,
                                     isSeries = isTv,
                                     tmdbId = id,

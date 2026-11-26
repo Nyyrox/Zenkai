@@ -43,8 +43,10 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -273,7 +275,7 @@ fun NotificationScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (isLoggedIn && unreadCount > 0) {
+                    if (unreadCount > 0) {
                         IconButton(
                             onClick = { vm.markAllNotificationsAsRead() },
                             modifier = Modifier.size(34.dp)
@@ -1042,6 +1044,38 @@ fun NotificationDetailsDialog(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                            if (notification.type.equals("broadcast", ignoreCase = true) ||
+                                notification.type.equals("announcement", ignoreCase = true) ||
+                                notification.type.equals("global", ignoreCase = true)
+                            ) {
+                                val shareContext = androidx.compose.ui.platform.LocalContext.current
+                                OutlinedButton(
+                                    onClick = {
+                                        val shareTarget = notification.actionUrl?.takeIf { it.startsWith("http") }
+                                            ?: "https://github.com/Nyyrox/Zenkai/releases/latest"
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(
+                                                Intent.EXTRA_TEXT,
+                                                "Hey! Check out Zenkai for anime, movies & series (with Chromecast, offline folder downloads & Skip Intro/Outro). Grab the latest APK here: $shareTarget"
+                                            )
+                                        }
+                                        runCatching {
+                                            shareContext.startActivity(Intent.createChooser(shareIntent, "Share Zenkai with friends"))
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Share Zenkai with Friends", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

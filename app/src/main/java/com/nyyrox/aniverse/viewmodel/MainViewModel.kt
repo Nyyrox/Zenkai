@@ -6147,16 +6147,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ── Notification Management Methods ─────────────────────────
 
         fun loadNotifications(isSilent: Boolean = false) {
-        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: run {
-            android.util.Log.d("MainViewModel", "loadNotifications: skipped because user is not logged in")
-            notifications = emptyList()
-            return
-        }
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId
 
         viewModelScope.launch {
             if (!isSilent) isNotificationsLoading = true
             try {
-                val fetched = supabaseRepo.fetchNotifications(currentUserId, forceRefresh = !isSilent)
+                val fetchedRaw = supabaseRepo.fetchNotifications(currentUserId, forceRefresh = !isSilent)
+                val localDeleted = storage.getDeletedNotificationIds()
+                val localRead = storage.getReadNotificationIds()
+                val fetched = fetchedRaw
+                    .filterNot { it.id in localDeleted }
+                    .map { if (it.id in localRead) it.copy(isRead = true) else it }
                 notifications = fetched
 
                 // Post unnotified items to system status bar tray (shown strictly once)
@@ -6228,13 +6229,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markNotificationAsRead(id: String) {
         notifications = notifications.map { if (it.id == id) it.copy(isRead = true) else it }
+        storage.markNotificationReadLocal(id)
         try {
             val prefs = getApplication<Application>().applicationContext.getSharedPreferences("zenkai_notifs_cache", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("notified_${id}", true).commit()
         } catch (_: Exception) {}
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
         viewModelScope.launch {
             try {
-                supabaseRepo.markNotificationAsRead(id)
+                supabaseRepo.markNotificationAsRead(id, currentUserId)
 
             } catch (e: Exception) {
 
@@ -6247,14 +6250,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun markAllNotificationsAsRead() {
-        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
         notifications = notifications.map { it.copy(isRead = true) }
+        storage.markAllNotificationsReadLocal(notifications.map { it.id })
         try {
             val prefs = getApplication<Application>().applicationContext.getSharedPreferences("zenkai_notifs_cache", Context.MODE_PRIVATE)
             val editor = prefs.edit()
             notifications.forEach { editor.putBoolean("notified_${it.id}", true) }
             editor.commit()
         } catch (_: Exception) {}
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
         viewModelScope.launch {
             try {
                 supabaseRepo.markAllNotificationsAsRead(currentUserId)
@@ -6272,6 +6276,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteNotification(id: String) {
 
         notifications = notifications.filter { it.id != id }
+        storage.deleteNotificationLocal(id)
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId ?: return
 
         viewModelScope.launch {
 

@@ -444,7 +444,7 @@ object MovieRepository {
             MovieServerOption(
                 id = "rogmovies",
                 label = "RogMovies",
-                tags = listOf("Bollywood", "Hindi", "CDN"),
+                tags = listOf("Dual Audio", "Hindi", "CDN"),
                 isDirect = true
             ),
             MovieServerOption(
