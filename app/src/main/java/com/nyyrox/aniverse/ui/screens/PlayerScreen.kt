@@ -419,6 +419,7 @@ fun PlayerScreen(
     }
     var selectedTmdbQuality by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
     var selectedTmdbStreamUrl by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
+    var isAutoTmdbQuality by remember(anime.id, currentEpisode) { mutableStateOf(true) }
     var selectedTmdbDub by remember(anime.id, currentEpisode) { mutableStateOf<String?>(null) }
     var failedTmdbUrls by remember(anime.id, currentEpisode, currentProvider.id) { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -1143,13 +1144,18 @@ fun PlayerScreen(
 
     val activeStreamUrl = when {
         isPlayingOffline -> {
-            val targetFile = java.io.File(downloadedEpInfo!!.filePath)
-            val epDir = targetFile.parentFile
-            val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
-            if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0) {
-                playlistFile.absolutePath
+            val rawPath = downloadedEpInfo!!.filePath
+            if (rawPath.startsWith("content://", ignoreCase = true)) {
+                rawPath
             } else {
-                downloadedEpInfo.filePath
+                val targetFile = java.io.File(rawPath)
+                val epDir = targetFile.parentFile
+                val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
+                if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0) {
+                    playlistFile.absolutePath
+                } else {
+                    rawPath
+                }
             }
         }
         manualSelectedServer != null -> manualSelectedServer!!.streamUrl
@@ -1827,6 +1833,7 @@ fun PlayerScreen(
                             isAutoServer = enabled
                             storageManager.setAutoServerEnabled(enabled)
                         },
+                        posterUrl = anime.banner.takeIf { !it.isNullOrBlank() } ?: anime.cover,
                         onProgressUpdate = { pos, dur ->
                             val epStill = tmdbEpisodes[playingEpisode]?.stillUrl
                                 ?: vm.tmdbEpisodeStills["${anime.id}_$playingEpisode"]
@@ -1966,6 +1973,7 @@ fun PlayerScreen(
                             if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedOpt.serverId)) {
                                 selectedTmdbStreamUrl = null
                                 selectedTmdbQuality = null
+                                isAutoTmdbQuality = true
                                 val srvKey = selectedOpt.serverId.lowercase()
                                 storageManager.savePreferredServerId(srvKey)
                                 vm.setPreferredServer(srvKey)
@@ -2112,7 +2120,22 @@ fun PlayerScreen(
                                 )
                             }
                         },
+                        isAutoQuality = if (tmdbMovieResult != null) isAutoTmdbQuality else true,
+                        onSelectAutoQuality = if (tmdbMovieResult != null) {
+                            {
+                                isAutoTmdbQuality = true
+                                selectedTmdbQuality = null
+                                selectedTmdbStreamUrl = null
+                                tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, null, null) }
+                            }
+                        } else null,
                         onSelectQualityTrack = if (tmdbMovieResult != null) { qual ->
+                            isAutoTmdbQuality = false
+                            selectedTmdbQuality = qual.id
+                            selectedTmdbStreamUrl = qual.streamUrl
+                            tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, qual.id, qual.streamUrl) }
+                        } else null,
+                        onAutoSwitchQualityTrack = if (tmdbMovieResult != null) { qual ->
                             selectedTmdbQuality = qual.id
                             selectedTmdbStreamUrl = qual.streamUrl
                             tmdbMovieResult?.let { applyTmdbMovieResult(currentProvider.id, currentProvider.name, it, qual.id, qual.streamUrl) }
@@ -2748,7 +2771,7 @@ fun PlayerScreen(
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
             },
-            onStartDownload = { provider, quality, audio, selectedSubLangs ->
+            onStartDownload = { provider, quality, audio, selectedSubLangs, exportTo ->
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
                 vm.downloadAnimeEpisode(
@@ -2758,7 +2781,8 @@ fun PlayerScreen(
                     episodeTitle = targetDownloadTitle,
                     quality = quality,
                     audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs
+                    selectedSubtitleLanguages = selectedSubLangs,
+                    exportTo = exportTo
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -2766,7 +2790,7 @@ fun PlayerScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             },
-            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs ->
+            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs, exportTo ->
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
                 vm.downloadAnimeEpisodes(
@@ -2775,7 +2799,8 @@ fun PlayerScreen(
                     provider = provider,
                     quality = quality,
                     audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs
+                    selectedSubtitleLanguages = selectedSubLangs,
+                    exportTo = exportTo
                 )
                 android.widget.Toast.makeText(
                     context,

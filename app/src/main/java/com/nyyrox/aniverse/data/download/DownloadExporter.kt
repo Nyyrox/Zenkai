@@ -80,25 +80,81 @@ object DownloadExporter {
 
     // ── Export ──────────────────────────────────────────────────────────────────
 
-    /** "mp4" for fMP4 HLS (has EXT-X-MAP) or a real mp4, otherwise "ts". */
+    data class ExportResult(
+        val displayPath: String,
+        val contentUri: String?,
+        val sizeBytes: Long
+    )
+
+    /** "mp4", "mkv", "webm", "ts" for progressive files or fMP4 HLS (#EXT-X-MAP). */
     fun containerFor(finalFile: File): String = when (finalFile.extension.lowercase()) {
-        "mp4" -> "mp4"
+        "mp4", "m4v", "mov" -> "mp4"
+        "mkv" -> "mkv"
+        "webm" -> "webm"
         "ts" -> "ts"
-        else -> if (finalFile.readText().contains("#EXT-X-MAP")) "mp4" else "ts"
+        else -> if (finalFile.extension.equals("m3u8", true) || finalFile.length() in 1L..2_097_152L) {
+            val hasMap = runCatching { finalFile.readText().contains("#EXT-X-MAP") }.getOrDefault(false)
+            if (hasMap) "mp4" else "ts"
+        } else "mp4"
+    }
+
+    fun mimeForContainer(ext: String): String = when (ext.lowercase()) {
+        "mp4", "m4v", "mov" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "ts" -> "video/mp2t"
+        else -> "video/mp4"
+    }
+
+    fun isUriAccessible(context: Context, uriOrPath: String?): Boolean {
+        if (uriOrPath.isNullOrBlank()) return false
+        return if (uriOrPath.startsWith("content://", ignoreCase = true)) {
+            runCatching {
+                val uri = Uri.parse(uriOrPath)
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    afd.length != 0L
+                } ?: DocumentFile.fromSingleUri(context, uri)?.let { it.exists() && it.length() > 0L } ?: false
+            }.getOrDefault(false)
+        } else {
+            val clean = uriOrPath.removePrefix("file://")
+            val f = File(clean)
+            f.exists() && f.length() > 0L
+        }
+    }
+
+    fun deleteUri(context: Context, uriOrPath: String?): Boolean {
+        if (uriOrPath.isNullOrBlank()) return false
+        return runCatching {
+            if (uriOrPath.startsWith("content://", ignoreCase = true)) {
+                val uri = Uri.parse(uriOrPath)
+                val docDeleted = DocumentFile.fromSingleUri(context, uri)?.let { doc ->
+                    if (doc.exists()) doc.delete() else false
+                } ?: false
+                docDeleted || context.contentResolver.delete(uri, null, null) > 0
+            } else {
+                File(uriOrPath.removePrefix("file://")).delete()
+            }
+        }.getOrDefault(false)
     }
 
     /**
-     * Blocking: call from an IO coroutine. Returns a human label of the destination.
+     * Blocking: call from an IO coroutine. Returns an [ExportResult] with human path + accessible URI.
      * [tree] != null -> that folder; null -> Movies/Zenkai.
      */
-    fun export(context: Context, originalFile: File, displayName: String, tree: Uri?): String {
+    fun export(
+        context: Context,
+        originalFile: File,
+        displayName: String,
+        tree: Uri?,
+        subtitleFiles: List<File> = emptyList()
+    ): ExportResult {
         // If the episode has separate audio tracks, merge them with the video into one MP4 first.
         val muxed = prepareMuxed(context, originalFile)
         try {
             val finalFile = muxed ?: originalFile
             val ext = if (muxed != null) "mp4" else containerFor(finalFile)
-            val mime = if (ext == "mp4") "video/mp4" else "video/mp2t"
-            val safe = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "episode" }
+            val mime = mimeForContainer(ext)
+            val safe = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "video" }
             val fileName = "$safe.$ext"
 
             return if (tree != null) {
@@ -109,23 +165,51 @@ object DownloadExporter {
                 val doc = root.createFile(mime, fileName) ?: error("Can't create file in the chosen folder")
                 // Some providers append/rename extensions; force the exact name.
                 if (doc.name != fileName) doc.renameTo(fileName)
+                val writtenBytes: Long
                 try {
-                    context.contentResolver.openOutputStream(doc.uri, "w")!!.use { writeSingleFile(finalFile, it) }
+                    writtenBytes = context.contentResolver.openOutputStream(doc.uri, "w")!!.use {
+                        writeSingleFile(finalFile, it)
+                    }
                 } catch (e: Exception) {
                     doc.delete() // never leave a broken 0-byte file
                     throw e
                 }
-                "${root.name ?: "chosen folder"}/$fileName"
+                // Best-effort copy subtitles alongside into custom folder for external players (VLC/MX)
+                subtitleFiles.filter { it.exists() && it.length() in 1L..2_097_152L }.forEachIndexed { idx, subFile ->
+                    runCatching {
+                        val subExt = subFile.extension.lowercase().ifBlank { "vtt" }
+                        val subMime = if (subExt == "vtt") "text/vtt" else "application/x-subrip"
+                        val subSuffix = if (idx == 0) "" else "_${idx + 1}"
+                        val subName = "$safe$subSuffix.$subExt"
+                        root.findFile(subName)?.delete()
+                        val subDoc = root.createFile(subMime, subName)
+                        if (subDoc != null) {
+                            if (subDoc.name != subName) subDoc.renameTo(subName)
+                            context.contentResolver.openOutputStream(subDoc.uri, "w")?.use { out ->
+                                subFile.inputStream().use { it.copyTo(out) }
+                            }
+                        }
+                    }
+                }
+                ExportResult(
+                    displayPath = "${root.name ?: "chosen folder"}/$fileName",
+                    contentUri = doc.uri.toString(),
+                    sizeBytes = writtenBytes
+                )
             } else {
-                exportToMovies(context, finalFile, fileName, mime)
-                "Movies/Zenkai/$fileName"
+                val (uriStr, writtenBytes) = exportToMovies(context, finalFile, fileName, mime)
+                ExportResult(
+                    displayPath = "Movies/Zenkai/$fileName",
+                    contentUri = uriStr,
+                    sizeBytes = writtenBytes
+                )
             }
         } finally {
             muxed?.delete()
         }
     }
 
-    private fun exportToMovies(context: Context, finalFile: File, fileName: String, mime: String) {
+    private fun exportToMovies(context: Context, finalFile: File, fileName: String, mime: String): Pair<String, Long> {
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -134,11 +218,25 @@ object DownloadExporter {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Zenkai")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
-            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("MediaStore refused the file")
-            try {
-                resolver.openOutputStream(uri)!!.use { writeSingleFile(finalFile, it) }
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            val uri = try {
+                resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            } catch (_: Exception) {
+                null
+            } ?: run {
+                // Fallback for OEMs whose Video MediaStore rejects video/x-matroska or video/mp2t
+                val fallbackValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, if (mime == "video/x-matroska" || mime == "video/mp2t") "application/octet-stream" else "video/mp4")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Zenkai")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                resolver.insert(MediaStore.Files.getContentUri("external"), fallbackValues)
+            } ?: error("MediaStore refused the file")
+
+            return try {
+                val written = resolver.openOutputStream(uri)!!.use { writeSingleFile(finalFile, it) }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                uri.toString() to written
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
@@ -147,8 +245,9 @@ object DownloadExporter {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zenkai")
             check(dir.exists() || dir.mkdirs()) { "Can't create ${dir.absolutePath}" }
             val dest = File(dir, fileName)
-            dest.outputStream().use { writeSingleFile(finalFile, it) }
+            val written = dest.outputStream().use { writeSingleFile(finalFile, it) }
             MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
+            return Uri.fromFile(dest).toString() to written
         }
     }
 
@@ -158,10 +257,14 @@ object DownloadExporter {
 
     // ── Merge ───────────────────────────────────────────────────────────────────
 
-    private fun writeSingleFile(finalFile: File, out: OutputStream) {
-        if (finalFile.extension.equals("m3u8", ignoreCase = true)) mergeHls(finalFile, out)
-        else finalFile.inputStream().use { it.copyTo(out, 256 * 1024) }
+    private fun writeSingleFile(finalFile: File, out: OutputStream): Long {
+        val written = if (finalFile.extension.equals("m3u8", ignoreCase = true)) {
+            mergeHls(finalFile, out)
+        } else {
+            finalFile.inputStream().use { it.copyTo(out, 256 * 1024) }
+        }
         out.flush()
+        return written
     }
 
     private class Seg(val file: File, val key: ByteArray?, val iv: ByteArray?)
@@ -178,7 +281,7 @@ object DownloadExporter {
     private fun attr(line: String, name: String): String? =
         Regex("$name=(\"([^\"]*)\"|[^,]*)").find(line)?.let { it.groupValues[2].ifEmpty { it.groupValues[1] } }
 
-    private fun mergeHls(playlist: File, out: OutputStream) {
+    private fun mergeHls(playlist: File, out: OutputStream): Long {
         val dir = playlist.parentFile ?: error("Bad playlist path")
         var mediaSeq = 0L
         var initFile: File? = null
@@ -221,8 +324,10 @@ object DownloadExporter {
         }
         check(segs.isNotEmpty()) { "Playlist has no segments" }
 
-        initFile?.inputStream()?.use { it.copyTo(out, 256 * 1024) }
-        for (s in segs) openSeg(s).use { it.copyTo(out, 256 * 1024) }
+        var totalBytes = 0L
+        initFile?.inputStream()?.use { totalBytes += it.copyTo(out, 256 * 1024) }
+        for (s in segs) openSeg(s).use { totalBytes += it.copyTo(out, 256 * 1024) }
+        return totalBytes
     }
 
     // ── Audio mux ───────────────────────────────────────────────────────────────

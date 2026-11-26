@@ -150,6 +150,10 @@ dependencies {
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
 
+    // Chromecast & MediaRouter (In-App Cast Discovery + Remote Media Control)
+    implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+
     // Google Play Services Auth (Native Android Google Sign-In)
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 

@@ -2051,7 +2051,7 @@ fun DetailScreen(
                 showDownloadSheet = false
                 downloadRange = null
             },
-            onStartDownload = { provider, quality, audio, selectedSubLangs ->
+            onStartDownload = { provider, quality, audio, selectedSubLangs, exportTo ->
                 showDownloadSheet = false
                 downloadRange = null
                 val epData = tmdbEpisodes[downloadEp]
@@ -2064,7 +2064,8 @@ fun DetailScreen(
                     episodeOverview = epData?.overview,
                     quality = quality,
                     audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs
+                    selectedSubtitleLanguages = selectedSubLangs,
+                    exportTo = exportTo
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -2072,7 +2073,7 @@ fun DetailScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             },
-            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs ->
+            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs, exportTo ->
                 showDownloadSheet = false
                 downloadRange = null
                 vm.downloadAnimeEpisodes(
@@ -2081,7 +2082,8 @@ fun DetailScreen(
                     provider = provider,
                     quality = quality,
                     audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs
+                    selectedSubtitleLanguages = selectedSubLangs,
+                    exportTo = exportTo
                 )
                 android.widget.Toast.makeText(
                     context,

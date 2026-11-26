@@ -149,6 +149,7 @@ fun MoviePlayerScreen(
     var selectedDub by remember(id, type) { mutableStateOf<String?>(null) }
     var selectedQuality by remember(id, type) { mutableStateOf<String?>(null) }
     var selectedStreamUrl by remember(id, type) { mutableStateOf<String?>(null) }
+    var isAutoQuality by remember(id, type) { mutableStateOf(true) }
 
     val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     val downloadManager = remember { DownloadManager.getInstance(context) }
@@ -262,6 +263,7 @@ fun MoviePlayerScreen(
         embedError = null
         selectedQuality = null
         selectedStreamUrl = null
+        isAutoQuality = true
         slowExtractionElapsed = false
         isLoadingStream = s?.isDirect == true
         selectedServerId = serverId
@@ -315,13 +317,19 @@ fun MoviePlayerScreen(
             try {
                 if (selectedDub == null && downloadManager.isMovieEpisodeDownloaded(id, currentSeason, currentEpisode)) {
                     val downloadedEp = downloadManager.getDownloadedMovieEpisode(id, currentSeason, currentEpisode)
-                    if (downloadedEp != null && java.io.File(downloadedEp.filePath).exists()) {
-                        val epDir = java.io.File(downloadedEp.filePath).parentFile
+                    if (downloadedEp != null && com.nyyrox.aniverse.data.download.DownloadExporter.isUriAccessible(context, downloadedEp.filePath)) {
+                        val isContent = downloadedEp.filePath.startsWith("content://", ignoreCase = true)
+                        val epDir = if (!isContent) java.io.File(downloadedEp.filePath).parentFile else null
                         val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
                         val offlinePlayPath = if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0L) {
                             playlistFile.absolutePath
                         } else {
                             downloadedEp.filePath
+                        }
+                        val fmt = when {
+                            offlinePlayPath.contains(".mkv", ignoreCase = true) -> "mkv"
+                            offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
+                            else -> "mp4"
                         }
                         if (reqSeq != activeRequestSeq) return@launch
                         streamResult = MovieStreamResult(
@@ -331,17 +339,17 @@ fun MoviePlayerScreen(
                             streamUrl = offlinePlayPath,
                             downloadUrl = downloadedEp.filePath,
                             quality = downloadedEp.quality,
-                            format = "mp4",
+                            format = fmt,
                             dubs = emptyList(),
                             streams = listOf(
                                 MovieStream(
                                     quality = downloadedEp.quality,
                                     resolutionNum = 1080,
-                                    format = "mp4",
+                                    format = fmt,
                                     size = downloadedEp.sizeBytes,
-                                    streamUrl = downloadedEp.filePath,
+                                    streamUrl = offlinePlayPath,
                                     downloadUrl = downloadedEp.filePath,
-                                    downloadFileName = "video.mp4"
+                                    downloadFileName = "video.$fmt"
                                 )
                             ),
                             subtitles = downloadedEp.subtitles.map { st ->
@@ -380,6 +388,7 @@ fun MoviePlayerScreen(
                     }
                     if (selectedQuality !in currentQuals) {
                         selectedQuality = null
+                        if (selectedStreamUrl == null) isAutoQuality = true
                     }
                     streamError = null
                 } else {
@@ -1083,6 +1092,7 @@ fun MoviePlayerScreen(
                                     nextEpisodeImage = nextEpObj?.stillUrl?.takeIf { it.isNotBlank() }
                                         ?: details?.backdropUrl
                                         ?: details?.posterUrl,
+                                    posterUrl = details?.backdropUrl?.takeIf { it.isNotBlank() } ?: details?.posterUrl,
                                     streamUrl = currentStreamUrl,
                                     isDirectStream = true,
                                     isDub = selectedDub != null,
@@ -1172,10 +1182,22 @@ fun MoviePlayerScreen(
                                         hasMultiAudioInPlayer = isMulti
                                     },
                                     externalQualityTracks = externalQualityTracks,
+                                    isAutoQuality = isAutoQuality,
+                                    onSelectAutoQuality = {
+                                        isAutoQuality = true
+                                        selectedQuality = null
+                                        selectedStreamUrl = null
+                                        Toast.makeText(context, "Quality: Auto", Toast.LENGTH_SHORT).show()
+                                    },
                                     onSelectQualityTrack = { qual ->
+                                        isAutoQuality = false
                                         selectedQuality = qual.id
                                         selectedStreamUrl = qual.streamUrl
-                                        Toast.makeText(context, "Switched to ${qual.id}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Locked to ${qual.id}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onAutoSwitchQualityTrack = { qual ->
+                                        selectedQuality = qual.id
+                                        selectedStreamUrl = qual.streamUrl
                                     },
                                     onDownload = { handleDownloadClick() },
                                     isDownloaded = isCurrentDownloaded,
@@ -1203,8 +1225,12 @@ fun MoviePlayerScreen(
                                                     cand.streamUrl !in failedStreamUrls
                                             }
                                         }
-                                        val nextUntried = sameResUntried ?: allCands.firstOrNull { cand ->
-                                            cand.streamUrl != currentStreamUrl && cand.streamUrl !in failedStreamUrls
+                                        val nextUntried = if (isAutoQuality) {
+                                            sameResUntried ?: allCands.firstOrNull { cand ->
+                                                cand.streamUrl != currentStreamUrl && cand.streamUrl !in failedStreamUrls
+                                            }
+                                        } else {
+                                            sameResUntried
                                         }
                                         if (nextUntried != null) {
                                             failedStreamUrls = failedStreamUrls + currentStreamUrl
@@ -1927,7 +1953,7 @@ fun MoviePlayerScreen(
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
             },
-            onStartDownload = { quality, dubId, selectedSubLangs ->
+            onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
                 downloadManager.downloadMovie(
@@ -1945,7 +1971,8 @@ fun MoviePlayerScreen(
                     dubId = dubId,
                     selectedSubtitleLanguages = selectedSubLangs,
                     serverId = downloadServerId,
-                    imdbId = details?.imdbId
+                    imdbId = details?.imdbId,
+                    exportTo = exportTo
                 )
                 Toast.makeText(
                     context,
@@ -1953,7 +1980,7 @@ fun MoviePlayerScreen(
                     Toast.LENGTH_SHORT
                 ).show()
             },
-            onStartBatchDownload = { batchSeason, eps, quality, dubId, selectedSubLangs ->
+            onStartBatchDownload = { batchSeason, eps, quality, dubId, selectedSubLangs, exportTo ->
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
                 val titlesMap = episodes.associate { it.episodeNumber to it.name }
@@ -1971,7 +1998,8 @@ fun MoviePlayerScreen(
                     dubId = dubId,
                     selectedSubtitleLanguages = selectedSubLangs,
                     serverId = downloadServerId,
-                    imdbId = details?.imdbId
+                    imdbId = details?.imdbId,
+                    exportTo = exportTo
                 )
                 Toast.makeText(
                     context,

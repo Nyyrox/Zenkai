@@ -147,12 +147,16 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Wifi
 import com.nyyrox.aniverse.data.extractor.StreamServerOption
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
@@ -607,6 +611,7 @@ data class CinePlayerProps(
     val episodeTitle: String? = null,
     val nextEpisodeTitle: String? = null,
     val nextEpisodeImage: String? = null,
+    val posterUrl: String? = null,
     val streamUrl: String,
     val isDirectStream: Boolean,
     val isDub: Boolean = false,
@@ -648,7 +653,10 @@ data class CinePlayerProps(
     val onSelectAudioTrack: ((CinePlayerAudioOption) -> Unit)? = null,
     val onActiveAudioTracksState: ((selectedTrack: AudioTrackInfo?, isMultiAudio: Boolean) -> Unit)? = null,
     val externalQualityTracks: List<CinePlayerQualityOption> = emptyList(),
+    val isAutoQuality: Boolean = true,
+    val onSelectAutoQuality: (() -> Unit)? = null,
     val onSelectQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
+    val onAutoSwitchQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
     val externalAudioUrl: String? = null,
     val externalAudioUserAgent: String? = null,
     val externalAudioTrackOnly: Boolean = false,
@@ -717,7 +725,10 @@ fun CinePlayerView(
     val onSelectAudioTrack = props.onSelectAudioTrack
     val onActiveAudioTracksState = props.onActiveAudioTracksState
     val externalQualityTracks = props.externalQualityTracks
+    val isAutoQuality = props.isAutoQuality
+    val onSelectAutoQuality = props.onSelectAutoQuality
     val onSelectQualityTrack = props.onSelectQualityTrack
+    val onAutoSwitchQualityTrack = props.onAutoSwitchQualityTrack
     val externalAudioUrl = props.externalAudioUrl
     val externalAudioUserAgent = props.externalAudioUserAgent
     val externalAudioTrackOnly = props.externalAudioTrackOnly
@@ -1044,13 +1055,58 @@ fun CinePlayerView(
     var userChangedGlobalQuality by remember { mutableStateOf(false) }
     var hasLoadedPreferences by remember { mutableStateOf(false) }
 
+    // Chromecast + In-App Wi-Fi Proxy state
+    val posterUrl = props.posterUrl ?: nextEpisodeImage
+    LaunchedEffect(Unit) { ZenkaiCastManager.init(context) }
+    val castState by ZenkaiCastManager.state.collectAsState()
+    var showCastSheet by remember { mutableStateOf(false) }
+    var wasCastConnected by remember { mutableStateOf(false) }
+    var lastCastPositionMs by remember { mutableLongStateOf(0L) }
+    val activeCastSubUrl = activeLoadedSubtitleUrl ?: (externalSubtitles + (sniffedStream?.subtitles ?: emptyList())).firstOrNull()?.url
+    val currentCastRequestBase = remember(title, episodeTitle, posterUrl, streamUrl, sniffedStream, headers, activeCastSubUrl, activeCaptionTitle, season, episode, isMovie, isSeries, isTrailerMode) {
+        val rawUrl = sniffedStream?.streamUrl?.takeIf { it.isNotBlank() } ?: streamUrl
+        if (rawUrl.isBlank()) null else CastMediaRequest(
+            title = title,
+            episodeTitle = when {
+                isTrailerMode -> "Trailer"
+                isMovie -> episodeTitle
+                isSeries -> "S$season · Ep $episode" + (episodeTitle?.takeIf { it.isNotBlank() }?.let { " - $it" } ?: "")
+                else -> "Episode $episode" + (episodeTitle?.takeIf { it.isNotBlank() }?.let { " - $it" } ?: "")
+            },
+            posterUrl = posterUrl,
+            rawStreamUrl = rawUrl,
+            headers = sniffedStream?.headers?.takeIf { it.isNotEmpty() } ?: headers,
+            subtitleUrl = activeCastSubUrl,
+            subtitleLabel = activeCaptionTitle.takeIf { it != "Off" } ?: "Subtitles",
+            isHls = sniffedStream?.isHls ?: rawUrl.contains(".m3u8", ignoreCase = true),
+            positionMs = 0L
+        )
+    }
+    LaunchedEffect(castState.isConnected, castState.positionMs) {
+        if (castState.isConnected) {
+            wasCastConnected = true
+            if (castState.positionMs > 0L) lastCastPositionMs = castState.positionMs
+            exoPlayer?.let { p ->
+                if (p.playWhenReady || p.isPlaying) p.pause()
+            }
+        } else if (wasCastConnected) {
+            wasCastConnected = false
+            if (lastCastPositionMs > 1000L) {
+                exoPlayer?.seekTo(lastCastPositionMs)
+            }
+            lastCastPositionMs = 0L
+        }
+    }
+
     // Automatic buffer-triggered quality step-down for slow streams & low-end devices
     var autoLoweredUrls by remember(title, episode, season, serverName) { mutableStateOf<Set<String>>(emptySet()) }
     var rebufferTimestamps by remember(streamUrl) { mutableStateOf<List<Long>>(emptyList()) }
     var hasSteppedDownCurrentUrl by remember(streamUrl) { mutableStateOf(false) }
     val latestExternalQualities by rememberUpdatedState(externalQualityTracks)
     val latestQualityTracks by rememberUpdatedState(qualityTracks)
+    val latestIsAutoQuality by rememberUpdatedState(isAutoQuality)
     val latestOnSelectQualityTrack by rememberUpdatedState(onSelectQualityTrack)
+    val latestOnAutoSwitchQualityTrack by rememberUpdatedState(onAutoSwitchQualityTrack)
     val latestSniffedStream by rememberUpdatedState(sniffedStream)
 
     fun parseHeightNum(text: String?): Int? {
@@ -1072,21 +1128,38 @@ fun CinePlayerView(
         }
     }
 
-    LaunchedEffect(isBuffering, isPlaying, exoPlayer, streamUrl, hasSteppedDownCurrentUrl, rebufferTimestamps.size) {
+    LaunchedEffect(isBuffering, isPlaying, exoPlayer, streamUrl, hasSteppedDownCurrentUrl, rebufferTimestamps.size, isAutoQuality, userSelectedHlsInStream) {
         val player = exoPlayer ?: return@LaunchedEffect
         if (!isBuffering || !isPlaying || isTrailerMode || hasSteppedDownCurrentUrl) return@LaunchedEffect
         if (engineMode != PlayerEngineMode.NATIVE_EXO || isPartyGuest) return@LaunchedEffect
+
+        val manualHlsLock = if (latestExternalQualities.isEmpty()) {
+            maxOf(userSelectedHlsInStream, preferredQualityHeight)
+        } else {
+            userSelectedHlsInStream
+        }
+        if (!shouldAutoSwitchQuality(latestExternalQualities.isNotEmpty(), latestIsAutoQuality, manualHlsLock)) {
+            return@LaunchedEffect
+        }
 
         val frequentRebuffers = rebufferTimestamps.size >= 3
         if (!frequentRebuffers) {
             delay(6_500L)
             if (!isBuffering || !player.playWhenReady || hasSteppedDownCurrentUrl) return@LaunchedEffect
+            val stillManualHlsLock = if (latestExternalQualities.isEmpty()) {
+                maxOf(userSelectedHlsInStream, preferredQualityHeight)
+            } else {
+                userSelectedHlsInStream
+            }
+            if (!shouldAutoSwitchQuality(latestExternalQualities.isNotEmpty(), latestIsAutoQuality, stillManualHlsLock)) {
+                return@LaunchedEffect
+            }
         }
 
         val currentPlayUrl = latestSniffedStream?.streamUrl ?: streamUrl
         val extOpts = latestExternalQualities
-        val selectExt = latestOnSelectQualityTrack
-        if (extOpts.size > 1 && selectExt != null) {
+        val autoExtSwitch = latestOnAutoSwitchQualityTrack ?: latestOnSelectQualityTrack
+        if (extOpts.size > 1 && autoExtSwitch != null) {
             val curOpt = extOpts.firstOrNull { it.isSelected || (it.streamUrl != null && it.streamUrl == currentPlayUrl) }
             val curRes = curOpt?.resolutionNum ?: parseHeightNum(curOpt?.id) ?: 1080
             val curSize = curOpt?.sizeBytes ?: Long.MAX_VALUE
@@ -1115,7 +1188,7 @@ fun CinePlayerView(
                     delay(3200)
                     if (resumeToastText == note) resumeToastText = null
                 }
-                selectExt(nextOpt)
+                autoExtSwitch(nextOpt)
                 return@LaunchedEffect
             }
         }
@@ -1724,15 +1797,24 @@ fun CinePlayerView(
             }
 
             val rawPlayUrl = stream.streamUrl
-            val isLocalRaw = rawPlayUrl.startsWith("/") || rawPlayUrl.startsWith("file://")
+            val isLocalRaw = rawPlayUrl.startsWith("/") ||
+                rawPlayUrl.startsWith("file://") ||
+                rawPlayUrl.startsWith("content://", ignoreCase = true)
             val isProxyRaw = rawPlayUrl.startsWith("http://127.0.0.1") || rawPlayUrl.startsWith("http://localhost")
+            // Detect servers that ignore Range headers (200 OK always, no partial content)
+            // e.g. video-downloads.googleusercontent.com serves huge MKVs with Cues at EOF
+            val isUnseekableRemote = !isLocalRaw && !isProxyRaw && (
+                rawPlayUrl.contains("googleusercontent.com", ignoreCase = true)
+            )
             val dataSourceFactory = ZenkaiPlayerEngine.createDataSourceFactory(
                 context = context,
                 headers = effectiveHeaders,
                 userAgent = effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA,
-                useCache = !isLocalRaw && !isTrailerMode && !isProxyRaw
+                useCache = !isLocalRaw && !isTrailerMode && !isProxyRaw && !isUnseekableRemote
             )
-            val extractorsFactory = ZenkaiPlayerEngine.createExtractorsFactory()
+            val extractorsFactory = ZenkaiPlayerEngine.createExtractorsFactory(
+                disableMatroskaCueSeek = isUnseekableRemote
+            )
 
             // CloudStream-tuned LoadControl + adaptive TrackSelector + balanced initial bitrate
             val loadControl = DefaultLoadControl.Builder()
@@ -1781,7 +1863,8 @@ fun CinePlayerView(
 
             // Playback: Direct OS-level requests (no browser CORS in native Android). MP4s always direct; HLS uses headers natively with proxy fallback.
             val playUrl = stream.streamUrl
-            val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://")
+            val isContentUri = playUrl.startsWith("content://", ignoreCase = true)
+            val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://") || isContentUri
             val isAlreadyProxy = playUrl.startsWith("http://127.0.0.1") || playUrl.startsWith("http://localhost")
             val isHlsStream = stream.isHls || playUrl.contains(".m3u8", ignoreCase = true)
             val isMp4Stream = playUrl.contains(".mp4", ignoreCase = true) || !isHlsStream
@@ -1790,17 +1873,21 @@ fun CinePlayerView(
             } else {
                 StreamProxyServer.buildProxyUrl(playUrl, effectiveHeaders)
             }
-            val mediaUri = if (isLocalFile) {
-                val cleanPath = playUrl.removePrefix("file://")
-                Uri.fromFile(java.io.File(cleanPath))
-            } else {
-                Uri.parse(finalPlayUrl)
+            val mediaUri = when {
+                isContentUri -> Uri.parse(playUrl)
+                isLocalFile -> {
+                    val cleanPath = playUrl.removePrefix("file://")
+                    Uri.fromFile(java.io.File(cleanPath))
+                }
+                else -> Uri.parse(finalPlayUrl)
             }
 
             val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
             val cleanPlayUrl = playUrl.substringBefore("?")
             if (cleanPlayUrl.endsWith(".ts", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP2T)
+            } else if (cleanPlayUrl.endsWith(".mkv", ignoreCase = true) || playUrl.contains(".mkv", ignoreCase = true)) {
+                mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MATROSKA)
             } else if (cleanPlayUrl.endsWith(".mp4", ignoreCase = true) || playUrl.contains(".mp4", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP4)
             } else if (isHlsStream) {
@@ -1825,6 +1912,36 @@ fun CinePlayerView(
                 .build()
             mediaItemBuilder.setMediaMetadata(mediaMetadata)
             val mediaItem = mediaItemBuilder.build()
+            if (!isTrailerMode) {
+                StreamProxyServer.setNowPlaying(
+                    NowPlayingState(
+                        title = title,
+                        episodeTitle = mediaArtist,
+                        posterUrl = posterUrl,
+                        rawStreamUrl = playUrl,
+                        headers = effectiveHeaders,
+                        subtitleUrl = allSubs.firstOrNull()?.url,
+                        isHls = isHlsStream,
+                        isLocal = isLocalFile
+                    )
+                )
+                if (ZenkaiCastManager.state.value.isConnected) {
+                    ZenkaiCastManager.castCurrentMedia(
+                        context = context,
+                        media = CastMediaRequest(
+                            title = title,
+                            episodeTitle = mediaArtist,
+                            posterUrl = posterUrl,
+                            rawStreamUrl = playUrl,
+                            headers = effectiveHeaders,
+                            subtitleUrl = allSubs.firstOrNull()?.url,
+                            subtitleLabel = activeCaptionTitle.takeIf { it != "Off" } ?: "Subtitles",
+                            isHls = isHlsStream,
+                            positionMs = streamChangeResumeMs ?: if (!hasAppliedInitialSeek) initialTimeMs else 0L
+                        )
+                    )
+                }
+            }
 
             val buildPlayableSource: (MediaItem, androidx.media3.datasource.DataSource.Factory, Boolean) -> androidx.media3.exoplayer.source.MediaSource =
                 { item, factory, useHls ->
@@ -1873,8 +1990,13 @@ fun CinePlayerView(
                 }
 
             if (adopted == null) {
+                val autoAllowedInit = shouldAutoSwitchQuality(
+                    hasExternalQualities = latestExternalQualities.isNotEmpty(),
+                    isExternalAutoSelected = latestIsAutoQuality,
+                    manualHlsHeight = userSelectedHlsInStream
+                )
                 val initMaxH = when {
-                    tempStepDownMaxHeight > 0 -> tempStepDownMaxHeight
+                    tempStepDownMaxHeight > 0 && autoAllowedInit -> tempStepDownMaxHeight
                     latestExternalQualities.isEmpty() && preferredQualityHeight > 0 -> preferredQualityHeight
                     else -> Int.MAX_VALUE
                 }
@@ -2127,8 +2249,13 @@ fun CinePlayerView(
                         }
                     }
 
-                    // Auto-apply saved video quality preference only for Adaptive HLS without external mirrors, or active session choice
-                    val effectivePrefH = tempStepDownMaxHeight.takeIf { it > 0 }
+                    // Auto-apply saved video quality preference only when Auto is active or manual HLS tier was selected
+                    val autoAllowed = shouldAutoSwitchQuality(
+                        hasExternalQualities = latestExternalQualities.isNotEmpty(),
+                        isExternalAutoSelected = latestIsAutoQuality,
+                        manualHlsHeight = userSelectedHlsInStream
+                    )
+                    val effectivePrefH = tempStepDownMaxHeight.takeIf { it > 0 && autoAllowed }
                         ?: userSelectedHlsInStream.takeIf { it > 0 }
                         ?: preferredQualityHeight.takeIf { it > 0 && latestExternalQualities.isEmpty() }
                         ?: 0
@@ -2217,7 +2344,7 @@ fun CinePlayerView(
 
             if (adopted == null) {
                 player.prepare()
-                player.playWhenReady = !startPaused
+                player.playWhenReady = !startPaused && !ZenkaiCastManager.state.value.isConnected
             }
             exoPlayer = player
             if (adopted != null) {
@@ -3653,8 +3780,131 @@ fun CinePlayerView(
                         }
                     }
 
+                    // Active Chromecast Overlay Card (local ExoPlayer paused while streaming to TV)
+                    if (castState.isConnected && !isInPip && !isTrailerMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xF0080B12)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x2610B981))
+                                        .border(1.dp, Color(0x5510B981), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CastConnected,
+                                        contentDescription = null,
+                                        tint = Color(0xFF10B981),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "CASTING TO ${(castState.deviceName ?: "TV").uppercase(Locale.US)}",
+                                    color = Color(0xFF10B981),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+                                Text(
+                                    text = castState.mediaTitle ?: title,
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                val castSub = castState.mediaSubtitle ?: episodeTitle
+                                if (!castSub.isNullOrBlank()) {
+                                    Text(
+                                        text = castSub,
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x1FFFFFFF))
+                                            .clickable { ZenkaiCastManager.seekBy(-10_000L) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Replay10, contentDescription = "Back 10s", tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF10B981))
+                                            .clickable { ZenkaiCastManager.togglePlayPause() },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (castState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (castState.isPlaying) "Pause" else "Play",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x1FFFFFFF))
+                                            .clickable { ZenkaiCastManager.seekBy(10_000L) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0x22FFFFFF))
+                                            .clickable { showCastSheet = true }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text("Remote & Wi-Fi", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0x26EF4444))
+                                            .border(1.dp, Color(0x55EF4444), RoundedCornerShape(10.dp))
+                                            .clickable { ZenkaiCastManager.disconnect(stopMedia = true) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text("Disconnect", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Buffering Spinner
-                    if ((isBuffering || !hasStartedPlayback) && !isInPip) {
+                    if ((isBuffering || !hasStartedPlayback) && !isInPip && !castState.isConnected) {
                         if (!hasStartedPlayback) {
                             CxLoader(
                                 modifier = Modifier.align(Alignment.Center),
@@ -3836,6 +4086,17 @@ fun CinePlayerView(
                                                 controlsTimeoutKey++
                                             }
                                         )
+                                        if (!isTrailerMode) {
+                                            CxPillIcon(
+                                                icon = if (castState.isConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                                contentDescription = "Cast & Wi-Fi Proxy",
+                                                tint = if (castState.isConnected) playerCustomization.accentColor.color else Color.White,
+                                                onClick = {
+                                                    showCastSheet = true
+                                                    controlsTimeoutKey++
+                                                }
+                                            )
+                                        }
                                         CxPillIcon(
                                             icon = Icons.Outlined.PictureInPictureAlt,
                                             contentDescription = "Picture in Picture",
@@ -4197,7 +4458,7 @@ CxPillIcon(
                                     Icon(
                                         imageVector = Icons.Outlined.HighQuality,
                                         contentDescription = "Quality",
-                                        tint = if ((preferredQualityHeight > 0 && externalQualityTracks.isEmpty()) || userSelectedHlsInStream > 0 || externalQualityTracks.any { it.isSelected }) playerCustomization.accentColor.color else Color.White,
+                                        tint = if ((preferredQualityHeight > 0 && externalQualityTracks.isEmpty()) || userSelectedHlsInStream > 0 || (externalQualityTracks.isNotEmpty() && !isAutoQuality)) playerCustomization.accentColor.color else Color.White,
                                         modifier = Modifier.size(rightIconSize)
                                     )
                                 }
@@ -4596,6 +4857,22 @@ CxPillIcon(
                 }
             },
             externalQualityTracks = externalQualityTracks,
+            isAutoQuality = isAutoQuality,
+            userSelectedHlsHeight = if (externalQualityTracks.isEmpty()) maxOf(userSelectedHlsInStream, preferredQualityHeight) else userSelectedHlsInStream,
+            onSelectAutoQuality = {
+                tempStepDownMaxHeight = 0
+                userSelectedHlsInStream = 0
+                preferredQualityHeight = 0
+                userChangedGlobalQuality = true
+                exoPlayer?.let { p ->
+                    p.trackSelectionParameters = p.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                        .build()
+                }
+                onSelectAutoQuality?.invoke()
+            },
             onSelectQualityTrack = { opt ->
                 if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
                 tempStepDownMaxHeight = 0
@@ -4617,7 +4894,28 @@ CxPillIcon(
                 storageManager.saveVideoFilters(newFilters)
             },
             upscaleLevel = upscaleLevel,
-            onUpscaleChange = { upscaleLevel = it; upscalePrefs.edit().putString("level", it.id).apply() }
+            onUpscaleChange = { upscaleLevel = it; upscalePrefs.edit().putString("level", it.id).apply() },
+            castSummary = when {
+                castState.isConnected -> "Connected: ${castState.deviceName ?: "TV"}"
+                else -> StreamProxyServer.lanBaseUrl() ?: "Chromecast & LAN Bridge"
+            },
+            onOpenCast = {
+                showPlayerSettingsModal = false
+                activeSettingsTab = PlayerSettingsTab.MAIN
+                showCastSheet = true
+            }
+        )
+    }
+
+    if (showCastSheet) {
+        com.nyyrox.aniverse.ui.components.CastAndProxySheet(
+            onDismiss = { showCastSheet = false },
+            currentMedia = currentCastRequestBase?.copy(positionMs = currentPositionMs),
+            onCastStartedPauseLocal = {
+                exoPlayer?.let { p ->
+                    if (p.playWhenReady || p.isPlaying) p.pause()
+                }
+            }
         )
     }
 
@@ -5360,6 +5658,16 @@ internal fun shouldShowAnimeSubDubToggle(
         }
 }
 
+internal fun shouldAutoSwitchQuality(
+    hasExternalQualities: Boolean,
+    isExternalAutoSelected: Boolean,
+    manualHlsHeight: Int
+): Boolean = if (hasExternalQualities) {
+    isExternalAutoSelected && manualHlsHeight <= 0
+} else {
+    manualHlsHeight <= 0
+}
+
 @Composable
 private fun PlayerSettingsModal(
     activeTab: PlayerSettingsTab,
@@ -5398,10 +5706,15 @@ private fun PlayerSettingsModal(
     onSelectAudioTrack: ((CinePlayerAudioOption) -> Unit)? = null,
     externalQualityTracks: List<CinePlayerQualityOption> = emptyList(),
     onSelectQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
+    isAutoQuality: Boolean = true,
+    onSelectAutoQuality: () -> Unit = {},
+    userSelectedHlsHeight: Int = 0,
     videoFilters: VideoFiltersState = VideoFiltersState(),
     onVideoFiltersChange: (VideoFiltersState) -> Unit = {},
     upscaleLevel: UpscaleLevel = UpscaleLevel.OFF,
     onUpscaleChange: (UpscaleLevel) -> Unit = {},
+    castSummary: String = "",
+    onOpenCast: () -> Unit = {},
     isTrailerMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -5481,6 +5794,12 @@ private fun PlayerSettingsModal(
                                 title = if (showAnimeSubDubToggle) "Server & Audio" else "Server",
                                 subtitle = serverSubtitle,
                                 onClick = { onTabChange(PlayerSettingsTab.SERVER) }
+                            )
+                            SettingsItemRow(
+                                icon = Icons.Default.Cast,
+                                title = "Cast & Wi-Fi Proxy",
+                                subtitle = castSummary.ifBlank { "Chromecast & LAN Bridge" },
+                                onClick = onOpenCast
                             )
                         }
 
@@ -5694,8 +6013,52 @@ private fun PlayerSettingsModal(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
+                            val isAutoExternalSelected = isAutoQuality && userSelectedHlsHeight <= 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isAutoExternalSelected) Color(0x1FFFFFFF) else Color.Transparent)
+                                    .clickable {
+                                        onSelectAutoQuality()
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Auto",
+                                        color = if (isAutoExternalSelected) OttPrimary else Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isAutoExternalSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0x1AFFFFFF))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Adaptive",
+                                            color = if (isAutoExternalSelected) OttPrimary else Color(0xFFCBD5E1),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (isAutoExternalSelected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
                             externalQualityTracks.forEach { track ->
-                                val isSelected = track.isSelected
+                                val isSelected = !isAutoQuality && track.isSelected
                                 val displayTitle = track.label.replace(Regex("""\s*\([^)]*(?:MB|GB|TB)[^)]*\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
                                 val storageBadge = track.sizeLabel
                                     ?: track.sizeBytes?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
@@ -5756,7 +6119,7 @@ private fun PlayerSettingsModal(
                                     letterSpacing = 1.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
-                                val isAutoMode = qualityTracks.none { it.isSelected }
+                                val isAutoMode = userSelectedHlsHeight <= 0
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -5781,7 +6144,7 @@ private fun PlayerSettingsModal(
                                     }
                                 }
                                 qualityTracks.forEach { track ->
-                                    val isSelected = !isAutoMode && track.isSelected
+                                    val isSelected = !isAutoMode && userSelectedHlsHeight == track.height
                                     val mbpsLabel = if (track.bitrate > 0) {
                                         String.format(Locale.US, "%.1f Mbps", track.bitrate / 1_000_000.0)
                                     } else null
@@ -5835,7 +6198,7 @@ private fun PlayerSettingsModal(
                                 Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
                             }
                         } else {
-                            val isAutoMode = qualityTracks.all { !it.isSelected } || qualityTracks.none { it.isSelected }
+                            val isAutoMode = userSelectedHlsHeight <= 0
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -5851,16 +6214,16 @@ private fun PlayerSettingsModal(
                             ) {
                                 Text(
                                     text = "Auto (Adaptive)",
-                                    color = if (isAutoMode) Color.White else Color(0xCCFFFFFF),
+                                    color = if (isAutoMode) OttPrimary else Color(0xCCFFFFFF),
                                     fontSize = 14.sp,
                                     fontWeight = if (isAutoMode) FontWeight.Bold else FontWeight.Normal
                                 )
                                 if (isAutoMode) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
                                 }
                             }
                             qualityTracks.forEach { track ->
-                                val isSelected = !isAutoMode && track.isSelected
+                                val isSelected = !isAutoMode && userSelectedHlsHeight == track.height
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -5876,12 +6239,12 @@ private fun PlayerSettingsModal(
                                 ) {
                                     Text(
                                         text = track.label,
-                                        color = if (isSelected) Color.White else Color(0xCCFFFFFF),
+                                        color = if (isSelected) OttPrimary else Color(0xCCFFFFFF),
                                         fontSize = 14.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
                                     if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }

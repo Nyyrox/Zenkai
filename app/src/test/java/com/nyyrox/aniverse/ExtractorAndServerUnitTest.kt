@@ -1,10 +1,13 @@
 package com.nyyrox.aniverse
 
+import com.nyyrox.aniverse.data.download.DownloadExporter
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
 import com.nyyrox.aniverse.data.movie.MovieStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
+import com.nyyrox.aniverse.player.StreamProxyServer
+import com.nyyrox.aniverse.player.shouldAutoSwitchQuality
 import com.nyyrox.aniverse.player.shouldShowAnimeSubDubToggle
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
@@ -166,5 +169,118 @@ class ExtractorAndServerUnitTest {
         assertNotNull(header)
         val link = header?.nextElementSibling()?.selectFirst("a[href*='vcloud']")?.attr("abs:href")
         assertEquals("https://vcloud.my/abc123", link)
+    }
+
+    @Test
+    fun `shouldAutoSwitchQuality switches automatically only in Auto mode without manual HLS lock`() {
+        assertTrue(shouldAutoSwitchQuality(hasExternalQualities = true, isExternalAutoSelected = true, manualHlsHeight = 0))
+        assertFalse(shouldAutoSwitchQuality(hasExternalQualities = true, isExternalAutoSelected = false, manualHlsHeight = 0))
+        assertFalse(shouldAutoSwitchQuality(hasExternalQualities = true, isExternalAutoSelected = true, manualHlsHeight = 720))
+
+        assertTrue(shouldAutoSwitchQuality(hasExternalQualities = false, isExternalAutoSelected = true, manualHlsHeight = 0))
+        assertFalse(shouldAutoSwitchQuality(hasExternalQualities = false, isExternalAutoSelected = true, manualHlsHeight = 1080))
+    }
+
+    @Test
+    fun `DownloadExporter detects containers without reading binary files and maps MIME types`() {
+        val tempFiles = mutableListOf<java.io.File>()
+        try {
+            val mkv = java.io.File.createTempFile("test_", ".mkv").also { tempFiles += it }
+            val mp4 = java.io.File.createTempFile("test_", ".mp4").also { tempFiles += it }
+            val webm = java.io.File.createTempFile("test_", ".webm").also { tempFiles += it }
+            val ts = java.io.File.createTempFile("test_", ".ts").also { tempFiles += it }
+            val fmp4M3u8 = java.io.File.createTempFile("test_", ".m3u8").also {
+                it.writeText("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg0.m4s\n")
+                tempFiles += it
+            }
+
+            assertEquals("mkv", DownloadExporter.containerFor(mkv))
+            assertEquals("mp4", DownloadExporter.containerFor(mp4))
+            assertEquals("webm", DownloadExporter.containerFor(webm))
+            assertEquals("ts", DownloadExporter.containerFor(ts))
+            assertEquals("mp4", DownloadExporter.containerFor(fmp4M3u8))
+
+            assertEquals("video/x-matroska", DownloadExporter.mimeForContainer("mkv"))
+            assertEquals("video/mp4", DownloadExporter.mimeForContainer("mp4"))
+            assertEquals("video/webm", DownloadExporter.mimeForContainer("webm"))
+            assertEquals("video/mp2t", DownloadExporter.mimeForContainer("ts"))
+        } finally {
+            tempFiles.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    @Test
+    fun `StreamProxyServer helpers enforce SSRF guard, Host rewriting, and SRT to VTT`() {
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://127.0.0.1:8765/health"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://localhost:3000/"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://192.168.1.1/"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://10.0.0.1/"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://172.16.0.1/"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("http://169.254.169.254/latest/meta-data"))
+        assertFalse(StreamProxyServer.isSafePublicHttpUrl("file:///etc/passwd"))
+        assertTrue(StreamProxyServer.isSafePublicHttpUrl("https://example.com/stream/master.m3u8"))
+
+        assertEquals("http://192.168.1.42:8765", StreamProxyServer.resolveProxyBaseOrigin("192.168.1.42:8765", 8765))
+        assertEquals("http://127.0.0.1:8765", StreamProxyServer.resolveProxyBaseOrigin(null, 8765))
+        assertEquals("http://127.0.0.1:8765", StreamProxyServer.resolveProxyBaseOrigin("bad host/path", 8765))
+
+        val vtt = StreamProxyServer.convertSrtToVtt("1\r\n00:00:01,250 --> 00:00:04,500\r\nHello World!\r\n")
+        assertTrue(vtt.startsWith("WEBVTT"))
+        assertTrue(vtt.contains("00:00:01.250 --> 00:00:04.500"))
+        assertTrue(vtt.contains("Hello World!"))
+
+        val rewritten = StreamProxyServer.rewriteM3u8Playlist(
+            rawText = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\nseg1.ts\n",
+            baseUrl = java.net.URL("https://cdn.example.com/hls/master.m3u8"),
+            proxyBaseOrigin = "http://192.168.1.42:8765",
+            headersJson = "",
+            castMode = true
+        )
+        assertTrue(rewritten.contains("http://192.168.1.42:8765/proxy?url=https%3A%2F%2Fcdn.example.com%2Fhls%2Fkey.bin"))
+        assertTrue(rewritten.contains("http://192.168.1.42:8765/proxy?url=https%3A%2F%2Fcdn.example.com%2Fhls%2Fseg1.ts&is_hls=1&cast=1"))
+    }
+
+    @Test
+    fun `pickOptimalAutoStream prefers seekable 8-bit mirrors over unseekable 10bit`() {
+        val unseekable10bit = MovieStream(
+            quality = "1080p · HEVC 10bit · Google",
+            resolutionNum = 1080,
+            format = "mkv",
+            size = 1_290_000_000L,
+            streamUrl = "https://video-downloads.googleusercontent.com/big.mkv",
+            downloadUrl = "https://video-downloads.googleusercontent.com/big.mkv",
+            isSeekable = false
+        )
+        val seekable8bit = MovieStream(
+            quality = "1080p · BLURAY · FSL",
+            resolutionNum = 1080,
+            format = "mkv",
+            size = 1_760_000_000L,
+            streamUrl = "https://fsl.phaheg.workers.dev/file/abc.mkv",
+            downloadUrl = "https://fsl.phaheg.workers.dev/file/abc.mkv",
+            isSeekable = true
+        )
+        val seekable720 = MovieStream(
+            quality = "720p · Direct",
+            resolutionNum = 720,
+            format = "mkv",
+            size = 900_000_000L,
+            streamUrl = "https://pixeldrain.com/api/file/xyz",
+            downloadUrl = "https://pixeldrain.com/api/file/xyz",
+            isSeekable = true
+        )
+
+        // Seekable 8-bit 1080p should beat unseekable 10bit 1080p
+        val best = pickOptimalAutoStream(listOf(unseekable10bit, seekable8bit, seekable720))
+        assertEquals("1080p · BLURAY · FSL", best?.quality)
+
+        // Among only unseekable, still picks the available one
+        val onlyUnseekable = pickOptimalAutoStream(listOf(unseekable10bit))
+        assertNotNull(onlyUnseekable)
+
+        // Among equal seekability, prefers 8-bit over HEVC 10bit at same resolution
+        val seekable10bit = unseekable10bit.copy(isSeekable = true, quality = "1080p · HEVC 10bit · R2")
+        val best2 = pickOptimalAutoStream(listOf(seekable10bit, seekable8bit))
+        assertEquals("1080p · BLURAY · FSL", best2?.quality)
     }
 }

@@ -1,44 +1,113 @@
 package com.nyyrox.aniverse.player
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
+import androidx.documentfile.provider.DocumentFile
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
+import com.nyyrox.aniverse.data.movie.MovieRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+data class LocalMediaEntry(
+    val id: String,
+    val uriString: String,
+    val mimeType: String,
+    val fileName: String
+)
+
+data class NowPlayingState(
+    val title: String,
+    val episodeTitle: String? = null,
+    val posterUrl: String? = null,
+    val rawStreamUrl: String,
+    val headers: Map<String, String> = emptyMap(),
+    val subtitleUrl: String? = null,
+    val isHls: Boolean = false,
+    val isLocal: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class ProxyServerStats(
+    val running: Boolean = false,
+    val port: Int = 8765,
+    val bindAddress: String = "0.0.0.0",
+    val lanIp: String? = null,
+    val lanUrl: String? = null,
+    val wifiProxyEnabled: Boolean = true,
+    val keepAliveEnabled: Boolean = false,
+    val requestCount: Long = 0L,
+    val activeConnections: Int = 0,
+    val localMediaCount: Int = 0,
+    val nowPlayingTitle: String? = null
+)
 
 /**
- * Client-Side Local HTTP Stream Proxy Server.
- * Runs on http://127.0.0.1:$port inside the application.
+ * In-App HTTP Stream Proxy & Wi-Fi / Chromecast Bridge Server.
  *
- * Solves CDN blocking, CORS errors, and player 403 Forbidden issues by:
- * 1. Listening on 127.0.0.1 loopback interface.
- * 2. Forwarding requests to upstream CDNs with authentic browser Referer, Origin,
- *    Cookie, and User-Agent headers.
- * 3. Dynamically parsing and rewriting HLS (.m3u8) playlists so all nested
- *    sub-playlists, encryption keys, and .ts segment chunks automatically route
- *    through the local proxy with appropriate headers.
- * 4. Handling Range request headers for native seeking support in ExoPlayer.
+ * Serves on `0.0.0.0:$port` when Wi-Fi Proxy is enabled (or `127.0.0.1:$port` when local-only),
+ * powering:
+ * 1. On-device ExoPlayer playback via loopback `http://127.0.0.1:$port/proxy?...`
+ * 2. Chromecast receivers & Smart TVs / Wi-Fi devices via `http://<lan-ip>:$port/proxy` & `/local`
+ * 3. Dynamic Host-aware M3U8 rewriting + CORS + Private Network Access headers + SRT->WebVTT
+ * 4. Built-in Wi-Fi Cinema Web Hub (`/`, `/watch`, `/status`, `/health`) + MovieBox/provider bridge (`/api/movies/...`)
  */
 object StreamProxyServer {
     private const val TAG = "StreamProxyServer"
+    private const val PREFS_NAME = "zenkai_wifi_proxy"
+    private const val KEY_WIFI_PROXY_ENABLED = "wifi_proxy_enabled"
+    private const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
     private const val DEFAULT_START_PORT = 8765
     private const val MAX_PORT = 8800
+
+    @Volatile
+    private var appContext: Context? = null
 
     @Volatile
     private var serverPort = DEFAULT_START_PORT
 
     @Volatile
+    private var currentBindHost = "0.0.0.0"
+
+    @Volatile
     private var isRunning = false
+
+    @Volatile
+    private var wifiProxyEnabled = true
+
+    @Volatile
+    private var keepAliveEnabled = false
 
     private var serverSocket: ServerSocket? = null
     private val threadPool = Executors.newCachedThreadPool()
@@ -46,54 +115,198 @@ object StreamProxyServer {
     @Volatile
     private var watchdogStarted = false
 
+    private val requestCounter = AtomicLong(0L)
+    private val activeConnections = AtomicInteger(0)
+    private val localMediaRegistry = ConcurrentHashMap<String, LocalMediaEntry>()
+    private val localMediaByUri = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var nowPlaying: NowPlayingState? = null
+
+    private val _statsFlow = MutableStateFlow(ProxyServerStats())
+    val statsFlow: StateFlow<ProxyServerStats> = _statsFlow.asStateFlow()
+
+    fun attachContext(context: Context) {
+        val appCtx = context.applicationContext
+        val firstAttach = appContext == null
+        appContext = appCtx
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedWifi = prefs.getBoolean(KEY_WIFI_PROXY_ENABLED, true)
+        val savedKeepAlive = prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, false)
+        val bindChanged = savedWifi != wifiProxyEnabled
+        wifiProxyEnabled = savedWifi
+        keepAliveEnabled = savedKeepAlive
+
+        if (firstAttach || bindChanged) {
+            if (isServerRunning() && bindChanged) {
+                restartInternal()
+            } else {
+                start()
+            }
+            if (wifiProxyEnabled && keepAliveEnabled) {
+                WifiProxyService.start(appCtx)
+            }
+        }
+        publishStats()
+    }
+
+    fun isWifiProxyEnabled(): Boolean = wifiProxyEnabled
+
+    fun isKeepAliveEnabled(): Boolean = keepAliveEnabled
+
+    fun setWifiProxyEnabled(enabled: Boolean, context: Context? = null) {
+        val ctx = context?.applicationContext ?: appContext
+        if (ctx != null) appContext = ctx
+        wifiProxyEnabled = enabled
+        ctx?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()?.apply {
+            putBoolean(KEY_WIFI_PROXY_ENABLED, enabled)
+            if (!enabled) putBoolean(KEY_KEEP_ALIVE_ENABLED, false)
+            apply()
+        }
+        if (!enabled) {
+            keepAliveEnabled = false
+            ctx?.let { WifiProxyService.stop(it) }
+        }
+        restartInternal()
+        publishStats()
+    }
+
+    fun setKeepAliveEnabled(enabled: Boolean, context: Context? = null) {
+        val ctx = context?.applicationContext ?: appContext
+        if (ctx != null) appContext = ctx
+        keepAliveEnabled = enabled
+        if (enabled && !wifiProxyEnabled) {
+            wifiProxyEnabled = true
+        }
+        ctx?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()?.apply {
+            putBoolean(KEY_KEEP_ALIVE_ENABLED, enabled)
+            if (enabled) putBoolean(KEY_WIFI_PROXY_ENABLED, true)
+            apply()
+        }
+        if (enabled) {
+            restartInternal()
+            ctx?.let { WifiProxyService.start(it) }
+        } else {
+            ctx?.let { WifiProxyService.stop(it) }
+        }
+        publishStats()
+    }
+
+    internal fun onForegroundServiceStopped() {
+        keepAliveEnabled = false
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean(KEY_KEEP_ALIVE_ENABLED, false)
+            ?.apply()
+        publishStats()
+    }
+
+    fun setNowPlaying(state: NowPlayingState?) {
+        nowPlaying = state
+        publishStats()
+        appContext?.let { WifiProxyService.refreshNotification(it) }
+    }
+
+    fun getNowPlaying(): NowPlayingState? = nowPlaying
+
+    fun refreshStats() {
+        publishStats()
+    }
+
+    @Synchronized
+    private fun restartInternal() {
+        isRunning = false
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {}
+        serverSocket = null
+        start()
+    }
+
     @Synchronized
     fun start() {
         startWatchdog()
-        if (isRunning && serverSocket != null && serverSocket?.isClosed == false) return
+        val desiredHost = if (wifiProxyEnabled) "0.0.0.0" else "127.0.0.1"
+        if (isRunning && serverSocket != null && serverSocket?.isClosed == false && currentBindHost == desiredHost) {
+            return
+        }
+        if (serverSocket != null && serverSocket?.isClosed == false && currentBindHost != desiredHost) {
+            try { serverSocket?.close() } catch (_: Exception) {}
+            serverSocket = null
+        }
 
         try {
+            var boundHost = desiredHost
             var port = DEFAULT_START_PORT
+            var boundSocket: ServerSocket? = null
             while (port < MAX_PORT) {
                 try {
                     val ss = ServerSocket()
                     ss.reuseAddress = true
-                    ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 50)
-                    serverSocket = ss
+                    ss.bind(InetSocketAddress(InetAddress.getByName(desiredHost), port), 64)
+                    boundSocket = ss
                     serverPort = port
                     break
                 } catch (_: Exception) {
                     port++
                 }
             }
-            isRunning = true
-            Log.i(TAG, "🚀 Local Stream Proxy listening on http://127.0.0.1:$serverPort")
-
-            val listenerThread = Thread {
-                while (isRunning) {
+            if (boundSocket == null && desiredHost != "127.0.0.1") {
+                // Fallback to loopback if interface wildcard bind is denied on exotic OEM firmware
+                boundHost = "127.0.0.1"
+                port = DEFAULT_START_PORT
+                while (port < MAX_PORT) {
                     try {
-                        val ss = serverSocket
-                        if (ss == null || ss.isClosed) {
+                        val ss = ServerSocket()
+                        ss.reuseAddress = true
+                        ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 64)
+                        boundSocket = ss
+                        serverPort = port
+                        break
+                    } catch (_: Exception) {
+                        port++
+                    }
+                }
+            }
+            serverSocket = boundSocket
+            currentBindHost = boundHost
+            isRunning = boundSocket != null
+            publishStats()
+            Log.i(TAG, "Stream Proxy listening on http://$currentBindHost:$serverPort (LAN: ${lanBaseUrl() ?: "none"})")
+
+            val acceptedSocket = boundSocket ?: return
+            val listenerThread = Thread {
+                while (isRunning && serverSocket === acceptedSocket) {
+                    try {
+                        if (acceptedSocket.isClosed) {
                             if (isRunning) {
                                 isRunning = false
                                 start()
                             }
                             break
                         }
-                        val clientSocket = ss.accept()
+                        val clientSocket = acceptedSocket.accept()
                         threadPool.execute {
-                            handleClient(clientSocket)
+                            activeConnections.incrementAndGet()
+                            try {
+                                handleClient(clientSocket)
+                            } finally {
+                                activeConnections.decrementAndGet()
+                                publishStats()
+                            }
                         }
-                    } catch (e: Exception) {
-                        if (!isRunning) break
-                        try { Thread.sleep(200) } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                        if (!isRunning || serverSocket !== acceptedSocket) break
+                        try { Thread.sleep(150) } catch (_: Exception) {}
                     }
                 }
             }
             listenerThread.isDaemon = true
-            listenerThread.name = "AniverseLocalStreamProxy"
+            listenerThread.name = "ZenkaiStreamProxy"
             listenerThread.start()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start LocalStreamProxy: ${e.message}", e)
+            Log.e(TAG, "Failed to start StreamProxyServer: ${e.message}", e)
+            publishStats()
         }
     }
 
@@ -104,7 +317,8 @@ object StreamProxyServer {
             while (true) {
                 try {
                     Thread.sleep(2500)
-                    if (!isRunning || serverSocket == null || serverSocket?.isClosed == true) {
+                    val desiredHost = if (wifiProxyEnabled) "0.0.0.0" else "127.0.0.1"
+                    if (!isRunning || serverSocket == null || serverSocket?.isClosed == true || currentBindHost != desiredHost) {
                         isRunning = false
                         try { serverSocket?.close() } catch (_: Exception) {}
                         serverSocket = null
@@ -114,7 +328,7 @@ object StreamProxyServer {
             }
         }
         watchdog.isDaemon = true
-        watchdog.name = "AniverseProxyWatchdog"
+        watchdog.name = "ZenkaiProxyWatchdog"
         watchdog.start()
     }
 
@@ -123,7 +337,69 @@ object StreamProxyServer {
     fun isServerRunning(): Boolean = isRunning && serverSocket != null && serverSocket?.isClosed == false
 
     /**
-     * Converts a remote stream URL and its required headers into a client-side proxied URL.
+     * Detects active LAN IPv4 addresses on Wi-Fi / Hotspot / Ethernet interfaces (excluding cellular/VPN tunnels).
+     */
+    fun getAllLanIps(): List<String> {
+        val ranked = mutableListOf<Pair<Int, String>>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                val name = iface.name.lowercase(Locale.US)
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("dummy")) {
+                    continue
+                }
+                val score = when {
+                    name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("wifi") || name.startsWith("swlan") -> 3
+                    name.startsWith("eth") || name.startsWith("en") -> 2
+                    else -> 1
+                }
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        val host = addr.hostAddress ?: continue
+                        if (addr.isSiteLocalAddress || host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
+                            ranked.add(score to host)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return ranked.sortedByDescending { it.first }.map { it.second }.distinct()
+    }
+
+    fun detectLanIp(): String? = getAllLanIps().firstOrNull()
+
+    fun lanBaseUrl(): String? {
+        start()
+        if (!wifiProxyEnabled) return null
+        val ip = detectLanIp() ?: return null
+        return "http://$ip:${getPort()}"
+    }
+
+    private fun publishStats() {
+        val ip = if (wifiProxyEnabled) detectLanIp() else null
+        val port = getPort()
+        _statsFlow.value = ProxyServerStats(
+            running = isServerRunning(),
+            port = port,
+            bindAddress = currentBindHost,
+            lanIp = ip,
+            lanUrl = ip?.let { "http://$it:$port" },
+            wifiProxyEnabled = wifiProxyEnabled,
+            keepAliveEnabled = keepAliveEnabled,
+            requestCount = requestCounter.get(),
+            activeConnections = activeConnections.get().coerceAtLeast(0),
+            localMediaCount = localMediaRegistry.size,
+            nowPlayingTitle = nowPlaying?.title
+        )
+    }
+
+    /**
+     * Converts a remote stream URL and its required headers into a local loopback proxied URL
+     * for on-device ExoPlayer playback.
      */
     fun buildProxyUrl(targetUrl: String, headers: Map<String, String>? = null): String {
         start()
@@ -138,7 +414,7 @@ object StreamProxyServer {
     }
 
     /**
-     * Converts target URL with optional referer/origin to client-side proxied URL.
+     * Converts target URL with optional referer/origin to local loopback proxied URL.
      */
     fun buildApiProxyUrl(targetUrl: String, referer: String? = null, origin: String? = null): String {
         start()
@@ -150,63 +426,357 @@ object StreamProxyServer {
         return sb.toString()
     }
 
+    /**
+     * Registers an offline file path, file:// URI, or content:// URI for LAN / Chromecast HTTP streaming.
+     */
+    fun registerLocalMedia(
+        uriOrPath: String,
+        mimeType: String? = null,
+        fileName: String? = null
+    ): String {
+        localMediaByUri[uriOrPath]?.let { existingId ->
+            if (localMediaRegistry.containsKey(existingId)) return existingId
+        }
+        val cleanName = fileName?.takeIf { it.isNotBlank() } ?: run {
+            if (uriOrPath.startsWith("content://")) {
+                appContext?.let { ctx ->
+                    try {
+                        DocumentFile.fromSingleUri(ctx, Uri.parse(uriOrPath))?.name
+                    } catch (_: Exception) { null }
+                } ?: "video.mp4"
+            } else {
+                uriOrPath.substringAfterLast('/').substringAfterLast('\\').substringBefore('?').ifBlank { "video.mp4" }
+            }
+        }
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: inferMimeFromNameOrUri(cleanName, uriOrPath)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(uriOrPath.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(16)
+        localMediaRegistry[digest] = LocalMediaEntry(
+            id = digest,
+            uriString = uriOrPath,
+            mimeType = resolvedMime,
+            fileName = cleanName
+        )
+        localMediaByUri[uriOrPath] = digest
+        publishStats()
+        return digest
+    }
+
+    /**
+     * Converts any local file/SAF URI, already-loopback-proxied URL, or remote URL into an
+     * externally reachable `http://<lan-ip>:<port>/...` URL for Chromecast or LAN Wi-Fi clients.
+     */
+    fun buildLanProxyUrl(
+        targetUrl: String,
+        headers: Map<String, String>? = null,
+        convertSrtToVtt: Boolean = false,
+        castMode: Boolean = false,
+        mimeHint: String? = null
+    ): String? {
+        val base = lanBaseUrl() ?: return null
+        val trimmed = targetUrl.trim()
+        if (trimmed.isEmpty()) return null
+
+        // Local file path, file:// URI, or content:// SAF / MediaStore URI
+        if (trimmed.startsWith("/") || trimmed.startsWith("file://") || trimmed.startsWith("content://")) {
+            val id = registerLocalMedia(trimmed, mimeHint)
+            return "$base/local?id=$id" + if (convertSrtToVtt) "&vtt=1" else ""
+        }
+
+        // Unwrap loopback proxy URL to avoid double-proxying (e.g. ExoPlayer's 127.0.0.1 URL)
+        val low = trimmed.lowercase(Locale.US)
+        if (low.startsWith("http://127.0.0.1:") || low.startsWith("http://localhost:")) {
+            try {
+                val u = URL(trimmed)
+                val path = u.path.orEmpty()
+                if (path == "/local") {
+                    val q = u.query.orEmpty()
+                    val vttSuffix = if (convertSrtToVtt && !q.contains("vtt=1")) "&vtt=1" else ""
+                    return "$base/local?$q$vttSuffix"
+                }
+                val qp = parseQueryString(u.query.orEmpty())
+                val innerUrl = qp["url"]
+                if (!innerUrl.isNullOrBlank()) {
+                    val mergedHeaders = LinkedHashMap<String, String>()
+                    qp["headers"]?.let { hJson ->
+                        runCatching {
+                            val obj = JSONObject(hJson)
+                            val keys = obj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                mergedHeaders[k] = obj.optString(k)
+                            }
+                        }
+                    }
+                    qp["referer"]?.let { mergedHeaders["Referer"] = it }
+                    qp["origin"]?.let { mergedHeaders["Origin"] = it }
+                    qp["cookie"]?.let { mergedHeaders["Cookie"] = it }
+                    qp["ua"]?.let { mergedHeaders["User-Agent"] = it }
+                    if (!headers.isNullOrEmpty()) mergedHeaders.putAll(headers)
+                    return encodeProxyUrl(
+                        baseOrigin = base,
+                        targetUrl = innerUrl,
+                        headers = mergedHeaders,
+                        convertSrtToVtt = convertSrtToVtt || qp["vtt"] == "1",
+                        castMode = castMode || qp["cast"] == "1",
+                        mimeHint = mimeHint ?: qp["mime"]
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+
+        return encodeProxyUrl(
+            baseOrigin = base,
+            targetUrl = trimmed,
+            headers = headers.orEmpty(),
+            convertSrtToVtt = convertSrtToVtt,
+            castMode = castMode,
+            mimeHint = mimeHint
+        )
+    }
+
+    private fun encodeProxyUrl(
+        baseOrigin: String,
+        targetUrl: String,
+        headers: Map<String, String>,
+        convertSrtToVtt: Boolean,
+        castMode: Boolean,
+        mimeHint: String?
+    ): String {
+        val sb = java.lang.StringBuilder("$baseOrigin/proxy?url=")
+            .append(URLEncoder.encode(targetUrl, "UTF-8"))
+        if (headers.isNotEmpty()) {
+            val clean = headers.filterKeys { !it.equals("X-Is-Hls", ignoreCase = true) }
+            if (clean.isNotEmpty()) {
+                val json = JSONObject(clean as Map<*, *>).toString()
+                sb.append("&headers=").append(URLEncoder.encode(json, "UTF-8"))
+            }
+        }
+        if (convertSrtToVtt) sb.append("&vtt=1")
+        if (castMode) sb.append("&cast=1")
+        if (!mimeHint.isNullOrBlank()) sb.append("&mime=").append(URLEncoder.encode(mimeHint, "UTF-8"))
+        return sb.toString()
+    }
+
+    internal fun resolveProxyBaseOrigin(hostHeader: String?, port: Int = getPort()): String {
+        val raw = hostHeader?.trim().orEmpty()
+        if (raw.isNotEmpty() && Regex("""^[a-zA-Z0-9.\[\]:-]+$""").matches(raw) && !raw.contains("..")) {
+            return "http://$raw"
+        }
+        return "http://127.0.0.1:$port"
+    }
+
+    internal fun isSafePublicHttpUrl(rawUrl: String): Boolean {
+        val u = try {
+            URL(rawUrl.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = u.protocol.lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") return false
+        val host = u.host.lowercase(Locale.US).trim('[', ']')
+        if (host.isEmpty()) return false
+        if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false
+        if (host == "0.0.0.0" || host == "::" || host == "::1" || host == "metadata.google.internal") return false
+        // Fast literal IP check
+        val ipv4Match = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(host)
+        if (ipv4Match != null) {
+            val o1 = ipv4Match.groupValues[1].toIntOrNull() ?: return false
+            val o2 = ipv4Match.groupValues[2].toIntOrNull() ?: return false
+            if (o1 == 0 || o1 == 10 || o1 == 127) return false
+            if (o1 == 169 && o2 == 254) return false
+            if (o1 == 172 && o2 in 16..31) return false
+            if (o1 == 192 && o2 == 168) return false
+            if (o1 == 100 && o2 in 64..127) return false
+        }
+        return try {
+            val resolved = InetAddress.getAllByName(host)
+            resolved.none { addr ->
+                addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun convertSrtToVtt(raw: String): String {
+        val cleaned = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (cleaned.startsWith("WEBVTT", ignoreCase = true)) {
+            return cleaned + "\n"
+        }
+        val tsRegex = Regex("""^(\d{1,2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}),(\d{3})(.*)$""")
+        val out = java.lang.StringBuilder("WEBVTT\n\n")
+        for (line in cleaned.lines()) {
+            val t = line.trim()
+            val m = tsRegex.matchEntire(t)
+            if (m != null) {
+                out.append("${m.groupValues[1]}.${m.groupValues[2]} --> ${m.groupValues[3]}.${m.groupValues[4]}${m.groupValues[5]}\n")
+            } else {
+                out.append(line).append('\n')
+            }
+        }
+        return out.toString()
+    }
+
+    internal fun rewriteM3u8Playlist(
+        rawText: String,
+        baseUrl: URL,
+        proxyBaseOrigin: String,
+        headersJson: String,
+        castMode: Boolean = false
+    ): String {
+        val uriAttrRegex = Regex("""URI=(?:"([^"]+)"|'([^']+)'|([^,\s]+))""")
+        val extra = buildString {
+            append("&is_hls=1")
+            if (castMode) append("&cast=1")
+            if (headersJson.isNotEmpty()) append("&headers=").append(headersJson)
+        }
+        return rawText.lines().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("#") -> {
+                    if (trimmed.contains("URI=")) {
+                        uriAttrRegex.replace(trimmed) { match ->
+                            val subUri = match.groupValues[1].takeIf { it.isNotEmpty() }
+                                ?: match.groupValues[2].takeIf { it.isNotEmpty() }
+                                ?: match.groupValues[3]
+                            val resolvedSub = try {
+                                URL(baseUrl, subUri).toString()
+                            } catch (_: Exception) {
+                                subUri
+                            }
+                            val proxiedSub = "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSub, "UTF-8")}$extra"
+                            """URI="$proxiedSub""""
+                        }
+                    } else {
+                        trimmed
+                    }
+                }
+                trimmed.isEmpty() -> trimmed
+                else -> {
+                    val resolvedSegment = try {
+                        URL(baseUrl, trimmed).toString()
+                    } catch (_: Exception) {
+                        trimmed
+                    }
+                    "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSegment, "UTF-8")}$extra"
+                }
+            }
+        }
+    }
+
+    private fun parseQueryString(query: String): Map<String, String> {
+        if (query.isEmpty()) return emptyMap()
+        val map = LinkedHashMap<String, String>()
+        for (param in query.split("&")) {
+            val eq = param.indexOf("=")
+            if (eq > 0) {
+                val key = param.substring(0, eq)
+                val value = param.substring(eq + 1)
+                try {
+                    map[URLDecoder.decode(key, "UTF-8")] = URLDecoder.decode(value, "UTF-8")
+                } catch (_: Exception) {
+                    map[key] = value
+                }
+            }
+        }
+        return map
+    }
+
+    private data class ParsedHttpRequest(
+        val method: String,
+        val fullPath: String,
+        val headers: Map<String, String>,
+        val body: ByteArray
+    )
+
+    private fun readHttpRequest(input: InputStream): ParsedHttpRequest? {
+        val headerBuf = ByteArrayOutputStream()
+        var matchState = 0
+        val one = ByteArray(1)
+        var total = 0
+        while (total < 32768) {
+            val r = input.read(one)
+            if (r == -1) return null
+            val b = one[0]
+            headerBuf.write(b.toInt())
+            total++
+            matchState = when (matchState) {
+                0 -> if (b == '\r'.code.toByte()) 1 else if (b == '\n'.code.toByte()) 4 else 0
+                1 -> if (b == '\n'.code.toByte()) 2 else if (b == '\r'.code.toByte()) 1 else 0
+                2 -> if (b == '\r'.code.toByte()) 3 else if (b == '\n'.code.toByte()) 99 else 0
+                3 -> if (b == '\n'.code.toByte()) 99 else 0
+                4 -> if (b == '\n'.code.toByte()) 99 else if (b == '\r'.code.toByte()) 1 else 0
+                else -> 0
+            }
+            if (matchState == 99) break
+        }
+        val rawHeaderStr = headerBuf.toString("UTF-8")
+        val lines = rawHeaderStr.split("\r\n", "\n").filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return null
+        val reqParts = lines[0].split(" ")
+        if (reqParts.size < 2) return null
+
+        val headers = LinkedHashMap<String, String>()
+        for (i in 1 until lines.size) {
+            val colon = lines[i].indexOf(':')
+            if (colon > 0) {
+                headers[lines[i].substring(0, colon).trim().lowercase(Locale.US)] =
+                    lines[i].substring(colon + 1).trim()
+            }
+        }
+
+        val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 262_144) ?: 0
+        val bodyBytes = if (contentLength > 0) {
+            val buf = ByteArray(contentLength)
+            var off = 0
+            while (off < contentLength) {
+                val r = input.read(buf, off, contentLength - off)
+                if (r == -1) break
+                off += r
+            }
+            if (off == contentLength) buf else buf.copyOf(off)
+        } else {
+            ByteArray(0)
+        }
+
+        return ParsedHttpRequest(
+            method = reqParts[0].uppercase(Locale.US),
+            fullPath = reqParts[1],
+            headers = headers,
+            body = bodyBytes
+        )
+    }
+
     private fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 30000
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
 
-            val reader = input.bufferedReader(Charsets.UTF_8)
-            val requestLine = reader.readLine() ?: run {
+            val req = readHttpRequest(input) ?: run {
                 socket.close()
                 return
             }
 
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) {
-                socket.close()
-                return
-            }
-
-            val method = parts[0].uppercase()
-            val fullPath = parts[1]
-
-            if (method == "OPTIONS") {
+            if (req.method == "OPTIONS") {
                 sendCorsOptionsResponse(output)
                 socket.close()
                 return
             }
 
-            var rangeHeader: String? = null
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                if (line.isNullOrEmpty()) break
-                if (line!!.startsWith("Range:", ignoreCase = true)) {
-                    rangeHeader = line!!.substring(6).trim()
-                }
-            }
+            requestCounter.incrementAndGet()
+            val rangeHeader = req.headers["range"]
+            val proxyBaseOrigin = resolveProxyBaseOrigin(req.headers["host"])
 
-            val queryMap = HashMap<String, String>()
-            val queryIdx = fullPath.indexOf("?")
-            val pathOnly = if (queryIdx != -1) fullPath.substring(0, queryIdx) else fullPath
-            if (queryIdx != -1) {
-                val queryStr = fullPath.substring(queryIdx + 1)
-                for (param in queryStr.split("&")) {
-                    val eq = param.indexOf("=")
-                    if (eq > 0) {
-                        val key = param.substring(0, eq)
-                        val value = param.substring(eq + 1)
-                        try {
-                            queryMap[URLDecoder.decode(key, "UTF-8")] = URLDecoder.decode(value, "UTF-8")
-                        } catch (_: Exception) {
-                            queryMap[key] = value
-                        }
-                    }
-                }
-            }
+            val queryIdx = req.fullPath.indexOf("?")
+            val pathOnly = if (queryIdx != -1) req.fullPath.substring(0, queryIdx) else req.fullPath
+            val queryMap = if (queryIdx != -1) parseQueryString(req.fullPath.substring(queryIdx + 1)) else emptyMap()
 
-            // Route: /proxy, /api/proxy, /stream or query containing url
-            if (pathOnly == "/proxy" || pathOnly == "/stream" || pathOnly == "/api/proxy" || queryMap.containsKey("url")) {
+            // Route 1: Proxy endpoints (/proxy, /api/proxy, /stream, /m3u8-proxy or any url= query)
+            if (pathOnly == "/proxy" || pathOnly == "/stream" || pathOnly == "/api/proxy" || pathOnly == "/m3u8-proxy" || queryMap.containsKey("url")) {
                 val targetUrl = queryMap["url"]
                 if (targetUrl.isNullOrEmpty()) {
                     sendHttpError(output, 400, "Missing 'url' parameter")
@@ -214,7 +784,6 @@ object StreamProxyServer {
                     return
                 }
 
-                // Extract custom headers
                 val customHeaders = mutableMapOf<String, String>()
                 queryMap["headers"]?.let { hJson ->
                     try {
@@ -227,7 +796,6 @@ object StreamProxyServer {
                     } catch (_: Exception) {}
                 }
 
-                // Also check explicit query params
                 queryMap["referer"]?.let { customHeaders["Referer"] = it }
                 queryMap["origin"]?.let { customHeaders["Origin"] = it }
                 queryMap["cookie"]?.let { customHeaders["Cookie"] = it }
@@ -236,15 +804,501 @@ object StreamProxyServer {
                     customHeaders["X-Is-Hls"] = "1"
                 }
 
-                proxyRequest(targetUrl, customHeaders, rangeHeader, method, output)
+                proxyRequest(
+                    targetUrl = targetUrl,
+                    headers = customHeaders,
+                    rangeHeader = rangeHeader,
+                    method = req.method,
+                    proxyBaseOrigin = proxyBaseOrigin,
+                    convertSrtToVtt = queryMap["vtt"] == "1",
+                    castMode = queryMap["cast"] == "1",
+                    mimeHint = queryMap["mime"],
+                    output = output
+                )
+                return
+            }
+
+            // Route 2: Local offline file / content:// URI streaming for Chromecast & LAN
+            if (pathOnly == "/local") {
+                val mediaId = queryMap["id"]
+                if (mediaId.isNullOrBlank()) {
+                    sendHttpError(output, 400, "Missing local media 'id'")
+                    socket.close()
+                    return
+                }
+                serveLocalMedia(
+                    id = mediaId,
+                    rangeHeader = rangeHeader,
+                    method = req.method,
+                    convertVtt = queryMap["vtt"] == "1",
+                    output = output
+                )
+                return
+            }
+
+            // Route 3: Health & Status JSON
+            if (pathOnly == "/health" || pathOnly == "/api/health") {
+                val stats = _statsFlow.value
+                val json = JSONObject().apply {
+                    put("ok", true)
+                    put("status", "ok")
+                    put("service", "zenkai-in-app-proxy")
+                    put("version", "1.7.3")
+                    put("port", stats.port)
+                    put("host", currentBindHost)
+                    put("lanIp", stats.lanIp ?: JSONObject.NULL)
+                    put("lanUrl", stats.lanUrl ?: JSONObject.NULL)
+                    put("wifiProxyEnabled", wifiProxyEnabled)
+                    put("keepAliveEnabled", keepAliveEnabled)
+                    put("hasNowPlaying", nowPlaying != null)
+                    put("requestCount", requestCounter.get())
+                    put("activeConnections", activeConnections.get().coerceAtLeast(0))
+                }
+                sendJson(output, 200, json.toString())
+                return
+            }
+
+            if (pathOnly == "/status") {
+                val np = nowPlaying
+                val npJson = if (np != null) {
+                    val lanStream = buildLanProxyUrl(
+                        targetUrl = np.rawStreamUrl,
+                        headers = np.headers,
+                        castMode = true
+                    )
+                    val lanSub = np.subtitleUrl?.takeIf { it.isNotBlank() }?.let { sub ->
+                        buildLanProxyUrl(sub, np.headers, convertSrtToVtt = true)
+                    }
+                    JSONObject().apply {
+                        put("title", np.title)
+                        put("episodeTitle", np.episodeTitle ?: "")
+                        put("posterUrl", np.posterUrl ?: "")
+                        put("streamUrl", lanStream ?: np.rawStreamUrl)
+                        put("subtitleUrl", lanSub ?: "")
+                        put("isHls", np.isHls)
+                        put("isLocal", np.isLocal)
+                        put("updatedAtMs", np.updatedAtMs)
+                    }
+                } else JSONObject.NULL
+
+                val stats = _statsFlow.value
+                val json = JSONObject().apply {
+                    put("ok", true)
+                    put("lanUrl", stats.lanUrl ?: JSONObject.NULL)
+                    put("bindAddress", currentBindHost)
+                    put("port", stats.port)
+                    put("wifiProxyEnabled", wifiProxyEnabled)
+                    put("foregroundServiceActive", WifiProxyService.isRunning.value)
+                    put("requestCount", requestCounter.get())
+                    put("localMediaCount", localMediaRegistry.size)
+                    put("nowPlaying", npJson)
+                }
+                sendJson(output, 200, json.toString())
+                return
+            }
+
+            // Route 4: LAN Movie Server & Extractor Bridge API
+            if (pathOnly == "/api/movies/servers") {
+                val arr = JSONArray().apply {
+                    listOf(
+                        "moviebox" to "MovieBox",
+                        "hdhub4u" to "HDHub4u",
+                        "moviesdrive" to "MoviesDrive",
+                        "bollyflix" to "Bollyflix",
+                        "rogmovies" to "RogMovies"
+                    ).forEach { (id, name) ->
+                        put(JSONObject().put("id", id).put("name", name))
+                    }
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("servers", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/movies/stream") {
+                handleApiMovieStream(queryMap, proxyBaseOrigin, output)
+                return
+            }
+
+            if (pathOnly == "/api/moviebox/token") {
+                val token = runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching { MovieBoxResolver.ensureTokenBootstrapped() }.getOrNull()
+                    }
+                }
+                val json = JSONObject().apply {
+                    put("ok", !token.isNullOrBlank())
+                    put("tokenLength", token?.length ?: 0)
+                }
+                sendJson(output, if (!token.isNullOrBlank()) 200 else 502, json.toString())
+                return
+            }
+
+            if (pathOnly == "/api/fetch") {
+                handleApiFetch(req, queryMap, output)
+                return
+            }
+
+            // Route 5: In-App LAN Cinema Hub (open http://<phone-ip>:8765 from Smart TV / browser)
+            if (pathOnly == "/" || pathOnly == "/watch" || pathOnly == "/index.html") {
+                serveLanHubHtml(proxyBaseOrigin, output)
                 return
             }
 
             sendHttpError(output, 404, "Endpoint not found on StreamProxyServer")
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Client closed connection during playback or seek
         } finally {
             try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun handleApiMovieStream(
+        queryMap: Map<String, String>,
+        proxyBaseOrigin: String,
+        output: OutputStream
+    ) {
+        val tmdbId = (queryMap["tmdbId"] ?: queryMap["id"])?.toIntOrNull()
+        val type = (queryMap["type"] ?: "movie").lowercase(Locale.US)
+        if (tmdbId == null || tmdbId <= 0) {
+            sendHttpError(output, 400, "Missing or invalid 'tmdbId'")
+            return
+        }
+        val season = queryMap["season"]?.toIntOrNull() ?: 1
+        val episode = queryMap["episode"]?.toIntOrNull() ?: 1
+        val server = queryMap["server"] ?: "moviebox"
+        val title = queryMap["title"]
+        val year = queryMap["year"]
+        val imdbId = queryMap["imdbId"]
+
+        val res = runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(25_000L) {
+                MovieRepository.fetchMovieStream(
+                    id = tmdbId,
+                    type = type,
+                    season = season,
+                    episode = episode,
+                    title = title,
+                    year = year,
+                    imdbId = imdbId,
+                    serverId = server
+                )
+            }
+        }
+        if (res == null) {
+            sendHttpError(output, 504, "Stream resolution timed out")
+            return
+        }
+
+        val json = JSONObject().apply {
+            put("success", res.success)
+            put("server", res.server)
+            put("title", res.title)
+            put("quality", res.quality)
+            put("streamUrl", res.streamUrl)
+            put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, res.streamUrl, res.headers, false, false, null))
+            put("error", res.error ?: JSONObject.NULL)
+            put("headers", JSONObject(res.headers as Map<*, *>))
+            put("streams", JSONArray().apply {
+                res.streams.forEach { opt ->
+                    put(JSONObject().apply {
+                        put("id", "${opt.quality}_${opt.format}")
+                        put("quality", opt.quality)
+                        put("url", opt.streamUrl)
+                        put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, opt.streamUrl, opt.headers.ifEmpty { res.headers }, false, false, null))
+                        put("format", opt.format)
+                        put("sizeLabel", opt.sizeLabel ?: JSONObject.NULL)
+                    })
+                }
+            })
+            put("subtitles", JSONArray().apply {
+                res.subtitles.forEach { sub ->
+                    put(JSONObject().apply {
+                        put("id", sub.id)
+                        put("url", sub.url)
+                        put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, res.headers, true, false, null))
+                        put("lang", sub.language)
+                        put("label", sub.label)
+                    })
+                }
+            })
+        }
+        sendJson(output, if (res.success) 200 else 404, json.toString())
+    }
+
+    private fun handleApiFetch(
+        req: ParsedHttpRequest,
+        queryMap: Map<String, String>,
+        output: OutputStream
+    ) {
+        var targetUrl = queryMap["url"]
+        var upstreamMethod = "GET"
+        var upstreamBody: String? = null
+        val customHeaders = mutableMapOf<String, String>()
+
+        if (req.method == "POST" && req.body.isNotEmpty()) {
+            try {
+                val bodyJson = JSONObject(String(req.body, Charsets.UTF_8))
+                if (targetUrl.isNullOrBlank()) targetUrl = bodyJson.optString("url")
+                upstreamMethod = bodyJson.optString("method", "GET").uppercase(Locale.US)
+                if (bodyJson.has("body") && !bodyJson.isNull("body")) {
+                    upstreamBody = bodyJson.optString("body")
+                }
+                bodyJson.optJSONObject("headers")?.let { hObj ->
+                    val keys = hObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        customHeaders[k] = hObj.optString(k)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        val urlStr = targetUrl?.trim().orEmpty()
+        if (urlStr.isEmpty() || !isSafePublicHttpUrl(urlStr)) {
+            sendHttpError(output, 403, "Target URL blocked or invalid")
+            return
+        }
+
+        try {
+            val builder = Request.Builder().url(urlStr)
+            if (upstreamMethod == "POST") {
+                val rb = (upstreamBody ?: "").toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+                builder.post(rb)
+            } else {
+                builder.get()
+            }
+            if (!customHeaders.containsKey("User-Agent")) {
+                builder.header("User-Agent", StreamSniffer.TARGET_UA)
+            }
+            customHeaders.forEach { (k, v) -> builder.header(k, v) }
+
+            ZenkaiPlayerEngine.sharedOkHttpClient.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body.string()
+                val result = JSONObject().apply {
+                    put("ok", resp.code in 200..299)
+                    put("status", resp.code)
+                    put("url", resp.request.url.toString())
+                    put("contentType", resp.header("Content-Type") ?: "")
+                    put("body", text)
+                }
+                sendJson(output, 200, result.toString())
+            }
+        } catch (e: Exception) {
+            sendHttpError(output, 502, "Fetch failed: ${e.message ?: "error"}")
+        }
+    }
+
+    private fun serveLocalMedia(
+        id: String,
+        rangeHeader: String?,
+        method: String,
+        convertVtt: Boolean,
+        output: OutputStream
+    ) {
+        val entry = localMediaRegistry[id]
+        if (entry == null) {
+            sendHttpError(output, 404, "Local media entry expired or not found")
+            return
+        }
+
+        if (convertVtt) {
+            val rawText = try {
+                if (entry.uriString.startsWith("content://")) {
+                    appContext?.contentResolver?.openInputStream(Uri.parse(entry.uriString))?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                } else {
+                    val file = localFileFromUriOrPath(entry.uriString)
+                    if (file != null && file.exists()) file.readText(Charsets.UTF_8) else null
+                }
+            } catch (_: Exception) { null }
+            if (rawText == null) {
+                sendHttpError(output, 404, "Could not read local subtitle")
+                return
+            }
+            val vttBytes = convertSrtToVtt(rawText).toByteArray(Charsets.UTF_8)
+            val sb = java.lang.StringBuilder()
+            sb.append("HTTP/1.1 200 OK\r\n")
+            appendCommonCorsHeaders(sb)
+            sb.append("Content-Type: text/vtt; charset=utf-8\r\n")
+            sb.append("Content-Length: ${vttBytes.size}\r\n")
+            sb.append("Connection: close\r\n\r\n")
+            output.write(sb.toString().toByteArray(Charsets.UTF_8))
+            if (method != "HEAD") output.write(vttBytes)
+            output.flush()
+            return
+        }
+
+        if (entry.uriString.startsWith("content://")) {
+            val ctx = appContext
+            if (ctx == null) {
+                sendHttpError(output, 500, "App context unavailable")
+                return
+            }
+            val uri = Uri.parse(entry.uriString)
+            val mime = ctx.contentResolver.getType(uri)?.takeIf { it.isNotBlank() && it != "application/octet-stream" } ?: entry.mimeType
+            val afd = try { ctx.contentResolver.openAssetFileDescriptor(uri, "r") } catch (_: Exception) { null }
+            val totalLen = afd?.length ?: -1L
+            val input = afd?.createInputStream() ?: try { ctx.contentResolver.openInputStream(uri) } catch (_: Exception) { null }
+            if (input == null) {
+                try { afd?.close() } catch (_: Exception) {}
+                sendHttpError(output, 404, "Local SAF/MediaStore file unavailable")
+                return
+            }
+
+            try {
+                if (totalLen > 0L) {
+                    val range = parseByteRange(rangeHeader, totalLen)
+                    if (range == null) {
+                        sendRangeNotSatisfiable(output, totalLen)
+                        return
+                    }
+                    val (start, end) = range
+                    val isPartial = !rangeHeader.isNullOrBlank()
+                    val len = end - start + 1
+                    val sb = java.lang.StringBuilder()
+                    sb.append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+                    appendCommonCorsHeaders(sb)
+                    sb.append("Accept-Ranges: bytes\r\n")
+                    sb.append("Content-Type: $mime\r\n")
+                    sb.append("Content-Length: $len\r\n")
+                    if (isPartial) sb.append("Content-Range: bytes $start-$end/$totalLen\r\n")
+                    sb.append("Connection: close\r\n\r\n")
+                    output.write(sb.toString().toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    if (method != "HEAD") {
+                        skipFully(input, start)
+                        copyBounded(input, output, len)
+                        output.flush()
+                    }
+                } else {
+                    val sb = java.lang.StringBuilder()
+                    sb.append("HTTP/1.1 200 OK\r\n")
+                    appendCommonCorsHeaders(sb)
+                    sb.append("Content-Type: $mime\r\n")
+                    sb.append("Connection: close\r\n\r\n")
+                    output.write(sb.toString().toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    if (method != "HEAD") {
+                        input.copyTo(output, 65536)
+                        output.flush()
+                    }
+                }
+            } finally {
+                try { input.close() } catch (_: Exception) {}
+                try { afd?.close() } catch (_: Exception) {}
+            }
+            return
+        }
+
+        val file = localFileFromUriOrPath(entry.uriString)
+        if (file == null || !file.exists() || !file.isFile) {
+            sendHttpError(output, 404, "Local media file not found")
+            return
+        }
+        val totalLen = file.length()
+        val range = parseByteRange(rangeHeader, totalLen)
+        if (range == null) {
+            sendRangeNotSatisfiable(output, totalLen)
+            return
+        }
+        val (start, end) = range
+        val isPartial = !rangeHeader.isNullOrBlank()
+        val len = end - start + 1
+
+        val sb = java.lang.StringBuilder()
+        sb.append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+        appendCommonCorsHeaders(sb)
+        sb.append("Accept-Ranges: bytes\r\n")
+        sb.append("Content-Type: ${entry.mimeType}\r\n")
+        sb.append("Content-Length: $len\r\n")
+        if (isPartial) sb.append("Content-Range: bytes $start-$end/$totalLen\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+        output.flush()
+
+        if (method != "HEAD") {
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(start)
+                val buf = ByteArray(65536)
+                var remaining = len
+                while (remaining > 0L) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val r = raf.read(buf, 0, toRead)
+                    if (r == -1) break
+                    output.write(buf, 0, r)
+                    remaining -= r
+                }
+                output.flush()
+            }
+        }
+    }
+
+    private fun localFileFromUriOrPath(uriOrPath: String): File? {
+        return when {
+            uriOrPath.startsWith("file://") -> Uri.parse(uriOrPath).path?.let { File(it) }
+            uriOrPath.startsWith("/") -> File(uriOrPath)
+            else -> null
+        }
+    }
+
+    private fun parseByteRange(rangeHeader: String?, totalLen: Long): Pair<Long, Long>? {
+        if (totalLen <= 0L) return 0L to 0L
+        if (rangeHeader.isNullOrBlank()) return 0L to (totalLen - 1L)
+        val clean = rangeHeader.trim().removePrefix("bytes=").substringBefore(",").trim()
+        val dash = clean.indexOf('-')
+        if (dash < 0) return null
+        val startStr = clean.substring(0, dash).trim()
+        val endStr = clean.substring(dash + 1).trim()
+        return try {
+            if (startStr.isEmpty()) {
+                val suffix = endStr.toLong()
+                val start = (totalLen - suffix).coerceAtLeast(0L)
+                start to (totalLen - 1L)
+            } else {
+                val start = startStr.toLong()
+                val end = if (endStr.isEmpty()) totalLen - 1L else endStr.toLong().coerceAtMost(totalLen - 1L)
+                if (start > end || start < 0L || start >= totalLen) null else start to end
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun skipFully(input: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val discard = ByteArray(16384)
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val r = input.read(discard, 0, minOf(discard.size.toLong(), remaining).toInt())
+                if (r == -1) break
+                remaining -= r
+            }
+        }
+    }
+
+    private fun copyBounded(input: InputStream, output: OutputStream, length: Long) {
+        val buf = ByteArray(65536)
+        var remaining = length
+        while (remaining > 0L) {
+            val r = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (r == -1) break
+            output.write(buf, 0, r)
+            remaining -= r
+        }
+    }
+
+    private fun inferMimeFromNameOrUri(name: String, uri: String): String {
+        val low = "$name $uri".lowercase(Locale.US)
+        return when {
+            low.contains(".m3u8") -> "application/vnd.apple.mpegurl"
+            low.contains(".mkv") -> "video/x-matroska"
+            low.contains(".webm") -> "video/webm"
+            low.contains(".ts") -> "video/MP2T"
+            low.contains(".vtt") -> "text/vtt"
+            low.contains(".srt") -> "application/x-subrip"
+            else -> "video/mp4"
         }
     }
 
@@ -253,31 +1307,33 @@ object StreamProxyServer {
         headers: Map<String, String>,
         rangeHeader: String?,
         method: String,
+        proxyBaseOrigin: String,
+        convertSrtToVtt: Boolean,
+        castMode: Boolean,
+        mimeHint: String?,
         output: OutputStream
     ) {
-        val lowUrl = targetUrl.lowercase()
-        val isM3u8 = (lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
+        val lowUrl = targetUrl.lowercase(Locale.US)
+        val isM3u8 = !convertSrtToVtt && (lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
                 lowUrl.contains("type=m3u8") || lowUrl.contains("format=m3u8") ||
                 lowUrl.contains("/master") || lowUrl.contains("/playlist") ||
                 lowUrl.contains("/hls") || lowUrl.contains("/index") || lowUrl.contains("parse-flixcloud")) &&
                 !lowUrl.contains(".mp4") && !lowUrl.contains(".ts") && !lowUrl.contains(".mkv") && !lowUrl.contains(".webm") &&
                 !lowUrl.contains(".jpg") && !lowUrl.contains(".jpeg") && !lowUrl.contains(".png") && !lowUrl.contains(".webp") &&
-                !lowUrl.contains(".key") && !lowUrl.contains(".bin")
+                !lowUrl.contains(".key") && !lowUrl.contains(".bin") && !lowUrl.contains(".vtt") && !lowUrl.contains(".srt")
 
         if (isM3u8 && method != "HEAD") {
-            proxyM3u8Playlist(targetUrl, headers, output)
+            proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
         } else {
-            proxyMediaStream(targetUrl, headers, rangeHeader, method, output)
+            proxyMediaStream(targetUrl, headers, rangeHeader, method, proxyBaseOrigin, convertSrtToVtt, castMode, mimeHint, output)
         }
     }
 
-    /**
-     * Rewrites HLS .m3u8 playlists dynamically so all nested relative and absolute URIs
-     * also route through this client-side proxy with the required headers.
-     */
     private fun proxyM3u8Playlist(
         targetUrl: String,
         headers: Map<String, String>,
+        proxyBaseOrigin: String,
+        castMode: Boolean,
         output: OutputStream
     ) {
         var resp: Response? = null
@@ -290,12 +1346,12 @@ object StreamProxyServer {
                 return
             }
 
-            val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
+            val contentType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
             val contentLength = resp.header("Content-Length")?.toLongOrNull() ?: -1L
             val isBinary = contentType.contains("video") || contentType.contains("mp4") || contentType.contains("octet-stream") || contentLength > 2 * 1024 * 1024L
             if (isBinary) {
                 resp.close()
-                proxyMediaStream(targetUrl, headers, null, "GET", output)
+                proxyMediaStream(targetUrl, headers, null, "GET", proxyBaseOrigin, false, castMode, null, output)
                 return
             }
 
@@ -305,13 +1361,10 @@ object StreamProxyServer {
 
             val trimmedRaw = rawText.trim()
             if (!trimmedRaw.startsWith("#EXTM3U") && !trimmedRaw.contains("#EXT-X-") && !trimmedRaw.contains("#EXTINF")) {
-                proxyMediaStream(targetUrl, headers, null, "GET", output)
+                proxyMediaStream(targetUrl, headers, null, "GET", proxyBaseOrigin, false, castMode, null, output)
                 return
             }
 
-            // If the URL is an enc-dec parser proxy (e.g. enc-dec.app/api/parse-flixcloud?url=...),
-            // relative URIs inside the playlist (like key.bin or segments) must resolve against the
-            // embedded upstream stream URL, NOT the parser endpoint itself.
             val embeddedStreamUrl = try {
                 val candidate = if (targetUrl.contains("url=")) targetUrl else finalUrl
                 val match = Regex("""[?&]url=([^&]+)""").find(candidate)
@@ -320,59 +1373,23 @@ object StreamProxyServer {
 
             val effectiveBaseUrlStr = embeddedStreamUrl ?: finalUrl
             val baseUrl = try { URL(effectiveBaseUrlStr) } catch (_: Exception) { URL(targetUrl) }
-            val port = getPort()
-            val headersJson = if (headers.isNotEmpty()) {
-                URLEncoder.encode(JSONObject(headers as Map<*, *>).toString(), "UTF-8")
+            val cleanHeaders = headers.filterKeys { !it.equals("X-Is-Hls", ignoreCase = true) }
+            val headersJson = if (cleanHeaders.isNotEmpty()) {
+                URLEncoder.encode(JSONObject(cleanHeaders as Map<*, *>).toString(), "UTF-8")
             } else ""
 
-            // Regex supporting URI="...", URI='...', and URI=...
-            val uriAttrRegex = Regex("""URI=(?:"([^"]+)"|'([^']+)'|([^,\s]+))""")
-            val rewrittenLines = rawText.lines().map { line ->
-                val trimmed = line.trim()
-                when {
-                    trimmed.startsWith("#") -> {
-                        if (trimmed.contains("URI=")) {
-                            uriAttrRegex.replace(trimmed) { match ->
-                                val subUri = match.groupValues[1].takeIf { it.isNotEmpty() }
-                                    ?: match.groupValues[2].takeIf { it.isNotEmpty() }
-                                    ?: match.groupValues[3]
-                                val resolvedSub = try {
-                                    URL(baseUrl, subUri).toString()
-                                } catch (_: Exception) {
-                                    subUri
-                                }
-                                val proxiedSub = "http://127.0.0.1:$port/proxy?url=${URLEncoder.encode(resolvedSub, "UTF-8")}&is_hls=1" +
-                                        if (headersJson.isNotEmpty()) "&headers=$headersJson" else ""
-                                """URI="$proxiedSub""""
-                            }
-                        } else {
-                            trimmed
-                        }
-                    }
-                    trimmed.isEmpty() -> {
-                        trimmed
-                    }
-                    else -> {
-                        // Segment or sub-playlist URI
-                        val resolvedSegment = try {
-                            URL(baseUrl, trimmed).toString()
-                        } catch (_: Exception) {
-                            trimmed
-                        }
-                        "http://127.0.0.1:$port/proxy?url=${URLEncoder.encode(resolvedSegment, "UTF-8")}&is_hls=1" +
-                                if (headersJson.isNotEmpty()) "&headers=$headersJson" else ""
-                    }
-                }
-            }
-
-            val rewrittenContent = rewrittenLines.joinToString("\n")
+            val rewrittenContent = rewriteM3u8Playlist(
+                rawText = rawText,
+                baseUrl = baseUrl,
+                proxyBaseOrigin = proxyBaseOrigin,
+                headersJson = headersJson,
+                castMode = castMode
+            )
             val contentBytes = rewrittenContent.toByteArray(Charsets.UTF_8)
 
             val headerSb = java.lang.StringBuilder()
             headerSb.append("HTTP/1.1 200 OK\r\n")
-            headerSb.append("Access-Control-Allow-Origin: *\r\n")
-            headerSb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
-            headerSb.append("Access-Control-Allow-Headers: *\r\n")
+            appendCommonCorsHeaders(headerSb)
             headerSb.append("Content-Type: application/vnd.apple.mpegurl\r\n")
             headerSb.append("Content-Length: ${contentBytes.size}\r\n")
             headerSb.append("Connection: close\r\n\r\n")
@@ -380,21 +1397,21 @@ object StreamProxyServer {
             output.write(headerSb.toString().toByteArray(Charsets.UTF_8))
             output.write(contentBytes)
             output.flush()
-
         } catch (e: Exception) {
             Log.w(TAG, "M3U8 proxy error: ${e.message}")
             try { resp?.close() } catch (_: Exception) {}
         }
     }
 
-    /**
-     * Streams binary video chunks (.ts, .mp4, keys) with Range header forwarding and CORS headers.
-     */
     private fun proxyMediaStream(
         targetUrl: String,
         headers: Map<String, String>,
         rangeHeader: String?,
         method: String,
+        proxyBaseOrigin: String,
+        convertSrtToVtt: Boolean,
+        castMode: Boolean,
+        mimeHint: String?,
         output: OutputStream
     ) {
         var resp: Response? = null
@@ -402,11 +1419,30 @@ object StreamProxyServer {
             resp = executeWithRetries(targetUrl, headers, rangeHeader, method)
             val code = resp.code
 
-            val upstreamType = resp.header("Content-Type")?.lowercase().orEmpty()
-            if ((upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) && method != "HEAD") {
+            val upstreamType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
+            if (!convertSrtToVtt && (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) && method != "HEAD") {
                 resp.close()
-                proxyM3u8Playlist(targetUrl, headers, output)
+                proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
                 return
+            }
+
+            if (convertSrtToVtt && method != "HEAD" && code in 200..299) {
+                val contentLen = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+                if (contentLen <= 5 * 1024 * 1024L) {
+                    val rawSub = resp.body.string()
+                    resp.close()
+                    val vttBytes = convertSrtToVtt(rawSub).toByteArray(Charsets.UTF_8)
+                    val sb = java.lang.StringBuilder()
+                    sb.append("HTTP/1.1 200 OK\r\n")
+                    appendCommonCorsHeaders(sb)
+                    sb.append("Content-Type: text/vtt; charset=utf-8\r\n")
+                    sb.append("Content-Length: ${vttBytes.size}\r\n")
+                    sb.append("Connection: close\r\n\r\n")
+                    output.write(sb.toString().toByteArray(Charsets.UTF_8))
+                    output.write(vttBytes)
+                    output.flush()
+                    return
+                }
             }
 
             val statusMsg = when (code) {
@@ -417,17 +1453,15 @@ object StreamProxyServer {
 
             val headerSb = java.lang.StringBuilder()
             headerSb.append("HTTP/1.1 $code $statusMsg\r\n")
-            headerSb.append("Access-Control-Allow-Origin: *\r\n")
-            headerSb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
-            headerSb.append("Access-Control-Allow-Headers: *\r\n")
-            headerSb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Content-Type, Accept-Ranges, ETag, Last-Modified\r\n")
+            appendCommonCorsHeaders(headerSb)
             headerSb.append("Accept-Ranges: bytes\r\n")
 
-            val low = targetUrl.lowercase()
+            val low = targetUrl.lowercase(Locale.US)
             val isHlsMedia = headers["X-Is-Hls"] == "1" || low.contains("is_hls=1") || low.contains("is_segment=1")
             val isKey = low.endsWith(".bin") || low.endsWith(".key") || low.contains("key.bin") || low.contains("k=1")
-            val isSubtitle = low.endsWith(".vtt") || low.endsWith(".srt") || low.contains("/subtitles/") || low.contains("type=vtt")
+            val isSubtitle = convertSrtToVtt || low.endsWith(".vtt") || low.endsWith(".srt") || low.contains("/subtitles/") || low.contains("type=vtt")
             val isMp4 = low.contains(".mp4") || low.contains(".m4s") || low.contains(".m4v")
+            val isMkv = low.contains(".mkv")
             val isVideoSegment = isHlsMedia ||
                     low.contains("seg-") || low.contains("seg_") || low.contains("chunk") || low.contains("slice-") ||
                     low.contains("f1-v1") || low.contains("v1-a") || low.contains("v0-a") || low.contains("f0-v") || low.contains("f2-v") ||
@@ -436,7 +1470,7 @@ object StreamProxyServer {
                     low.contains("nexabloom") || low.contains("megaplay") || low.contains("vidstream") ||
                     low.contains(".ts") || low.contains(".m3u8")
 
-            val isImage = !isVideoSegment && !isKey && !isSubtitle && !isMp4 && (
+            val isImage = !isVideoSegment && !isKey && !isSubtitle && !isMp4 && !isMkv && (
                     low.contains("/covers/") || low.contains("/chapters/") ||
                     low.contains("comick") || low.contains("asurascans") ||
                     low.contains("mangadex") || low.contains("weebcentral") ||
@@ -446,15 +1480,15 @@ object StreamProxyServer {
             )
 
             val finalContentType = when {
+                !mimeHint.isNullOrBlank() -> mimeHint
                 isKey -> "application/octet-stream"
-                isSubtitle -> "text/vtt"
+                isSubtitle -> "text/vtt; charset=utf-8"
                 isMp4 -> "video/mp4"
+                isMkv -> "video/x-matroska"
                 isImage -> if (upstreamType.startsWith("image/")) upstreamType else if (low.endsWith(".png")) "image/png" else if (low.endsWith(".webp")) "image/webp" else "image/jpeg"
                 upstreamType.contains("mp4") -> "video/mp4"
                 upstreamType.contains("webm") -> "video/webm"
-                // Crucial fix: Upstream CDNs (MegaPlay, Vidstream, FlixCloud, RundownCDN, TikTokCDN, etc.) disguise video TS chunks with
-                // fake extensions like .jpg, .png, .webp, .html, .image and Content-Type: image/jpeg, image/png or text/html.
-                // ExoPlayer requires video/MP2T for HLS MPEG-2 transport stream segments to decode properly.
+                upstreamType.contains("matroska") || upstreamType.contains("mkv") -> "video/x-matroska"
                 else -> "video/MP2T"
             }
             headerSb.append("Content-Type: $finalContentType\r\n")
@@ -467,7 +1501,6 @@ object StreamProxyServer {
             resp.header("Content-Range")?.let { headerSb.append("Content-Range: $it\r\n") }
             resp.header("ETag")?.let { headerSb.append("ETag: $it\r\n") }
             resp.header("Last-Modified")?.let { headerSb.append("Last-Modified: $it\r\n") }
-
             headerSb.append("Connection: close\r\n\r\n")
 
             output.write(headerSb.toString().toByteArray(Charsets.UTF_8))
@@ -479,7 +1512,6 @@ object StreamProxyServer {
             }
 
             val stream: InputStream = resp.body.byteStream()
-
             val buffer = ByteArray(65536)
             var read: Int
             try {
@@ -493,7 +1525,6 @@ object StreamProxyServer {
                 try { stream.close() } catch (_: Exception) {}
                 try { resp.close() } catch (_: Exception) {}
             }
-
         } catch (e: Exception) {
             Log.w(TAG, "Media proxy stream error: ${e.message}")
             try { resp?.close() } catch (_: Exception) {}
@@ -557,7 +1588,7 @@ object StreamProxyServer {
             headers["Cookie"]?.let { builder.header("Cookie", it) }
         }
         headers.forEach { (k, v) ->
-            val lk = k.lowercase()
+            val lk = k.lowercase(Locale.US)
             if (lk != "referer" && lk != "origin" && lk != "cookie" && lk != "user-agent" && lk != "range" && lk != "x-is-hls") {
                 if (!isMovieBoxCdn || (!lk.startsWith("sec-") && lk != "accept-language")) {
                     builder.header(k, v)
@@ -665,28 +1696,162 @@ object StreamProxyServer {
         return primaryResp
     }
 
+    private fun appendCommonCorsHeaders(sb: java.lang.StringBuilder) {
+        sb.append("Access-Control-Allow-Origin: *\r\n")
+        sb.append("Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n")
+        sb.append("Access-Control-Allow-Headers: *\r\n")
+        sb.append("Access-Control-Allow-Private-Network: true\r\n")
+        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Content-Type, Accept-Ranges, ETag, Last-Modified\r\n")
+    }
+
     private fun sendCorsOptionsResponse(output: OutputStream) {
         val res = "HTTP/1.1 204 No Content\r\n" +
                 "Access-Control-Allow-Origin: *\r\n" +
                 "Access-Control-Allow-Methods: GET, HEAD, OPTIONS, POST, PUT, DELETE\r\n" +
                 "Access-Control-Allow-Headers: *\r\n" +
                 "Access-Control-Allow-Credentials: true\r\n" +
+                "Access-Control-Allow-Private-Network: true\r\n" +
                 "Access-Control-Max-Age: 86400\r\n" +
                 "Connection: close\r\n\r\n"
         output.write(res.toByteArray(Charsets.UTF_8))
         output.flush()
     }
 
+    private fun sendJson(output: OutputStream, code: Int, json: String) {
+        try {
+            val bytes = json.toByteArray(Charsets.UTF_8)
+            val statusMsg = if (code == 200) "OK" else "Error"
+            val sb = java.lang.StringBuilder()
+            sb.append("HTTP/1.1 $code $statusMsg\r\n")
+            appendCommonCorsHeaders(sb)
+            sb.append("Content-Type: application/json; charset=utf-8\r\n")
+            sb.append("Content-Length: ${bytes.size}\r\n")
+            sb.append("Connection: close\r\n\r\n")
+            output.write(sb.toString().toByteArray(Charsets.UTF_8))
+            output.write(bytes)
+            output.flush()
+        } catch (_: Exception) {}
+    }
+
+    private fun sendRangeNotSatisfiable(output: OutputStream, totalLen: Long) {
+        val sb = java.lang.StringBuilder()
+        sb.append("HTTP/1.1 416 Range Not Satisfiable\r\n")
+        appendCommonCorsHeaders(sb)
+        sb.append("Content-Range: bytes */$totalLen\r\n")
+        sb.append("Content-Length: 0\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+        output.flush()
+    }
+
     private fun sendHttpError(output: OutputStream, code: Int, message: String) {
         try {
             val json = "{\"error\":${JSONObject.quote(message)}}"
-            val res = "HTTP/1.1 $code Error\r\n" +
-                    "Content-Type: application/json\r\n" +
-                    "Access-Control-Allow-Origin: *\r\n" +
-                    "Content-Length: ${json.toByteArray().size}\r\n" +
-                    "Connection: close\r\n\r\n$json"
-            output.write(res.toByteArray(Charsets.UTF_8))
-            output.flush()
+            sendJson(output, code, json)
         } catch (_: Exception) {}
+    }
+
+    private fun htmlEscape(s: String): String = s
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
+    private fun serveLanHubHtml(proxyBaseOrigin: String, output: OutputStream) {
+        val np = nowPlaying
+        val streamLanUrl = np?.let { buildLanProxyUrl(it.rawStreamUrl, it.headers, castMode = true) }
+        val subLanUrl = np?.subtitleUrl?.takeIf { it.isNotBlank() }?.let { buildLanProxyUrl(it, np.headers, convertSrtToVtt = true) }
+        val safeTitle = htmlEscape(np?.title ?: "Zenkai Wi-Fi Stream Hub")
+        val safeEp = htmlEscape(np?.episodeTitle.orEmpty())
+        val stats = _statsFlow.value
+        val playerSection = if (streamLanUrl != null) {
+            """
+            <div class="card">
+              <div class="badge">NOW PLAYING ON ZENKAI</div>
+              <h2>$safeTitle</h2>
+              ${if (safeEp.isNotEmpty()) "<p class='sub'>$safeEp</p>" else ""}
+              <video id="vid" controls autoplay playsinline crossorigin="anonymous">
+                ${if (!subLanUrl.isNullOrBlank()) "<track kind='subtitles' label='Subtitles' src='${htmlEscape(subLanUrl)}' default>" else ""}
+              </video>
+              <div class="actions">
+                <a class="btn" href="${htmlEscape(streamLanUrl)}" target="_blank">Direct Stream URL</a>
+                <a class="btn secondary" href="https://zenkai.cfd" target="_blank">Open Zenkai Web</a>
+              </div>
+              <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+              <script>
+                (function() {
+                  var v = document.getElementById('vid');
+                  var src = ${JSONObject.quote(streamLanUrl)};
+                  var isHls = ${if (np.isHls || streamLanUrl.contains(".m3u8")) "true" else "false"};
+                  if (isHls && window.Hls && Hls.isSupported() && src.indexOf('/local') === -1) {
+                    var hls = new Hls({ enableWorker: true });
+                    hls.loadSource(src);
+                    hls.attachMedia(v);
+                  } else {
+                    v.src = src;
+                  }
+                })();
+              </script>
+            </div>
+            """.trimIndent()
+        } else {
+            """
+            <div class="card">
+              <div class="badge">READY ON LAN</div>
+              <h2>Start a Video or Movie on Zenkai</h2>
+              <p class="sub">Play any anime, movie, or downloaded episode in Zenkai on your phone and refresh this page on any TV, laptop, or tablet on the same Wi-Fi to watch here.</p>
+              <div class="actions">
+                <a class="btn secondary" href="https://zenkai.cfd" target="_blank">Open Zenkai Web (Auto-Links Local Proxy)</a>
+              </div>
+            </div>
+            """.trimIndent()
+        }
+
+        val html = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width,initial-scale=1" />
+          <title>$safeTitle • Zenkai Wi-Fi Proxy</title>
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; font-family: system-ui,-apple-system,sans-serif; background: #090b10; color: #f8fafc; padding: 20px; }
+            .wrap { max-width: 900px; margin: 0 auto; }
+            .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
+            .brand { font-weight: 800; letter-spacing: 1px; font-size: 18px; color: #ff4757; }
+            .meta { font-size: 12px; color: #94a3b8; }
+            .card { background: #111622; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 18px; }
+            .badge { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 1px; padding: 4px 9px; border-radius: 999px; background: rgba(255,71,87,.16); color: #ff6b81; }
+            h2 { margin: 10px 0 4px; font-size: 20px; }
+            .sub { margin: 0 0 14px; color: #94a3b8; font-size: 13px; }
+            video { width: 100%; max-height: 70vh; border-radius: 12px; background: #000; }
+            .actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+            .btn { display: inline-block; padding: 10px 16px; border-radius: 10px; background: #ff4757; color: #fff; text-decoration: none; font-weight: 700; font-size: 13px; }
+            .btn.secondary { background: #1e293b; color: #e2e8f0; }
+          </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <div class="hdr">
+              <div class="brand">ZENKAI WI-FI BRIDGE</div>
+              <div class="meta">${htmlEscape(stats.lanUrl ?: proxyBaseOrigin)} • Requests: ${stats.requestCount}</div>
+            </div>
+            $playerSection
+          </div>
+        </body>
+        </html>
+        """.trimIndent()
+
+        val bytes = html.toByteArray(Charsets.UTF_8)
+        val headerSb = java.lang.StringBuilder()
+        headerSb.append("HTTP/1.1 200 OK\r\n")
+        appendCommonCorsHeaders(headerSb)
+        headerSb.append("Content-Type: text/html; charset=utf-8\r\n")
+        headerSb.append("Content-Length: ${bytes.size}\r\n")
+        headerSb.append("Connection: close\r\n\r\n")
+        output.write(headerSb.toString().toByteArray(Charsets.UTF_8))
+        output.write(bytes)
+        output.flush()
     }
 }

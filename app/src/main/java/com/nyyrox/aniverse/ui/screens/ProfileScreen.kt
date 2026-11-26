@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Whatshot
@@ -375,6 +376,7 @@ fun ProfileScreen(
     var showDiscordSheet by remember { mutableStateOf(false) }
     var showAniListSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
+    var showWifiProxySheet by remember { mutableStateOf(false) }
 
     val serverExtensionItems by com.nyyrox.aniverse.data.config.ServerExtensionManager.items.collectAsState()
     val showServerUpdatesOption by com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.collectAsState()
@@ -1271,6 +1273,7 @@ fun ProfileScreen(
                         ProfileFeatureEntry("Airing & Schedule", "Release calendar & episode countdowns", Icons.Default.Schedule, "airing"),
                         ProfileFeatureEntry("Saved Library", "Your watchlist, bookmarks & history", Icons.Default.Bookmark, "library"),
                         ProfileFeatureEntry("Discord Rich Presence", "Live watch activity & profile status", Icons.Default.PlayArrow, "discord_rpc"),
+                        ProfileFeatureEntry("Wi-Fi Proxy & Cast", "Share streams on Wi-Fi LAN & Chromecast", Icons.Default.Cast, "wifi_proxy"),
                         ProfileFeatureEntry("Servers", if (hasServerUpdates) "Update available" else "Source extensions", Icons.Default.Dns, "servers"),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
@@ -1285,6 +1288,7 @@ fun ProfileScreen(
                                             "downloads" -> onNavigate?.invoke("downloads")
                                             "library" -> onSeeAllWatchlist?.invoke() ?: onNavigate?.invoke("library")
                                             "discord_rpc" -> showDiscordSheet = true
+                                            "wifi_proxy" -> showWifiProxySheet = true
                                             "servers" -> showServersSheet = true
                                             else -> onNavigate?.invoke(item.route)
                                         }
@@ -3635,6 +3639,13 @@ fun ProfileScreen(
             com.nyyrox.aniverse.ui.components.ServersSheet(
                 onRefreshRemoteConfig = { vm.refreshRemoteConfigNow() },
                 onDismiss = { showServersSheet = false }
+            )
+        }
+
+        // In-App Wi-Fi Proxy & Chromecast Sheet
+        if (showWifiProxySheet) {
+            com.nyyrox.aniverse.ui.components.CastAndProxySheet(
+                onDismiss = { showWifiProxySheet = false }
             )
         }
     }

@@ -824,8 +824,9 @@ class DownloadManager(private val context: Context) {
             // Already in the app: don't silently do nothing when the user asked to save it outside.
             val target = exportTargets.remove(taskKey) ?: exportTo
             val wantsOutside = target != null ||
-                DownloadPreferences.settings.value.storageLocation == DownloadStorageLocation.EXTERNAL_PUBLIC
-            if (wantsOutside) exportExistingEpisode(anime.id, episode, anime.title, target)
+                DownloadExporter.defaultTree(context) != null ||
+                DownloadPreferences.getStorageLocation(context) == DownloadStorageLocation.EXTERNAL_PUBLIC
+            if (wantsOutside) exportExistingEpisode(anime.id, episode, anime.title, target ?: DownloadExporter.defaultTree(context))
             return
         }
 
@@ -1212,7 +1213,7 @@ class DownloadManager(private val context: Context) {
                     // Save a real, playable copy where other apps can see it (picked folder or Movies/Zenkai)
                     val exportTree = exportTargets[taskKey] ?: DownloadExporter.defaultTree(context)
                     val wantsOutside = exportTree != null ||
-                        DownloadPreferences.settings.value.storageLocation == DownloadStorageLocation.EXTERNAL_PUBLIC
+                        DownloadPreferences.getStorageLocation(context) == DownloadStorageLocation.EXTERNAL_PUBLIC
                     if (wantsOutside) {
                         _animeTasks.value = _animeTasks.value + (taskKey to initialTask.copy(
                             providerId = activeProvider.id,
@@ -1222,8 +1223,9 @@ class DownloadManager(private val context: Context) {
                             status = DownloadStatus.DOWNLOADING
                         ))
                         try {
-                            val where = DownloadExporter.export(context, finalFile, "${anime.title} - Episode $episode", exportTree)
-                            DownloadExporter.toast(context, "Saved to $where")
+                            val subFiles = downloadedSubtitles.mapNotNull { st -> File(st.url).takeIf { it.exists() } }
+                            val exported = DownloadExporter.export(context, finalFile, "${anime.title} - Episode $episode", exportTree, subFiles)
+                            DownloadExporter.toast(context, "Saved to ${exported.displayPath}")
                         } catch (e: Exception) {
                             Log.e("DownloadManager", "Export failed: ${e.message}", e)
                             DownloadExporter.toast(context, "Downloaded, but saving outside the app failed: ${e.message}")
@@ -1276,8 +1278,9 @@ class DownloadManager(private val context: Context) {
         scope.launch {
             try {
                 val ep = getDownloadedAnimeEpisode(animeId, episode) ?: return@launch
-                val where = DownloadExporter.export(context, File(ep.filePath), "$title - Episode $episode", tree)
-                DownloadExporter.toast(context, "Saved to $where")
+                val subFiles = ep.subtitles.mapNotNull { st -> File(st.url).takeIf { it.exists() } }
+                val exported = DownloadExporter.export(context, File(ep.filePath), "$title - Episode $episode", tree, subFiles)
+                DownloadExporter.toast(context, "Saved to ${exported.displayPath}")
             } catch (e: Exception) {
                 Log.e("DownloadManager", "Export failed: ${e.message}", e)
                 DownloadExporter.toast(context, "Saving outside the app failed: ${e.message}")
@@ -1291,7 +1294,8 @@ class DownloadManager(private val context: Context) {
         provider: Provider? = null,
         quality: String = "Auto HD",
         audio: String = "Default",
-        selectedSubtitleLanguages: Set<String>? = null
+        selectedSubtitleLanguages: Set<String>? = null,
+        exportTo: Uri? = null
     ) {
         episodes.forEach { ep ->
             downloadAnimeEpisode(
@@ -1301,6 +1305,7 @@ class DownloadManager(private val context: Context) {
                 episodeTitle = "Episode $ep",
                 quality = quality,
                 audio = audio,
+                exportTo = exportTo,
                 selectedSubtitleLanguages = selectedSubtitleLanguages
             )
         }
@@ -2154,6 +2159,87 @@ class DownloadManager(private val context: Context) {
     // 4. MOVIE & TV SERIES DOWNLOADS
     // ========================================================================
 
+    private fun findLocalMovieVideoFile(dir: File): File? =
+        File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
+            ?: File(dir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
+            ?: File(dir, "video.webm").takeIf { it.exists() && it.length() > 1024 }
+            ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
+            ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
+
+    private fun resolveOfflineMovieMedia(dir: File): Pair<File?, Pair<String, Long>>? {
+        val local = findLocalMovieVideoFile(dir)
+        if (local != null) return local to (local.absolutePath to local.length())
+        val metaFile = File(dir, "meta.json")
+        if (metaFile.exists()) {
+            try {
+                val j = JSONObject(metaFile.readText())
+                val extUri = j.optString("externalUri").ifBlank { j.optString("filePath") }
+                if (extUri.startsWith("content://", ignoreCase = true) && DownloadExporter.isUriAccessible(context, extUri)) {
+                    val sz = j.optLong("fileSize", 0L).coerceAtLeast(1025L)
+                    return null to (extUri to sz)
+                }
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    private fun cleanupInternalMovieMedia(targetFolder: File) {
+        runCatching {
+            findLocalMovieVideoFile(targetFolder)?.delete()
+            targetFolder.listFiles { f ->
+                f.isFile && (f.name.endsWith(".m3u8", ignoreCase = true) || f.name.endsWith(".tmp", ignoreCase = true))
+            }?.forEach { it.delete() }
+            val segs = File(targetFolder, "segments")
+            if (segs.exists()) segs.deleteRecursively()
+        }
+    }
+
+    private fun exportExistingMovieEpisode(
+        movieId: Int,
+        season: Int,
+        episode: Int,
+        title: String,
+        year: String?,
+        type: String,
+        tree: Uri?
+    ) {
+        scope.launch {
+            try {
+                val movieFolder = File(baseMovieDir, movieId.toString())
+                val targetFolder = listOf(
+                    File(movieFolder, "s${season}_e$episode"),
+                    File(movieFolder, "item"),
+                    movieFolder
+                ).firstOrNull { findLocalMovieVideoFile(it) != null } ?: return@launch
+                val localFile = findLocalMovieVideoFile(targetFolder) ?: return@launch
+                val ep = getDownloadedMovieEpisode(movieId, season, episode)
+                val subFiles = ep?.subtitles.orEmpty().mapNotNull { st -> File(st.url).takeIf { it.exists() } }
+                val baseName = if (type.equals("tv", ignoreCase = true)) {
+                    "$title - S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+                } else {
+                    val yr = year?.take(4)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                    "$title$yr"
+                }
+                val exported = DownloadExporter.export(context, localFile, baseName, tree, subFiles)
+                if (!exported.contentUri.isNullOrBlank() && DownloadExporter.isUriAccessible(context, exported.contentUri)) {
+                    val itemMeta = File(targetFolder, "meta.json")
+                    val j = if (itemMeta.exists()) runCatching { JSONObject(itemMeta.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+                    j.put("externalUri", exported.contentUri)
+                    j.put("exportPath", exported.displayPath)
+                    j.put("filePath", exported.contentUri)
+                    if (exported.sizeBytes > 0L) j.put("fileSize", exported.sizeBytes)
+                    itemMeta.writeText(j.toString(2), Charsets.UTF_8)
+                    cleanupInternalMovieMedia(targetFolder)
+                    refreshDownloadedLists()
+                }
+                DownloadExporter.toast(context, "Saved to ${exported.displayPath}")
+            } catch (e: Exception) {
+                Log.e("DownloadManager", "Movie export failed: ${e.message}", e)
+                DownloadExporter.toast(context, "Saving outside app failed: ${e.message}")
+            }
+        }
+    }
+
     fun isMovieEpisodeDownloaded(movieId: Int, season: Int = 1, episode: Int = 1): Boolean {
         val movieFolder = File(baseMovieDir, movieId.toString())
         if (!movieFolder.exists()) return false
@@ -2164,18 +2250,14 @@ class DownloadManager(private val context: Context) {
         )
         for (dir in candidateDirs) {
             if (!dir.exists()) continue
-            val videoFile = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(dir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
-                ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
-            if (videoFile != null) return true
+            if (resolveOfflineMovieMedia(dir) != null) return true
         }
         return false
     }
 
     fun getDownloadedMovieEpisode(movieId: Int, season: Int = 1, episode: Int = 1): DownloadedMovieEpisode? {
         val movieFolder = File(baseMovieDir, movieId.toString())
-        if (!movieFolder.exists()) return false.let { null }
+        if (!movieFolder.exists()) return null
 
         val candidateDirs = listOf(
             File(movieFolder, "s${season}_e$episode"),
@@ -2185,11 +2267,9 @@ class DownloadManager(private val context: Context) {
 
         for (dir in candidateDirs) {
             if (!dir.exists() || !dir.isDirectory) continue
-            val videoFile = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(dir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
-                ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
-                ?: continue
+            val resolved = resolveOfflineMovieMedia(dir) ?: continue
+            val localFile = resolved.first
+            val (mediaPath, mediaSize) = resolved.second
 
             val metaFile = File(dir, "meta.json").takeIf { it.exists() } ?: File(movieFolder, "meta.json")
             var title = "Movie #$movieId"
@@ -2199,6 +2279,7 @@ class DownloadManager(private val context: Context) {
             var epTitle: String? = null
             var quality = "Auto HD"
             var metaJson: JSONObject? = null
+            var downloadedAt = localFile?.lastModified() ?: metaFile.lastModified()
 
             if (metaFile.exists()) {
                 try {
@@ -2214,6 +2295,7 @@ class DownloadManager(private val context: Context) {
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     epTitle = j.optString("title").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
+                    downloadedAt = j.optLong("downloadedAt", downloadedAt)
                 } catch (_: Exception) {}
             }
 
@@ -2228,10 +2310,10 @@ class DownloadManager(private val context: Context) {
                 poster = poster,
                 backdrop = backdrop,
                 overview = overview,
-                filePath = videoFile.absolutePath,
-                localUri = videoFile.absolutePath,
-                sizeBytes = videoFile.length(),
-                downloadedAt = videoFile.lastModified(),
+                filePath = mediaPath,
+                localUri = mediaPath,
+                sizeBytes = mediaSize,
+                downloadedAt = downloadedAt,
                 quality = quality,
                 subtitles = parsedSubtitles
             )
@@ -2248,10 +2330,10 @@ class DownloadManager(private val context: Context) {
         val epPattern = Regex("""^s(\d+)_e(\d+)$""")
 
         for (dir in subDirs) {
-            val videoFile = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(dir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
-                ?: File(dir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
-                ?: continue
+            if (dir.name == "item") continue
+            val resolved = resolveOfflineMovieMedia(dir) ?: continue
+            val localFile = resolved.first
+            val (mediaPath, mediaSize) = resolved.second
 
             val match = epPattern.matchEntire(dir.name)
             val sNum = match?.groupValues?.get(1)?.toIntOrNull() ?: 1
@@ -2265,6 +2347,7 @@ class DownloadManager(private val context: Context) {
             var overview: String? = null
             var quality = "Auto HD"
             var metaJson: JSONObject? = null
+            var downloadedAt = localFile?.lastModified() ?: metaFile.lastModified()
 
             if (metaFile.exists()) {
                 try {
@@ -2280,6 +2363,7 @@ class DownloadManager(private val context: Context) {
                     }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
+                    downloadedAt = j.optLong("downloadedAt", downloadedAt)
                 } catch (_: Exception) {}
             }
 
@@ -2295,10 +2379,10 @@ class DownloadManager(private val context: Context) {
                     poster = poster,
                     backdrop = backdrop,
                     overview = overview,
-                    filePath = videoFile.absolutePath,
-                    localUri = videoFile.absolutePath,
-                    sizeBytes = videoFile.length(),
-                    downloadedAt = videoFile.lastModified(),
+                    filePath = mediaPath,
+                    localUri = mediaPath,
+                    sizeBytes = mediaSize,
+                    downloadedAt = downloadedAt,
                     quality = quality,
                     subtitles = parsedSubtitles
                 )
@@ -2307,17 +2391,22 @@ class DownloadManager(private val context: Context) {
 
         // If single movie in "item" folder
         val itemDir = File(movieFolder, "item")
-        if (itemDir.exists()) {
-            val itemFile = File(itemDir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-                ?: File(itemDir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
-                ?: File(itemDir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
-            if (itemFile != null && list.isEmpty()) {
-                val ep = getDownloadedMovieEpisode(movieId, 1, 1)
-                if (ep != null) list.add(ep)
-            }
+        if (itemDir.exists() && list.isEmpty() && resolveOfflineMovieMedia(itemDir) != null) {
+            val ep = getDownloadedMovieEpisode(movieId, 1, 1)
+            if (ep != null) list.add(ep)
         }
 
         return list.sortedWith(compareBy({ it.season }, { it.episode }))
+    }
+
+    private fun deleteExternalUrisInDir(dir: File) {
+        runCatching {
+            val meta = File(dir, "meta.json")
+            if (meta.exists()) {
+                val ext = JSONObject(meta.readText()).optString("externalUri")
+                if (ext.isNotBlank()) DownloadExporter.deleteUri(context, ext)
+            }
+        }
     }
 
     fun deleteDownloadedMovie(movieId: Int) {
@@ -2325,6 +2414,8 @@ class DownloadManager(private val context: Context) {
             cancelTask(DownloadType.MOVIE, movieId.toString(), "movie")
             val movieFolder = File(baseMovieDir, movieId.toString())
             if (movieFolder.exists()) {
+                deleteExternalUrisInDir(movieFolder)
+                movieFolder.listFiles { f -> f.isDirectory }?.forEach { deleteExternalUrisInDir(it) }
                 movieFolder.deleteRecursively()
             }
             refreshDownloadedLists()
@@ -2336,10 +2427,20 @@ class DownloadManager(private val context: Context) {
             val taskKey = "$movieId:s${season}_e$episode"
             cancelTask(DownloadType.MOVIE, movieId.toString(), "s${season}_e$episode")
             val epFolder = File(baseMovieDir, "$movieId/s${season}_e$episode")
-            if (epFolder.exists()) epFolder.deleteRecursively()
+            if (epFolder.exists()) {
+                deleteExternalUrisInDir(epFolder)
+                epFolder.deleteRecursively()
+            }
+            val movieFolder = File(baseMovieDir, movieId.toString())
+            if (season == 1 && episode == 1) {
+                val itemDir = File(movieFolder, "item")
+                if (itemDir.exists()) {
+                    deleteExternalUrisInDir(itemDir)
+                    itemDir.deleteRecursively()
+                }
+            }
 
             // If movie folder is now empty or has no video subfolders, clean it up
-            val movieFolder = File(baseMovieDir, movieId.toString())
             val remaining = getDownloadedEpisodesForMovie(movieId)
             if (remaining.isEmpty()) {
                 movieFolder.deleteRecursively()
@@ -2404,22 +2505,23 @@ class DownloadManager(private val context: Context) {
                     } catch (_: Exception) {}
                 }
 
-                val vf = File(sub, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-                    ?: File(sub, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
-                    ?: File(sub, "video.ts").takeIf { it.exists() && it.length() > 1024 }
-                if (vf != null) {
+                val resolved = resolveOfflineMovieMedia(sub)
+                if (resolved != null) {
                     epCount++
-                    totalBytes += vf.length()
-                    lastDownloaded = maxOf(lastDownloaded, vf.lastModified())
+                    totalBytes += resolved.second.second
+                    val ts = resolved.first?.lastModified() ?: subMeta.lastModified().takeIf { it > 0L } ?: lastDownloaded
+                    lastDownloaded = maxOf(lastDownloaded, ts)
                 }
             }
 
             // Also check direct item in dir
-            val directVf = File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
-            if (directVf != null) {
-                if (epCount == 0) epCount = 1
-                totalBytes += directVf.length()
-                lastDownloaded = maxOf(lastDownloaded, directVf.lastModified())
+            if (epCount == 0) {
+                val directResolved = resolveOfflineMovieMedia(dir)
+                if (directResolved != null) {
+                    epCount = 1
+                    totalBytes += directResolved.second.second
+                    lastDownloaded = maxOf(lastDownloaded, directResolved.first?.lastModified() ?: lastDownloaded)
+                }
             }
 
             // Self-healing: if poster.jpg is missing or small, but poster is a remote URL, download it asynchronously!
@@ -2473,10 +2575,20 @@ class DownloadManager(private val context: Context) {
         dubId: String? = null,
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
-        imdbId: String? = null
+        imdbId: String? = null,
+        exportTo: Uri? = null
     ) {
         val taskKey = if (type == "tv") "$id:s${season}_e$episode" else "$id:movie"
-        if (isMovieEpisodeDownloaded(id, season, episode)) return
+        if (exportTo != null) exportTargets[taskKey] = exportTo
+        if (isMovieEpisodeDownloaded(id, season, episode)) {
+            val targetTree = exportTargets.remove(taskKey) ?: exportTo ?: DownloadExporter.defaultTree(context)
+            val wantsOutside = targetTree != null ||
+                DownloadPreferences.getStorageLocation(context) == DownloadStorageLocation.EXTERNAL_PUBLIC
+            if (wantsOutside) {
+                exportExistingMovieEpisode(id, season, episode, title, year, type, targetTree)
+            }
+            return
+        }
 
         val existing = _movieTasks.value[taskKey]
         if (existing != null && (existing.status == DownloadStatus.DOWNLOADING || existing.status == DownloadStatus.QUEUED || existing.status == DownloadStatus.COMPLETED)) {
@@ -2696,12 +2808,48 @@ class DownloadManager(private val context: Context) {
                 }
                 itemMeta.writeText(iJson.toString(2), Charsets.UTF_8)
 
+                var finalPlayablePath = finalFile.absolutePath
+                val exportTree = exportTargets[taskKey] ?: DownloadExporter.defaultTree(context)
+                val wantsOutside = exportTree != null ||
+                    DownloadPreferences.getStorageLocation(context) == DownloadStorageLocation.EXTERNAL_PUBLIC
+                if (wantsOutside) {
+                    _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
+                        progress = 1f,
+                        speedFormatted = "Saving to selected folder...",
+                        status = DownloadStatus.DOWNLOADING
+                    ))
+                    try {
+                        val subFiles = downloadedSubtitles.mapNotNull { st -> File(st.url).takeIf { it.exists() } }
+                        val exportBaseName = if (type == "tv") {
+                            "$title - S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+                        } else {
+                            val yr = year?.take(4)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                            "$title$yr"
+                        }
+                        val exported = DownloadExporter.export(context, finalFile, exportBaseName, exportTree, subFiles)
+                        if (!exported.contentUri.isNullOrBlank() && DownloadExporter.isUriAccessible(context, exported.contentUri)) {
+                            iJson.put("externalUri", exported.contentUri)
+                            iJson.put("exportPath", exported.displayPath)
+                            iJson.put("filePath", exported.contentUri)
+                            if (exported.sizeBytes > 0L) iJson.put("fileSize", exported.sizeBytes)
+                            itemMeta.writeText(iJson.toString(2), Charsets.UTF_8)
+                            cleanupInternalMovieMedia(targetFolder)
+                            finalPlayablePath = exported.contentUri
+                        }
+                        DownloadExporter.toast(context, "Saved to ${exported.displayPath}")
+                    } catch (e: Exception) {
+                        Log.e("DownloadManager", "Movie export failed: ${e.message}", e)
+                        DownloadExporter.toast(context, "Downloaded, but saving outside app failed: ${e.message}")
+                    }
+                }
+                exportTargets.remove(taskKey)
+
                 movieCancellationTokens.remove(taskKey)
                 _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
                     status = DownloadStatus.COMPLETED,
                     progress = 1f,
                     speedFormatted = "Complete",
-                    localFilePath = finalFile.absolutePath
+                    localFilePath = finalPlayablePath
                 ))
 
                 refreshDownloadedLists()
@@ -2723,7 +2871,8 @@ class DownloadManager(private val context: Context) {
         dubId: String? = null,
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
-        imdbId: String? = null
+        imdbId: String? = null,
+        exportTo: Uri? = null
     ) {
         episodes.forEach { ep ->
             val epName = episodeTitles[ep]?.takeIf { it.isNotBlank() }
@@ -2743,7 +2892,8 @@ class DownloadManager(private val context: Context) {
                 dubId = dubId,
                 selectedSubtitleLanguages = selectedSubtitleLanguages,
                 serverId = serverId,
-                imdbId = imdbId
+                imdbId = imdbId,
+                exportTo = exportTo
             )
         }
     }
@@ -2760,7 +2910,8 @@ class DownloadManager(private val context: Context) {
         dubId: String? = null,
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
-        imdbId: String? = null
+        imdbId: String? = null,
+        exportTo: Uri? = null
     ) {
         scope.launch {
             seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.forEach { s ->
@@ -2789,7 +2940,8 @@ class DownloadManager(private val context: Context) {
                     dubId = dubId,
                     selectedSubtitleLanguages = selectedSubtitleLanguages,
                     serverId = serverId,
-                    imdbId = imdbId
+                    imdbId = imdbId,
+                    exportTo = exportTo
                 )
             }
         }

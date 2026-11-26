@@ -1343,7 +1343,7 @@ fun MovieDetailsScreen(
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
                             },
-                            onStartDownload = { quality, dubId, selectedSubLangs ->
+                            onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
@@ -1362,7 +1362,8 @@ fun MovieDetailsScreen(
                                     dubId = dubId,
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
-                                    imdbId = d.imdbId
+                                    imdbId = d.imdbId,
+                                    exportTo = exportTo
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1370,7 +1371,7 @@ fun MovieDetailsScreen(
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            onStartBatchDownload = { batchSeason, eps, quality, dubId, selectedSubLangs ->
+                            onStartBatchDownload = { batchSeason, eps, quality, dubId, selectedSubLangs, exportTo ->
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
@@ -1391,7 +1392,8 @@ fun MovieDetailsScreen(
                                     dubId = dubId,
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
-                                    imdbId = d.imdbId
+                                    imdbId = d.imdbId,
+                                    exportTo = exportTo
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1399,7 +1401,7 @@ fun MovieDetailsScreen(
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            onStartAllSeasonsDownload = { seasonsList, quality, dubId, selectedSubLangs ->
+                            onStartAllSeasonsDownload = { seasonsList, quality, dubId, selectedSubLangs, exportTo ->
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
@@ -1416,7 +1418,8 @@ fun MovieDetailsScreen(
                                     dubId = dubId,
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
-                                    imdbId = d.imdbId
+                                    imdbId = d.imdbId,
+                                    exportTo = exportTo
                                 )
                                 android.widget.Toast.makeText(
                                     context,

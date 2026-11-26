@@ -249,6 +249,11 @@ object MovieBoxResolver {
         finalToken
     }
 
+    /**
+     * Public entrypoint to pre-warm or retrieve the active MovieBox token.
+     */
+    suspend fun ensureTokenBootstrapped(): String = bootstrapToken()
+
     private suspend fun apiRequest(
         method: String,
         pathOrUrl: String,

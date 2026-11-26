@@ -3419,7 +3419,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         audio: String = "Default",
 
-        selectedSubtitleLanguages: Set<String>? = null
+        selectedSubtitleLanguages: Set<String>? = null,
+
+        exportTo: android.net.Uri? = null
 
     ) {
 
@@ -3466,6 +3468,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             quality = quality,
 
             audio = audio,
+
+            exportTo = exportTo,
 
             selectedSubtitleLanguages = selectedSubtitleLanguages
 
@@ -3543,7 +3547,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         audio: String = "Default",
 
-        selectedSubtitleLanguages: Set<String>? = null
+        selectedSubtitleLanguages: Set<String>? = null,
+
+        exportTo: android.net.Uri? = null
 
     ) {
 
@@ -3580,6 +3586,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             quality = quality,
 
             audio = audio,
+
+            exportTo = exportTo,
 
             selectedSubtitleLanguages = selectedSubtitleLanguages
 
@@ -3818,7 +3826,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dubId: String? = null,
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
-        imdbId: String? = null
+        imdbId: String? = null,
+        exportTo: android.net.Uri? = null
     ) {
         downloadManager.downloadMovie(
             id = id,
@@ -3835,7 +3844,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dubId = dubId,
             selectedSubtitleLanguages = selectedSubtitleLanguages,
             serverId = serverId,
-            imdbId = imdbId
+            imdbId = imdbId,
+            exportTo = exportTo
         )
     }
 

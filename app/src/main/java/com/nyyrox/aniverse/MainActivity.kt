@@ -157,7 +157,8 @@ class MainActivity : ComponentActivity() {
             )
         } catch (_: Throwable) {}
 
-        // Start client-side HTTP stream proxy server
+        // Attach context & start in-app Wi-Fi / LAN & Chromecast HTTP stream proxy server
+        com.nyyrox.aniverse.player.StreamProxyServer.attachContext(applicationContext)
         com.nyyrox.aniverse.player.StreamProxyServer.start()
 
         // Initialize AniBridge v3 Mapping Engine

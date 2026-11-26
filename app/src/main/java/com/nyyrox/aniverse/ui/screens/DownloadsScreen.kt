@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
@@ -179,6 +180,7 @@ fun DownloadsScreen(
     var isDownloadingExpanded by remember { mutableStateOf(true) }
     var isFailedExpanded by remember { mutableStateOf(false) }
     var showDownloadSettingsSheet by remember { mutableStateOf(false) }
+    var showWifiProxySheet by remember { mutableStateOf(false) }
     var movieChangeServerTarget by remember { mutableStateOf<DownloadTaskInfo?>(null) }
 
     val animeBytes = remember(downloadedAnime) { downloadedAnime.sumOf { it.totalSizeBytes } }
@@ -281,6 +283,10 @@ fun DownloadsScreen(
                         fontSize = 12.sp
                     )
                 }
+                PlayerGlassButton(backdrop, onClick = { showWifiProxySheet = true }, height = 40.dp, circle = true) {
+                    Icon(Icons.Default.Cast, contentDescription = "Wi-Fi Proxy & Cast", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+                Spacer(Modifier.width(8.dp))
                 PlayerGlassButton(backdrop, onClick = { showDownloadSettingsSheet = true }, height = 40.dp, circle = true) {
                     Icon(Icons.Default.Tune, contentDescription = "Download settings", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
@@ -548,6 +554,12 @@ fun DownloadsScreen(
         )
     }
 
+    if (showWifiProxySheet) {
+        com.nyyrox.aniverse.ui.components.CastAndProxySheet(
+            onDismiss = { showWifiProxySheet = false }
+        )
+    }
+
     if (movieChangeServerTarget != null) {
         val target = movieChangeServerTarget!!
         val movieId = target.itemId.toIntOrNull() ?: 0
@@ -566,7 +578,7 @@ fun DownloadsScreen(
             initialQuality = target.quality,
             initialDubId = target.audio,
             onDismiss = { movieChangeServerTarget = null },
-            onStartDownload = { quality, dubId, selectedSubLangs ->
+            onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                 val prev = movieChangeServerTarget
                 movieChangeServerTarget = null
                 if (prev != null) {
@@ -581,7 +593,8 @@ fun DownloadsScreen(
                         episodeTitle = prev.title,
                         quality = quality,
                         dubId = dubId,
-                        selectedSubtitleLanguages = selectedSubLangs
+                        selectedSubtitleLanguages = selectedSubLangs,
+                        exportTo = exportTo
                     )
                     android.widget.Toast.makeText(context, "Retrying download with new server/audio...", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -1570,7 +1583,7 @@ private fun DownloadedMovieCard(
         episodes.forEach { ep ->
             ChildRow(
                 title = if (isTv) "S${ep.season} E${ep.episode}: ${ep.episodeTitle}" else (ep.episodeTitle ?: movie.title),
-                subtitle = "${formatBytes(ep.sizeBytes)} • ${ep.quality}",
+                subtitle = "${formatBytes(ep.sizeBytes)} • ${ep.quality}${if (ep.filePath.startsWith("content://", ignoreCase = true)) " • Public Folder" else ""}",
                 action = "Play",
                 actionIcon = Icons.Default.PlayArrow,
                 onOpen = { onPlayMovie(movie.movieId, movie.type, ep.season, ep.episode) },

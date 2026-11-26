@@ -158,7 +158,8 @@ data class MovieStream(
     val streamUrl: String,
     val downloadUrl: String,
     val downloadFileName: String? = null,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val isSeekable: Boolean = true
 )
 
 data class MovieSubtitle(
@@ -224,11 +225,15 @@ fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
     val pool = non4k.ifEmpty { streams }
     return pool.minWithOrNull(
         compareBy<MovieStream>(
-            // Prefer reasonable bitrates/sizes (<= 2.4 GB or unknown size/HLS) before multi-GB raw rips
+            // 1. Prefer seekable mirrors (Range-supporting CDNs) over unseekable (e.g. googleusercontent)
+            { if (it.isSeekable) 0 else 1 },
+            // 2. Prefer reasonable bitrates/sizes (<= 2.4 GB or unknown size/HLS) before multi-GB raw rips
             { if (it.format.equals("hls", ignoreCase = true) || it.size == null || it.size <= 2_400_000_000L) 0 else 1 },
-            // Prefer highest resolution within pool (e.g. 1080 -> 720 -> 480 -> 360)
+            // 3. Prefer highest resolution within pool (e.g. 1080 -> 720 -> 480 -> 360)
             { -(it.resolutionNum ?: 1080) },
-            // Prefer lighter/faster encode when multiple variants share the same resolution
+            // 4. Prefer 8-bit H.264 over 10bit HEVC (better HW decoder compat on most Android devices)
+            { val q = it.quality; if (q.contains("HEVC", true) || q.contains("10bit", true) || q.contains("x265", true)) 1 else 0 },
+            // 5. Prefer lighter/faster encode when multiple variants share the same resolution
             { it.size ?: Long.MAX_VALUE }
         )
     ) ?: streams.firstOrNull()

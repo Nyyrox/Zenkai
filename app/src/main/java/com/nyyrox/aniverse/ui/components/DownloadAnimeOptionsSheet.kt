@@ -1,5 +1,8 @@
 package com.nyyrox.aniverse.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -108,8 +111,8 @@ fun DownloadAnimeOptionsSheet(
     initialProvider: Provider? = null,
     availableDirectServers: List<Provider>? = null,
     onDismiss: () -> Unit,
-    onStartDownload: (provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>) -> Unit = { _, _, _, _ -> },
-    onStartBatchDownload: ((episodes: List<Int>, provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>) -> Unit)? = null
+    onStartDownload: (provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit = { _, _, _, _, _ -> },
+    onStartBatchDownload: ((episodes: List<Int>, provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -716,6 +719,31 @@ fun DownloadAnimeOptionsSheet(
                     movieBoxDubs.firstOrNull { it.id == selectedMovieBoxDub }?.label ?: "Original"
                 else -> effectiveAudio
             }
+            val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
+            val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
+            val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)
+            val saveDestLabel = when {
+                askEachTime -> "Ask folder every time"
+                defaultTree != null -> "Folder: ${com.nyyrox.aniverse.data.download.DownloadExporter.folderLabel(context, defaultTree) ?: "Custom"}"
+                storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC -> "Movies / Zenkai (Public)"
+                else -> "App Storage (Private)"
+            }
+            var pendingDispatch by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+            val folderPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                val act = pendingDispatch
+                pendingDispatch = null
+                if (picked != null && act != null) {
+                    com.nyyrox.aniverse.data.download.DownloadExporter.persistTree(context, picked)
+                    act(picked)
+                    onDismiss()
+                }
+            }
+            Text(
+                text = "Saving to: $saveDestLabel",
+                color = if (storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC || defaultTree != null) Color(0xFF86EFAC) else Muted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
             val actionLabel = when {
                 anime.isMovie -> "Download Movie (${selectedProvider.name} • $selectedQuality • $effectiveAudioDisplay)"
                 episodesRange != null -> "Download ${episodesRange.count()} Episodes (${selectedProvider.name} • $selectedQuality • $effectiveAudioDisplay)"
@@ -730,13 +758,21 @@ fun DownloadAnimeOptionsSheet(
                     .clip(RoundedCornerShape(26.dp))
                     .background(Color.White)
                     .clickable(interactionSource = source, indication = null) {
-                        storage.saveDownloadSettings(effectiveAudio, selectedQuality, selectedProvider.id)
-                        if (episodesRange != null && onStartBatchDownload != null) {
-                            onStartBatchDownload(episodesRange.toList(), selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs)
-                        } else {
-                            onStartDownload(selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs)
+                        val dispatch: (Uri?) -> Unit = { chosenTree ->
+                            storage.saveDownloadSettings(effectiveAudio, selectedQuality, selectedProvider.id)
+                            if (episodesRange != null && onStartBatchDownload != null) {
+                                onStartBatchDownload(episodesRange.toList(), selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs, chosenTree)
+                            } else {
+                                onStartDownload(selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs, chosenTree)
+                            }
                         }
-                        onDismiss()
+                        if (com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)) {
+                            pendingDispatch = dispatch
+                            folderPickerLauncher.launch(com.nyyrox.aniverse.data.download.DownloadExporter.lastTree(context))
+                        } else {
+                            dispatch(null)
+                            onDismiss()
+                        }
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)

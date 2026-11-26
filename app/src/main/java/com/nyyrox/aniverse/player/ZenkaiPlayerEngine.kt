@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mkv.UpdatedMatroskaExtractor
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -85,10 +86,15 @@ object ZenkaiPlayerEngine {
         }
     }
 
-    fun createExtractorsFactory(): UpdatedDefaultExtractorsFactory {
+    fun createExtractorsFactory(disableMatroskaCueSeek: Boolean = false): UpdatedDefaultExtractorsFactory {
         return UpdatedDefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
+            .apply {
+                if (disableMatroskaCueSeek) {
+                    setMatroskaExtractorFlags(UpdatedMatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                }
+            }
     }
 
     fun createDataSourceFactory(

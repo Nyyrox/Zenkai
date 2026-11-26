@@ -1,5 +1,8 @@
 package com.nyyrox.aniverse.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -117,9 +120,9 @@ fun DownloadMovieOptionsSheet(
     availableDubs: List<MovieDub>? = null,
     availableStreams: List<MovieStream>? = null,
     onDismiss: () -> Unit,
-    onStartDownload: (quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit,
-    onStartBatchDownload: ((season: Int, episodes: List<Int>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit)? = null,
-    onStartAllSeasonsDownload: ((seasons: List<MovieSeason>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>) -> Unit)? = null
+    onStartDownload: (quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit,
+    onStartBatchDownload: ((season: Int, episodes: List<Int>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null,
+    onStartAllSeasonsDownload: ((seasons: List<MovieSeason>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -716,6 +719,33 @@ fun DownloadMovieOptionsSheet(
                 )
 
                 val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label ?: "Original Audio"
+                val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
+                val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
+                val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)
+                val saveDestLabel = when {
+                    askEachTime -> "Ask folder every time"
+                    defaultTree != null -> "Folder: ${com.nyyrox.aniverse.data.download.DownloadExporter.folderLabel(context, defaultTree) ?: "Custom"}"
+                    storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC -> "Movies / Zenkai (Public)"
+                    else -> "App Storage (Private)"
+                }
+                var pendingDispatch by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+                val folderPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                    val act = pendingDispatch
+                    pendingDispatch = null
+                    if (picked != null && act != null) {
+                        com.nyyrox.aniverse.data.download.DownloadExporter.persistTree(context, picked)
+                        act(picked)
+                        onDismiss()
+                    }
+                }
+
+                Text(
+                    text = "Saving to: $saveDestLabel",
+                    color = if (storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC || defaultTree != null) Color(0xFF86EFAC) else Muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+
                 val actionLabel = when {
                     downloadAllSeasons -> "Download All $totalSeriesEpisodes Episodes ($selectedDubLabel • $selectedQuality)"
                     episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Episodes ($selectedDubLabel • $selectedQuality)"
@@ -730,19 +760,27 @@ fun DownloadMovieOptionsSheet(
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color.White)
                         .clickable(interactionSource = source, indication = null) {
-                            storage.saveDownloadSettings(selectedDubLabel, selectedQuality, "moviebox")
-                            when {
-                                downloadAllSeasons && onStartAllSeasonsDownload != null -> {
-                                    onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs)
-                                }
-                                episodesRange != null && onStartBatchDownload != null -> {
-                                    onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs)
-                                }
-                                else -> {
-                                    onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs)
+                            val dispatch: (Uri?) -> Unit = { chosenTree ->
+                                storage.saveDownloadSettings(selectedDubLabel, selectedQuality, "moviebox")
+                                when {
+                                    downloadAllSeasons && onStartAllSeasonsDownload != null -> {
+                                        onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                    }
+                                    episodesRange != null && onStartBatchDownload != null -> {
+                                        onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                    }
+                                    else -> {
+                                        onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                    }
                                 }
                             }
-                            onDismiss()
+                            if (com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)) {
+                                pendingDispatch = dispatch
+                                folderPickerLauncher.launch(com.nyyrox.aniverse.data.download.DownloadExporter.lastTree(context))
+                            } else {
+                                dispatch(null)
+                                onDismiss()
+                            }
                         },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)

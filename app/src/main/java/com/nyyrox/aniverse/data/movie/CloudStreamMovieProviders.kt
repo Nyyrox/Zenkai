@@ -1285,7 +1285,8 @@ internal object CloudStreamMovieProviders {
                 streamUrl = link.url,
                 downloadUrl = link.url,
                 downloadFileName = "${title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_${link.resolutionNum}p.${if (link.format == "hls") "mp4" else link.format}",
-                headers = link.headers
+                headers = link.headers,
+                isSeekable = link.isSeekable
             )
         }
 
