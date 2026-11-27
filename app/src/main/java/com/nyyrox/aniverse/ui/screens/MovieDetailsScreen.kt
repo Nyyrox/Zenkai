@@ -1321,7 +1321,14 @@ fun MovieDetailsScreen(
                     if (showDownloadOptionsSheet) {
                         val fullPoster = normalizeTmdbImageUrl(d.poster ?: cachedPoster ?: savedHistory?.poster, isBackdrop = false)
                         val fullBackdrop = normalizeTmdbImageUrl(d.backdrop ?: savedHistory?.backdrop ?: d.poster, isBackdrop = true)
-                        var downloadServerId by remember { mutableStateOf("moviebox") }
+                        var downloadServerId by remember {
+                            mutableStateOf(
+                                com.nyyrox.aniverse.data.StorageManager(context)
+                                    .getLastDownloadServerId()
+                                    ?.takeIf { com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(it) }
+                                    ?: "moviebox"
+                            )
+                        }
                         DownloadMovieOptionsSheet(
                             movieId = id,
                             title = d.title,

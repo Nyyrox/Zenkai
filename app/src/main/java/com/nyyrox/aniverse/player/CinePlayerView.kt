@@ -670,6 +670,7 @@ private enum class PlayerSettingsTab {
     MAIN,
     QUALITY,
     SERVER,
+    STREAM_INFO,
     ORIENTATION,
     SPEED,
     AUDIO,
@@ -2145,6 +2146,8 @@ fun CinePlayerView(
                         subtitles = lanSubs,
                         streams = lanStreams,
                         tmdbId = props.tmdbId.takeIf { it > 0 },
+                        anilistId = props.anilistId.takeIf { it > 0 },
+                        audioMode = if (props.isDub) "dub" else "sub",
                         mediaType = detectedMediaType,
                         season = props.season,
                         episode = props.episode,
@@ -4496,11 +4499,8 @@ CxPillIcon(
                                     Row(
                                         modifier = Modifier
                                             .clickable {
-                                                isStreamInfoHudTempOpen = !(showStreamInfoHud || isStreamInfoHudTempOpen)
-                                                if (!isStreamInfoHudTempOpen && showStreamInfoHud) {
-                                                    showStreamInfoHud = false
-                                                    storageManager.setShowStreamInfoHud(false)
-                                                }
+                                                activeSettingsTab = PlayerSettingsTab.STREAM_INFO
+                                                showPlayerSettingsModal = true
                                                 controlsTimeoutKey++
                                             }
                                             .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -4512,7 +4512,7 @@ CxPillIcon(
                                             modifier = Modifier
                                                 .size(6.dp)
                                                 .clip(CircleShape)
-                                                .background(dotColor)
+                                                .background(Color.White.copy(alpha = 0.85f))
                                         )
                                         Text(
                                             text = compactInfoSummary,
@@ -5220,9 +5220,9 @@ CxPillIcon(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.Info, null, tint = Color(0xFF34D399), modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.Info, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Text(
-                                        text = "STREAM INFO",
+                                        text = "VIDEO INFORMATION",
                                         color = Color.White,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
@@ -5232,7 +5232,7 @@ CxPillIcon(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = if (showStreamInfoHud) "Pinned" else "Pin",
-                                        color = if (showStreamInfoHud) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                        color = if (showStreamInfoHud) Color.White else Color(0xFF94A3B8),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
@@ -5262,20 +5262,15 @@ CxPillIcon(
                                     )
                                 }
                             }
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x18FFFFFF)))
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
                             StreamInfoRow("Server", listOfNotNull(serverName.takeIf { it.isNotBlank() }, info.container.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Direct" })
                             StreamInfoRow("Video", vResText)
                             StreamInfoRow("Codec", vCodecText)
-                            StreamInfoRow(
-                                "Range",
-                                info.colorFormat,
-                                valueColor = if (info.colorFormat != "SDR" && info.colorFormat != "10-bit SDR") Color(0xFF34D399) else Color(0xFFE2E8F0)
-                            )
-                            StreamInfoRow("Audio", audioText, valueColor = if (info.audioChannels >= 6) Color(0xFF38BDF8) else Color(0xFFE2E8F0))
+                            StreamInfoRow("Range", info.colorFormat)
+                            StreamInfoRow("Audio", audioText)
                             StreamInfoRow(
                                 "Surface",
-                                if (useHdrSurface) "Native HDR SurfaceView" else "TextureView (Shaders/Upscaler)",
-                                valueColor = if (useHdrSurface) Color(0xFF34D399) else Color(0xFFF59E0B)
+                                if (useHdrSurface) "Native HDR SurfaceView" else "TextureView (Shaders/Upscaler)"
                             )
                             if (props.streamSpecLabel.isNotBlank()) {
                                 StreamInfoRow("Source Spec", props.streamSpecLabel)
@@ -5498,7 +5493,9 @@ CxPillIcon(
                 storageManager.setShowStreamInfoHud(checked)
                 isStreamInfoHudTempOpen = checked
             },
-            useHdrSurfaceActive = useHdrSurface
+            useHdrSurfaceActive = useHdrSurface,
+            streamPlaybackInfo = streamPlaybackInfo,
+            streamSpecLabel = props.streamSpecLabel
         )
     }
 
@@ -6349,6 +6346,8 @@ private fun PlayerSettingsModal(
     showStreamInfoHud: Boolean = false,
     onToggleShowStreamInfoHud: (Boolean) -> Unit = {},
     useHdrSurfaceActive: Boolean = true,
+    streamPlaybackInfo: StreamPlaybackInfo = StreamPlaybackInfo(),
+    streamSpecLabel: String = "",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -6619,46 +6618,25 @@ private fun PlayerSettingsModal(
                                 )
                             }
 
-                            // 12. Live Stream Info Card
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onToggleShowStreamInfoHud(!showStreamInfoHud) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "Stream Info Overlay",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = if (showStreamInfoHud) "Pinned on screen (codec, HDR, 5.1)" else "Tap top-right badge to view",
-                                            color = Color(0xFF94A3B8),
-                                            fontSize = 11.5.sp
-                                        )
-                                    }
-                                }
-                                CxSwitch(
-                                    checked = showStreamInfoHud,
-                                    onCheckedChange = { onToggleShowStreamInfoHud(it) }
-                                )
+                            // 12. Video Information (opens inside exact same Player Settings UI)
+                            val quickResLabel = when {
+                                streamPlaybackInfo.height >= 2100 || streamPlaybackInfo.width >= 3500 -> "4K UHD"
+                                streamPlaybackInfo.height >= 1400 || streamPlaybackInfo.width >= 2400 -> "2K QHD"
+                                streamPlaybackInfo.height > 0 -> "${streamPlaybackInfo.height}p"
+                                else -> streamSpecLabel.ifBlank { "Live stats" }
                             }
+                            val infoRowSummary = listOfNotNull(
+                                quickResLabel.takeIf { it.isNotBlank() },
+                                streamPlaybackInfo.colorFormat.takeIf { it.isNotBlank() && it != "SDR" },
+                                streamPlaybackInfo.videoCodec.takeIf { it.isNotBlank() },
+                                streamPlaybackInfo.audioCodec.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ").ifBlank { "Codec, HDR, Audio & Container" }
+                            SettingsItemRow(
+                                icon = Icons.Default.Info,
+                                title = "Video Information",
+                                subtitle = infoRowSummary,
+                                onClick = { onTabChange(PlayerSettingsTab.STREAM_INFO) }
+                            )
                         }
 
                         Spacer(Modifier.height(4.dp))
@@ -7192,6 +7170,139 @@ private fun PlayerSettingsModal(
                                     }
                                 }
                             }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+
+                PlayerSettingsTab.STREAM_INFO -> {
+                    val info = streamPlaybackInfo
+                    val vResText = if (info.width > 0 && info.height > 0) {
+                        val tag = when {
+                            info.height >= 2100 || info.width >= 3500 -> "4K UHD"
+                            info.height >= 1400 || info.width >= 2400 -> "2K QHD"
+                            info.height >= 1000 -> "FHD"
+                            else -> "HD"
+                        }
+                        val fpsStr = if (info.fps > 1f) String.format(Locale.US, " @ %.2ffps", info.fps).replace(".00", "") else ""
+                        "${info.width}×${info.height} ($tag)$fpsStr"
+                    } else {
+                        streamSpecLabel.ifBlank { "Buffering stream…" }
+                    }
+                    val vCodecText = buildString {
+                        if (info.videoCodec.isNotBlank()) append(info.videoCodec)
+                        if (info.bitDepth > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${info.bitDepth}-bit")
+                        }
+                        if (info.videoBitrateBps > 0L) {
+                            if (isNotEmpty()) append(" · ")
+                            append(String.format(Locale.US, "%.1f Mbps", info.videoBitrateBps / 1_000_000.0))
+                        }
+                    }.ifBlank { "Auto" }
+                    val audioChStr = when {
+                        info.audioChannels >= 8 -> "7.1 ch"
+                        info.audioChannels >= 6 -> "5.1 ch"
+                        info.audioChannels == 2 -> "2.0 Stereo"
+                        info.audioChannels == 1 -> "1.0 Mono"
+                        info.audioChannels > 0 -> "${info.audioChannels} ch"
+                        else -> ""
+                    }
+                    val audioText = buildString {
+                        if (info.audioCodec.isNotBlank()) append(info.audioCodec)
+                        if (audioChStr.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(audioChStr)
+                        }
+                        if (info.audioSampleRateHz > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${info.audioSampleRateHz / 1000} kHz")
+                        }
+                        if (info.audioBitrateBps > 0L) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${info.audioBitrateBps / 1000} kbps")
+                        }
+                    }.ifBlank { "Default Audio" }
+
+                    val rows = buildList {
+                        add("Server" to listOfNotNull(serverName.takeIf { it.isNotBlank() }, info.container.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Direct" })
+                        add("Resolution" to vResText)
+                        add("Video Codec" to vCodecText)
+                        add("Dynamic Range" to info.colorFormat.ifBlank { "SDR" })
+                        add("Audio Track" to audioText)
+                        add("Surface" to if (useHdrSurfaceActive) "Native HDR SurfaceView" else "TextureView (Shaders/Upscaler)")
+                        if (streamSpecLabel.isNotBlank()) {
+                            add("Source Spec" to streamSpecLabel)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SubHeader(title = "Video Information", onBack = { onTabChange(PlayerSettingsTab.MAIN) }, onClose = onDismiss)
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+
+                        rows.forEach { (k, v) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x0DFFFFFF))
+                                    .padding(vertical = 9.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = k,
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                                Text(
+                                    text = v,
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Color(0x14FFFFFF)))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onToggleShowStreamInfoHud(!showStreamInfoHud) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Pin Stream Info Overlay",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Keep live playback details pinned on video",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            CxSwitch(
+                                checked = showStreamInfoHud,
+                                onCheckedChange = { onToggleShowStreamInfoHud(it) }
+                            )
                         }
                         Spacer(Modifier.height(4.dp))
                     }

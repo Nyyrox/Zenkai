@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,9 +49,16 @@ import com.nyyrox.aniverse.player.WifiProxyService
 import com.nyyrox.aniverse.player.ZenkaiCastManager
 import java.util.Locale
 
+private val CastMonoObsidian = Color(0xFF09090B)
+private val CastMonoSurface = Color(0xFF111114)
+private val CastMonoRecessed = Color(0xFF0C0C0F)
+private val CastMonoBorder = Color(0x28FFFFFF)
+private val CastMonoBorderSubtle = Color(0x16FFFFFF)
+private val CastMonoMuted = Color(0xFF8E8E98)
+private val CastMonoSilver = Color(0xFFD4D4DC)
+
 /**
- * Unified Glassmorphic Bottom Sheet for In-App Wi-Fi Proxy (LAN Bridge) & Chromecast Control.
- * Used both inside CinePlayer (casting active video + copying LAN stream URL) and Profile Settings.
+ * Unified Monochrome Bottom Sheet for In-App Wi-Fi Proxy (LAN Bridge) & Chromecast Control.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +73,9 @@ fun CastAndProxySheet(
     val castState by ZenkaiCastManager.state.collectAsState()
     val proxyStats by StreamProxyServer.statsFlow.collectAsState()
     val serviceRunning by WifiProxyService.isRunning.collectAsState()
+    val isBatteryUnrestricted = remember(serviceRunning) {
+        WifiProxyService.isIgnoringBatteryOptimizations(context)
+    }
 
     LaunchedEffect(Unit) {
         StreamProxyServer.attachContext(context)
@@ -89,10 +100,19 @@ fun CastAndProxySheet(
         } else null
     }
 
+    val monoSwitchColors = SwitchDefaults.colors(
+        checkedThumbColor = CastMonoObsidian,
+        checkedTrackColor = Color.White,
+        checkedBorderColor = Color.White,
+        uncheckedThumbColor = CastMonoMuted,
+        uncheckedTrackColor = CastMonoRecessed,
+        uncheckedBorderColor = CastMonoBorder
+    )
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0E131F),
+        containerColor = CastMonoObsidian,
         contentColor = Color.White,
         dragHandle = null,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -118,13 +138,14 @@ fun CastAndProxySheet(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (castState.isConnected) Color(0x2910B981) else Color(0x26FF4757)),
+                            .background(CastMonoSurface)
+                            .border(0.8.dp, CastMonoBorder, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (castState.isConnected) Icons.Default.CastConnected else Icons.Default.Cast,
                             contentDescription = null,
-                            tint = if (castState.isConnected) Color(0xFF10B981) else Color(0xFFFF4757),
+                            tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -137,13 +158,13 @@ fun CastAndProxySheet(
                         )
                         val statusSub = when {
                             castState.isConnected -> "Connected to ${castState.deviceName ?: "TV"}"
-                            proxyStats.lanUrl != null -> "Online • ${proxyStats.lanUrl}"
+                            proxyStats.lanUrl != null -> "Online · ${proxyStats.lanUrl}"
                             !proxyStats.wifiProxyEnabled -> "LAN Bridge Disabled (Local Loopback Only)"
                             else -> "Connect to Wi-Fi or Hotspot to share"
                         }
                         Text(
                             text = statusSub,
-                            color = if (castState.isConnected || proxyStats.lanUrl != null) Color(0xFF94A3B8) else Color(0xFFF59E0B),
+                            color = if (castState.isConnected || proxyStats.lanUrl != null) CastMonoSilver else CastMonoMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -151,7 +172,7 @@ fun CastAndProxySheet(
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = CastMonoMuted)
                 }
             }
 
@@ -159,8 +180,8 @@ fun CastAndProxySheet(
             if (castState.isConnected) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF151E30),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4410B981))
+                    color = CastMonoSurface,
+                    border = BorderStroke(1.dp, CastMonoBorder)
                 ) {
                     Column(
                         modifier = Modifier
@@ -176,7 +197,7 @@ fun CastAndProxySheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "CASTING TO ${(castState.deviceName ?: "TV").uppercase(Locale.US)}",
-                                    color = Color(0xFF10B981),
+                                    color = CastMonoSilver,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.sp
@@ -193,7 +214,7 @@ fun CastAndProxySheet(
                                 if (!sub.isNullOrBlank()) {
                                     Text(
                                         text = sub,
-                                        color = Color(0xFF94A3B8),
+                                        color = CastMonoMuted,
                                         fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -205,7 +226,7 @@ fun CastAndProxySheet(
                                     onCastStartedPauseLocal()
                                     ZenkaiCastManager.castCurrentMedia(context, currentMedia)
                                 }) {
-                                    Text("Load Video", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Load Video", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -219,8 +240,8 @@ fun CastAndProxySheet(
                                         ZenkaiCastManager.seekTo((frac * castState.durationMs).toLong())
                                     },
                                     colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFF10B981),
-                                        activeTrackColor = Color(0xFF10B981),
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
                                         inactiveTrackColor = Color(0x33FFFFFF)
                                     )
                                 )
@@ -228,8 +249,8 @@ fun CastAndProxySheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(formatCastDuration(castState.positionMs), color = Color(0xFF94A3B8), fontSize = 11.sp)
-                                    Text(formatCastDuration(castState.durationMs), color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                    Text(formatCastDuration(castState.positionMs), color = CastMonoMuted, fontSize = 11.sp)
+                                    Text(formatCastDuration(castState.durationMs), color = CastMonoMuted, fontSize = 11.sp)
                                 }
                             }
                         }
@@ -244,12 +265,12 @@ fun CastAndProxySheet(
                             }
                             FilledIconButton(
                                 onClick = { ZenkaiCastManager.togglePlayPause() },
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF10B981))
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White)
                             ) {
                                 Icon(
                                     imageVector = if (castState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = if (castState.isPlaying) "Pause" else "Play",
-                                    tint = Color.Black
+                                    tint = CastMonoObsidian
                                 )
                             }
                             IconButton(onClick = { ZenkaiCastManager.seekBy(10_000L) }) {
@@ -259,11 +280,11 @@ fun CastAndProxySheet(
                                 Icon(
                                     imageVector = if (castState.isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                                     contentDescription = "Mute",
-                                    tint = if (castState.isMuted) Color(0xFFF59E0B) else Color.White
+                                    tint = if (castState.isMuted) CastMonoMuted else Color.White
                                 )
                             }
                             IconButton(onClick = { ZenkaiCastManager.disconnect(stopMedia = true) }) {
-                                Icon(Icons.Default.Stop, contentDescription = "Stop Casting", tint = Color(0xFFFF4757))
+                                Icon(Icons.Default.Stop, contentDescription = "Stop Casting", tint = Color.White)
                             }
                         }
                     }
@@ -273,12 +294,12 @@ fun CastAndProxySheet(
             if (!castState.errorMessage.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0x26EF4444),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x55EF4444))
+                    color = CastMonoSurface,
+                    border = BorderStroke(1.dp, CastMonoBorder)
                 ) {
                     Text(
                         text = castState.errorMessage!!,
-                        color = Color(0xFFFCA5A5),
+                        color = CastMonoSilver,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(12.dp)
                     )
@@ -288,8 +309,8 @@ fun CastAndProxySheet(
             // Chromecast Device Picker
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141B29),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x18FFFFFF))
+                color = CastMonoSurface,
+                border = BorderStroke(1.dp, CastMonoBorderSubtle)
             ) {
                 Column(
                     modifier = Modifier
@@ -304,7 +325,7 @@ fun CastAndProxySheet(
                     ) {
                         Text(
                             text = "CHROMECAST & GOOGLE TV DEVICES",
-                            color = Color(0xFF94A3B8),
+                            color = CastMonoMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp
@@ -312,21 +333,21 @@ fun CastAndProxySheet(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0x1AFFFFFF))
+                                .background(Color(0x18FFFFFF))
                                 .clickable { ZenkaiCastManager.startDiscovery(context) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Color(0xFFCBD5E1), modifier = Modifier.size(13.dp))
-                            Text("Scan", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = CastMonoSilver, modifier = Modifier.size(13.dp))
+                            Text("Scan", color = CastMonoSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
                     if (!castState.isSdkAvailable) {
                         Text(
-                            text = "Google Cast SDK is unavailable on this device. Use the Wi-Fi LAN Stream URL below on your Smart TV browser or VLC.",
-                            color = Color(0xFF94A3B8),
+                            text = "Google Cast SDK is unavailable on this device. Use the Wi-Fi LAN URL below on your Smart TV browser or VLC.",
+                            color = CastMonoMuted,
                             fontSize = 12.sp
                         )
                     } else if (castState.routes.isEmpty()) {
@@ -340,11 +361,11 @@ fun CastAndProxySheet(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = Color(0xFFFF4757)
+                                color = Color.White
                             )
                             Text(
                                 text = "Searching Wi-Fi for Chromecast / Google TV devices...",
-                                color = Color(0xFF94A3B8),
+                                color = CastMonoMuted,
                                 fontSize = 12.5.sp
                             )
                         }
@@ -354,7 +375,8 @@ fun CastAndProxySheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (route.isSelected) Color(0x2210B981) else Color(0x14FFFFFF))
+                                    .background(if (route.isSelected) Color(0x1FFFFFFF) else CastMonoRecessed)
+                                    .border(0.7.dp, if (route.isSelected) Color.White else CastMonoBorderSubtle, RoundedCornerShape(12.dp))
                                     .clickable {
                                         if (route.isSelected && castState.isConnected) {
                                             if (currentMedia != null) {
@@ -378,7 +400,7 @@ fun CastAndProxySheet(
                                     Icon(
                                         imageVector = Icons.Default.Tv,
                                         contentDescription = null,
-                                        tint = if (route.isSelected) Color(0xFF10B981) else Color.White,
+                                        tint = Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column {
@@ -396,14 +418,14 @@ fun CastAndProxySheet(
                                                 route.isSelected && castState.isConnected -> if (currentMedia != null) "Tap to send video" else "Connected"
                                                 else -> route.description
                                             },
-                                            color = if (route.isSelected) Color(0xFF10B981) else Color(0xFF94A3B8),
+                                            color = CastMonoMuted,
                                             fontSize = 11.5.sp
                                         )
                                     }
                                 }
                                 Text(
                                     text = if (route.isSelected) "Cast" else "Connect",
-                                    color = if (route.isSelected) Color(0xFF10B981) else Color(0xFFFF4757),
+                                    color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -416,8 +438,8 @@ fun CastAndProxySheet(
             // In-App Wi-Fi Proxy (LAN Bridge) Controls
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF141B29),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x18FFFFFF))
+                color = CastMonoSurface,
+                border = BorderStroke(1.dp, CastMonoBorderSubtle)
             ) {
                 Column(
                     modifier = Modifier
@@ -435,12 +457,12 @@ fun CastAndProxySheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.Wifi, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                             Column {
                                 Text("Share on Local Wi-Fi", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = "Bind 0.0.0.0:${proxyStats.port} for TVs, PCs, phones & zenkai.cfd",
-                                    color = Color(0xFF94A3B8),
+                                    color = CastMonoMuted,
                                     fontSize = 11.5.sp
                                 )
                             }
@@ -450,10 +472,7 @@ fun CastAndProxySheet(
                             onCheckedChange = { enabled ->
                                 StreamProxyServer.setWifiProxyEnabled(enabled, context)
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF10B981)
-                            )
+                            colors = monoSwitchColors
                         )
                     }
 
@@ -465,8 +484,8 @@ fun CastAndProxySheet(
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Text("Keep Alive with Screen Off", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "Runs foreground Wi-Fi lock while casting or streaming to another device",
-                                color = Color(0xFF94A3B8),
+                                text = "Runs foreground CPU + Wi-Fi lock while streaming to another device",
+                                color = CastMonoMuted,
                                 fontSize = 11.5.sp
                             )
                         }
@@ -475,40 +494,76 @@ fun CastAndProxySheet(
                             onCheckedChange = { enabled ->
                                 StreamProxyServer.setKeepAliveEnabled(enabled, context)
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF38BDF8)
-                            )
+                            colors = monoSwitchColors
                         )
                     }
 
-                    // LAN Bridge URL Box
-                    if (proxyStats.lanUrl != null) {
-                        val hubUrl = proxyStats.lanUrl!!
+                    if (!isBatteryUnrestricted) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CastMonoRecessed)
+                                .border(0.7.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
+                                .clickable { WifiProxyService.requestIgnoreBatteryOptimizations(context) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Allow Background Running", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Prevent system sleep from stopping LAN streams on other devices",
+                                    color = CastMonoMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text("Enable", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // LAN Bridge URL Box (+ all reachable Wi-Fi / Hotspot URLs)
+                    val urls = proxyStats.allLanUrls.ifEmpty { listOfNotNull(proxyStats.lanUrl) }
+                    if (urls.isNotEmpty()) {
+                        val hubUrl = urls.first()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0A0F1A))
-                                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                                .background(CastMonoRecessed)
+                                .border(1.dp, CastMonoBorderSubtle, RoundedCornerShape(12.dp))
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "WI-FI CINEMA HUB URL",
-                                color = Color(0xFF94A3B8),
+                                color = CastMonoMuted,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp
                             )
-                            Text(
-                                text = hubUrl,
-                                color = Color(0xFF38BDF8),
-                                fontSize = 13.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            urls.forEach { candidate ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { copyToClipboard(context, "Zenkai Wi-Fi Proxy URL", candidate) }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = candidate,
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(Icons.Default.ContentCopy, null, tint = CastMonoMuted, modifier = Modifier.size(13.dp))
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -518,24 +573,27 @@ fun CastAndProxySheet(
                                         copyToClipboard(context, "Zenkai Wi-Fi Proxy URL", hubUrl)
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, CastMonoBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Copy Hub URL", fontSize = 12.sp)
                                 }
-                                OutlinedButton(
+                                Button(
                                     onClick = {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(hubUrl)))
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = CastMonoObsidian)
                                 ) {
                                     Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Open Browser", fontSize = 12.sp)
+                                    Text("Open Browser", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -547,43 +605,38 @@ fun CastAndProxySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0A0F1A))
-                                .border(1.dp, Color(0x22FF4757), RoundedCornerShape(12.dp))
+                                .background(CastMonoRecessed)
+                                .border(1.dp, CastMonoBorder, RoundedCornerShape(12.dp))
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "DIRECT LAN VIDEO URL (VLC / KODI / SMART TV)",
-                                color = Color(0xFFFF6B81),
+                                color = CastMonoSilver,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp
                             )
                             Text(
                                 text = currentStreamLanUrl,
-                                color = Color(0xFFE2E8F0),
+                                color = Color.White,
                                 fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Row(
+                            Button(
+                                onClick = {
+                                    StreamProxyServer.setKeepAliveEnabled(true, context)
+                                    copyToClipboard(context, "Zenkai Stream URL", currentStreamLanUrl)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = CastMonoObsidian)
                             ) {
-                                Button(
-                                    onClick = {
-                                        StreamProxyServer.setKeepAliveEnabled(true, context)
-                                        copyToClipboard(context, "Zenkai Stream URL", currentStreamLanUrl)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4757))
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Copy Stream URL", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy Stream URL", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -596,19 +649,19 @@ fun CastAndProxySheet(
                         TelemetryChip(
                             label = "Status",
                             value = if (proxyStats.running) "Running" else "Stopped",
-                            dotColor = if (proxyStats.running) Color(0xFF10B981) else Color(0xFFEF4444),
+                            dotColor = if (proxyStats.running) Color.White else CastMonoMuted,
                             modifier = Modifier.weight(1f)
                         )
                         TelemetryChip(
                             label = "Served",
                             value = "${proxyStats.requestCount}",
-                            dotColor = Color(0xFF38BDF8),
+                            dotColor = CastMonoSilver,
                             modifier = Modifier.weight(1f)
                         )
                         TelemetryChip(
                             label = "Active",
                             value = "${proxyStats.activeConnections}",
-                            dotColor = Color(0xFFF59E0B),
+                            dotColor = CastMonoMuted,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -630,7 +683,8 @@ private fun TelemetryChip(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF0A0F1A))
+            .background(CastMonoRecessed)
+            .border(0.6.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -645,7 +699,7 @@ private fun TelemetryChip(
                     .clip(CircleShape)
                     .background(dotColor)
             )
-            Text(label, color = Color(0xFF94A3B8), fontSize = 11.sp)
+            Text(label, color = CastMonoMuted, fontSize = 11.sp)
         }
         Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }

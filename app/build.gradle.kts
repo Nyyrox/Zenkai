@@ -17,8 +17,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 175
-        versionName = "1.7.5-beta.1"
+        versionCode = 176
+        versionName = "1.7.5-beta.2"
         setProperty("archivesBaseName", "ZENKAI")
     }
 
@@ -94,6 +94,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -150,6 +153,9 @@ dependencies {
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
 
+    // Sandboxed JavaScript Extension Engine (QuickJS for Nuvio/LNReader-style hot-updatable JS plugins)
+    implementation("io.github.dokar3:quickjs-kt:1.0.5")
+
     // Chromecast & MediaRouter (In-App Cast Discovery + Remote Media Control)
     implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
@@ -177,4 +183,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.apache.cordova:framework:10.1.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

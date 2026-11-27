@@ -127,11 +127,16 @@ data class DeleteConfirmationTarget(
 
 private enum class DlCategoryTab { ANIME, MOVIES, MANGA, NOVELS }
 
-private val AnimeAccent = OttPrimary
-private val MovieAccent = Color(0xFFEC4899)
-private val MangaAccent = Color(0xFFF59E0B)
-private val NovelAccent = Color(0xFF60A5FA)
-private val DangerRed = Color(0xFFFF6B6B)
+private val AnimeAccent = Color.White
+private val MovieAccent = Color(0xFFD4D4DC)
+private val MangaAccent = Color(0xFFA1A1AA)
+private val NovelAccent = Color(0xFF71717A)
+private val DangerRed = Color(0xFFE57373)
+private val MonoObsidian = Color(0xFF09090B)
+private val MonoSurface = Color(0xFF111114)
+private val MonoRecessed = Color(0xFF0C0C0F)
+private val MonoMuted = Color(0xFF8E8E98)
+private val MonoSilver = Color(0xFFD4D4DC)
 private val ItemPad = Modifier.padding(horizontal = 16.dp)
 
 /**
@@ -231,7 +236,7 @@ fun DownloadsScreen(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(OttPrimary.copy(alpha = 0.35f), OttSecondary.copy(alpha = 0.18f), Color.Transparent)))
+                        .background(Brush.linearGradient(listOf(Color(0x12FFFFFF), Color(0x06FFFFFF), Color.Transparent)))
                 )
                 if (!ambient.isNullOrBlank()) {
                     AsyncImage(
@@ -242,7 +247,7 @@ fun DownloadsScreen(
                             .fillMaxSize()
                             .blur(50.dp)
                             .graphicsLayer {
-                                alpha = 0.55f
+                                alpha = 0.35f
                                 scaleX = 1.3f
                                 scaleY = 1.3f
                             }
@@ -253,7 +258,7 @@ fun DownloadsScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(OttBg.copy(alpha = 0.55f), OttBg.copy(alpha = 0.94f))))
+                    .background(Brush.verticalGradient(listOf(MonoObsidian.copy(alpha = 0.72f), MonoObsidian.copy(alpha = 0.96f))))
             )
         }
 
@@ -295,8 +300,8 @@ fun DownloadsScreen(
             // One scrolling list so banners never squeeze the library on small screens; tabs stay pinned.
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "storage") {
                     StorageCard(
@@ -337,7 +342,7 @@ fun DownloadsScreen(
                             glass = glassOn,
                             title = if (anyDownloading) "Downloading (${activeTasks.size})" else "Paused (${activeTasks.size})",
                             icon = if (anyDownloading) Icons.Default.Downloading else Icons.Default.Pause,
-                            accent = if (anyDownloading) OttPrimary else Color(0xFFFBBF24),
+                            accent = if (anyDownloading) Color.White else MonoSilver,
                             expanded = isDownloadingExpanded,
                             onToggle = { isDownloadingExpanded = !isDownloadingExpanded },
                             modifier = ItemPad,
@@ -406,10 +411,10 @@ fun DownloadsScreen(
                             glass = glassOn,
                             title = "Failed Downloads (${failedTasks.size})",
                             icon = Icons.Default.ErrorOutline,
-                            accent = Color(0xFFFF5252),
+                            accent = DangerRed,
                             expanded = isFailedExpanded,
                             onToggle = { isFailedExpanded = !isFailedExpanded },
-                            tint = if (glassOn) Color(0x18F44336) else Color(0xFF1A0F11),
+                            tint = if (glassOn) Color(0x14E57373) else Color(0xFF151012),
                             modifier = ItemPad
                         ) {
                             failedTasks.forEach { task ->
@@ -463,8 +468,8 @@ fun DownloadsScreen(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(OttBg.copy(alpha = 0.96f), OttBg.copy(alpha = 0.96f), Color.Transparent)))
-                            .padding(top = 4.dp, bottom = 10.dp)
+                            .background(Brush.verticalGradient(listOf(MonoObsidian.copy(alpha = 0.96f), MonoObsidian.copy(alpha = 0.96f), Color.Transparent)))
+                            .padding(top = 6.dp, bottom = 12.dp)
                     ) {
                         DownloadTabs(
                             glass = glassOn,
@@ -605,25 +610,25 @@ fun DownloadsScreen(
 
 // ── Shared surfaces ─────────────────────────────────────────────────────────────
 
-/** Glass on: faint translucent fill + lit rim. Glass off: solid AMOLED card + flat hairline. */
+/** Glass on: faint translucent fill + lit rim. Glass off: solid Monochrome Obsidian card + flat hairline. */
 private fun Modifier.surface(glass: Boolean, shape: Shape = OttCardShape, tint: Color? = null): Modifier = this
     .clip(shape)
-    .background(tint ?: if (glass) Color(0x14FFFFFF) else Color(0xFF0D1017))
+    .background(tint ?: if (glass) Color(0x14FFFFFF) else MonoSurface)
     .border(
         1.dp,
-        if (glass) Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0DFFFFFF))) else SolidColor(Color(0x1AFFFFFF)),
+        if (glass) Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color(0x0EFFFFFF))) else SolidColor(Color(0x20FFFFFF)),
         shape
     )
 
 @Composable
 private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
     val safeP = if (progress.isNaN() || !progress.isFinite()) 0f else progress.coerceIn(0f, 1f)
-    Box(modifier.height(5.dp).clip(CircleShape).background(Color(0x22FFFFFF))) {
+    Box(modifier.height(5.dp).clip(CircleShape).background(Color(0x1AFFFFFF))) {
         Box(
             Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(safeP)
-                .background(Brush.horizontalGradient(listOf(OttPrimary, Color.White)))
+                .background(Brush.horizontalGradient(listOf(MonoSilver, Color.White)))
         )
     }
 }
@@ -638,22 +643,23 @@ private fun BatteryOptimizationBanner(
     Column(
         modifier
             .fillMaxWidth()
-            .surface(glass, tint = if (glass) Color(0x18F59E0B) else Color(0xFF1E1708))
-            .padding(14.dp)
+            .surface(glass, tint = if (glass) Color(0x14FFFFFF) else MonoSurface)
+            .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color(0x28F59E0B)),
+                    .background(Color(0x18FFFFFF))
+                    .border(1.dp, Color(0x24FFFFFF), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Default.Bolt,
                     contentDescription = null,
-                    tint = Color(0xFFFBBF24),
-                    modifier = Modifier.size(20.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -664,24 +670,24 @@ private fun BatteryOptimizationBanner(
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Allow background activity so Android Battery Saver and Doze mode won't pause or interrupt downloads when the app is minimized or screen is locked.",
-                    color = Color(0xFFE2E8F0),
+                    color = MonoSilver,
                     fontSize = 11.5.sp,
-                    lineHeight = 15.sp
+                    lineHeight = 16.sp
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFF59E0B))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White)
                             .clickable(onClick = onEnable)
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
                             "Allow Background Activity",
@@ -695,12 +701,12 @@ private fun BatteryOptimizationBanner(
             Spacer(Modifier.width(4.dp))
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(26.dp)
             ) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "Dismiss",
-                    tint = Color.White.copy(alpha = 0.6f),
+                    tint = MonoMuted,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -725,20 +731,24 @@ private fun StorageCard(
         Triple("Manga", manga, MangaAccent),
         Triple("Novels", novels, NovelAccent)
     )
-    Column(modifier.fillMaxWidth().surface(glass).padding(14.dp)) {
+    Column(modifier.fillMaxWidth().surface(glass).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("STORAGE USED", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Color(0xFF8E94A3))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("STORAGE USED", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = MonoMuted)
                 Text(formatBytes(total), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp)
             }
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(Color(0x14FFFFFF)),
+                Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x14FFFFFF))
+                    .border(1.dp, Color(0x22FFFFFF), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Storage, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0x1AFFFFFF)),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -747,13 +757,26 @@ private fun StorageCard(
                 if (size > 0) Box(Modifier.weight(size.toFloat()).fillMaxHeight().background(color))
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            parts.forEach { (label, size, color) ->
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(5.dp))
-                    Text("$label ${formatBytes(size)}", color = OttTextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            parts.chunked(2).forEach { rowParts ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rowParts.forEach { (label, size, color) ->
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "$label · ${formatBytes(size)}",
+                                color = MonoSilver,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (rowParts.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -1202,10 +1225,10 @@ private fun ActiveDownloadTaskRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isPaused) Color(0x18F59E0B) else Color(0x26000000))
-            .border(1.dp, if (isPaused) Color(0x35F59E0B) else Color(0x14FFFFFF), RoundedCornerShape(12.dp))
-            .padding(10.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isPaused) MonoSurface else MonoRecessed)
+            .border(1.dp, if (isPaused) Color(0x33FFFFFF) else Color(0x16FFFFFF), RoundedCornerShape(14.dp))
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!task.cover.isNullOrBlank()) {
@@ -1213,9 +1236,9 @@ private fun ActiveDownloadTaskRow(
                     model = task.cover,
                     contentDescription = task.itemTitle,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(width = 36.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(width = 38.dp, height = 50.dp).clip(RoundedCornerShape(8.dp))
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1226,7 +1249,7 @@ private fun ActiveDownloadTaskRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 val statusText = if (isPaused) {
                     "Download paused"
                 } else if (task.type == DownloadType.ANIME || task.type == DownloadType.MOVIE) {
@@ -1240,26 +1263,26 @@ private fun ActiveDownloadTaskRow(
                     "Downloading..."
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(statusText, color = if (isPaused) Color(0xFFFBBF24) else OttTextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(statusText, color = if (isPaused) MonoSilver else MonoMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isPaused) "PAUSED" else "${task.percentage}%", color = if (isPaused) Color(0xFFFBBF24) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (isPaused) "PAUSED" else "${task.percentage}%", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
             if (isPaused) {
-                IconButton(onClick = onResume, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Resume", tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                IconButton(onClick = onResume, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             } else {
-                IconButton(onClick = onPause, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.Pause, contentDescription = "Pause", tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                IconButton(onClick = onPause, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Pause, contentDescription = "Pause", tint = MonoSilver, modifier = Modifier.size(18.dp))
                 }
             }
-            IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+            IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Cancel", tint = MonoMuted, modifier = Modifier.size(16.dp))
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         ProgressBar(progress, Modifier.fillMaxWidth())
     }
 }
@@ -1275,9 +1298,9 @@ private fun FailedDownloadTaskRow(
         Modifier
             .fillMaxWidth()
             .clip(TaskRowShape)
-            .background(Color(0x26000000))
-            .border(1.dp, Color(0x35F44336), TaskRowShape)
-            .padding(10.dp)
+            .background(MonoRecessed)
+            .border(1.dp, Color(0x30E57373), TaskRowShape)
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!task.cover.isNullOrBlank()) {
@@ -1285,9 +1308,9 @@ private fun FailedDownloadTaskRow(
                     model = task.cover,
                     contentDescription = task.itemTitle,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(width = 36.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(width = 38.dp, height = 50.dp).clip(RoundedCornerShape(8.dp))
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1298,39 +1321,39 @@ private fun FailedDownloadTaskRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = task.error ?: "Download stopped. Tap Retry to resume.",
-                    color = Color(0xFFFF8A80),
+                    color = DangerRed,
                     fontSize = 11.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MonoMuted, modifier = Modifier.size(16.dp))
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 onClick = onChangeServer,
                 modifier = Modifier.height(34.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
-                Text("Change Server", color = Color.White.copy(alpha = 0.75f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text("Change Server", color = MonoSilver, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.width(6.dp))
             Button(
                 onClick = onRetrySameServer,
-                colors = ButtonDefaults.buttonColors(containerColor = OttPrimary),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                 shape = OttPillShape,
                 modifier = Modifier.height(34.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Black)
                 Spacer(Modifier.width(6.dp))
-                Text("Retry", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text("Retry", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1409,7 +1432,7 @@ fun IosDeleteConfirmationDialog(
                     )
                     .iosGlass(
                         shape = RoundedCornerShape(22.dp),
-                        backgroundColor = Color(0xE81C1D24),
+                        backgroundColor = Color(0xF0111114),
                         borderWidth = 1.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1467,12 +1490,12 @@ fun IosDeleteConfirmationDialog(
                         Icon(
                             imageVector = Icons.Default.Storage,
                             contentDescription = null,
-                            tint = Color(0xFF60A5FA),
+                            tint = MonoSilver,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = "Frees up ${target.sizeFormatted}",
-                            color = Color(0xFF93C5FD),
+                            color = MonoSilver,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
                         )

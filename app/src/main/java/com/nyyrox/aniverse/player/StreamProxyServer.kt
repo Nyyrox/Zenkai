@@ -80,6 +80,8 @@ data class NowPlayingState(
     val subtitles: List<NowPlayingSubtitle> = emptyList(),
     val streams: List<NowPlayingStreamOption> = emptyList(),
     val tmdbId: Int? = null,
+    val anilistId: Int? = null,
+    val audioMode: String = "sub",
     val mediaType: String? = null,
     val season: Int = 1,
     val episode: Int = 1,
@@ -93,6 +95,7 @@ data class ProxyServerStats(
     val bindAddress: String = "0.0.0.0",
     val lanIp: String? = null,
     val lanUrl: String? = null,
+    val allLanUrls: List<String> = emptyList(),
     val wifiProxyEnabled: Boolean = true,
     val keepAliveEnabled: Boolean = false,
     val requestCount: Long = 0L,
@@ -172,7 +175,7 @@ object StreamProxyServer {
             } else {
                 start()
             }
-            if (wifiProxyEnabled && keepAliveEnabled) {
+            if (wifiProxyEnabled && keepAliveEnabled && !WifiProxyService.isRunning.value) {
                 WifiProxyService.start(appCtx)
             }
         }
@@ -272,7 +275,12 @@ object StreamProxyServer {
                 try {
                     val ss = ServerSocket()
                     ss.reuseAddress = true
-                    ss.bind(InetSocketAddress(InetAddress.getByName(desiredHost), port), 64)
+                    val bindAddr = if (desiredHost == "0.0.0.0") {
+                        InetSocketAddress(port) // True wildcard across all interfaces/IPv4/dual-stack
+                    } else {
+                        InetSocketAddress(InetAddress.getByName(desiredHost), port)
+                    }
+                    ss.bind(bindAddr, 128)
                     boundSocket = ss
                     serverPort = port
                     break
@@ -366,23 +374,80 @@ object StreamProxyServer {
     fun isServerRunning(): Boolean = isRunning && serverSocket != null && serverSocket?.isClosed == false
 
     /**
-     * Detects active LAN IPv4 addresses on Wi-Fi / Hotspot / Ethernet interfaces (excluding cellular/VPN tunnels).
+     * Detects active LAN IPv4 addresses prioritizing active Wi-Fi / Ethernet via ConnectivityManager +
+     * WifiManager first, then Hotspot/USB interfaces (strictly excluding cellular/carrier CGNAT/VPN tunnels).
      */
     fun getAllLanIps(): List<String> {
         val ranked = mutableListOf<Pair<Int, String>>()
+
+        fun addCandidate(score: Int, host: String?) {
+            val clean = host?.trim()?.substringBefore('%') ?: return
+            if (clean.isBlank() || clean == "0.0.0.0" || clean == "127.0.0.1") return
+            if (clean.startsWith("169.254.") || clean.startsWith("192.0.0.")) return // Link-local / CLAT
+            if (clean.startsWith("100.") && clean.substringAfter("100.").substringBefore(".").toIntOrNull() in 64..127) return // Carrier CGNAT
+            ranked.add(score to clean)
+        }
+
+        // 1. Android ConnectivityManager active Wi-Fi / Ethernet transports
+        appContext?.let { ctx ->
+            runCatching {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                cm?.allNetworks?.forEach { net ->
+                    val caps = cm.getNetworkCapabilities(net) ?: return@forEach
+                    val lp = cm.getLinkProperties(net) ?: return@forEach
+                    val netScore = when {
+                        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> 10
+                        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> 9
+                        else -> -1
+                    }
+                    if (netScore > 0) {
+                        lp.linkAddresses.forEach { la ->
+                            val addr = la.address
+                            if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                                addCandidate(netScore, addr.hostAddress)
+                            }
+                        }
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            runCatching {
+                val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                val ipInt = wm?.connectionInfo?.ipAddress ?: 0
+                if (ipInt != 0) {
+                    val ip = String.format(
+                        Locale.US,
+                        "%d.%d.%d.%d",
+                        ipInt and 0xff,
+                        ipInt shr 8 and 0xff,
+                        ipInt shr 16 and 0xff,
+                        ipInt shr 24 and 0xff
+                    )
+                    addCandidate(9, ip)
+                }
+            }
+        }
+
+        // 2. Fallback interface enumeration (includes Wi-Fi Direct / SoftAP Hotspot 192.168.43.1 / USB)
         try {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ranked.sortedByDescending { it.first }.map { it.second }.distinct()
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
                 if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
                 val name = iface.name.lowercase(Locale.US)
-                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("dummy")) {
+                if (name.contains("rmnet") || name.contains("ccmni") || name.contains("clat") ||
+                    name.startsWith("v4-") || name.contains("tun") || name.contains("tap") ||
+                    name.startsWith("ppp") || name.startsWith("wg") || name.contains("tailscale") ||
+                    name.startsWith("dummy") || name.startsWith("p2p") || name.startsWith("lo")
+                ) {
                     continue
                 }
                 val score = when {
-                    name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("wifi") || name.startsWith("swlan") -> 3
-                    name.startsWith("eth") || name.startsWith("en") -> 2
-                    else -> 1
+                    name.startsWith("wlan") || name.startsWith("wifi") -> 7
+                    name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") -> 6
+                    name.startsWith("eth") || name.startsWith("en") -> 5
+                    name.startsWith("rndis") || name.startsWith("usb") -> 4
+                    else -> 2
                 }
                 val addrs = iface.inetAddresses
                 while (addrs.hasMoreElements()) {
@@ -390,7 +455,7 @@ object StreamProxyServer {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                         val host = addr.hostAddress ?: continue
                         if (addr.isSiteLocalAddress || host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
-                            ranked.add(score to host)
+                            addCandidate(score, host)
                         }
                     }
                 }
@@ -409,14 +474,16 @@ object StreamProxyServer {
     }
 
     private fun publishStats() {
-        val ip = if (wifiProxyEnabled) detectLanIp() else null
         val port = getPort()
+        val ips = if (wifiProxyEnabled) getAllLanIps() else emptyList()
+        val primaryIp = ips.firstOrNull()
         _statsFlow.value = ProxyServerStats(
             running = isServerRunning(),
             port = port,
             bindAddress = currentBindHost,
-            lanIp = ip,
-            lanUrl = ip?.let { "http://$it:$port" },
+            lanIp = primaryIp,
+            lanUrl = primaryIp?.let { "http://$it:$port" },
+            allLanUrls = ips.map { "http://$it:$port" },
             wifiProxyEnabled = wifiProxyEnabled,
             keepAliveEnabled = keepAliveEnabled,
             requestCount = requestCounter.get(),
@@ -872,11 +939,12 @@ object StreamProxyServer {
                     put("ok", true)
                     put("status", "ok")
                     put("service", "zenkai-in-app-proxy")
-                    put("version", "1.7.3")
+                    put("version", "1.7.5")
                     put("port", stats.port)
                     put("host", currentBindHost)
                     put("lanIp", stats.lanIp ?: JSONObject.NULL)
                     put("lanUrl", stats.lanUrl ?: JSONObject.NULL)
+                    put("allLanUrls", JSONArray(stats.allLanUrls))
                     put("wifiProxyEnabled", wifiProxyEnabled)
                     put("keepAliveEnabled", keepAliveEnabled)
                     put("hasNowPlaying", nowPlaying != null)
@@ -894,6 +962,7 @@ object StreamProxyServer {
                 val json = JSONObject().apply {
                     put("ok", true)
                     put("lanUrl", stats.lanUrl ?: JSONObject.NULL)
+                    put("allLanUrls", JSONArray(stats.allLanUrls))
                     put("bindAddress", currentBindHost)
                     put("port", stats.port)
                     put("wifiProxyEnabled", wifiProxyEnabled)
@@ -2242,15 +2311,32 @@ object StreamProxyServer {
 
     private fun buildNowPlayingJson(proxyBaseOrigin: String): Any {
         val np = nowPlaying ?: return JSONObject.NULL
-        val lanStream = buildLanProxyUrl(
-            targetUrl = np.rawStreamUrl,
-            headers = np.headers,
-            castMode = true
-        ) ?: encodeProxyUrl(proxyBaseOrigin, np.rawStreamUrl, np.headers, false, true, null)
+        val useOrigin = proxyBaseOrigin.takeUnless {
+            it.contains("127.0.0.1") || it.contains("localhost")
+        }
+        fun lanOriginUrl(rawTarget: String, headers: Map<String, String>, convertSrtToVtt: Boolean, castMode: Boolean): String {
+            if (useOrigin != null) {
+                val trimmed = rawTarget.trim()
+                if (trimmed.startsWith("/") || trimmed.startsWith("file://") || trimmed.startsWith("content://")) {
+                    val id = registerLocalMedia(trimmed, null)
+                    return "$useOrigin/local?id=$id" + if (convertSrtToVtt) "&vtt=1" else ""
+                }
+                val unwrapped = if (trimmed.startsWith("http://127.0.0.1:", true) || trimmed.startsWith("http://localhost:", true)) {
+                    runCatching {
+                        val u = URL(trimmed)
+                        if (u.path == "/local") return "$useOrigin/local?${u.query.orEmpty()}" + if (convertSrtToVtt && !u.query.orEmpty().contains("vtt=1")) "&vtt=1" else ""
+                        parseQueryString(u.query.orEmpty())["url"]
+                    }.getOrNull() ?: trimmed
+                } else trimmed
+                return encodeProxyUrl(useOrigin, unwrapped, headers, convertSrtToVtt, castMode, null)
+            }
+            return buildLanProxyUrl(rawTarget, headers, convertSrtToVtt, castMode)
+                ?: encodeProxyUrl(proxyBaseOrigin, rawTarget, headers, convertSrtToVtt, castMode, null)
+        }
+        val lanStream = lanOriginUrl(np.rawStreamUrl, np.headers, false, true)
         val lanSub = np.subtitleUrl?.takeIf { it.isNotBlank() }?.let { sub ->
             val hdrs = subtitleHeadersForProxy(sub, np.headers)
-            buildLanProxyUrl(sub, hdrs, convertSrtToVtt = true)
-                ?: encodeProxyUrl(proxyBaseOrigin, sub, hdrs, true, false, null)
+            lanOriginUrl(sub, hdrs, true, false)
         }
         return JSONObject().apply {
             put("title", np.title)
@@ -2261,6 +2347,8 @@ object StreamProxyServer {
             put("isHls", np.isHls)
             put("isLocal", np.isLocal)
             put("tmdbId", np.tmdbId ?: JSONObject.NULL)
+            put("anilistId", np.anilistId ?: JSONObject.NULL)
+            put("audioMode", np.audioMode)
             put("mediaType", np.mediaType ?: JSONObject.NULL)
             put("season", np.season)
             put("episode", np.episode)
@@ -2269,8 +2357,7 @@ object StreamProxyServer {
             put("streams", JSONArray().apply {
                 if (np.streams.isNotEmpty()) {
                     np.streams.forEach { st ->
-                        val pUrl = buildLanProxyUrl(st.url, st.headers.ifEmpty { np.headers }, castMode = true)
-                            ?: encodeProxyUrl(proxyBaseOrigin, st.url, st.headers.ifEmpty { np.headers }, false, true, null)
+                        val pUrl = lanOriginUrl(st.url, st.headers.ifEmpty { np.headers }, false, true)
                         put(JSONObject().apply {
                             put("quality", st.quality)
                             put("proxiedUrl", pUrl)
@@ -2289,8 +2376,7 @@ object StreamProxyServer {
             put("subtitles", JSONArray().apply {
                 np.subtitles.forEach { sub ->
                     val hdrs = subtitleHeadersForProxy(sub.url, np.headers)
-                    val pSub = buildLanProxyUrl(sub.url, hdrs, convertSrtToVtt = true)
-                        ?: encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null)
+                    val pSub = lanOriginUrl(sub.url, hdrs, true, false)
                     put(JSONObject().apply {
                         put("id", sub.id)
                         put("label", sub.label)

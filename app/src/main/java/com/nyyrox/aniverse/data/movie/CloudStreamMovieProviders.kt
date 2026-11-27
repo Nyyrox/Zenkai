@@ -35,6 +35,10 @@ internal object CloudStreamMovieProviders {
     private fun parseTargetYearInt(year: String?): Int? =
         year?.trim()?.take(4)?.toIntOrNull()?.takeIf { it in 1901..2100 }
 
+    suspend fun lookupImdbId(tmdbId: Int, type: String): String? = resolveImdbId(tmdbId, type)
+
+    fun isSupportedHostUrl(url: String): Boolean = isSupportedHost(url)
+
     suspend fun resolveByServer(
         serverId: String,
         tmdbId: Int,
@@ -43,7 +47,8 @@ internal object CloudStreamMovieProviders {
         episode: Int = 1,
         title: String? = null,
         imdbId: String? = null,
-        year: String? = null
+        year: String? = null,
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
         val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
         val targetYearNum = parseTargetYearInt(year)
@@ -77,7 +82,8 @@ internal object CloudStreamMovieProviders {
             episode = episode,
             title = title ?: "Playing",
             imdbId = resolvedImdb,
-            links = links
+            links = links,
+            onPartialResult = onPartialResult
         )
     }
 
@@ -684,6 +690,28 @@ internal object CloudStreamMovieProviders {
         return CandidateAnchorHint(url, res, sz, spec, lowCam)
     }
 
+    private fun selectBalancedCandidateHints(
+        hints: List<CandidateAnchorHint>,
+        maxTotal: Int = 16,
+        perResCap: Int = 3
+    ): List<CandidateAnchorHint> {
+        if (hints.isEmpty()) return emptyList()
+        val unique = hints.distinctBy { it.url }
+        val nonCam = unique.filterNot { it.isLowCam }.ifEmpty { unique }
+        val selected = mutableListOf<CandidateAnchorHint>()
+        val byBucket = nonCam.groupBy { it.resHint ?: 1080 }
+        val orderedBuckets = listOf(2160, 1440, 1080, 720, 480, 360) + byBucket.keys.filter { it !in setOf(2160, 1440, 1080, 720, 480, 360) }
+        for (resKey in orderedBuckets) {
+            byBucket[resKey]?.take(perResCap)?.forEach { h ->
+                if (selected.size < maxTotal && h !in selected) selected += h
+            }
+        }
+        nonCam.forEach { h ->
+            if (selected.size < maxTotal && h !in selected) selected += h
+        }
+        return selected
+    }
+
     private suspend fun resolve4kHdHubLinks(
         directUrl: String?,
         cleanTitle: String,
@@ -750,7 +778,7 @@ internal object CloudStreamMovieProviders {
                 }
             }
         }
-        val nonCam = hints.filterNot { it.isLowCam }.ifEmpty { hints }.take(10)
+        val nonCam = selectBalancedCandidateHints(hints, maxTotal = 16, perResCap = 3)
         nonCam.map { h ->
             async {
                 kotlinx.coroutines.withTimeoutOrNull(11000L) {
@@ -898,7 +926,7 @@ internal object CloudStreamMovieProviders {
             if (hints.isNotEmpty()) break
         }
 
-        val curated = hints.filterNot { it.isLowCam }.ifEmpty { hints }.take(6)
+        val curated = selectBalancedCandidateHints(hints, maxTotal = 15, perResCap = 3)
         curated.map { h ->
             async {
                 kotlinx.coroutines.withTimeoutOrNull(18000L) {
@@ -1381,7 +1409,17 @@ internal object CloudStreamMovieProviders {
             }
             if (links.isNotEmpty()) break
         }
-        links.sortedByDescending { it.resolutionNum }.take(8)
+        val balanced = mutableListOf<ExtractedVideoLink>()
+        val byRes = links.groupBy { it.resolutionNum }
+        for (resKey in listOf(2160, 1440, 1080, 720, 480, 360)) {
+            byRes[resKey]?.take(3)?.forEach { item ->
+                if (balanced.size < 14 && item !in balanced) balanced += item
+            }
+        }
+        links.sortedByDescending { it.resolutionNum }.forEach { item ->
+            if (balanced.size < 14 && item !in balanced) balanced += item
+        }
+        balanced
     }
 
     internal fun selectBestPingoraPermalinks(
@@ -1677,7 +1715,7 @@ internal object CloudStreamMovieProviders {
                         val heading = a.parent()?.previousElementSibling()?.text().orEmpty()
                         buildAnchorHint(href, a.text(), heading)
                     }.distinctBy { it.url }
-                    val filteredPages = pageHints.filterNot { it.isLowCam }.ifEmpty { pageHints }.take(8)
+                    val filteredPages = selectBalancedCandidateHints(pageHints, maxTotal = 14, perResCap = 3)
                     val resolvedPages = filteredPages.map { ph ->
                         async {
                             if (isSupportedHost(ph.url) && !ph.url.contains("mdrive.", true)) {
@@ -1767,7 +1805,7 @@ internal object CloudStreamMovieProviders {
             }
         }
 
-        mdriveHostLinks.distinct().take(12).map { link ->
+        mdriveHostLinks.distinct().take(16).map { link ->
             async {
                 val hint = anchorHints[link]
                 kotlinx.coroutines.withTimeoutOrNull(12000L) {
@@ -1960,7 +1998,7 @@ internal object CloudStreamMovieProviders {
                 } else {
                     postDoc.select("a.maxbutton-download-links, a.dl, a.btnn")
                         .filter { el -> !el.text().contains("Zip", ignoreCase = true) }
-                        .take(6)
+                        .take(12)
                         .map { el ->
                             async {
                                 kotlinx.coroutines.withTimeoutOrNull(10000L) {
@@ -2019,7 +2057,7 @@ internal object CloudStreamMovieProviders {
             }
         }
 
-        streamLinks.distinct().take(8).map { link ->
+        streamLinks.distinct().take(14).map { link ->
             async {
                 val hint = anchorHints[link]
                 kotlinx.coroutines.withTimeoutOrNull(22000L) {
@@ -2417,7 +2455,7 @@ internal object CloudStreamMovieProviders {
             if (hints.isNotEmpty()) break
         }
 
-        hints.filterNot { it.isLowCam }.ifEmpty { hints }.take(6).map { h ->
+        hints.let { selectBalancedCandidateHints(it, maxTotal = 14, perResCap = 3) }.map { h ->
             async {
                 kotlinx.coroutines.withTimeoutOrNull(14000L) {
                     CloudStreamLinkExtractor.extractAny(
@@ -2435,7 +2473,7 @@ internal object CloudStreamMovieProviders {
 
     // ── Helper: build MovieStreamResult + attach OpenSubtitles ────────────────
 
-    private suspend fun buildResult(
+    internal suspend fun buildResult(
         serverId: String,
         tmdbId: Int,
         targetType: String,
@@ -2444,23 +2482,15 @@ internal object CloudStreamMovieProviders {
         title: String,
         imdbId: String,
         links: List<ExtractedVideoLink>,
-        nativeSubtitles: List<MovieSubtitle> = emptyList()
+        nativeSubtitles: List<MovieSubtitle> = emptyList(),
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult? = coroutineScope {
         val valid = links.filter { it.url.startsWith("http") }.distinctBy { it.url }
         if (valid.isEmpty()) return@coroutineScope null
 
         val preSorted = valid.sortedWith(
-            compareByDescending<ExtractedVideoLink> { it.resolutionNum }
-                .thenBy { hostPriority(it) }
-        )
-        val playable = CloudStreamLinkExtractor.filterPlayable(preSorted)
-        if (playable.isEmpty()) return@coroutineScope null
-
-        val sorted = playable.sortedWith(
-            compareByDescending<ExtractedVideoLink> { it.resolutionNum }
-                .thenBy { hostPriority(it) }
-                .thenBy { if (it.isSeekable) 0 else 1 }
-                .thenBy { it.responseMs }
+            compareBy<ExtractedVideoLink> { hostPriority(it) }
+                .thenByDescending { it.resolutionNum }
         )
 
         val subsDeferred = async {
@@ -2484,33 +2514,80 @@ internal object CloudStreamMovieProviders {
             }.getOrDefault(emptyList())
         }
 
-        val usedLabels = mutableMapOf<String, Int>()
-        val streams = sorted.map { link ->
-            val mirrorTag = mirrorShortTag(link)
-            val detailParts = listOfNotNull(
-                link.qualityLabel,
-                link.specTag.takeIf { it.isNotBlank() },
-                mirrorTag.takeIf { it.isNotBlank() && (sorted.size > 1 || link.specTag.isNotBlank()) }
-            )
-            val baseQual = detailParts.joinToString(" · ")
-            val seenCount = (usedLabels[baseQual] ?: 0) + 1
-            usedLabels[baseQual] = seenCount
-            val qualTag = if (seenCount > 1) "$baseQual #$seenCount" else baseQual
+        fun mapLinksToMovieStreams(list: List<ExtractedVideoLink>): List<MovieStream> {
+            val usedLabels = mutableMapOf<String, Int>()
+            return list.map { link ->
+                val mirrorTag = mirrorShortTag(link)
+                val detailParts = listOfNotNull(
+                    link.qualityLabel,
+                    link.specTag.takeIf { it.isNotBlank() },
+                    mirrorTag.takeIf { it.isNotBlank() && (list.size > 1 || link.specTag.isNotBlank()) }
+                )
+                val baseQual = detailParts.joinToString(" · ")
+                val seenCount = (usedLabels[baseQual] ?: 0) + 1
+                usedLabels[baseQual] = seenCount
+                val qualTag = if (seenCount > 1) "$baseQual #$seenCount" else baseQual
 
-            MovieStream(
-                quality = qualTag,
-                resolutionNum = link.resolutionNum,
-                format = link.format,
-                size = link.sizeBytes,
-                sizeLabel = link.sizeLabel,
-                streamUrl = link.url,
-                downloadUrl = link.url,
-                downloadFileName = "${title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_${link.resolutionNum}p.${if (link.format == "hls") "mp4" else link.format}",
-                headers = link.headers,
-                isSeekable = link.isSeekable
-            )
+                MovieStream(
+                    quality = qualTag,
+                    resolutionNum = link.resolutionNum,
+                    format = link.format,
+                    size = link.sizeBytes,
+                    sizeLabel = link.sizeLabel,
+                    streamUrl = link.url,
+                    downloadUrl = link.url,
+                    downloadFileName = "${title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_${link.resolutionNum}p.${if (link.format == "hls") "mp4" else link.format}",
+                    headers = link.headers,
+                    isSeekable = link.isSeekable
+                )
+            }
         }
 
+        // Progressive Two-Stage probing: emit fast Stage 1 playable source immediately while remaining mirrors verify
+        val playable = if (onPartialResult != null && preSorted.size > 3) {
+            val stage1Batch = preSorted.take(4)
+            val stage2Batch = preSorted.drop(4)
+            val stage1Playable = CloudStreamLinkExtractor.filterPlayable(stage1Batch)
+            if (stage1Playable.isNotEmpty()) {
+                val fastSorted = stage1Playable.sortedWith(
+                    compareByDescending<ExtractedVideoLink> { it.resolutionNum }
+                        .thenBy { hostPriority(it) }
+                        .thenBy { if (it.isSeekable) 0 else 1 }
+                        .thenBy { it.responseMs }
+                )
+                val fastStreams = mapLinksToMovieStreams(fastSorted)
+                val fastPrimary = pickOptimalAutoStream(fastStreams) ?: fastStreams.first()
+                onPartialResult(
+                    MovieStreamResult(
+                        success = true,
+                        server = serverId,
+                        title = title,
+                        streamUrl = fastPrimary.streamUrl,
+                        downloadUrl = fastPrimary.downloadUrl,
+                        quality = fastPrimary.quality,
+                        format = fastPrimary.format,
+                        streams = fastStreams,
+                        subtitles = nativeSubtitles.distinctBy { it.url },
+                        headers = fastPrimary.headers
+                    )
+                )
+            }
+            val stage2Playable = CloudStreamLinkExtractor.filterPlayable(stage2Batch)
+            (stage1Playable + stage2Playable).distinctBy { it.url }
+        } else {
+            CloudStreamLinkExtractor.filterPlayable(preSorted)
+        }
+
+        if (playable.isEmpty()) return@coroutineScope null
+
+        val sorted = playable.sortedWith(
+            compareByDescending<ExtractedVideoLink> { it.resolutionNum }
+                .thenBy { hostPriority(it) }
+                .thenBy { if (it.isSeekable) 0 else 1 }
+                .thenBy { it.responseMs }
+        )
+
+        val streams = mapLinksToMovieStreams(sorted)
         val primary = pickOptimalAutoStream(streams) ?: streams.first()
         val fetchedSubs = kotlinx.coroutines.withTimeoutOrNull(2500L) { subsDeferred.await() }.orEmpty()
         val subs = (nativeSubtitles + fetchedSubs).distinctBy { it.url }
@@ -2573,6 +2650,10 @@ internal object CloudStreamMovieProviders {
             l.contains("fastdlserver.") || l.contains("nexdrive.") ||
             l.contains("fastdl.") || l.contains("hdstream4u.") ||
             l.contains("hubstream.") || l.contains("vidhide") ||
+            l.contains("dood.") || l.contains("d000d.") || l.contains("d0o0d.") ||
+            l.contains("ds2play.") || l.contains("doood.") || l.contains("dooood.") ||
+            l.contains("doodstream.") || l.contains("gdmirrorbot.") || l.contains("techinmind.") ||
+            l.contains("wootly.") || l.contains("videostr.") || l.contains("streameeeeee.") ||
             l.contains("streamtape.") || l.contains("gofile.") ||
             l.contains("greenmount") || l.contains("greenmotors") ||
             l.contains("gadgetweb") || l.contains("hubcdn.") ||

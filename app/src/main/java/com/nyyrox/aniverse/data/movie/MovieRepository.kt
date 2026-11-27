@@ -404,12 +404,86 @@ object MovieRepository {
         "rogmovies" to "RogMovies"
     )
 
+    fun getDownloadDirectServers(id: Int = 0, type: String = "movie"): List<Pair<String, String>> {
+        val out = LinkedHashMap<String, Pair<String, String>>()
+        ANIME_TMDB_DIRECT_SERVERS.forEach { (k, label) ->
+            out[k.lowercase()] = k to label
+        }
+        if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getShowboxToken().isNotBlank()) {
+            out["showbox"] = "showbox" to "ShowBox (4K)"
+        }
+        registeredDynamicProviders()
+            .filter { it.isDirect }
+            .forEach { prov ->
+                val norm = prov.id.lowercase()
+                if (!out.containsKey(norm)) {
+                    out[norm] = prov.id to prov.label
+                }
+            }
+        return out.values.toList()
+    }
+
+    interface MovieStreamProvider {
+        val id: String
+        val label: String
+        val tags: List<String>
+        val isDirect: Boolean
+        fun buildEmbedUrl(id: Int, type: String, season: Int, episode: Int): String = ""
+        suspend fun resolve(
+            id: Int,
+            type: String,
+            season: Int,
+            episode: Int,
+            title: String?,
+            year: String?,
+            dubId: String?,
+            imdbId: String?,
+            onPartialResult: ((MovieStreamResult) -> Unit)? = null
+        ): MovieStreamResult?
+    }
+
+    private fun registeredDynamicProviders(): List<MovieStreamProvider> {
+        val installed = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders()
+        return installed.map { ext ->
+            object : MovieStreamProvider {
+                override val id: String = ext.serverId
+                override val label: String = ext.name
+                override val tags: List<String> = listOfNotNull(
+                    ext.kind.badge,
+                    ext.version.takeIf { it.isNotBlank() }?.let { "v$it" }
+                )
+                override val isDirect: Boolean = true
+                override suspend fun resolve(
+                    id: Int,
+                    type: String,
+                    season: Int,
+                    episode: Int,
+                    title: String?,
+                    year: String?,
+                    dubId: String?,
+                    imdbId: String?,
+                    onPartialResult: ((MovieStreamResult) -> Unit)?
+                ): MovieStreamResult? {
+                    return when (ext.kind) {
+                        com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON ->
+                            StremioAddonAdapter.resolveStreams(ext, id, type, season, episode, title, imdbId, onPartialResult)
+                        com.nyyrox.aniverse.data.config.ExtensionKind.JS_MOVIE_PROVIDER ->
+                            com.nyyrox.aniverse.data.config.ZenkaiJsEngine.resolveMovieStreams(ext, id, type, season, episode, title, imdbId, onPartialResult)
+                        com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN -> null
+                    }
+                }
+            }
+        }
+    }
+
     fun isTmdbDirectServerId(serverId: String?): Boolean {
         val norm = serverId?.lowercase()?.trim().orEmpty()
-        return norm in setOf(
-            "moviebox", "uhdmovies", "4khdhub", "streamplay", "vaplayer",
-            "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "bollyflix", "rogmovies", "showbox"
-        )
+        if (norm in setOf(
+                "moviebox", "uhdmovies", "4khdhub", "streamplay", "vaplayer",
+                "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "bollyflix", "rogmovies", "showbox"
+            )
+        ) return true
+        return com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm) != null
     }
 
     suspend fun resolveAnimeTmdbTarget(
@@ -434,7 +508,19 @@ object MovieRepository {
         val vidcoreBase = pluginMgr.getEffectiveBaseUrl("vidcore") ?: "https://vidcore.io"
         val vidfastBase = pluginMgr.getEffectiveBaseUrl("vidfast") ?: "https://vidfast.vc"
 
+        val dynamicServers = registeredDynamicProviders().map { prov ->
+            MovieServerOption(
+                id = prov.id,
+                label = prov.label,
+                tags = prov.tags,
+                isDirect = prov.isDirect,
+                embedUrl = prov.buildEmbedUrl(id, type, season, episode)
+            )
+        }
+
         val all = buildList {
+            // Dynamic Layer 2 (QuickJS) & Layer 3 (Stremio HTTP) providers
+            addAll(dynamicServers)
             add(
                 MovieServerOption(
                     id = "moviebox",
@@ -622,11 +708,8 @@ object MovieRepository {
     }
 
     /**
-     * Resolves direct movie/series streams across native providers:
-     * - "moviebox": MovieBoxResolver -> zenkaii worker -> IMDb JSON cascade fallback
-     * - Dedicated CloudStream resolvers: uhdmovies, 4khdhub, streamplay, vaplayer, hdhub4u,
-     *   moviesdrive, moviesmod, dudefilms, bollyflix, rogmovies, showbox
-     * - Hybrid AES/API decryptors (vidlink, vidfast, vidcore, vidzee) with caller fallback to WebView sniffer.
+     * Resolves direct movie/series streams across native providers, Layer 2 QuickJS plugins,
+     * Layer 3 Stremio HTTP addons, and hybrid AES/HTTP embed decryptors with progressive Stage 1 -> Stage 2 emission.
      */
     suspend fun fetchMovieStream(
         id: Int,
@@ -637,9 +720,26 @@ object MovieRepository {
         year: String? = null,
         dubId: String? = null,
         imdbId: String? = null,
-        serverId: String = "moviebox"
+        serverId: String = "moviebox",
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val targetServer = serverId.lowercase()
+
+        // 0. Dynamic Layer 2 (QuickJS) & Layer 3 (Stremio HTTP) providers
+        registeredDynamicProviders().firstOrNull { it.id.equals(targetServer, ignoreCase = true) }?.let { dyn ->
+            val dynRes = runCatching {
+                dyn.resolve(id, type, season, episode, title, year, dubId, imdbId, onPartialResult)
+            }.getOrNull()
+            return@withContext dynRes ?: MovieStreamResult(
+                success = false,
+                server = dyn.label,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "Auto",
+                error = "${dyn.label} returned no playable streams for this title."
+            )
+        }
+
         val directProviders = setOf(
             "uhdmovies", "4khdhub", "streamplay", "vaplayer",
             "hdhub4u", "moviesdrive", "moviesmod", "dudefilms",
@@ -655,7 +755,8 @@ object MovieRepository {
                     episode = episode,
                     title = title,
                     imdbId = imdbId,
-                    year = year
+                    year = year,
+                    onPartialResult = onPartialResult
                 )
             }.getOrNull()
             return@withContext direct ?: MovieStreamResult(

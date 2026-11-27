@@ -1,0 +1,851 @@
+package com.nyyrox.aniverse.data.config
+
+import com.dokar.quickjs.binding.asyncFunction
+import com.dokar.quickjs.binding.define
+import com.dokar.quickjs.binding.function
+import com.dokar.quickjs.quickJs
+import java.util.Base64
+import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
+import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
+import com.nyyrox.aniverse.data.movie.ExtractedVideoLink
+import com.nyyrox.aniverse.data.movie.MovieStreamResult
+import com.nyyrox.aniverse.data.movie.MovieSubtitle
+import com.nyyrox.aniverse.data.novel.NovelChapter
+import com.nyyrox.aniverse.data.novel.NovelChapterContent
+import com.nyyrox.aniverse.data.novel.NovelDetail
+import com.nyyrox.aniverse.data.novel.NovelItem
+import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
+import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Layer 2 Sandboxed QuickJS Plugin Runtime & Zenkai Bridge.
+ *
+ * Executes hot-updatable `.js` plugins without APK rebuilds or DEX fragility:
+ * - Video / Series plugins (`getStreams` / Nuvio-style JS providers)
+ * - Novel / Light Novel plugins (`popularNovels`, `searchNovels`, `parseNovel`, `parseChapter` / LNReader-style JS plugins)
+ *
+ * Bridge APIs exposed inside QuickJS:
+ * - `fetch(url, options)` / `zenkaiHost.httpRequest(method, url, body, headersJson)`
+ * - `cheerio.load(html)` / `zenkaiHost.jsoupSelect(html, css, attr)`
+ * - `btoa` / `atob` / `zenkaiHost.b64Encode` / `zenkaiHost.b64Decode` / `zenkaiHost.sha256`
+ * - `zenkaiHost.aesDecryptCbc` / `zenkaiHost.aesDecryptGcm`
+ * - `zenkaiHost.extractHost(url, referer)` (delegates directly to [CloudStreamLinkExtractor.extractAny])
+ * - `zenkaiHost.multiDecrypt(endpoint, text)`
+ */
+object ZenkaiJsEngine {
+
+    private const val CHROME_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+
+    private val jsCookieStore = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
+
+    private val jsHttpClient = ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .cookieJar(object : okhttp3.CookieJar {
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                val existing = jsCookieStore.computeIfAbsent(url.host) { java.util.Collections.synchronizedList(mutableListOf()) }
+                synchronized(existing) {
+                    cookies.forEach { c ->
+                        existing.removeAll { it.name == c.name && it.path == c.path }
+                        existing.add(c)
+                    }
+                }
+            }
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+                val now = System.currentTimeMillis()
+                val existing = jsCookieStore[url.host] ?: return emptyList()
+                return synchronized(existing) {
+                    existing.removeAll { it.expiresAt < now }
+                    existing.filter { it.matches(url) }
+                }
+            }
+        })
+        .build()
+
+    data class InferredJsMetadata(
+        val id: String,
+        val name: String,
+        val version: String,
+        val kind: ExtensionKind,
+        val description: String = ""
+    )
+
+    fun inferJsPluginMetadata(scriptCode: String, sourceUrl: String = ""): InferredJsMetadata {
+        fun metaTag(tag: String): String? = Regex("""//\s*@$tag\s+([^\r\n]+)""", RegexOption.IGNORE_CASE)
+            .find(scriptCode)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+
+        fun propStr(key: String): String? = Regex("""\b$key\s*[:=]\s*["'`]([^"'`\r\n]+)["'`]""")
+            .find(scriptCode)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+
+        val fileNameHint = sourceUrl.substringBefore("?").substringAfterLast("/").substringBeforeLast(".")
+            .replace(Regex("""[_-]+"""), " ").trim()
+        val rawName = metaTag("name") ?: propStr("name") ?: fileNameHint.ifBlank { "Custom JS Plugin" }
+        val rawId = (metaTag("id") ?: propStr("id") ?: rawName)
+            .lowercase()
+            .replace(Regex("""[^a-z0-9_]+"""), "_")
+            .trim('_')
+            .ifBlank { "js_plugin" }
+        val version = metaTag("version") ?: propStr("version") ?: "1.0.0"
+        val description = metaTag("description") ?: propStr("site") ?: ""
+
+        val explicitKind = metaTag("kind")?.lowercase().orEmpty()
+        val isNovel = explicitKind.contains("novel") ||
+            Regex("""\b(?:popularNovels|searchNovels|parseNovel|parseChapter)\b""").containsMatchIn(scriptCode)
+        val kind = if (isNovel) ExtensionKind.JS_NOVEL_PLUGIN else ExtensionKind.JS_MOVIE_PROVIDER
+
+        return InferredJsMetadata(
+            id = rawId,
+            name = rawName,
+            version = version,
+            kind = kind,
+            description = description
+        )
+    }
+
+    private fun normalizeEsModuleSyntax(scriptCode: String): String {
+        var s = scriptCode.trim()
+        // Support simple & compiled ESM syntax inside classic script evaluation
+        s = s.replace(Regex("""(?m)^\s*import\s+cheerio\s+from\s+["']cheerio["'];?\s*$"""), "")
+        s = s.replace(Regex("""(?m)^\s*import\s+\*\s+as\s+cheerio\s+from\s+["']cheerio["'];?\s*$"""), "")
+        s = s.replace(Regex("""(?m)^\s*export\s+default\s+"""), "module.exports = ")
+        s = s.replace(Regex("""(?m)^\s*export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)""")) { mr ->
+            val asyncPrefix = if (mr.value.contains("async")) "async " else ""
+            val fnName = mr.groupValues[1]
+            "exports.$fnName = ${asyncPrefix}function $fnName"
+        }
+        s = s.replace(Regex("""(?m)^\s*export\s+(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*="""), "exports.$1 =")
+        s = s.replace(Regex("""(?m)^\s*export\s*\{([^}]+)\}\s*;?""")) { mr ->
+            mr.groupValues[1].split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("\n") { item ->
+                    val parts = item.split(Regex("""\s+as\s+"""))
+                    val local = parts.first().trim()
+                    val exported = parts.last().trim()
+                    if (exported == "default") "module.exports = $local;" else "exports.$exported = $local;"
+                }
+        }
+        return s
+    }
+
+    private val JS_BRIDGE_PRELUDE = """
+        var global = globalThis;
+        var module = { exports: {} };
+        var exports = module.exports;
+        if (typeof console === 'undefined') {
+            var console = { log: function(){}, warn: function(){}, error: function(){} };
+        }
+        function require(mod) {
+            if (String(mod || '').indexOf('cheerio') !== -1) return cheerio;
+            return {};
+        }
+        function __zenkaiResolveTarget() {
+            var exp = (module && module.exports) || exports;
+            if (exp && exp.__esModule && exp.default !== undefined) return exp.default;
+            return (exp && exp.default) || (exports && exports.default) || exp || {};
+        }
+        function btoa(str) { return zenkaiHost.b64Encode(String(str)); }
+        function atob(str) { return zenkaiHost.b64Decode(String(str)); }
+        function httpGet(url, headers) {
+            return zenkaiHost.httpRequest("GET", String(url), "", headers ? JSON.stringify(headers) : "{}")
+                .then(function(raw) {
+                    var res = JSON.parse(raw || "{}");
+                    return res.body || "";
+                });
+        }
+        function httpPost(url, body, headers) {
+            var bStr = typeof body === "string" ? body : JSON.stringify(body || {});
+            return zenkaiHost.httpRequest("POST", String(url), bStr, headers ? JSON.stringify(headers) : "{}")
+                .then(function(raw) {
+                    var res = JSON.parse(raw || "{}");
+                    return res.body || "";
+                });
+        }
+        function fetch(url, init) {
+            var opts = init || {};
+            var method = (opts.method || "GET").toUpperCase();
+            var hdrs = opts.headers ? JSON.stringify(opts.headers) : "{}";
+            var body = opts.body ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body)) : "";
+            return zenkaiHost.httpRequest(method, String(url), body, hdrs).then(function(raw) {
+                var res = JSON.parse(raw || "{}");
+                var bodyStr = String(res.body || "");
+                return {
+                    ok: !!res.ok,
+                    status: Number(res.status || 0),
+                    url: String(res.url || url),
+                    text: function() { return Promise.resolve(bodyStr); },
+                    json: function() { return Promise.resolve(JSON.parse(bodyStr || "{}")); }
+                };
+            });
+        }
+        function jsoupSelect(html, selector, attrName) {
+            return JSON.parse(zenkaiHost.jsoupSelect(String(html || ""), String(selector || ""), attrName ? String(attrName) : ""));
+        }
+        function sha256(str) { return zenkaiHost.sha256(String(str)); }
+        function aesDecrypt(b64Data, key, iv) {
+            return zenkaiHost.aesDecryptCbc(String(b64Data || ""), String(key || ""), String(iv || ""));
+        }
+        function aesGcmDecrypt(b64Data, key, iv) {
+            return zenkaiHost.aesDecryptGcm(String(b64Data || ""), String(key || ""), String(iv || ""));
+        }
+        function extractHost(url, referer) {
+            return zenkaiHost.extractHost(String(url || ""), String(referer || ""))
+                .then(function(raw) { return JSON.parse(raw || "[]"); });
+        }
+        function multiDecrypt(endpoint, text) {
+            return zenkaiHost.multiDecrypt(String(endpoint || ""), String(text || ""));
+        }
+        var cheerio = {
+            load: function(htmlStr) {
+                var docHtml = String(htmlStr || "");
+                function wrap(items) {
+                    var arr = Array.isArray(items) ? items : [];
+                    var api = {
+                        length: arr.length,
+                        first: function() { return wrap(arr.length ? [arr[0]] : []); },
+                        last: function() { return wrap(arr.length ? [arr[arr.length - 1]] : []); },
+                        eq: function(idx) { return wrap(arr[idx] ? [arr[idx]] : []); },
+                        get: function(idx) { return idx === undefined ? arr : arr[idx]; },
+                        text: function() { return arr.map(function(x) { return x.text || ""; }).join(" ").trim(); },
+                        html: function() { return arr.length ? (arr[0].html || "") : ""; },
+                        attr: function(name) {
+                            if (!arr.length) return "";
+                            var attrs = arr[0].attrs || {};
+                            return attrs[name] || attrs[name.toLowerCase()] || "";
+                        },
+                        hasClass: function(cls) {
+                            if (!arr.length) return false;
+                            var c = String((arr[0].attrs && arr[0].attrs["class"]) || "");
+                            return c.split(/\s+/).indexOf(String(cls || "")) !== -1;
+                        },
+                        remove: function() {
+                            for (var i = 0; i < arr.length; i++) {
+                                var oHtml = arr[i].outerHtml || "";
+                                if (oHtml) docHtml = docHtml.split(oHtml).join("");
+                            }
+                            return api;
+                        },
+                        find: function(subSel) {
+                            var subHtml = arr.map(function(x) { return x.outerHtml || x.html || ""; }).join("\n");
+                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(subHtml, String(subSel || ""), "")));
+                        },
+                        children: function(subSel) {
+                            var innerHtml = arr.map(function(x) { return x.html || ""; }).join("\n");
+                            var sel = subSel
+                                ? String(subSel).split(",").map(function(p) { return "body > " + p.trim(); }).filter(Boolean).join(", ")
+                                : "body > *";
+                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(innerHtml, sel || "body > *", "")));
+                        },
+                        filter: function(subSel) {
+                            var subHtml = arr.map(function(x) { return x.outerHtml || ""; }).join("\n");
+                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(subHtml, String(subSel || "*"), "")));
+                        },
+                        next: function() {
+                            return wrap([]);
+                        },
+                        prev: function() {
+                            return wrap([]);
+                        },
+                        siblings: function() {
+                            return wrap([]);
+                        },
+                        parent: function() {
+                            return api;
+                        },
+                        each: function(cb) {
+                            for (var i = 0; i < arr.length; i++) cb.call(arr[i], i, arr[i]);
+                            return api;
+                        },
+                        map: function(cb) {
+                            var out = [];
+                            for (var i = 0; i < arr.length; i++) out.push(cb.call(arr[i], i, arr[i]));
+                            return { get: function() { return out; }, toArray: function() { return out; } };
+                        },
+                        toArray: function() { return arr; }
+                    };
+                    return api;
+                }
+                return function(selectorOrItem) {
+                    if (typeof selectorOrItem === "object" && selectorOrItem !== null && selectorOrItem.html !== undefined) {
+                        return wrap([selectorOrItem]);
+                    }
+                    return wrap(JSON.parse(zenkaiHost.jsoupSelect(docHtml, String(selectorOrItem || ""), "")));
+                };
+            }
+        };
+    """.trimIndent()
+
+    private suspend fun executeQuickJsScript(
+        pluginId: String = "",
+        baseUrlHint: String = "",
+        scriptCode: String,
+        invocationJs: String,
+        timeoutMs: Long = 16_000L
+    ): String? = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(timeoutMs) {
+            runCatching {
+                quickJs {
+                    define("zenkaiHost") {
+                        asyncFunction("httpRequest") { args ->
+                            val method = (args.getOrNull(0) as? String ?: "GET").uppercase()
+                            val rawUrl = (args.getOrNull(1) as? String ?: "").trim()
+                            val url = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+                            val body = args.getOrNull(2) as? String ?: ""
+                            val hdrRaw = args.getOrNull(3) as? String ?: "{}"
+                            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                                return@asyncFunction JSONObject().put("ok", false).put("status", 0).put("body", "").toString()
+                            }
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val hObj = runCatching { JSONObject(hdrRaw) }.getOrDefault(JSONObject())
+                                    val builder = Request.Builder().url(url).header("User-Agent", CHROME_UA)
+                                    val keys = hObj.keys()
+                                    while (keys.hasNext()) {
+                                        val k = keys.next()
+                                        builder.header(k, hObj.optString(k))
+                                    }
+                                    if (method == "POST" || method == "PUT") {
+                                        val cType = hObj.optString("Content-Type").ifBlank { "application/json; charset=utf-8" }
+                                        builder.method(method, body.toRequestBody(cType.toMediaType()))
+                                    }
+                                    jsHttpClient.newCall(builder.build()).execute().use { resp ->
+                                        val maxBytes = 4L * 1024L * 1024L
+                                        val bodyStr = runCatching {
+                                            val src = resp.body.source()
+                                            src.request(maxBytes)
+                                            val avail = minOf(src.buffer.size, maxBytes)
+                                            src.buffer.clone().readString(avail, Charsets.UTF_8)
+                                        }.getOrDefault("")
+                                        JSONObject().apply {
+                                            put("ok", resp.isSuccessful)
+                                            put("status", resp.code)
+                                            put("url", resp.request.url.toString())
+                                            put("body", bodyStr)
+                                        }.toString()
+                                    }
+                                }.getOrElse {
+                                    JSONObject().put("ok", false).put("status", 0).put("body", "").toString()
+                                }
+                            }
+                        }
+
+                        function("jsoupSelect") { args ->
+                            val html = args.getOrNull(0) as? String ?: ""
+                            val selector = args.getOrNull(1) as? String ?: ""
+                            val attrName = args.getOrNull(2) as? String ?: ""
+                            val arr = JSONArray()
+                            if (html.isNotBlank() && selector.isNotBlank()) {
+                                runCatching {
+                                    val doc = Jsoup.parse(html)
+                                    doc.select(selector).forEach { el ->
+                                        val attrsObj = JSONObject()
+                                        el.attributes().forEach { a -> attrsObj.put(a.key, a.value) }
+                                        arr.put(JSONObject().apply {
+                                            put("text", el.text())
+                                            put("html", el.html())
+                                            put("outerHtml", el.outerHtml())
+                                            put("attrs", attrsObj)
+                                            if (attrName.isNotBlank()) {
+                                                put("attr", el.attr(attrName))
+                                            }
+                                        })
+                                    }
+                                }
+                            }
+                            arr.toString()
+                        }
+
+                        function("b64Encode") { args ->
+                            val input = args.getOrNull(0) as? String ?: ""
+                            Base64.getEncoder().encodeToString(input.toByteArray(Charsets.UTF_8))
+                        }
+
+                        function("b64Decode") { args ->
+                            val input = args.getOrNull(0) as? String ?: ""
+                            runCatching {
+                                val normalized = input.trim().replace("-", "+").replace("_", "/")
+                                val padLen = (4 - (normalized.length % 4)) % 4
+                                val padded = normalized + "=".repeat(padLen)
+                                String(Base64.getMimeDecoder().decode(padded), Charsets.UTF_8)
+                            }.getOrDefault("")
+                        }
+
+                        function("sha256") { args ->
+                            val input = args.getOrNull(0) as? String ?: ""
+                            MessageDigest.getInstance("SHA-256")
+                                .digest(input.toByteArray(Charsets.UTF_8))
+                                .joinToString("") { "%02x".format(it) }
+                        }
+
+                        function("aesDecryptCbc") { args ->
+                            val b64 = args.getOrNull(0) as? String ?: ""
+                            val keyStr = args.getOrNull(1) as? String ?: ""
+                            val ivStr = args.getOrNull(2) as? String ?: ""
+                            runCatching {
+                                val keyBytes = decodeKeyOrUtf8(keyStr)
+                                val ivBytes = decodeKeyOrUtf8(ivStr, 16)
+                                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+                                String(cipher.doFinal(Base64.getMimeDecoder().decode(b64.trim())), Charsets.UTF_8)
+                            }.getOrDefault("")
+                        }
+
+                        function("aesDecryptGcm") { args ->
+                            val b64 = args.getOrNull(0) as? String ?: ""
+                            val keyStr = args.getOrNull(1) as? String ?: ""
+                            val ivStr = args.getOrNull(2) as? String ?: ""
+                            runCatching {
+                                val keyBytes = decodeKeyOrUtf8(keyStr)
+                                val ivBytes = decodeKeyOrUtf8(ivStr, 12)
+                                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, ivBytes))
+                                String(cipher.doFinal(Base64.getMimeDecoder().decode(b64.trim())), Charsets.UTF_8)
+                            }.getOrDefault("")
+                        }
+
+                        asyncFunction("extractHost") { args ->
+                            val targetUrl = args.getOrNull(0) as? String ?: ""
+                            val referer = args.getOrNull(1) as? String ?: ""
+                            val extracted = withContext(Dispatchers.IO) {
+                                withTimeoutOrNull(12_000L) {
+                                    CloudStreamLinkExtractor.extractAny("JSPlugin", targetUrl, referer)
+                                }.orEmpty()
+                            }
+                            val arr = JSONArray()
+                            extracted.forEach { link ->
+                                arr.put(JSONObject().apply {
+                                    put("url", link.url)
+                                    put("label", link.label)
+                                    put("quality", link.qualityLabel)
+                                    put("resolutionNum", link.resolutionNum)
+                                    put("format", link.format)
+                                    put("headers", JSONObject(link.headers))
+                                    link.sizeBytes?.let { put("size", it) }
+                                    link.sizeLabel?.let { put("sizeLabel", it) }
+                                    put("specTag", link.specTag)
+                                })
+                            }
+                            arr.toString()
+                        }
+
+                        asyncFunction("multiDecrypt") { args ->
+                            val endpoint = (args.getOrNull(0) as? String ?: "").trimStart('/')
+                            val text = args.getOrNull(1) as? String ?: ""
+                            val base = ZenkaiPluginManager.getMultiDecryptApiBase().trimEnd('/')
+                            val reqUrl = "$base/$endpoint?text=${URLEncoder.encode(text, "UTF-8")}"
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val req = Request.Builder().url(reqUrl).header("User-Agent", CHROME_UA).build()
+                                    jsHttpClient.newCall(req).execute().use { resp ->
+                                        if (resp.isSuccessful) resp.body.string() else ""
+                                    }
+                                }.getOrDefault("")
+                            }
+                        }
+
+                        function("getSetting") { args ->
+                            when ((args.getOrNull(0) as? String ?: "").lowercase()) {
+                                "showboxtoken" -> ZenkaiPluginManager.getShowboxToken()
+                                "wyziesubskey" -> ZenkaiPluginManager.getWyzieSubsKey()
+                                "multidecryptapibase" -> ZenkaiPluginManager.getMultiDecryptApiBase()
+                                "pluginbaseurl" -> baseUrlHint
+                                "pluginid" -> pluginId
+                                else -> ""
+                            }
+                        }
+                    }
+
+                    val normalizedScript = normalizeEsModuleSyntax(scriptCode)
+                    val fullJs = """
+                        $JS_BRIDGE_PRELUDE
+                        $normalizedScript
+                        $invocationJs
+                    """.trimIndent()
+                    evaluate<String>(fullJs)
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun decodeKeyOrUtf8(raw: String, expectedLen: Int? = null): ByteArray {
+        val trim = raw.trim()
+        val bytes = when {
+            trim.matches(Regex("""^[0-9a-fA-F]+$""")) && trim.length in setOf(24, 32, 48, 64) ->
+                trim.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            else -> trim.toByteArray(Charsets.UTF_8)
+        }
+        return if (expectedLen != null && bytes.size > expectedLen) {
+            bytes.copyOf(expectedLen)
+        } else {
+            bytes
+        }
+    }
+
+    // ── Video / Series JS Plugin Execution ────────────────────────────────────
+
+    internal suspend fun evaluateJsMovieStreams(
+        scriptCode: String,
+        pluginName: String,
+        tmdbId: Int,
+        type: String,
+        season: Int = 1,
+        episode: Int = 1,
+        imdbId: String? = null,
+        title: String? = null,
+        pluginId: String = ""
+    ): Pair<List<ExtractedVideoLink>, List<MovieSubtitle>> {
+        val normType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) "tv" else "movie"
+        val argsJson = JSONObject().apply {
+            put("tmdbId", tmdbId)
+            put("mediaType", normType)
+            put("type", normType)
+            put("season", season)
+            put("episode", episode)
+            put("imdbId", imdbId.orEmpty())
+            put("title", title.orEmpty())
+        }.toString()
+
+        val callJs = """
+            (async function() {
+                var ctx = $argsJson;
+                var expDef = (module.exports && module.exports.default) || exports.default || null;
+                var fn = (typeof module.exports === 'function' ? module.exports : null)
+                    || (module.exports && typeof module.exports.getStreams === 'function' ? module.exports.getStreams : null)
+                    || (typeof exports.getStreams === 'function' ? exports.getStreams : null)
+                    || (typeof expDef === 'function' ? expDef : null)
+                    || (expDef && typeof expDef.getStreams === 'function' ? expDef.getStreams : null)
+                    || (typeof getStreams === 'function' ? getStreams : null);
+                if (!fn) return JSON.stringify({ streams: [], subtitles: [] });
+                var res = fn.length <= 1
+                    ? await fn(ctx)
+                    : await fn(ctx.tmdbId, ctx.mediaType, ctx.season, ctx.episode, ctx.imdbId, ctx.title);
+                if (Array.isArray(res)) return JSON.stringify({ streams: res, subtitles: [] });
+                if (res && typeof res === 'object') return JSON.stringify({ streams: res.streams || (res.url ? [res] : []), subtitles: res.subtitles || [] });
+                return JSON.stringify({ streams: [], subtitles: [] });
+            })();
+        """.trimIndent()
+
+        val rawOut = executeQuickJsScript(pluginId = pluginId, scriptCode = scriptCode, invocationJs = callJs)
+            ?: return emptyList<ExtractedVideoLink>() to emptyList()
+        val root = runCatching { JSONObject(rawOut) }.getOrNull()
+            ?: return emptyList<ExtractedVideoLink>() to emptyList()
+
+        val subsOut = mutableListOf<MovieSubtitle>()
+        root.optJSONArray("subtitles")?.let { sArr ->
+            for (i in 0 until sArr.length()) {
+                val so = sArr.optJSONObject(i) ?: continue
+                val su = so.optString("url").trim()
+                if (!su.startsWith("http")) continue
+                val lang = so.optString("language").ifBlank { so.optString("lang", "English") }
+                subsOut += MovieSubtitle(
+                    id = so.optString("id").ifBlank { "js_sub_$i" },
+                    label = so.optString("label").ifBlank { SubtitleRepository.normalizeLanguage(lang) },
+                    language = SubtitleRepository.normalizeLanguage(lang),
+                    url = su,
+                    source = pluginName
+                )
+            }
+        }
+
+        val sArr = root.optJSONArray("streams") ?: return emptyList<ExtractedVideoLink>() to subsOut
+        val directLinks = mutableListOf<ExtractedVideoLink>()
+        val hostCandidates = mutableListOf<Triple<String, Int, String>>()
+
+        for (i in 0 until sArr.length()) {
+            val so = sArr.optJSONObject(i) ?: continue
+            val u = so.optString("url").ifBlank { so.optString("stream") }.ifBlank { so.optString("file") }.trim()
+            if (!u.startsWith("http")) continue
+
+            val qualityStr = so.optString("quality").ifBlank { so.optString("name") }.ifBlank { so.optString("title") }
+            val resNum = (so.optInt("resolutionNum", 0).takeIf { it > 0 })
+                ?: CloudStreamLinkExtractor.parseResolutionOrNull("$qualityStr $u")
+                ?: 1080
+            val spec = so.optString("specTag").ifBlank { CloudStreamLinkExtractor.extractSpecTag("$qualityStr ${so.optString("title")}") }
+            val sz = so.optLong("size", 0L).takeIf { it > 0L } ?: CloudStreamLinkExtractor.extractBytesParam(u)
+            val szLabel = so.optString("sizeLabel").takeIf { it.isNotBlank() } ?: sz?.let { CloudStreamLinkExtractor.formatBytes(it) }
+
+            val hdrs = linkedMapOf<String, String>()
+            so.optJSONObject("headers")?.let { ho ->
+                val ks = ho.keys()
+                while (ks.hasNext()) {
+                    val k = ks.next()
+                    val v = ho.optString(k).trim()
+                    if (v.isNotBlank()) hdrs[k] = v
+                }
+            }
+
+            so.optJSONArray("subtitles")?.let { itemSubs ->
+                for (j in 0 until itemSubs.length()) {
+                    val subO = itemSubs.optJSONObject(j) ?: continue
+                    val su = subO.optString("url").trim()
+                    if (!su.startsWith("http")) continue
+                    val l = subO.optString("lang").ifBlank { subO.optString("language", "English") }
+                    subsOut += MovieSubtitle("js_s_${i}_$j", SubtitleRepository.normalizeLanguage(l), SubtitleRepository.normalizeLanguage(l), su, source = pluginName)
+                }
+            }
+
+            val lowNoQ = u.lowercase().substringBefore("?")
+            val isDirectMedia = lowNoQ.endsWith(".m3u8") || lowNoQ.endsWith(".mp4") || lowNoQ.endsWith(".mkv")
+            if (!isDirectMedia && CloudStreamMovieProviders.isSupportedHostUrl(u)) {
+                hostCandidates += Triple(u, resNum, spec)
+            } else {
+                val fmt = when {
+                    so.optString("format").equals("hls", true) || u.contains(".m3u8", true) -> "hls"
+                    so.optString("format").equals("mkv", true) || u.contains(".mkv", true) -> "mkv"
+                    else -> "mp4"
+                }
+                directLinks += ExtractedVideoLink(
+                    source = pluginName,
+                    label = so.optString("label").ifBlank { "$pluginName · ${CloudStreamLinkExtractor.formatQualityLabel(resNum)}" },
+                    url = u,
+                    qualityLabel = CloudStreamLinkExtractor.formatQualityLabel(resNum),
+                    resolutionNum = resNum,
+                    format = fmt,
+                    headers = hdrs,
+                    isSeekable = true,
+                    sizeBytes = sz,
+                    sizeLabel = szLabel,
+                    specTag = spec
+                )
+            }
+        }
+
+        val extractedHosts = if (hostCandidates.isNotEmpty()) {
+            coroutineScope {
+                hostCandidates.take(6).map { (url, resHint, spHint) ->
+                    async {
+                        withTimeoutOrNull(12_000L) {
+                            CloudStreamLinkExtractor.extractAny(pluginName, url, resolutionHint = resHint, specHint = spHint)
+                        }.orEmpty()
+                    }
+                }.awaitAll().flatten()
+            }
+        } else emptyList()
+
+        return (directLinks + extractedHosts).distinctBy { it.url } to subsOut.distinctBy { it.url }
+    }
+
+    suspend fun resolveMovieStreams(
+        plugin: InstalledExtensionPlugin,
+        tmdbId: Int,
+        type: String,
+        season: Int = 1,
+        episode: Int = 1,
+        title: String? = null,
+        imdbId: String? = null,
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null
+    ): MovieStreamResult? {
+        if (plugin.scriptCode.isBlank()) return null
+        val (links, subs) = evaluateJsMovieStreams(
+            scriptCode = plugin.scriptCode,
+            pluginName = plugin.name,
+            tmdbId = tmdbId,
+            type = type,
+            season = season,
+            episode = episode,
+            imdbId = imdbId,
+            title = title,
+            pluginId = plugin.id
+        )
+        if (links.isEmpty()) return null
+        val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
+        return CloudStreamMovieProviders.buildResult(
+            serverId = plugin.serverId,
+            tmdbId = tmdbId,
+            targetType = targetType,
+            season = season,
+            episode = episode,
+            title = title ?: "Playing",
+            imdbId = imdbId.orEmpty(),
+            links = links,
+            nativeSubtitles = subs,
+            onPartialResult = onPartialResult
+        )
+    }
+
+    // ── Novel / LNReader JS Plugin Execution ──────────────────────────────────
+
+    private fun prefixNovelPath(pluginId: String, rawPath: String): String =
+        if (rawPath.startsWith("jsnov:")) rawPath else "jsnov:$pluginId::$rawPath"
+
+    fun parsePrefixedNovelPath(prefixed: String): Pair<String, String>? {
+        if (!prefixed.startsWith("jsnov:")) return null
+        val body = prefixed.removePrefix("jsnov:")
+        val idx = body.indexOf("::")
+        if (idx <= 0) return null
+        return body.substring(0, idx) to body.substring(idx + 2)
+    }
+
+    private fun mapJsNovelList(rawJson: String?, pluginId: String, sourceId: String): List<NovelItem> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<NovelItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name").ifBlank { o.optString("title") }.trim()
+            val path = o.optString("path").ifBlank { o.optString("url") }.ifBlank { o.optString("slug") }.trim()
+            if (name.isBlank() || path.isBlank()) continue
+            out += NovelItem(
+                slug = prefixNovelPath(pluginId, path),
+                title = name,
+                cover = o.optString("cover"),
+                stats = o.optString("author").takeIf { it.isNotBlank() },
+                rating = null,
+                source = sourceId
+            )
+        }
+        return out
+    }
+
+    suspend fun fetchPopularNovels(plugin: InstalledExtensionPlugin, page: Int = 1): List<NovelItem> {
+        if (plugin.scriptCode.isBlank()) return emptyList()
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.popularNovels === 'function' ? target.popularNovels.bind(target) : null)
+                    || (typeof popularNovels === 'function' ? popularNovels : null);
+                if (!fn) return '[]';
+                var list = await fn($page, {});
+                return JSON.stringify(Array.isArray(list) ? list : []);
+            })();
+        """.trimIndent()
+        val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
+        return mapJsNovelList(res, plugin.id, plugin.serverId)
+    }
+
+    suspend fun searchNovels(plugin: InstalledExtensionPlugin, query: String, page: Int = 1): List<NovelItem> {
+        if (plugin.scriptCode.isBlank()) return emptyList()
+        val qJson = JSONObject.quote(query)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.searchNovels === 'function' ? target.searchNovels.bind(target) : null)
+                    || (typeof searchNovels === 'function' ? searchNovels : null);
+                if (!fn) return '[]';
+                var list = await fn($qJson, $page);
+                return JSON.stringify(Array.isArray(list) ? list : []);
+            })();
+        """.trimIndent()
+        val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
+        return mapJsNovelList(res, plugin.id, plugin.serverId)
+    }
+
+    suspend fun fetchNovelDetailAndChapters(
+        plugin: InstalledExtensionPlugin,
+        novelPath: String
+    ): Pair<NovelDetail, List<NovelChapter>>? {
+        if (plugin.scriptCode.isBlank()) return null
+        val cleanPath = parsePrefixedNovelPath(novelPath)?.second ?: novelPath
+        val pJson = JSONObject.quote(cleanPath)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.parseNovel === 'function' ? target.parseNovel.bind(target) : null)
+                    || (target && typeof target.parseNovelAndChapters === 'function' ? target.parseNovelAndChapters.bind(target) : null)
+                    || (typeof parseNovel === 'function' ? parseNovel : null);
+                if (!fn) return '';
+                var d = await fn($pJson);
+                return d ? JSON.stringify(d) : '';
+            })();
+        """.trimIndent()
+        val raw = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val title = o.optString("name").ifBlank { o.optString("title") }.trim()
+        if (title.isBlank()) return null
+
+        val genres = mutableListOf<String>()
+        when (val gVal = o.opt("genres")) {
+            is JSONArray -> for (i in 0 until gVal.length()) gVal.optString(i).takeIf { it.isNotBlank() }?.let { genres += it }
+            is String -> gVal.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { genres += it }
+        }
+        val chs = mutableListOf<NovelChapter>()
+        o.optJSONArray("chapters")?.let { chArr ->
+            for (i in 0 until chArr.length()) {
+                val co = chArr.optJSONObject(i) ?: continue
+                val cTitle = co.optString("name").ifBlank { co.optString("title", "Chapter ${i + 1}") }.trim()
+                val cPath = co.optString("path").ifBlank { co.optString("url") }.trim()
+                if (cPath.isBlank()) continue
+                val chNumStr = co.optString("chapterNumber").trim().ifBlank {
+                    val d = co.optDouble("chapterNumber", (i + 1).toDouble())
+                    if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
+                }
+                chs += NovelChapter(
+                    slug = prefixNovelPath(plugin.id, cPath),
+                    title = cTitle,
+                    number = chNumStr,
+                    releaseTime = co.optString("releaseTime").takeIf { it.isNotBlank() }
+                )
+            }
+        }
+        val detail = NovelDetail(
+            slug = prefixNovelPath(plugin.id, cleanPath),
+            title = title,
+            cover = o.optString("cover"),
+            author = o.optString("author").takeIf { it.isNotBlank() },
+            status = o.optString("status").takeIf { it.isNotBlank() },
+            chaptersCount = chs.size.toString(),
+            genres = genres,
+            synopsis = o.optString("summary").ifBlank { o.optString("description") },
+            firstChapterSlug = chs.firstOrNull()?.slug,
+            source = plugin.serverId
+        )
+        return detail to chs
+    }
+
+    suspend fun fetchNovelChapterContent(
+        plugin: InstalledExtensionPlugin,
+        novelSlug: String,
+        chapterPath: String
+    ): NovelChapterContent? {
+        if (plugin.scriptCode.isBlank()) return null
+        val cleanPath = parsePrefixedNovelPath(chapterPath)?.second ?: chapterPath
+        val pJson = JSONObject.quote(cleanPath)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.parseChapter === 'function' ? target.parseChapter.bind(target) : null)
+                    || (typeof parseChapter === 'function' ? parseChapter : null);
+                if (!fn) return '';
+                var html = await fn($pJson);
+                return String(html || '');
+            })();
+        """.trimIndent()
+        val rawHtml = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val doc = Jsoup.parse(rawHtml)
+        doc.select("script, style, noscript").remove()
+        val paragraphs = doc.select("p, h1, h2, h3, h4, li, div")
+            .filter { el -> el.tagName() != "div" || el.selectFirst("p, h1, h2, h3, h4, li, div") == null }
+            .map { it.text().trim() }
+            .filter { it.isNotBlank() }
+            .ifEmpty { doc.text().split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() } }
+        if (paragraphs.isEmpty()) return null
+        return NovelChapterContent(
+            novelSlug = novelSlug,
+            chapterSlug = chapterPath,
+            title = cleanPath.substringAfterLast("/").replace("-", " ").ifBlank { "Chapter" },
+            paragraphs = paragraphs
+        )
+    }
+}

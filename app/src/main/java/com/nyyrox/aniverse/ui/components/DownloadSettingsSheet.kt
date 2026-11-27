@@ -77,11 +77,11 @@ import com.styropyr0.prismal.sources.PrismalGlassLayer
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 
-private val SheetBg = Color(0xFF0F131C)
-private val CardBg = Color(0xFF161B26)
+private val SheetBg = Color(0xFF09090B)
+private val CardBg = Color(0xFF111114)
 private val TextWhite = Color.White
-private val TextMuted = Color(0xFF94A3B8)
-private val TextSub = Color(0xFF64748B)
+private val TextMuted = Color(0xFF8E8E98)
+private val TextSub = Color(0xFF6B6B76)
 
 /**
  * Download settings sheet styled in clean, sleek monochrome matching the CinePlayer.

@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -84,9 +85,9 @@ import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
 import com.nyyrox.aniverse.util.UserPreferences
 import java.util.Locale
 
-private val Amoled = Color(0xFF0F131C)
-private val Muted = Color(0xFF94A3B8)
-private val Soft = Color(0xFFCBD5E1)
+private val Amoled = Color(0xFF09090B)
+private val Muted = Color(0xFF8E8E98)
+private val Soft = Color(0xFFD4D4DC)
 
 data class QualityOption(
     val id: String,
@@ -119,6 +120,7 @@ fun DownloadAnimeOptionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val storage = remember { StorageManager(context) }
+    val uiScope = androidx.compose.runtime.rememberCoroutineScope()
 
     val savedAudio = remember { storage.getLastDownloadAudio() }
     val savedQuality = remember { storage.getLastDownloadQuality() }
@@ -205,13 +207,14 @@ fun DownloadAnimeOptionsSheet(
 
         val tgt = animeTmdbTarget
         if (tgt != null) {
-            com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (idKey, label) ->
-                if (idKey == "moviebox" || !tgt.imdbId.isNullOrBlank()) {
-                    if (list.none { it.id.equals(idKey, ignoreCase = true) }) {
-                        list.add(Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true))
+            com.nyyrox.aniverse.data.movie.MovieRepository.getDownloadDirectServers(tgt.tmdbId, tgt.tmdbType)
+                .forEach { (idKey, label) ->
+                    if (idKey == "moviebox" || !tgt.imdbId.isNullOrBlank()) {
+                        if (list.none { it.id.equals(idKey, ignoreCase = true) }) {
+                            list.add(Provider(idKey, label, "https://zenkaii.pages.dev", "Direct", isDirectStream = true, isMultiAudio = true))
+                        }
                     }
                 }
-            }
         }
 
         list
@@ -253,9 +256,12 @@ fun DownloadAnimeOptionsSheet(
 
     LaunchedEffect(selectedProvider, selectedAudio, selectedMovieBoxDub, anime.id, episode, animeTmdbTarget) {
         isScanningQualities = true
+        val fetchProvId = selectedProvider.id
+        val fetchAudio = selectedAudio
+        val fetchMbDub = selectedMovieBoxDub
         withContext(Dispatchers.IO) {
             try {
-                if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id)) {
+                if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(fetchProvId)) {
                     val tgt = animeTmdbTarget ?: com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
                         anilistId = anime.id,
                         episode = episode,
@@ -263,20 +269,33 @@ fun DownloadAnimeOptionsSheet(
                         year = anime.seasonYear,
                         format = anime.format
                     )
-                    val isMovieBoxSrv = selectedProvider.id.equals("moviebox", ignoreCase = true)
-                    val res = if (tgt != null) {
-                        com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
-                            id = tgt.tmdbId,
-                            type = tgt.tmdbType,
-                            season = tgt.season,
-                            episode = tgt.episode,
-                            title = anime.title,
-                            year = anime.seasonYear?.toString(),
-                            dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(selectedMovieBoxDub) else null,
-                            serverId = selectedProvider.id,
-                            imdbId = tgt.imdbId
-                        )
-                    } else null
+                    val isMovieBoxSrv = fetchProvId.equals("moviebox", ignoreCase = true)
+                        val res = if (tgt != null) {
+                            com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                                id = tgt.tmdbId,
+                                type = tgt.tmdbType,
+                                season = tgt.season,
+                                episode = tgt.episode,
+                                title = anime.title,
+                                year = anime.seasonYear?.toString(),
+                                dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(fetchMbDub) else null,
+                                serverId = fetchProvId,
+                                imdbId = tgt.imdbId,
+                                onPartialResult = { partial ->
+                                    if (partial.streams.isNotEmpty()) {
+                                        val partialOpts = buildMovieQualityOptions(partial.streams, null)
+                                            .map { QualityOption(it.id, if (it.formatTag == "MKV") "${it.label} · MKV" else it.label, it.resolution, it.approxSize) }
+                                        if (partialOpts.isNotEmpty()) {
+                                            uiScope.launch(Dispatchers.Main) {
+                                                if (selectedProvider.id == fetchProvId && selectedAudio == fetchAudio) {
+                                                    scannedQualities = partialOpts
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        } else null
 
                     val targetStream = res?.streams?.firstOrNull()
                     val inspected = if (targetStream != null && targetStream.streamUrl.startsWith("http")) {
@@ -298,13 +317,12 @@ fun DownloadAnimeOptionsSheet(
                                     headers = firstHls.headers
                                 ).map { QualityOption(it.id, it.label, it.resolution, it.approxSize) }
                         } else {
-                            res.streams.map { s ->
-                                val resLabel = if ((s.resolutionNum ?: 0) >= 2160) "3840x2160"
-                                else if ((s.resolutionNum ?: 0) >= 1080) "1920x1080"
-                                else if ((s.resolutionNum ?: 0) >= 720) "1280x720"
-                                else "854x480"
-                                QualityOption(s.quality, s.quality, resLabel, s.sizeLabel ?: "~1.0 GB")
-                            }.distinctBy { it.id }
+                            buildMovieQualityOptions(res.streams, inspected).map { opt ->
+                                val tag = if (opt.formatTag == "MKV" || opt.specTag.isNotBlank()) {
+                                    listOfNotNull(opt.label, opt.formatTag.takeIf { it == "MKV" }).joinToString(" · ")
+                                } else opt.label
+                                QualityOption(opt.id, tag, opt.resolution, opt.approxSize)
+                            }
                         }
                     } else emptyList()
 
@@ -600,7 +618,7 @@ fun DownloadAnimeOptionsSheet(
                             if (containerTracks.size > 1) {
                                 Text(
                                     text = containerTracks.joinToString("  •  ") { "Track ${it.trackIndex}: ${it.label}" },
-                                    color = Color(0xFF86EFAC),
+                                    color = Soft,
                                     fontSize = 11.sp
                                 )
                             }
@@ -637,7 +655,7 @@ fun DownloadAnimeOptionsSheet(
                 if (animeHlsTracks.isNotEmpty()) {
                     Text(
                         text = "HLS tracks (${animeHlsTracks.size}) · click a track or All Audio",
-                        color = Color(0xFF86EFAC),
+                        color = Soft,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -679,7 +697,7 @@ fun DownloadAnimeOptionsSheet(
                     if (!com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) && containerTracks.size > 1) {
                         Text(
                             text = "Available audio in file: ${containerTracks.joinToString(" • ") { it.label }}",
-                            color = Color(0xFF86EFAC),
+                            color = Soft,
                             fontSize = 11.sp
                         )
                     }
@@ -707,7 +725,7 @@ fun DownloadAnimeOptionsSheet(
                             Text("Scanning server...", color = Muted, fontSize = 10.sp)
                         }
                     } else if (scannedQualities.isNotEmpty()) {
-                        Text("Verified available", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Verified available", color = Soft, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -852,7 +870,7 @@ fun DownloadAnimeOptionsSheet(
             }
             Text(
                 text = "Saving to: $saveDestLabel",
-                color = if (storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC || defaultTree != null) Color(0xFF86EFAC) else Muted,
+                color = Muted,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
@@ -963,7 +981,7 @@ internal fun CaptionLanguageSelectorSection(
             } else if (groupedByLang.isNotEmpty()) {
                 Text(
                     text = "${availableSubtitles.distinctBy { it.url }.size} found",
-                    color = Color(0xFF4ADE80),
+                    color = Soft,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1028,7 +1046,7 @@ internal fun CaptionLanguageSelectorSection(
                 matchingCount > 0 -> "$matchingCount ${selectedLanguages.joinToString(" + ")} caption${if (matchingCount == 1) "" else "s"} will be saved offline."
                 else -> "All available ${selectedLanguages.joinToString(" + ")} captions will be saved automatically."
             },
-            color = if (matchingCount > 0) Color(0xFF86EFAC) else Muted,
+            color = if (matchingCount > 0) Soft else Muted,
             fontSize = 11.sp
         )
     }

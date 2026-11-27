@@ -62,6 +62,68 @@ class DownloadManager(private val context: Context) {
             val size = if (isBackdrop) "w780" else "w500"
             return "https://image.tmdb.org/t/p/$size/$clean"
         }
+
+        internal fun matchBestStreamForQuality(
+            streams: List<com.nyyrox.aniverse.data.movie.MovieStream>,
+            requestedQuality: String
+        ): com.nyyrox.aniverse.data.movie.MovieStream? {
+            if (streams.isEmpty()) return null
+            val qTrim = requestedQuality.trim()
+            if (qTrim.isBlank() || qTrim.equals("Auto HD", ignoreCase = true) || qTrim.equals("Auto", ignoreCase = true)) {
+                return streams.maxByOrNull { it.resolutionNum ?: 0 } ?: streams.firstOrNull()
+            }
+            streams.firstOrNull { it.quality.trim().equals(qTrim, ignoreCase = true) }?.let { return it }
+
+            val nthMatch = Regex("""^(.*?)\s+#(\d+)$""").find(qTrim)
+            val baseQuery = nthMatch?.groupValues?.getOrNull(1)?.trim().orEmpty().ifBlank { qTrim }
+            val nthIndex = nthMatch?.groupValues?.getOrNull(2)?.toIntOrNull()?.minus(1)?.coerceAtLeast(0)
+            if (nthIndex != null) {
+                val exactDupes = streams.filter { it.quality.trim().equals(baseQuery, ignoreCase = true) }
+                if (nthIndex in exactDupes.indices) return exactDupes[nthIndex]
+            }
+
+            val reqRes = when {
+                baseQuery.contains("2160") || baseQuery.contains("4k", ignoreCase = true) -> 2160
+                baseQuery.contains("1440") || baseQuery.contains("2k", ignoreCase = true) -> 1440
+                baseQuery.contains("1080") -> 1080
+                baseQuery.contains("720") -> 720
+                baseQuery.contains("480") -> 480
+                baseQuery.contains("360") -> 360
+                else -> Regex("""(\d{3,4})p""").find(baseQuery)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+            val reqTokens = baseQuery.lowercase()
+                .split(Regex("""[^a-z0-9.+]+"""))
+                .filter { it.length >= 2 && it !in setOf("mkv", "mp4", "hls", "auto", "hd") }
+                .toSet()
+
+            val scored = streams.map { s ->
+                var score = 0
+                val sLow = (s.quality + " " + s.downloadFileName.orEmpty() + " " + s.sizeLabel.orEmpty()).lowercase()
+                val sRes = s.resolutionNum ?: when {
+                    sLow.contains("2160") || sLow.contains("4k") -> 2160
+                    sLow.contains("1440") || sLow.contains("2k") -> 1440
+                    sLow.contains("1080") -> 1080
+                    sLow.contains("720") -> 720
+                    sLow.contains("480") -> 480
+                    sLow.contains("360") -> 360
+                    else -> 0
+                }
+                if (reqRes != null) {
+                    if (sRes == reqRes) score += 200
+                    else score -= kotlin.math.abs(sRes - reqRes) / 10
+                }
+                reqTokens.forEach { tok ->
+                    if (sLow.contains(tok)) score += 25
+                }
+                s to score
+            }.sortedByDescending { it.second }
+
+            return if (nthIndex != null) {
+                scored.getOrNull(nthIndex)?.first ?: scored.firstOrNull()?.first
+            } else {
+                scored.firstOrNull()?.first
+            } ?: streams.firstOrNull()
+        }
     }
 
     // Safety net: no background download/IO error can ever crash the app
@@ -991,15 +1053,7 @@ class DownloadManager(private val context: Context) {
                                 )
                                 if (res.success && res.streamUrl.isNotBlank()) {
                                     val streams = res.streams
-                                    val reqNum = quality.filter { it.isDigit() }.toIntOrNull()
-                                    val picked = streams.find {
-                                        it.quality.equals(quality, ignoreCase = true) ||
-                                            (reqNum != null && (it.resolutionNum == reqNum || it.quality.contains("$reqNum")))
-                                    } ?: if (quality.contains("Auto", ignoreCase = true)) {
-                                        streams.maxByOrNull { it.resolutionNum ?: 0 } ?: streams.firstOrNull()
-                                    } else {
-                                        streams.firstOrNull()
-                                    }
+                                    val picked = matchBestStreamForQuality(streams, quality)
                                     streamUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
                                     streamHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
                                     streamSubtitles = res.subtitles.map { s ->
@@ -2678,21 +2732,7 @@ class DownloadManager(private val context: Context) {
 
                 val validStreams = streamRes.streams.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
 
-                val matchedStream = validStreams.find {
-                    it.quality.equals(quality, ignoreCase = true) ||
-                    (quality.contains("4k", ignoreCase = true) && (it.quality.contains("4k", ignoreCase = true) || (it.resolutionNum ?: 0) >= 2160)) ||
-                    (quality.contains("2160") && ((it.resolutionNum ?: 0) >= 2160 || it.quality.contains("2160")))
-                } ?: if (quality.equals("Auto HD", ignoreCase = true)) {
-                    validStreams.maxByOrNull { it.resolutionNum ?: 0 } ?: validStreams.firstOrNull()
-                } else {
-                    val reqNum = quality.filter { it.isDigit() }.toIntOrNull()
-                    if (reqNum != null) {
-                        validStreams.find { it.resolutionNum == reqNum || it.quality.contains("$reqNum") }
-                            ?: validStreams.firstOrNull()
-                    } else {
-                        validStreams.firstOrNull()
-                    }
-                }
+                val matchedStream = matchBestStreamForQuality(validStreams, quality)
 
                 val targetUrl = (matchedStream?.downloadUrl?.takeIf { isValidDownloadUrl(it) }
                     ?: matchedStream?.streamUrl?.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
@@ -2944,5 +2984,4 @@ class DownloadManager(private val context: Context) {
             }
         }
     }
-
 }

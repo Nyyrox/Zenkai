@@ -8,10 +8,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -23,12 +29,14 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Foreground Service keeping the in-app Wi-Fi Proxy & Chromecast HTTP bridge alive
- * with full CPU + low-latency Wi-Fi locks when the screen is off or casting to TV.
+ * with full CPU, low-latency Wi-Fi, and Multicast locks plus network-change tracking.
  */
 class WifiProxyService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     companion object {
         private const val TAG = "WifiProxyService"
@@ -41,6 +49,29 @@ class WifiProxyService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            return pm.isIgnoringBatteryOptimizations(context.packageName)
+        }
+
+        fun requestIgnoreBatteryOptimizations(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            runCatching {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }.onFailure {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            }
+        }
 
         fun start(context: Context) {
             try {
@@ -91,6 +122,7 @@ class WifiProxyService : Service() {
         StreamProxyServer.attachContext(applicationContext)
         StreamProxyServer.start()
         acquireLocks()
+        registerNetworkWatcher()
         startInForeground()
     }
 
@@ -99,6 +131,7 @@ class WifiProxyService : Service() {
             ACTION_STOP -> {
                 StreamProxyServer.onForegroundServiceStopped()
                 _isRunning.value = false
+                unregisterNetworkWatcher()
                 releaseLocks()
                 try {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -107,24 +140,70 @@ class WifiProxyService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_REFRESH -> {
+                StreamProxyServer.refreshStats()
                 updateNotification()
             }
             else -> {
                 _isRunning.value = true
                 StreamProxyServer.start()
                 acquireLocks()
-                updateNotification()
+                registerNetworkWatcher()
+                startInForeground()
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Stop cleanly if keep-alive was disabled instead of launching a foreground service from background
+        if (!StreamProxyServer.isWifiProxyEnabled() || !StreamProxyServer.isKeepAliveEnabled()) {
+            stopSelf()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         _isRunning.value = false
+        unregisterNetworkWatcher()
         releaseLocks()
         super.onDestroy()
+    }
+
+    private fun registerNetworkWatcher() {
+        if (networkCallback != null) return
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    StreamProxyServer.refreshStats()
+                    updateNotification()
+                }
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                    StreamProxyServer.refreshStats()
+                    updateNotification()
+                }
+                override fun onLost(network: Network) {
+                    StreamProxyServer.refreshStats()
+                    updateNotification()
+                }
+            }
+            networkCallback = cb
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                .build()
+            cm.registerNetworkCallback(req, cb)
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        }
     }
 
     private fun acquireLocks() {
@@ -133,7 +212,7 @@ class WifiProxyService : Service() {
             if (wakeLock == null && pm != null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Zenkai:WifiProxyWakeLock").apply {
                     setReferenceCounted(false)
-                    acquire(12 * 60 * 60 * 1000L)
+                    acquire(24 * 60 * 60 * 1000L)
                 }
             }
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -148,6 +227,12 @@ class WifiProxyService : Service() {
                     setReferenceCounted(false)
                     acquire()
                 }
+                if (multicastLock == null) {
+                    multicastLock = wm.createMulticastLock("Zenkai:WifiProxyMulticast").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not acquire wake/wifi locks: ${e.message}")
@@ -160,6 +245,8 @@ class WifiProxyService : Service() {
             wakeLock = null
             wifiLock?.let { if (it.isHeld) it.release() }
             wifiLock = null
+            multicastLock?.let { if (it.isHeld) it.release() }
+            multicastLock = null
         } catch (_: Exception) {}
     }
 
@@ -230,7 +317,7 @@ class WifiProxyService : Service() {
                 startForeground(
                     NOTIFICATION_ID,
                     notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 )
             } else {
                 startForeground(NOTIFICATION_ID, notif)

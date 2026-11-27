@@ -1,6 +1,7 @@
 package com.nyyrox.aniverse.ui.components
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,14 +20,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -61,12 +66,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.nyyrox.aniverse.data.config.PluginCategory
 import com.nyyrox.aniverse.data.config.PluginRuleOverride
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.config.ZenkaiPluginState
-import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import kotlinx.coroutines.launch
+
+private val MonoObsidian = Color(0xFF09090B)
+private val MonoSurface = Color(0xFF111114)
+private val MonoRecessed = Color(0xFF0C0C0F)
+private val MonoBorder = Color(0x28FFFFFF)
+private val MonoBorderSubtle = Color(0x16FFFFFF)
+private val MonoMuted = Color(0xFF8E8E98)
+private val MonoSilver = Color(0xFFD4D4DC)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -75,9 +86,9 @@ fun PluginsSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val colors = LocalAppColors.current
 
     val plugins by ZenkaiPluginManager.plugins.collectAsState()
+    val installedExtensions by ZenkaiPluginManager.installedExtensions.collectAsState()
     val repos by ZenkaiPluginManager.repos.collectAsState()
     val externalEntries by ZenkaiPluginManager.externalEntries.collectAsState()
     val isSyncing by ZenkaiPluginManager.isSyncing.collectAsState()
@@ -90,6 +101,25 @@ fun PluginsSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var editingPlugin by remember { mutableStateOf<ZenkaiPluginState?>(null) }
 
+    val monoFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = Color.White,
+        unfocusedBorderColor = MonoBorderSubtle,
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedLabelColor = Color.White,
+        unfocusedLabelColor = MonoMuted,
+        cursorColor = Color.White
+    )
+
+    val monoSwitchColors = SwitchDefaults.colors(
+        checkedThumbColor = MonoObsidian,
+        checkedTrackColor = Color.White,
+        checkedBorderColor = Color.White,
+        uncheckedThumbColor = MonoMuted,
+        uncheckedTrackColor = MonoRecessed,
+        uncheckedBorderColor = MonoBorder
+    )
+
     LaunchedEffect(Unit) {
         ZenkaiPluginManager.init(context)
     }
@@ -97,7 +127,8 @@ fun PluginsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surface,
+        containerColor = MonoObsidian,
+        contentColor = Color.White,
         dragHandle = null
     ) {
         Column(
@@ -117,12 +148,12 @@ fun PluginsSheet(
                         text = "Plugins & Extensions",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
+                        color = Color.White
                     )
                     Text(
-                        text = "${plugins.count { it.enabled }}/${plugins.size} active · ${repos.size} repos",
+                        text = "${plugins.count { it.enabled }}/${plugins.size} built-in · ${installedExtensions.size} installed · ${repos.size} repos",
                         fontSize = 12.sp,
-                        color = colors.textMuted
+                        color = MonoMuted
                     )
                 }
                 Row(
@@ -132,13 +163,15 @@ fun PluginsSheet(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(colors.brand.copy(alpha = 0.16f))
+                            .background(Color(0x18FFFFFF))
+                            .border(0.7.dp, MonoBorder, RoundedCornerShape(18.dp))
                             .clickable(enabled = !isSyncing) {
                                 scope.launch {
                                     val updated = ZenkaiPluginManager.syncAllRepos(context)
+                                    val extUpdates = ZenkaiPluginManager.checkInstalledExtensionUpdates(context)
                                     Toast.makeText(
                                         context,
-                                        "Synced ${repos.size} repo(s) · $updated live rules",
+                                        "Synced ${repos.size} repo(s) · $updated rule(s), $extUpdates update(s)",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -151,13 +184,13 @@ fun PluginsSheet(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
-                                color = colors.brand
+                                color = Color.White
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Sync Repos",
-                                tint = colors.brand,
+                                tint = Color.White,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -165,14 +198,14 @@ fun PluginsSheet(
                             text = if (isSyncing) "Syncing" else "Sync",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.brand
+                            color = Color.White
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = colors.textMuted
+                            tint = MonoMuted
                         )
                     }
                 }
@@ -180,9 +213,9 @@ fun PluginsSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            // Tab switcher
+            // Monochrome Tab Switcher
             val tabs = listOf(
-                "Plugins (${plugins.size})",
+                "Plugins (${installedExtensions.size + plugins.size})",
                 "Repos (${repos.size})",
                 "Engine & Keys"
             )
@@ -190,7 +223,8 @@ fun PluginsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.surfaceElevated)
+                    .background(MonoSurface)
+                    .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(12.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -200,7 +234,7 @@ fun PluginsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) colors.accent else Color.Transparent)
+                            .background(if (active) Color.White else Color.Transparent)
                             .clickable { selectedTab = idx }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
@@ -209,7 +243,7 @@ fun PluginsSheet(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) colors.onAccent else colors.textMuted,
+                            color = if (active) MonoObsidian else MonoMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -225,18 +259,170 @@ fun PluginsSheet(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(plugins, key = { it.spec.id }) { state ->
-                            val badgeColor = when (state.spec.category) {
-                                PluginCategory.DIRECT_EXTRACTOR -> Color(0xFF22C55E)
-                                PluginCategory.STREAM_API -> Color(0xFF3B82F6)
-                                PluginCategory.EMBED_DECRYPTOR -> Color(0xFFA855F7)
+                        if (installedExtensions.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "INSTALLED ADDONS & JS PLUGINS (${installedExtensions.size})",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoMuted,
+                                    letterSpacing = 0.8.sp,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
                             }
+                            items(installedExtensions, key = { "${it.kind.name}:${it.id}" }) { ext ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MonoSurface)
+                                        .border(1.dp, MonoBorder, RoundedCornerShape(14.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = ext.name,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (ext.enabled) Color.White else MonoMuted
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color(0x18FFFFFF))
+                                                        .border(0.6.dp, MonoBorderSubtle, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${ext.kind.badge} · v${ext.version}",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MonoSilver
+                                                    )
+                                                }
+                                            }
+                                            if (ext.description.isNotBlank()) {
+                                                Spacer(Modifier.height(3.dp))
+                                                Text(
+                                                    text = ext.description,
+                                                    fontSize = 11.5.sp,
+                                                    color = MonoMuted,
+                                                    lineHeight = 15.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Switch(
+                                            checked = ext.enabled,
+                                            onCheckedChange = { checked ->
+                                                ZenkaiPluginManager.setInstalledExtensionEnabled(context, ext.serverId, checked)
+                                            },
+                                            colors = monoSwitchColors
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = ext.sourceUrl.removePrefix("https://"),
+                                            fontSize = 10.5.sp,
+                                            color = MonoMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(if (ext.hasUpdate) Color.White else Color(0x18FFFFFF))
+                                                    .clickable {
+                                                        scope.launch {
+                                                            val res = ZenkaiPluginManager.updateInstalledExtension(context, ext.serverId)
+                                                            Toast.makeText(
+                                                                context,
+                                                                res.fold(
+                                                                    onSuccess = { "Updated ${it.name} to v${it.version}" },
+                                                                    onFailure = { it.message ?: "Update failed" }
+                                                                ),
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.SystemUpdate,
+                                                        contentDescription = "Update",
+                                                        tint = if (ext.hasUpdate) MonoObsidian else MonoSilver,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (ext.hasUpdate) "Update v${ext.remoteVersion}" else "Refresh",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (ext.hasUpdate) MonoObsidian else MonoSilver
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(Color(0x18FFFFFF))
+                                                    .clickable {
+                                                        ZenkaiPluginManager.uninstallExtension(context, ext.serverId)
+                                                        Toast.makeText(context, "Removed ${ext.name}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Remove",
+                                                    tint = MonoMuted,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Text(
+                                text = "NATIVE & HYBRID EXTRACTORS (${plugins.size})",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MonoMuted,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(top = if (installedExtensions.isNotEmpty()) 6.dp else 0.dp, bottom = 2.dp)
+                            )
+                        }
+
+                        items(plugins, key = { it.spec.id }) { state ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.72f))
-                                    .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .padding(12.dp)
                             ) {
                                 Row(
@@ -252,33 +438,34 @@ fun PluginsSheet(
                                                 text = state.spec.name,
                                                 fontSize = 14.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (state.enabled) colors.textPrimary else colors.textMuted
+                                                color = if (state.enabled) Color.White else MonoMuted
                                             )
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(badgeColor.copy(alpha = 0.16f))
+                                                    .background(Color(0x18FFFFFF))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
                                                     text = state.spec.category.label,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = badgeColor
+                                                    color = MonoSilver
                                                 )
                                             }
                                             if (state.isTokenMissing) {
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(6.dp))
-                                                        .background(Color(0x33F59E0B))
+                                                        .background(Color(0x22FFFFFF))
+                                                        .border(0.6.dp, MonoBorder, RoundedCornerShape(6.dp))
                                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 ) {
                                                     Text(
                                                         text = "Token Needed",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFFF59E0B)
+                                                        color = Color.White
                                                     )
                                                 }
                                             }
@@ -287,7 +474,7 @@ fun PluginsSheet(
                                         Text(
                                             text = state.spec.description,
                                             fontSize = 11.5.sp,
-                                            color = colors.textMuted,
+                                            color = MonoMuted,
                                             lineHeight = 15.sp
                                         )
                                     }
@@ -296,10 +483,7 @@ fun PluginsSheet(
                                         onCheckedChange = { checked ->
                                             ZenkaiPluginManager.setPluginEnabled(context, state.spec.id, checked)
                                         },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = colors.onAccent,
-                                            checkedTrackColor = colors.brand
-                                        )
+                                        colors = monoSwitchColors
                                     )
                                 }
 
@@ -313,13 +497,14 @@ fun PluginsSheet(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(colors.bg.copy(alpha = 0.55f))
+                                                    .background(MonoRecessed)
+                                                    .border(0.6.dp, MonoBorderSubtle, RoundedCornerShape(6.dp))
                                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                                             ) {
                                                 Text(
                                                     text = state.activeBaseUrl.removePrefix("https://"),
                                                     fontSize = 10.5.sp,
-                                                    color = colors.textSecondary,
+                                                    color = MonoSilver,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -329,29 +514,29 @@ fun PluginsSheet(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(colors.brand.copy(alpha = 0.16f))
+                                                    .background(Color.White)
                                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                                             ) {
-                                                Text("Custom Override", fontSize = 10.sp, color = colors.brand, fontWeight = FontWeight.SemiBold)
+                                                Text("Custom Override", fontSize = 10.sp, color = MonoObsidian, fontWeight = FontWeight.Bold)
                                             }
                                         } else if (state.remoteOverride?.sourceRepo != null) {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color(0x1E22C55E))
+                                                    .background(Color(0x18FFFFFF))
                                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                                             ) {
                                                 Text(
                                                     text = "Live: ${state.remoteOverride.sourceRepo}",
                                                     fontSize = 10.sp,
-                                                    color = Color(0xFF22C55E)
+                                                    color = MonoSilver
                                                 )
                                             }
                                         }
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(colors.glass.tint)
+                                                .background(Color(0x14FFFFFF))
                                                 .clickable { editingPlugin = state }
                                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                                         ) {
@@ -362,13 +547,13 @@ fun PluginsSheet(
                                                 Icon(
                                                     Icons.Default.Edit,
                                                     contentDescription = "Hot-swap URL or CSS",
-                                                    tint = colors.textPrimary,
+                                                    tint = Color.White,
                                                     modifier = Modifier.size(11.dp)
                                                 )
                                                 Text(
                                                     text = "Override Rule",
                                                     fontSize = 10.5.sp,
-                                                    color = colors.textPrimary,
+                                                    color = Color.White,
                                                     fontWeight = FontWeight.Medium
                                                 )
                                             }
@@ -383,6 +568,7 @@ fun PluginsSheet(
                 1 -> {
                     var repoUrlInput by remember { mutableStateOf("") }
                     var repoNameInput by remember { mutableStateOf("") }
+                    var isInstallingUrl by remember { mutableStateOf(false) }
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -393,28 +579,29 @@ fun PluginsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.72f))
-                                    .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Add CloudStream Repo / Override JSON",
+                                    text = "Add Stremio Addon, JS Plugin or Repo URL",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
+                                    color = Color.White
                                 )
                                 Text(
-                                    text = "Paste a CloudStream plugins.json repo URL or a hot-swappable Zenkai domain/selector manifest.",
+                                    text = "Paste a Stremio addon manifest URL, Nuvio/LNReader .js plugin URL, or repo JSON (plugins.json / providers.json).",
                                     fontSize = 11.5.sp,
-                                    color = colors.textMuted
+                                    color = MonoMuted
                                 )
                                 OutlinedTextField(
                                     value = repoUrlInput,
                                     onValueChange = { repoUrlInput = it },
-                                    label = { Text("Repository JSON URL") },
-                                    placeholder = { Text("https://.../plugins.json") },
+                                    label = { Text("Addon / Plugin / Repo URL") },
+                                    placeholder = { Text("https://.../manifest.json or .js") },
                                     singleLine = true,
+                                    colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
@@ -422,30 +609,40 @@ fun PluginsSheet(
                                     onValueChange = { repoNameInput = it },
                                     label = { Text("Display Name (optional)") },
                                     singleLine = true,
+                                    colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Button(
+                                    enabled = !isInstallingUrl,
                                     onClick = {
-                                        if (ZenkaiPluginManager.addCustomRepo(context, repoUrlInput, repoNameInput)) {
-                                            repoUrlInput = ""
-                                            repoNameInput = ""
-                                            scope.launch {
-                                                val applied = ZenkaiPluginManager.syncAllRepos(context)
-                                                Toast.makeText(context, "Repo added & synced ($applied rules)", Toast.LENGTH_SHORT).show()
+                                        isInstallingUrl = true
+                                        scope.launch {
+                                            val result = ZenkaiPluginManager.installFromUrl(context, repoUrlInput, repoNameInput)
+                                            isInstallingUrl = false
+                                            result.onSuccess { msg ->
+                                                repoUrlInput = ""
+                                                repoNameInput = ""
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Failed to install URL", Toast.LENGTH_SHORT).show()
                                             }
-                                        } else {
-                                            Toast.makeText(context, "Enter a valid http(s) JSON URL", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.accent,
-                                        contentColor = colors.onAccent
+                                        containerColor = Color.White,
+                                        contentColor = MonoObsidian
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add & Sync Repository", fontWeight = FontWeight.SemiBold)
+                                    if (isInstallingUrl) {
+                                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = MonoObsidian)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Installing...", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add & Sync / Install", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -455,8 +652,8 @@ fun PluginsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.65f))
-                                    .border(1.dp, colors.glass.border, RoundedCornerShape(12.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(12.dp))
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -465,12 +662,12 @@ fun PluginsSheet(
                                         text = repo.name,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
+                                        color = Color.White
                                     )
                                     Text(
                                         text = repo.url,
                                         fontSize = 11.sp,
-                                        color = colors.textMuted,
+                                        color = MonoMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -482,12 +679,12 @@ fun PluginsSheet(
                                     Text(
                                         text = statusText,
                                         fontSize = 11.sp,
-                                        color = if (repo.lastError != null) colors.error else Color(0xFF22C55E)
+                                        color = if (repo.lastError != null) MonoSilver else Color.White
                                     )
                                 }
                                 if (!repo.isBuiltin) {
                                     IconButton(onClick = { ZenkaiPluginManager.removeCustomRepo(context, repo.id) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Remove Repo", tint = colors.textMuted)
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove Repo", tint = MonoMuted)
                                     }
                                 }
                             }
@@ -499,44 +696,82 @@ fun PluginsSheet(
                                     text = "REPO CATALOG (${externalEntries.size})",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = colors.textMuted,
+                                    color = MonoMuted,
                                     letterSpacing = 0.8.sp,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
-                            items(externalEntries.take(40), key = { "${it.repoName}:${it.internalName}:${it.name}" }) { ext ->
+                            items(externalEntries.take(50), key = { "${it.repoName}:${it.internalName}:${it.name}" }) { ext ->
+                                val alreadyInstalled = installedExtensions.any {
+                                    it.id.equals(ext.internalName, true) || it.name.equals(ext.name, true)
+                                }
+                                val canStandaloneInstall = ext.pluginKind != null ||
+                                    ext.downloadUrl.endsWith(".js", true) ||
+                                    ext.downloadUrl.endsWith("/manifest.json", true)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(colors.glass.tint)
+                                        .background(MonoSurface)
+                                        .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text(
-                                            text = "${ext.name} (v${ext.version})",
+                                            text = "${ext.name} (v${ext.versionText})",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary
+                                            color = Color.White
                                         )
                                         if (ext.description.isNotBlank()) {
                                             Text(
                                                 text = ext.description,
                                                 fontSize = 11.sp,
-                                                color = colors.textMuted,
+                                                color = MonoMuted,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Text(
-                                            text = ext.repoName + if (ext.mappedBuiltinId != null) " · Linked to ${ext.mappedBuiltinId}" else "",
+                                            text = ext.repoName + if (ext.mappedBuiltinId != null) " · Built-in ${ext.mappedBuiltinId}" else if (ext.pluginKind != null) " · ${ext.pluginKind.badge}" else "",
                                             fontSize = 10.5.sp,
-                                            color = if (ext.mappedBuiltinId != null) Color(0xFF22C55E) else colors.textSecondary
+                                            color = MonoSilver
                                         )
                                     }
-                                    if (ext.mappedBuiltinId != null) {
-                                        Icon(Icons.Default.Check, null, tint = Color(0xFF22C55E), modifier = Modifier.size(16.dp))
+                                    when {
+                                        alreadyInstalled || ext.mappedBuiltinId != null -> {
+                                            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
+                                        canStandaloneInstall -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color.White)
+                                                    .clickable {
+                                                        scope.launch {
+                                                            val res = ZenkaiPluginManager.installCatalogEntry(context, ext)
+                                                            Toast.makeText(
+                                                                context,
+                                                                res.fold(
+                                                                    onSuccess = { "Installed ${it.name}" },
+                                                                    onFailure = { it.message ?: "Install failed" }
+                                                                ),
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Download, null, tint = MonoObsidian, modifier = Modifier.size(12.dp))
+                                                    Text("Install", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MonoObsidian)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -558,49 +793,49 @@ fun PluginsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.72f))
-                                    .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Extraction Engine", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                Text("Extraction Engine", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                        Text("Direct HTTP / AES Decrypt First", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                                        Text("Direct HTTP / AES Decrypt First", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                         Text(
                                             "Runs pure HTTP/AES extraction on VidLink, VidFast, VidCore & VidZee first, falling back to WebView StreamSniffer if needed.",
                                             fontSize = 11.5.sp,
-                                            color = colors.textMuted
+                                            color = MonoMuted
                                         )
                                     }
                                     Switch(
                                         checked = directDecryptFirst,
                                         onCheckedChange = { ZenkaiPluginManager.setDirectDecryptFirst(context, it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.brand)
+                                        colors = monoSwitchColors
                                     )
                                 }
-                                HorizontalDivider(color = colors.glass.border)
+                                HorizontalDivider(color = MonoBorderSubtle)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                        Text("Expose Picky CDNs Without Range", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                                        Text("Expose Picky CDNs Without Range", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                         Text(
                                             "Keeps mirrors that reject partial bytes=0-63 probes instead of dropping them, matching CloudStream mirror exposure.",
                                             fontSize = 11.5.sp,
-                                            color = colors.textMuted
+                                            color = MonoMuted
                                         )
                                     }
                                     Switch(
                                         checked = unverifiedCdnFallback,
                                         onCheckedChange = { ZenkaiPluginManager.setUnverifiedCdnFallback(context, it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.brand)
+                                        colors = monoSwitchColors
                                     )
                                 }
                             }
@@ -611,17 +846,18 @@ fun PluginsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.72f))
-                                    .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("API Endpoints & Tokens", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                Text("API Endpoints & Tokens", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 OutlinedTextField(
                                     value = multiApiInput,
                                     onValueChange = { multiApiInput = it },
                                     label = { Text("MultiDecrypt API Base") },
                                     singleLine = true,
+                                    colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
@@ -629,6 +865,7 @@ fun PluginsSheet(
                                     onValueChange = { wyzieInput = it },
                                     label = { Text("WyzieSubs API Key (optional)") },
                                     singleLine = true,
+                                    colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
@@ -636,6 +873,7 @@ fun PluginsSheet(
                                     onValueChange = { showboxInput = it },
                                     label = { Text("ShowBox / FebBox ui Cookie (optional 4K)") },
                                     singleLine = true,
+                                    colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Button(
@@ -646,12 +884,12 @@ fun PluginsSheet(
                                         Toast.makeText(context, "Plugin engine & keys saved", Toast.LENGTH_SHORT).show()
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.accent,
-                                        contentColor = colors.onAccent
+                                        containerColor = Color.White,
+                                        contentColor = MonoObsidian
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Save Engine Settings", fontWeight = FontWeight.SemiBold)
+                                    Text("Save Engine Settings", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -670,8 +908,8 @@ fun PluginsSheet(
 
         AlertDialog(
             onDismissRequest = { editingPlugin = null },
-            containerColor = colors.surface,
-            title = { Text("Hot-Swap ${state.spec.name}", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+            containerColor = MonoSurface,
+            title = { Text("Hot-Swap ${state.spec.name}", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -679,6 +917,7 @@ fun PluginsSheet(
                         onValueChange = { baseUrl = it },
                         label = { Text("Base Domain URL") },
                         singleLine = true,
+                        colors = monoFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -686,6 +925,7 @@ fun PluginsSheet(
                         onValueChange = { searchPath = it },
                         label = { Text("Search Path") },
                         singleLine = true,
+                        colors = monoFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -693,6 +933,7 @@ fun PluginsSheet(
                         onValueChange = { articleSel = it },
                         label = { Text("Article / Title CSS Selector") },
                         singleLine = true,
+                        colors = monoFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -700,6 +941,7 @@ fun PluginsSheet(
                         onValueChange = { linkSel = it },
                         label = { Text("Link CSS Selector") },
                         singleLine = true,
+                        colors = monoFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -722,26 +964,27 @@ fun PluginsSheet(
                         Toast.makeText(context, "Saved hot-swap rule for ${state.spec.name}", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
+                        containerColor = Color.White,
+                        contentColor = MonoObsidian
                     )
                 ) {
-                    Text("Save")
+                    Text("Save", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
+                        border = BorderStroke(1.dp, MonoBorder),
                         onClick = {
                             ZenkaiPluginManager.saveCustomRuleOverride(context, state.spec.id, null)
                             editingPlugin = null
                             Toast.makeText(context, "Reset ${state.spec.name} to default/repo rule", Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Text("Reset", color = colors.textMuted)
+                        Text("Reset", color = MonoMuted)
                     }
                     TextButton(onClick = { editingPlugin = null }) {
-                        Text("Cancel", color = colors.textMuted)
+                        Text("Cancel", color = MonoMuted)
                     }
                 }
             }

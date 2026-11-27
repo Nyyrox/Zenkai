@@ -2,6 +2,7 @@ package com.nyyrox.aniverse.data.config
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.nyyrox.aniverse.data.movie.StremioAddonAdapter
 import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,36 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+
+enum class ExtensionKind(val serverPrefix: String, val badge: String) {
+    STREMIO_ADDON("stremio_", "Stremio"),
+    JS_MOVIE_PROVIDER("js_", "JS Video"),
+    JS_NOVEL_PLUGIN("jsnov_", "JS Novel")
+}
+
+data class InstalledExtensionPlugin(
+    val id: String,
+    val name: String,
+    val kind: ExtensionKind,
+    val version: String = "1.0.0",
+    val manifestUrl: String = "",
+    val sourceUrl: String = "",
+    val scriptCode: String = "",
+    val iconUrl: String = "",
+    val author: String = "",
+    val description: String = "",
+    val types: List<String> = listOf("movie", "series"),
+    val idPrefixes: List<String> = emptyList(),
+    val enabled: Boolean = true,
+    val repoUrl: String = "",
+    val remoteVersion: String? = null
+) {
+    val serverId: String
+        get() = kind.serverPrefix + id
+
+    val hasUpdate: Boolean
+        get() = ZenkaiPluginManager.isRemoteExtensionNewer(remoteVersion, version)
+}
 
 enum class PluginCategory(val label: String) {
     DIRECT_EXTRACTOR("Direct Hosts"),
@@ -102,21 +133,25 @@ data class ExternalRepoPluginEntry(
     val downloadUrl: String = "",
     val iconUrl: String = "",
     val repoName: String = "",
-    val mappedBuiltinId: String? = null
+    val mappedBuiltinId: String? = null,
+    val pluginKind: ExtensionKind? = null,
+    val scriptUrl: String? = null,
+    val versionText: String = version.toString(),
+    val lang: String = "",
+    val repoUrl: String = ""
 )
 
 /**
- * Hot-swappable Plugin & Extension Rule Engine for Zenkai.
+ * Hot-swappable Plugin & Extension Rule Engine for Zenkai (3-Layer Hybrid Architecture):
  *
- * Replaces static hardcoded mirrors/endpoints with:
- * - Remotely syncable JSON domain + API + CSS selector overrides (hot-swappable without APK rebuilds)
- * - Multi-repo plugin catalog support (CSX urls.json, CloudStream plugins.json repos, custom Zenkai JSON manifests)
- * - Per-plugin enable/disable toggles, custom URL/CSS selector overrides, and API tokens (ShowBox/WyzieSubs/MultiDecrypt)
- * - Direct AES/HTTP decrypt-first toggle with seamless StreamSniffer WebView fallback.
+ * - Layer 1: Native core providers + remotely syncable domain/selector overrides (`urls.json`)
+ * - Layer 2: Sandboxed QuickJS JavaScript plugins (Nuvio-style video/series + LNReader-style novel plugins)
+ * - Layer 3: Universal Stremio HTTP Addons (`/manifest.json` -> `/stream/{type}/{id}.json`)
  */
 object ZenkaiPluginManager {
     private const val PREFS_NAME = "zenkai_plugins_registry"
     private const val KEY_REPOS = "repos_json"
+    private const val KEY_INSTALLED_EXTENSIONS = "installed_extensions_json"
     private const val KEY_ENABLED_PREFIX = "enabled_"
     private const val KEY_CUSTOM_PREFIX = "custom_"
     private const val KEY_REMOTE_PREFIX = "remote_"
@@ -340,6 +375,26 @@ object ZenkaiPluginManager {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var pluginScriptsDir: java.io.File? = null
+
+    fun isRemoteExtensionNewer(remoteVer: String?, currentVer: String?): Boolean {
+        val rem = remoteVer?.trim()?.removePrefix("v")?.removePrefix("V").orEmpty()
+        val cur = currentVer?.trim()?.removePrefix("v")?.removePrefix("V").orEmpty()
+        if (rem.isBlank() || rem.equals(cur, ignoreCase = true)) return false
+        val remParts = Regex("""\d+""").findAll(rem).mapNotNull { it.value.toIntOrNull() }.toList()
+        val curParts = Regex("""\d+""").findAll(cur).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (remParts.isEmpty()) return false
+        val len = maxOf(remParts.size, curParts.size)
+        for (i in 0 until len) {
+            val rv = remParts.getOrElse(i) { 0 }
+            val cv = curParts.getOrElse(i) { 0 }
+            if (rv > cv) return true
+            if (rv < cv) return false
+        }
+        return false
+    }
+
     private val _plugins = MutableStateFlow<List<ZenkaiPluginState>>(emptyList())
     val plugins: StateFlow<List<ZenkaiPluginState>> = _plugins.asStateFlow()
 
@@ -348,6 +403,9 @@ object ZenkaiPluginManager {
 
     private val _externalEntries = MutableStateFlow<List<ExternalRepoPluginEntry>>(emptyList())
     val externalEntries: StateFlow<List<ExternalRepoPluginEntry>> = _externalEntries.asStateFlow()
+
+    private val _installedExtensions = MutableStateFlow<List<InstalledExtensionPlugin>>(emptyList())
+    val installedExtensions: StateFlow<List<InstalledExtensionPlugin>> = _installedExtensions.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
@@ -371,7 +429,9 @@ object ZenkaiPluginManager {
         if (prefs != null) return
         synchronized(this) {
             if (prefs != null) return
-            val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val appCtx = context.applicationContext
+            pluginScriptsDir = java.io.File(appCtx.filesDir, "zenkai_plugins").apply { mkdirs() }
+            val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = p
             _directDecryptFirst.value = p.getBoolean(KEY_DIRECT_DECRYPT_FIRST, true)
             _unverifiedCdnFallback.value = p.getBoolean(KEY_UNVERIFIED_CDN_FALLBACK, true)
@@ -380,8 +440,154 @@ object ZenkaiPluginManager {
             _showboxToken.value = p.getString(KEY_SHOWBOX_TOKEN, "").orEmpty().trim()
             _wyzieSubsKey.value = p.getString(KEY_WYZIE_SUBS_KEY, "").orEmpty().trim()
             loadReposFromPrefs(p)
+            loadInstalledExtensionsFromPrefs(p)
             rebuildPluginStates()
         }
+    }
+
+    private fun loadInstalledExtensionsFromPrefs(p: SharedPreferences) {
+        val raw = p.getString(KEY_INSTALLED_EXTENSIONS, null) ?: return
+        val list = runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                val kindName = o.optString("kind").trim()
+                val kind = ExtensionKind.entries.firstOrNull { it.name == kindName } ?: return@mapNotNull null
+                if (id.isBlank() || name.isBlank()) return@mapNotNull null
+                fun strList(k: String): List<String> {
+                    val ja = o.optJSONArray(k) ?: return emptyList()
+                    return (0 until ja.length()).mapNotNull { ja.optString(it).takeIf { s -> s.isNotBlank() } }
+                }
+                val serverKey = kind.serverPrefix + id
+                val diskScript = runCatching {
+                    val dir = pluginScriptsDir ?: return@runCatching ""
+                    val f = java.io.File(dir, "$serverKey.js")
+                    if (f.exists() && f.isFile) f.readText(Charsets.UTF_8) else ""
+                }.getOrDefault("")
+                val scriptCode = diskScript.ifBlank { o.optString("scriptCode") }
+                InstalledExtensionPlugin(
+                    id = id,
+                    name = name,
+                    kind = kind,
+                    version = o.optString("version", "1.0.0"),
+                    manifestUrl = o.optString("manifestUrl"),
+                    sourceUrl = o.optString("sourceUrl"),
+                    scriptCode = scriptCode,
+                    iconUrl = o.optString("iconUrl"),
+                    author = o.optString("author"),
+                    description = o.optString("description"),
+                    types = strList("types").ifEmpty { listOf("movie", "series") },
+                    idPrefixes = strList("idPrefixes"),
+                    enabled = o.optBoolean("enabled", true),
+                    repoUrl = o.optString("repoUrl"),
+                    remoteVersion = o.optString("remoteVersion").takeIf { it.isNotBlank() }
+                )
+            }
+        }.getOrDefault(emptyList())
+        _installedExtensions.value = list
+    }
+
+    private fun persistInstalledExtensions() {
+        val p = prefs ?: return
+        val dir = pluginScriptsDir?.apply { mkdirs() }
+        val arr = JSONArray()
+        _installedExtensions.value.forEach { ext ->
+            val savedOnDisk = if (dir != null && ext.scriptCode.isNotBlank()) {
+                runCatching {
+                    java.io.File(dir, "${ext.serverId}.js").writeText(ext.scriptCode, Charsets.UTF_8)
+                    true
+                }.getOrDefault(false)
+            } else false
+            arr.put(JSONObject().apply {
+                put("id", ext.id)
+                put("name", ext.name)
+                put("kind", ext.kind.name)
+                put("version", ext.version)
+                put("manifestUrl", ext.manifestUrl)
+                put("sourceUrl", ext.sourceUrl)
+                if (!savedOnDisk && ext.scriptCode.isNotBlank()) {
+                    put("scriptCode", ext.scriptCode)
+                }
+                put("iconUrl", ext.iconUrl)
+                put("author", ext.author)
+                put("description", ext.description)
+                put("types", JSONArray(ext.types))
+                put("idPrefixes", JSONArray(ext.idPrefixes))
+                put("enabled", ext.enabled)
+                put("repoUrl", ext.repoUrl)
+                put("remoteVersion", ext.remoteVersion.orEmpty())
+            })
+        }
+        p.edit().putString(KEY_INSTALLED_EXTENSIONS, arr.toString()).apply()
+    }
+
+    fun getInstalledMovieProviders(): List<InstalledExtensionPlugin> =
+        _installedExtensions.value.filter {
+            it.enabled && (it.kind == ExtensionKind.STREMIO_ADDON || it.kind == ExtensionKind.JS_MOVIE_PROVIDER)
+        }
+
+    fun getInstalledNovelPlugins(): List<InstalledExtensionPlugin> =
+        _installedExtensions.value.filter {
+            it.enabled && it.kind == ExtensionKind.JS_NOVEL_PLUGIN
+        }
+
+    fun findInstalledByServerId(serverId: String): InstalledExtensionPlugin? {
+        val norm = serverId.trim().lowercase()
+        return _installedExtensions.value.firstOrNull {
+            it.enabled && it.serverId.equals(norm, ignoreCase = true)
+        }
+    }
+
+    fun upsertInstalledExtension(context: Context?, plugin: InstalledExtensionPlugin) {
+        if (context != null) init(context)
+        val normalized = plugin.copy(
+            id = plugin.id.lowercase().replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
+                .ifBlank { "ext_${System.currentTimeMillis()}" }
+        )
+        val current = _installedExtensions.value.toMutableList()
+        val existingIdx = current.indexOfFirst { it.id == normalized.id && it.kind == normalized.kind }
+        if (existingIdx >= 0) {
+            current[existingIdx] = normalized.copy(enabled = current[existingIdx].enabled)
+        } else {
+            current += normalized
+        }
+        _installedExtensions.value = current
+        persistInstalledExtensions()
+    }
+
+    fun setInstalledExtensionEnabled(context: Context?, pluginId: String, enabled: Boolean) {
+        if (context != null) init(context)
+        val hasServerMatch = _installedExtensions.value.any { it.serverId.equals(pluginId, ignoreCase = true) }
+        _installedExtensions.value = _installedExtensions.value.map { ext ->
+            val hit = if (hasServerMatch) ext.serverId.equals(pluginId, ignoreCase = true) else ext.id.equals(pluginId, ignoreCase = true)
+            if (hit) ext.copy(enabled = enabled) else ext
+        }
+        persistInstalledExtensions()
+    }
+
+    fun uninstallExtension(context: Context?, pluginId: String) {
+        if (context != null) init(context)
+        val hasServerMatch = _installedExtensions.value.any { it.serverId.equals(pluginId, ignoreCase = true) }
+        val remaining = mutableListOf<InstalledExtensionPlugin>()
+        _installedExtensions.value.forEach { ext ->
+            val hit = if (hasServerMatch) ext.serverId.equals(pluginId, ignoreCase = true) else ext.id.equals(pluginId, ignoreCase = true)
+            if (hit) {
+                runCatching {
+                    val dir = pluginScriptsDir ?: return@runCatching
+                    java.io.File(dir, "${ext.serverId}.js").delete()
+                }
+            } else {
+                remaining += ext
+            }
+        }
+        _installedExtensions.value = remaining
+        persistInstalledExtensions()
+    }
+
+    fun clearInstalledExtensionsForTest() {
+        _installedExtensions.value = emptyList()
     }
 
     private fun loadReposFromPrefs(p: SharedPreferences) {
@@ -603,6 +809,209 @@ object ZenkaiPluginManager {
         persistRepos()
     }
 
+    suspend fun installFromUrl(
+        context: Context?,
+        rawUrl: String,
+        customName: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (context != null) init(context)
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("http", ignoreCase = true) && !clean.startsWith("stremio://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid http(s) or stremio:// URL"))
+        }
+
+        val httpUrl = clean.replaceFirst(Regex("""^stremio://""", RegexOption.IGNORE_CASE), "https://")
+        val noQuery = httpUrl.substringBefore("?").lowercase()
+
+        // 1. Direct JavaScript Plugin (.js)
+        if (noQuery.endsWith(".js")) {
+            val code = fetchTextUrl(httpUrl)
+                ?: return@withContext Result.failure(IllegalStateException("Could not download JS plugin"))
+            val ext = buildJsPluginFromCode(code, httpUrl, customName)
+            upsertInstalledExtension(context, ext)
+            return@withContext Result.success("Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})")
+        }
+
+        // 2. Fetch JSON payload (either direct URL or Stremio /manifest.json)
+        val directBody = fetchTextUrl(httpUrl)
+        val looksLikeJson = directBody?.trimStart()?.let { it.startsWith("{") || it.startsWith("[") } == true
+
+        // 2a. Check Stremio Addon Manifest directly or at {baseUrl}/manifest.json
+        val stremioCandidate = if (looksLikeJson && directBody != null) {
+            StremioAddonAdapter.parseManifest(directBody, httpUrl)
+        } else {
+            null
+        } ?: StremioAddonAdapter.fetchManifest(httpUrl)
+
+        if (stremioCandidate != null) {
+            val finalAddon = if (!customName.isNullOrBlank()) stremioCandidate.copy(name = customName.trim()) else stremioCandidate
+            upsertInstalledExtension(context, finalAddon)
+            return@withContext Result.success("Installed Stremio Addon: ${finalAddon.name} (v${finalAddon.version})")
+        }
+
+        // 2b. Single JSON plugin manifest pointing to scriptUrl (e.g., Nuvio single plugin JSON)
+        if (looksLikeJson && directBody != null && directBody.trimStart().startsWith("{")) {
+            val singleJsUrl = runCatching {
+                val obj = JSONObject(directBody)
+                obj.optString("scriptUrl").takeIf { it.startsWith("http") }
+                    ?: obj.optString("script").takeIf { it.startsWith("http") }
+            }.getOrNull()
+            if (singleJsUrl != null) {
+                val code = fetchTextUrl(singleJsUrl)
+                    ?: return@withContext Result.failure(IllegalStateException("Could not download JS script"))
+                val ext = buildJsPluginFromCode(code, singleJsUrl, customName, manifestObjRaw = directBody, manifestUrl = httpUrl)
+                upsertInstalledExtension(context, ext)
+                return@withContext Result.success("Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})")
+            }
+        }
+
+        // 3. Repository JSON (CSX urls.json / CloudStream plugins.json / Nuvio providers.json / LNReader plugins.json)
+        if (looksLikeJson && context != null) {
+            val added = addCustomRepo(context, httpUrl, customName)
+            val synced = syncAllRepos(context)
+            val msg = if (added) "Added repository & synced ($synced rule(s))" else "Synced existing repository ($synced rule(s))"
+            return@withContext Result.success(msg)
+        }
+
+        Result.failure(IllegalStateException("Unrecognized plugin/repo URL"))
+    }
+
+    suspend fun installCatalogEntry(
+        context: Context?,
+        entry: ExternalRepoPluginEntry
+    ): Result<InstalledExtensionPlugin> = withContext(Dispatchers.IO) {
+        if (context != null) init(context)
+        val targetUrl = (entry.scriptUrl ?: entry.downloadUrl).trim()
+        if (!targetUrl.startsWith("http", ignoreCase = true) && !targetUrl.startsWith("stremio://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Plugin entry has no remote URL"))
+        }
+        val noQuery = targetUrl.substringBefore("?").lowercase()
+        if (noQuery.endsWith("/manifest.json") || entry.pluginKind == ExtensionKind.STREMIO_ADDON) {
+            val addon = StremioAddonAdapter.fetchManifest(targetUrl)
+                ?: return@withContext Result.failure(IllegalStateException("Failed to load Stremio manifest"))
+            val updated = addon.copy(repoUrl = entry.repoUrl, iconUrl = addon.iconUrl.ifBlank { entry.iconUrl })
+            upsertInstalledExtension(context, updated)
+            return@withContext Result.success(updated)
+        }
+        if (noQuery.endsWith(".js") || entry.pluginKind == ExtensionKind.JS_MOVIE_PROVIDER || entry.pluginKind == ExtensionKind.JS_NOVEL_PLUGIN) {
+            val code = fetchTextUrl(targetUrl)
+                ?: return@withContext Result.failure(IllegalStateException("Failed to download JS plugin"))
+            val basePlugin = buildJsPluginFromCode(code, targetUrl, entry.name)
+            val merged = basePlugin.copy(
+                id = entry.internalName.ifBlank { basePlugin.id },
+                kind = entry.pluginKind ?: basePlugin.kind,
+                version = entry.versionText.ifBlank { basePlugin.version },
+                iconUrl = entry.iconUrl.ifBlank { basePlugin.iconUrl },
+                author = entry.authors.joinToString(", ").ifBlank { basePlugin.author },
+                description = entry.description.ifBlank { basePlugin.description },
+                repoUrl = entry.repoUrl
+            )
+            upsertInstalledExtension(context, merged)
+            return@withContext Result.success(merged)
+        }
+        Result.failure(IllegalStateException("CloudStream .cs3 DEX entries map to built-in extractors; use a Stremio addon or .js plugin for standalone install."))
+    }
+
+    suspend fun updateInstalledExtension(
+        context: Context?,
+        pluginId: String
+    ): Result<InstalledExtensionPlugin> = withContext(Dispatchers.IO) {
+        if (context != null) init(context)
+        val existing = _installedExtensions.value.firstOrNull { it.serverId.equals(pluginId, ignoreCase = true) }
+            ?: _installedExtensions.value.firstOrNull { it.id.equals(pluginId, ignoreCase = true) }
+            ?: return@withContext Result.failure(IllegalArgumentException("Extension not found"))
+
+        if (existing.kind == ExtensionKind.STREMIO_ADDON) {
+            val fresh = StremioAddonAdapter.fetchManifest(existing.manifestUrl.ifBlank { existing.sourceUrl })
+                ?: return@withContext Result.failure(IllegalStateException("Failed to fetch remote Stremio manifest"))
+            val next = fresh.copy(
+                id = existing.id,
+                enabled = existing.enabled,
+                repoUrl = existing.repoUrl,
+                remoteVersion = null
+            )
+            upsertInstalledExtension(context, next)
+            return@withContext Result.success(next)
+        }
+
+        val scriptUrl = existing.sourceUrl
+        if (!scriptUrl.startsWith("http")) {
+            return@withContext Result.failure(IllegalStateException("No update URL saved for ${existing.name}"))
+        }
+        val code = fetchTextUrl(scriptUrl)
+            ?: return@withContext Result.failure(IllegalStateException("Failed to download updated JS script"))
+        val parsed = buildJsPluginFromCode(code, scriptUrl, existing.name)
+        val next = existing.copy(
+            version = parsed.version,
+            scriptCode = parsed.scriptCode,
+            description = parsed.description.ifBlank { existing.description },
+            remoteVersion = null
+        )
+        upsertInstalledExtension(context, next)
+        Result.success(next)
+    }
+
+    suspend fun checkInstalledExtensionUpdates(context: Context?): Int = withContext(Dispatchers.IO) {
+        if (context != null) init(context)
+        var updates = 0
+        val current = _installedExtensions.value.toList()
+        val refreshed = current.map { ext ->
+            val remoteVer = when (ext.kind) {
+                ExtensionKind.STREMIO_ADDON -> StremioAddonAdapter.fetchManifest(ext.manifestUrl.ifBlank { ext.sourceUrl })?.version
+                ExtensionKind.JS_MOVIE_PROVIDER, ExtensionKind.JS_NOVEL_PLUGIN -> {
+                    val code = ext.sourceUrl.takeIf { it.startsWith("http") }?.let { fetchTextUrl(it) }
+                    if (!code.isNullOrBlank()) ZenkaiJsEngine.inferJsPluginMetadata(code, ext.sourceUrl).version else null
+                }
+            }
+            if (isRemoteExtensionNewer(remoteVer, ext.version)) {
+                updates++
+                ext.copy(remoteVersion = remoteVer)
+            } else ext
+        }
+        _installedExtensions.value = refreshed
+        persistInstalledExtensions()
+        updates
+    }
+
+    private fun fetchTextUrl(url: String): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 ZenkaiPluginSync/1.0")
+            .build()
+        ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) resp.body.string() else null
+        }
+    }.getOrNull()
+
+    private fun buildJsPluginFromCode(
+        code: String,
+        sourceUrl: String,
+        customName: String? = null,
+        manifestObjRaw: String? = null,
+        manifestUrl: String = ""
+    ): InstalledExtensionPlugin {
+        val meta = ZenkaiJsEngine.inferJsPluginMetadata(code, sourceUrl)
+        val mObj = manifestObjRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val finalName = customName?.trim()?.takeIf { it.isNotBlank() }
+            ?: mObj?.optString("name")?.takeIf { it.isNotBlank() }
+            ?: meta.name
+        val finalVer = mObj?.optString("version")?.takeIf { it.isNotBlank() } ?: meta.version
+        val finalDesc = mObj?.optString("description")?.takeIf { it.isNotBlank() } ?: meta.description
+        val finalId = mObj?.optString("id")?.takeIf { it.isNotBlank() } ?: meta.id
+        return InstalledExtensionPlugin(
+            id = finalId,
+            name = finalName,
+            kind = meta.kind,
+            version = finalVer,
+            manifestUrl = manifestUrl,
+            sourceUrl = sourceUrl,
+            scriptCode = code,
+            description = finalDesc,
+            types = if (meta.kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series"),
+            enabled = true
+        )
+    }
+
     suspend fun syncAllRepos(context: Context): Int = withContext(Dispatchers.IO) {
         init(context)
         if (_isSyncing.value) return@withContext 0
@@ -633,11 +1042,11 @@ object ZenkaiPluginManager {
                 if (!raw.isNullOrBlank()) {
                     val trimmed = raw.trimStart()
                     if (trimmed.startsWith("[")) {
-                        val parsed = parseCloudStreamPluginsRepoJson(raw, repo.name)
+                        val parsed = parseCloudStreamPluginsRepoJson(raw, repo.name, repo.url)
                         count = parsed.size
                         collectedEntries += parsed
                     } else if (trimmed.startsWith("{")) {
-                        val (rules, multiDec, extList) = parseHotSwappableManifestJson(raw, repo.name)
+                        val (rules, multiDec, extList) = parseHotSwappableManifestJson(raw, repo.name, repo.url)
                         if (!multiDec.isNullOrBlank()) {
                             _multiDecryptApiBase.value = multiDec
                             p?.edit()?.putString(KEY_MULTI_DECRYPT_API, multiDec)?.apply()
@@ -665,6 +1074,19 @@ object ZenkaiPluginManager {
             persistRepos()
             if (collectedEntries.isNotEmpty()) {
                 _externalEntries.value = collectedEntries.distinctBy { "${it.repoName}:${it.internalName}:${it.name}" }
+                // Flag updates on installed extensions when remote catalog advertises a newer version
+                val byUrlOrId = collectedEntries.associateBy { (it.scriptUrl ?: it.downloadUrl).trim().lowercase() }
+                val updatedExt = _installedExtensions.value.map { ext ->
+                    val match = byUrlOrId[ext.sourceUrl.trim().lowercase()]
+                        ?: collectedEntries.firstOrNull {
+                            it.internalName.equals(ext.id, ignoreCase = true) ||
+                                it.name.equals(ext.name, ignoreCase = true)
+                        }
+                    val remoteVer = match?.versionText?.takeIf { isRemoteExtensionNewer(it, ext.version) }
+                    if (remoteVer != null) ext.copy(remoteVersion = remoteVer) else ext
+                }
+                _installedExtensions.value = updatedExt
+                persistInstalledExtensions()
             }
             rebuildPluginStates()
         } finally {
@@ -679,7 +1101,11 @@ object ZenkaiPluginManager {
         val repoPlugins: List<ExternalRepoPluginEntry> = emptyList()
     )
 
-    internal fun parseHotSwappableManifestJson(rawJson: String, repoName: String): ParsedManifestResult {
+    internal fun parseHotSwappableManifestJson(
+        rawJson: String,
+        repoName: String,
+        repoUrl: String = ""
+    ): ParsedManifestResult {
         val elem = runCatching { Json.parseToJsonElement(rawJson) }.getOrNull()
         val obj = elem as? JsonObject ?: return ParsedManifestResult(emptyMap())
         val out = linkedMapOf<String, PluginRuleOverride>()
@@ -690,7 +1116,7 @@ object ZenkaiPluginManager {
 
         val customDecrypt = primStr(obj, "multiDecryptAPI") ?: primStr(obj, "multiDecryptApi")
 
-        // Format A: Zenkai manifest { "plugins": { "uhdmovies": { "baseUrl": "...", "searchPath": "...", "articleSelector": "..." } } }
+        // Format A: Zenkai manifest / Nuvio providers array / CloudStream plugins array
         val pluginsSection = obj["plugins"]
         if (pluginsSection is JsonObject) {
             for ((rawKey, v) in pluginsSection) {
@@ -707,7 +1133,11 @@ object ZenkaiPluginManager {
                 out[key] = ov
             }
         } else if (pluginsSection is JsonArray) {
-            extraEntries += parseCloudStreamPluginsArray(pluginsSection, repoName)
+            extraEntries += parseCloudStreamPluginsArray(pluginsSection, repoName, repoUrl)
+        }
+        val providersSection = obj["providers"]
+        if (providersSection is JsonArray) {
+            extraEntries += parseCloudStreamPluginsArray(providersSection, repoName, repoUrl)
         }
 
         // Format B: Flat key->url manifest (top-level or nested inside "urls" / "domains")
@@ -738,27 +1168,54 @@ object ZenkaiPluginManager {
         return ParsedManifestResult(out, customDecrypt, extraEntries)
     }
 
-    internal fun parseCloudStreamPluginsRepoJson(rawJson: String, repoName: String): List<ExternalRepoPluginEntry> {
+    internal fun parseCloudStreamPluginsRepoJson(
+        rawJson: String,
+        repoName: String,
+        repoUrl: String = ""
+    ): List<ExternalRepoPluginEntry> {
         val arr = runCatching { Json.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
-        return parseCloudStreamPluginsArray(arr, repoName)
+        return parseCloudStreamPluginsArray(arr, repoName, repoUrl)
     }
 
-    private fun parseCloudStreamPluginsArray(arr: JsonArray, repoName: String): List<ExternalRepoPluginEntry> {
+    private fun parseCloudStreamPluginsArray(
+        arr: JsonArray,
+        repoName: String,
+        repoUrl: String = ""
+    ): List<ExternalRepoPluginEntry> {
+        val repoBase = repoUrl.substringBeforeLast("/", "").trimEnd('/')
         val out = mutableListOf<ExternalRepoPluginEntry>()
         for (el in arr) {
             val o = el as? JsonObject ?: continue
             fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.trim().orEmpty()
             val name = str("name")
             if (name.isBlank()) continue
-            val internalName = str("internalName").ifBlank { name }
-            val ver = (o["version"] as? JsonPrimitive)?.intOrNull ?: 1
+            val internalName = str("internalName").ifBlank { str("id") }.ifBlank { name }
+            val verText = str("version").ifBlank { "1" }
+            val ver = (o["version"] as? JsonPrimitive)?.intOrNull ?: verText.substringBefore(".").toIntOrNull() ?: 1
             val status = (o["status"] as? JsonPrimitive)?.intOrNull ?: 1
-            val desc = str("description")
-            val dlUrl = str("url")
-            val icon = str("iconUrl")
+            val desc = str("description").ifBlank { str("site") }
+            val rawUrl = str("scriptUrl").ifBlank { str("filename").let { fn -> if (fn.isNotBlank() && repoBase.isNotBlank() && !fn.startsWith("http")) "$repoBase/${fn.trimStart('/')}" else "" } }
+                .ifBlank { str("url") }
+            val absUrl = if (rawUrl.isNotBlank() && !rawUrl.startsWith("http") && !rawUrl.startsWith("stremio://") && repoBase.isNotBlank()) {
+                "$repoBase/${rawUrl.trimStart('/')}"
+            } else rawUrl
+            val icon = str("iconUrl").let { ic ->
+                if (ic.isNotBlank() && !ic.startsWith("http") && repoBase.isNotBlank()) "$repoBase/${ic.trimStart('/')}" else ic
+            }
+            val lang = str("lang")
             val authors = (o["authors"] as? JsonArray)?.mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()
-            }.orEmpty()
+            }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(str("author").takeIf { it.isNotBlank() })
+
+            val kindStr = str("kind").ifBlank { str("pluginType") }.lowercase()
+            val cleanLower = absUrl.substringBefore("?").lowercase()
+            val detectedKind = when {
+                kindStr == "stremio" || cleanLower.endsWith("/manifest.json") -> ExtensionKind.STREMIO_ADDON
+                kindStr.contains("novel") || kindStr.contains("lnreader") || (cleanLower.endsWith(".js") && (lang.isNotBlank() && o.containsKey("site"))) -> ExtensionKind.JS_NOVEL_PLUGIN
+                kindStr == "js" || kindStr.contains("movie") || kindStr.contains("video") || cleanLower.endsWith(".js") -> ExtensionKind.JS_MOVIE_PROVIDER
+                else -> null
+            }
+
             val norm = (name + " " + internalName).lowercase()
             val mapped = when {
                 norm.contains("uhdmovies") -> "uhdmovies"
@@ -783,10 +1240,15 @@ object ZenkaiPluginManager {
                 description = desc,
                 authors = authors,
                 status = status,
-                downloadUrl = dlUrl,
+                downloadUrl = absUrl,
                 iconUrl = icon,
                 repoName = repoName,
-                mappedBuiltinId = mapped
+                mappedBuiltinId = mapped,
+                pluginKind = detectedKind,
+                scriptUrl = absUrl.takeIf { cleanLower.endsWith(".js") || detectedKind == ExtensionKind.STREMIO_ADDON },
+                versionText = verText,
+                lang = lang,
+                repoUrl = repoUrl
             )
         }
         return out

@@ -1,14 +1,18 @@
 package com.nyyrox.aniverse
 
 import androidx.media3.common.MimeTypes
+import com.nyyrox.aniverse.data.config.ExtensionKind
+import com.nyyrox.aniverse.data.config.ZenkaiJsEngine
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.download.DownloadAudioInspector
 import com.nyyrox.aniverse.data.download.DownloadExporter
+import com.nyyrox.aniverse.data.download.DownloadManager
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieStream
+import com.nyyrox.aniverse.data.movie.StremioAddonAdapter
 import com.nyyrox.aniverse.data.movie.pickBestQualityStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
 import com.nyyrox.aniverse.data.update.GithubReleaseExtractor
@@ -18,6 +22,7 @@ import com.nyyrox.aniverse.player.StreamProxyServer
 import com.nyyrox.aniverse.player.scoreAudioTrackFormatRank
 import com.nyyrox.aniverse.player.shouldAutoSwitchQuality
 import com.nyyrox.aniverse.player.shouldShowAnimeSubDubToggle
+import com.nyyrox.aniverse.ui.components.buildMovieQualityOptions
 import com.nyyrox.aniverse.ui.screens.isNewerVersion
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
@@ -749,11 +754,209 @@ class ExtractorAndServerUnitTest {
             stats = ProxyServerStats(running = true, port = 8765, lanUrl = "http://192.168.1.50:8765", requestCount = 12),
             nowPlayingJson = "null"
         )
-        assertTrue(html.contains("ZENKAI WEB CINEPLAYER"))
+        assertTrue(html.contains("ZENKAI CINEPLAYER · LAN HUB"))
+        assertTrue(html.contains("zpStage"))
+        assertTrue(html.contains("popSrv"))
+        assertTrue(html.contains("sameOriginUrl"))
+        assertTrue(html.contains("srvGrid"))
         assertTrue(html.contains("parseSubtitleCues"))
         assertTrue(html.contains("AUDIO_TRACKS_UPDATED"))
         assertTrue(html.contains("/api/movies/servers"))
         assertTrue(html.contains("/api/anime/servers"))
+    }
+
+    @Test
+    fun `stremioAddonAdapter parses manifest, builds candidate IDs, and extracts streams and subtitles`() {
+        assertEquals(
+            "https://addon.example.com/manifest.json",
+            StremioAddonAdapter.normalizeManifestUrl("stremio://addon.example.com")
+        )
+        assertEquals(
+            "https://addon.example.com/sub/manifest.json?cfg=1",
+            StremioAddonAdapter.normalizeManifestUrl("https://addon.example.com/sub/manifest.json?cfg=1")
+        )
+
+        val manifestJson = """
+            {
+              "id": "org.zenkai.webstreamr",
+              "name": "WebStreamr Test",
+              "version": "1.2.3",
+              "description": "Multi-quality direct addon",
+              "resources": ["stream", "subtitles"],
+              "types": ["movie", "series"],
+              "idPrefixes": ["tt", "tmdb"]
+            }
+        """.trimIndent()
+        val addon = StremioAddonAdapter.parseManifest(manifestJson, "https://addon.example.com/manifest.json")
+        assertNotNull(addon)
+        assertEquals(ExtensionKind.STREMIO_ADDON, addon!!.kind)
+        assertEquals("WebStreamr Test", addon.name)
+        assertEquals("1.2.3", addon.version)
+        assertTrue("subtitles_supported" in addon.types)
+
+        val candidateIds = StremioAddonAdapter.buildCandidateMediaIds(
+            addon = addon,
+            tmdbId = 84958,
+            type = "tv",
+            season = 2,
+            episode = 4,
+            imdbId = "tt9140554"
+        )
+        assertEquals(listOf("tt9140554:2:4", "tmdb:84958:2:4"), candidateIds)
+
+        val streamJson = """
+            {
+              "streams": [
+                {
+                  "name": "4K HDR",
+                  "description": "Loki S02E04 2160p HEVC 10bit HDR10 [12.4 GB]",
+                  "url": "https://cdn.example.com/loki_2160.mkv",
+                  "behaviorHints": {
+                    "filename": "Loki.S02E04.2160p.HEVC.mkv",
+                    "videoSize": 13314398617,
+                    "proxyHeaders": { "request": { "Referer": "https://cdn.example.com/" } }
+                  }
+                },
+                {
+                  "name": "HubCloud Mirror",
+                  "url": "https://hubcloud.mov/video/abc123"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = StremioAddonAdapter.parseStreamsResponse(streamJson, "WebStreamr Test", "Loki")
+        assertEquals(2, parsed.size)
+        assertEquals(2160, parsed[0].resolutionNum)
+        assertEquals("mkv", parsed[0].format)
+        assertEquals("https://cdn.example.com/", parsed[0].headers["Referer"])
+        assertFalse(parsed[0].isHostPage)
+        assertTrue(parsed[1].isHostPage)
+
+        val subJson = """
+            {
+              "subtitles": [
+                {"id": "en1", "url": "https://subs.example.com/loki_en.srt", "lang": "eng"}
+              ]
+            }
+        """.trimIndent()
+        val parsedSubs = StremioAddonAdapter.parseSubtitlesResponse(subJson, "WebStreamr Test")
+        assertEquals(1, parsedSubs.size)
+        assertEquals("https://subs.example.com/loki_en.srt", parsedSubs[0].url)
+    }
+
+    @Test
+    fun `zenkaiJsEngine infers movie and novel JS plugin metadata and new host extractors parse helpers`() {
+        val movieJs = """
+            // @name Nuvio Stream Box
+            // @id nuvio_box
+            // @version 2.1.0
+            // @description Direct scraper
+            async function getStreams(ctx) { return []; }
+        """.trimIndent()
+        val movieMeta = ZenkaiJsEngine.inferJsPluginMetadata(movieJs, "https://plugins.example/nuvio_box.js")
+        assertEquals("nuvio_box", movieMeta.id)
+        assertEquals("Nuvio Stream Box", movieMeta.name)
+        assertEquals("2.1.0", movieMeta.version)
+        assertEquals(ExtensionKind.JS_MOVIE_PROVIDER, movieMeta.kind)
+
+        val novelJs = """
+            // @name LightNovel Hub
+            // @version 1.0.5
+            async function popularNovels(page) { return []; }
+            async function parseNovel(path) { return {}; }
+            async function parseChapter(path) { return ""; }
+        """.trimIndent()
+        val novelMeta = ZenkaiJsEngine.inferJsPluginMetadata(novelJs, "https://plugins.example/ln.js")
+        assertEquals("lightnovel_hub", novelMeta.id)
+        assertEquals(ExtensionKind.JS_NOVEL_PLUGIN, novelMeta.kind)
+
+        // Dood, Wootly, Videostr host helpers
+        assertEquals(
+            "https://dood.re/pass_md5/xyzabcdefghij?token=tok123&expiry=99999",
+            CloudStreamLinkExtractor.buildDoodPlayableUrl("https://dood.re/pass_md5/xyz", "tok123", "abcdefghij", 99999L)
+        )
+        val wootlyPair = CloudStreamLinkExtractor.extractWootlyParams("""<script>var vd = "vd_abc"; var tk = "tk_987";</script>""")
+        assertEquals("vd_abc" to "tk_987", wootlyPair)
+        assertEquals(
+            "aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666",
+            CloudStreamLinkExtractor.extractVideostrNonce("""<script>_k="aaaa1111bbbb2222";_m="cccc3333dddd4444";_n="eeee5555ffff6666";</script>""")
+        )
+        assertEquals(
+            "0123456789abcdef0123456789abcdef0123456789abcdef",
+            CloudStreamLinkExtractor.extractVideostrNonce("""nonce: "0123456789abcdef0123456789abcdef0123456789abcdef"""")
+        )
+    }
+
+    @Test
+    fun `buildMovieQualityOptions preserves all distinct MKV encodes and DownloadManager matches exact variant`() {
+        val mkvStreams = listOf(
+            MovieStream("2160p 4K · HDR10 · R2", 2160, "mkv", 13_000_000_000L, "12.1 GB", streamUrl = "https://r2.example/4k.mkv", downloadUrl = "https://r2.example/4k.mkv"),
+            MovieStream("1080p · HEVC 10bit · FSL", 1080, "mkv", 2_600_000_000L, "2.4 GB", streamUrl = "https://fsl.example/1080_hevc.mkv", downloadUrl = "https://fsl.example/1080_hevc.mkv"),
+            MovieStream("1080p", 1080, "mkv", 1_900_000_000L, "1.8 GB", streamUrl = "https://hc.example/1080_x264.mkv", downloadUrl = "https://hc.example/1080_x264.mkv"),
+            MovieStream("1080p", 1080, "mkv", 2_100_000_000L, "2.0 GB", streamUrl = "https://gf.example/1080_alt.mkv", downloadUrl = "https://gf.example/1080_alt.mkv"),
+            MovieStream("720p · x264 · Instant", 720, "mkv", 920_000_000L, "877 MB", streamUrl = "https://inst.example/720.mkv", downloadUrl = "https://inst.example/720.mkv"),
+            MovieStream("480p", 480, "mkv", 480_000_000L, "458 MB", streamUrl = "https://inst.example/480.mkv", downloadUrl = "https://inst.example/480.mkv")
+        )
+
+        val opts = buildMovieQualityOptions(mkvStreams, null)
+        // Must contain all 6 MKV variants + Auto HD = 7 options (even duplicate "1080p" labels with distinct URLs)
+        assertEquals(7, opts.size)
+        assertTrue(opts.any { it.id == "1080p" && it.approxSize == "1.8 GB" })
+        assertTrue(opts.any { it.id == "1080p #2" && it.approxSize == "2.0 GB" })
+        assertTrue(opts.all { it.id == "Auto HD" || it.formatTag == "MKV" })
+
+        assertEquals(
+            "https://fsl.example/1080_hevc.mkv",
+            DownloadManager.matchBestStreamForQuality(mkvStreams, "1080p · HEVC 10bit · FSL")?.streamUrl
+        )
+        assertEquals(
+            "https://r2.example/4k.mkv",
+            DownloadManager.matchBestStreamForQuality(mkvStreams, "Auto HD")?.streamUrl
+        )
+        assertEquals(
+            "https://hc.example/1080_x264.mkv",
+            DownloadManager.matchBestStreamForQuality(mkvStreams, "1080p")?.streamUrl
+        )
+        assertEquals(
+            "https://gf.example/1080_alt.mkv",
+            DownloadManager.matchBestStreamForQuality(mkvStreams, "1080p #2")?.streamUrl
+        )
+        assertEquals(
+            "https://inst.example/720.mkv",
+            DownloadManager.matchBestStreamForQuality(mkvStreams, "720p")?.streamUrl
+        )
+
+        // SemVer update comparisons + cross-kind extension key isolation
+        assertTrue(ZenkaiPluginManager.isRemoteExtensionNewer("v1.0.2", "1.0.1"))
+        assertFalse(ZenkaiPluginManager.isRemoteExtensionNewer("v1.0.1", "1.0.1"))
+        assertFalse(ZenkaiPluginManager.isRemoteExtensionNewer("1.0.0", "1.0.1"))
+
+        ZenkaiPluginManager.clearInstalledExtensionsForTest()
+        ZenkaiPluginManager.upsertInstalledExtension(
+            null,
+            com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+                id = "shared",
+                name = "Shared Video",
+                kind = ExtensionKind.JS_MOVIE_PROVIDER
+            )
+        )
+        ZenkaiPluginManager.upsertInstalledExtension(
+            null,
+            com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+                id = "shared",
+                name = "Shared Stremio",
+                kind = ExtensionKind.STREMIO_ADDON
+            )
+        )
+        ZenkaiPluginManager.setInstalledExtensionEnabled(null, "js_shared", false)
+        assertEquals(1, ZenkaiPluginManager.getInstalledMovieProviders().size)
+        assertEquals("stremio_shared", ZenkaiPluginManager.getInstalledMovieProviders().first().serverId)
+        ZenkaiPluginManager.clearInstalledExtensionsForTest()
+
+        val directServers = MovieRepository.getDownloadDirectServers().map { it.first }
+        assertTrue("uhdmovies" in directServers)
+        assertTrue("4khdhub" in directServers)
+        assertTrue("hdhub4u" in directServers)
     }
 
     @Test

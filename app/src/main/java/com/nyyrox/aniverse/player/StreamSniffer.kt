@@ -461,4 +461,101 @@ object StreamSniffer {
             }
         }
     }
+
+    /**
+     * Collects passive browser cookies and User-Agent headers for a page via WebView so subsequent
+     * OkHttp / ExoPlayer requests carry session tokens when no interactive anti-bot challenge is present.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun resolveSessionCookies(
+        context: Context,
+        targetUrl: String,
+        timeoutMs: Long = 8000L
+    ): Map<String, String> {
+        if (!targetUrl.startsWith("http", ignoreCase = true)) return emptyMap()
+        return suspendCancellableCoroutine { continuation ->
+            val mainHandler = Handler(Looper.getMainLooper())
+            val done = AtomicBoolean(false)
+            var webView: WebView? = null
+
+            fun cleanup() {
+                mainHandler.post {
+                    try {
+                        webView?.stopLoading()
+                        webView?.webViewClient = object : WebViewClient() {}
+                        webView?.destroy()
+                        webView = null
+                    } catch (_: Exception) {}
+                }
+            }
+
+            fun finish(headers: Map<String, String>) {
+                if (done.compareAndSet(false, true)) {
+                    cleanup()
+                    if (continuation.isActive) continuation.resume(headers)
+                }
+            }
+
+            val timeoutRunnable = Runnable {
+                val cookies = runCatching { CookieManager.getInstance().getCookie(targetUrl).orEmpty() }.getOrDefault("")
+                if (cookies.isNotBlank()) {
+                    finish(mapOf("Cookie" to cookies, "User-Agent" to TARGET_UA))
+                } else {
+                    finish(emptyMap())
+                }
+            }
+
+            mainHandler.post {
+                try {
+                    val wv = WebView(context)
+                    webView = wv
+                    wv.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        userAgentString = TARGET_UA
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                    }
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.evaluateJavascript(
+                                "(function(){ return (document.title || '') + ' ' + (document.body ? document.body.innerText.slice(0, 400) : ''); })();"
+                            ) { snippet ->
+                                val low = snippet.orEmpty().lowercase()
+                                // Stop cleanly without interacting if an interactive CAPTCHA / human gate is displayed
+                                val isChallengeGate = low.contains("verify you are human") ||
+                                    low.contains("captcha") ||
+                                    low.contains("just a moment") ||
+                                    low.contains("turnstile")
+                                if (isChallengeGate) {
+                                    mainHandler.removeCallbacks(timeoutRunnable)
+                                    finish(emptyMap())
+                                    return@evaluateJavascript
+                                }
+                                val cookies = runCatching {
+                                    CookieManager.getInstance().getCookie(url ?: targetUrl).orEmpty()
+                                }.getOrDefault("")
+                                if (cookies.isNotBlank()) {
+                                    mainHandler.removeCallbacks(timeoutRunnable)
+                                    finish(mapOf("Cookie" to cookies, "User-Agent" to TARGET_UA))
+                                }
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed(timeoutRunnable, timeoutMs)
+                    wv.loadUrl(targetUrl, mapOf("User-Agent" to TARGET_UA))
+                } catch (_: Exception) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    finish(emptyMap())
+                }
+            }
+
+            continuation.invokeOnCancellation {
+                mainHandler.removeCallbacks(timeoutRunnable)
+                cleanup()
+            }
+        }
+    }
 }

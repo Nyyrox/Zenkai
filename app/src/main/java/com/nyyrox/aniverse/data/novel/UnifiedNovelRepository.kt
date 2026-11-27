@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.data.novel
 
+import com.nyyrox.aniverse.data.config.ZenkaiJsEngine
+import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -107,7 +109,17 @@ class UnifiedNovelRepository(
         val seenKeys = mutableSetOf<String>()
 
         val searchOutputs = deferredList.awaitAll()
-        for (repoResults in searchOutputs) {
+        val jsPluginResults = if (source == null) {
+            ZenkaiPluginManager.getInstalledNovelPlugins().map { jsExt ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        ZenkaiJsEngine.searchNovels(jsExt, query.trim(), page)
+                    }.orEmpty()
+                }
+            }.awaitAll()
+        } else emptyList()
+
+        for (repoResults in (searchOutputs + jsPluginResults)) {
             for (item in repoResults) {
                 val normTitle = item.title.lowercase().replace("[^a-z0-9]".toRegex(), "")
                 val key = "$normTitle:${item.source}"
@@ -123,6 +135,12 @@ class UnifiedNovelRepository(
     }
 
     override suspend fun getDetail(slug: String): NovelDetail? {
+        ZenkaiJsEngine.parsePrefixedNovelPath(slug)?.let { (pluginId, _) ->
+            val plugin = ZenkaiPluginManager.getInstalledNovelPlugins().firstOrNull { it.id == pluginId }
+            if (plugin != null) {
+                return ZenkaiJsEngine.fetchNovelDetailAndChapters(plugin, slug)?.first
+            }
+        }
         try {
             val res = currentRepo.getDetail(slug)
             if (res != null) return res
@@ -155,6 +173,13 @@ class UnifiedNovelRepository(
     }
 
     override suspend fun getChapters(slug: String, page: Int): Pair<List<NovelChapter>, Int> {
+        ZenkaiJsEngine.parsePrefixedNovelPath(slug)?.let { (pluginId, _) ->
+            val plugin = ZenkaiPluginManager.getInstalledNovelPlugins().firstOrNull { it.id == pluginId }
+            if (plugin != null) {
+                val res = ZenkaiJsEngine.fetchNovelDetailAndChapters(plugin, slug)
+                return Pair(res?.second.orEmpty(), 1)
+            }
+        }
         try {
             val (chs, maxP) = currentRepo.getChapters(slug, page)
             if (chs.isNotEmpty()) return Pair(chs, maxP)
@@ -171,6 +196,12 @@ class UnifiedNovelRepository(
     }
 
     override suspend fun getChapterContent(novelSlug: String, chapterSlug: String): NovelChapterContent? {
+        ZenkaiJsEngine.parsePrefixedNovelPath(chapterSlug)?.let { (pluginId, _) ->
+            val plugin = ZenkaiPluginManager.getInstalledNovelPlugins().firstOrNull { it.id == pluginId }
+            if (plugin != null) {
+                return ZenkaiJsEngine.fetchNovelChapterContent(plugin, novelSlug, chapterSlug)
+            }
+        }
         try {
             val content = currentRepo.getChapterContent(novelSlug, chapterSlug)
             if (content != null) return content

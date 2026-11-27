@@ -354,6 +354,13 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.nyyrox.aniverse.data.config.ZenkaiPluginManager.init(context)
+            com.nyyrox.aniverse.player.StreamProxyServer.attachContext(context)
+        }
+        com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.sessionCookieFetcher = { targetUrl ->
+            com.nyyrox.aniverse.player.StreamSniffer.resolveSessionCookies(context.applicationContext, targetUrl)
+        }
         vm.loadInitial()
         vm.loadNotifications(isSilent = true)
         try {

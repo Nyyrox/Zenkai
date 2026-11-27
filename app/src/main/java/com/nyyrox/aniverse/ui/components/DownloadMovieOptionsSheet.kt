@@ -20,7 +20,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,27 +76,141 @@ import com.nyyrox.aniverse.util.UserPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Amoled = Color(0xFF0F131C)
-private val Muted = Color(0xFF94A3B8)
-private val Soft = Color(0xFFCBD5E1)
+private val MonoObsidian = Color(0xFF09090B)
+private val MonoSurface = Color(0xFF111114)
+private val MonoRecessed = Color(0xFF0C0C0F)
+private val MonoBorder = Color(0x26FFFFFF)
+private val MonoBorderSubtle = Color(0x14FFFFFF)
+private val MonoMuted = Color(0xFF8E8E98)
+private val MonoSilver = Color(0xFFD4D4DC)
 
 data class MovieQualityOption(
     val id: String,
     val label: String,
     val resolution: String,
-    val approxSize: String
+    val approxSize: String,
+    val streamUrl: String? = null,
+    val formatTag: String = "",
+    val specTag: String = "",
+    val resolutionNum: Int? = null
 )
 
 val MOVIE_QUALITY_OPTIONS = listOf(
-    MovieQualityOption("4K", "4K", "3840x2160", "~4.5 GB"),
-    MovieQualityOption("1080p", "1080p", "1920x1080", "~1.8 GB"),
-    MovieQualityOption("720p", "720p", "1280x720", "~950 MB"),
-    MovieQualityOption("480p", "480p", "854x480", "~500 MB"),
-    MovieQualityOption("360p", "360p", "640x360", "~260 MB"),
+    MovieQualityOption("4K", "4K", "3840x2160", "~4.5 GB", resolutionNum = 2160),
+    MovieQualityOption("1080p", "1080p", "1920x1080", "~1.8 GB", resolutionNum = 1080),
+    MovieQualityOption("720p", "720p", "1280x720", "~950 MB", resolutionNum = 720),
+    MovieQualityOption("480p", "480p", "854x480", "~500 MB", resolutionNum = 480),
+    MovieQualityOption("360p", "360p", "640x360", "~260 MB", resolutionNum = 360),
     MovieQualityOption("Auto HD", "Auto HD", "Best Quality", "Optimal")
 )
+
+private fun formatDownloadSizeBytes(bytes: Long?): String? {
+    val b = bytes ?: return null
+    if (b <= 0L) return null
+    val gb = b / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) return String.format(java.util.Locale.US, "%.2f GB", gb)
+    val mb = b / (1024.0 * 1024.0)
+    return String.format(java.util.Locale.US, "%.0f MB", mb)
+}
+
+internal fun buildMovieQualityOptions(
+    streams: List<MovieStream>,
+    inspection: DownloadStreamInspection?
+): List<MovieQualityOption> {
+    val hlsScanned = inspection?.qualities.orEmpty()
+    if (streams.size <= 1 && hlsScanned.isNotEmpty()) {
+        return hlsScanned.map { q ->
+            MovieQualityOption(
+                id = q.id,
+                label = q.label,
+                resolution = q.resolution,
+                approxSize = q.approxSize,
+                formatTag = "HLS"
+            )
+        }
+    }
+    if (streams.isEmpty()) return MOVIE_QUALITY_OPTIONS
+
+    val uniqueStreams = streams.distinctBy { s ->
+        val u = s.downloadUrl?.takeIf { it.isNotBlank() } ?: s.streamUrl
+        if (u.isNotBlank()) u else "${s.quality}|${s.size ?: 0}|${s.sizeLabel.orEmpty()}"
+    }
+
+    val usedIds = mutableMapOf<String, Int>()
+    val streamOpts = uniqueStreams.map { s ->
+        val rawQ = s.quality.trim().ifBlank { "1080p" }
+        val qLow = rawQ.lowercase()
+        val uLow = (s.downloadUrl ?: s.streamUrl).lowercase()
+        val resNum = s.resolutionNum ?: when {
+            qLow.contains("2160") || qLow.contains("4k") -> 2160
+            qLow.contains("1440") || qLow.contains("2k") -> 1440
+            qLow.contains("1080") -> 1080
+            qLow.contains("720") -> 720
+            qLow.contains("480") -> 480
+            qLow.contains("360") -> 360
+            else -> null
+        }
+        val resDim = when {
+            resNum != null && resNum >= 2160 -> "3840x2160"
+            resNum != null && resNum >= 1440 -> "2560x1440"
+            resNum == 1080 || qLow.contains("1080") -> "1920x1080"
+            resNum == 720 || qLow.contains("720") -> "1280x720"
+            resNum == 480 || qLow.contains("480") -> "854x480"
+            resNum == 360 || qLow.contains("360") -> "640x360"
+            else -> "${resNum ?: 1080}p"
+        }
+        val shortLabel = when {
+            resNum != null && resNum >= 2160 -> "4K · 2160p"
+            resNum != null && resNum >= 1440 -> "2K · 1440p"
+            resNum != null -> "${resNum}p"
+            else -> rawQ
+        }
+        val fmtTag = when {
+            s.format.equals("mkv", true) || uLow.contains(".mkv") -> "MKV"
+            s.format.equals("hls", true) || uLow.contains(".m3u8") -> "HLS"
+            s.format.equals("webm", true) || uLow.contains(".webm") -> "WEBM"
+            else -> "MP4"
+        }
+        val strippedSpec = rawQ
+            .replace(Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|360p|4k|2k)\b"""), "")
+            .replace(Regex("""\s*[·|•-]+\s*"""), " · ")
+            .trim(' ', '·', '-', '|')
+        val sizeStr = s.sizeLabel?.takeIf { it.isNotBlank() }
+            ?: formatDownloadSizeBytes(s.size)
+            ?: when {
+                resNum != null && resNum >= 2160 -> "~8.0 GB"
+                resNum != null && resNum >= 1440 -> "~3.5 GB"
+                resNum == 1080 -> "~1.8 GB"
+                resNum == 720 -> "~950 MB"
+                else -> "~1.2 GB"
+            }
+        val baseId = rawQ
+        val cnt = (usedIds[baseId] ?: 0) + 1
+        usedIds[baseId] = cnt
+        val uniqueId = if (cnt > 1) "$baseId #$cnt" else baseId
+        MovieQualityOption(
+            id = uniqueId,
+            label = shortLabel,
+            resolution = resDim,
+            approxSize = sizeStr,
+            streamUrl = s.downloadUrl?.takeIf { it.isNotBlank() } ?: s.streamUrl,
+            formatTag = fmtTag,
+            specTag = strippedSpec,
+            resolutionNum = resNum
+        )
+    }
+
+    val hasAuto = streamOpts.any { it.id.equals("Auto HD", ignoreCase = true) || it.id.equals("Auto", ignoreCase = true) }
+    return if (hasAuto) streamOpts else streamOpts + MovieQualityOption(
+        id = "Auto HD",
+        label = "Auto HD",
+        resolution = "Best Available",
+        approxSize = "Optimal"
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,6 +242,11 @@ fun DownloadMovieOptionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val storage = remember { StorageManager(context) }
+    val uiScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    val directServers = remember(movieId, type) {
+        MovieRepository.getDownloadDirectServers(movieId, type)
+    }
 
     var selectedServerId by remember(initialServerId) {
         mutableStateOf(
@@ -183,54 +301,34 @@ fun DownloadMovieOptionsSheet(
         } catch (_: Exception) {}
     }
 
-    // Dynamic quality options derived from currentStreams + inspected HLS master variants
     val qualityOptions = remember(currentStreams, streamInspection) {
-        val hlsScanned = streamInspection?.qualities.orEmpty()
-        if (currentStreams.size <= 1 && hlsScanned.isNotEmpty()) {
-            hlsScanned.map { q ->
-                MovieQualityOption(q.id, q.label, q.resolution, q.approxSize)
-            }
-        } else if (currentStreams.isNotEmpty()) {
-            val streamOpts = currentStreams.map { s ->
-                val label = s.quality
-                val res = when {
-                    (s.resolutionNum != null && s.resolutionNum >= 2160) || s.quality.contains("4k", ignoreCase = true) -> "3840x2160"
-                    (s.resolutionNum != null && s.resolutionNum >= 1440) || s.quality.contains("1440") || s.quality.contains("2k", ignoreCase = true) -> "2560x1440"
-                    s.quality.contains("1080") -> "1920x1080"
-                    s.quality.contains("720") -> "1280x720"
-                    s.quality.contains("480") -> "854x480"
-                    s.quality.contains("360") -> "640x360"
-                    else -> "${s.resolutionNum ?: 1080}p"
-                }
-                MovieQualityOption(
-                    id = label,
-                    label = label,
-                    resolution = res,
-                    approxSize = s.sizeLabel ?: "~1.5 GB"
-                )
-            }.distinctBy { it.id }
-            val hasAuto = streamOpts.any { it.id.equals("Auto HD", ignoreCase = true) }
-            if (hasAuto) streamOpts else streamOpts + MovieQualityOption("Auto HD", "Auto HD", "Best Quality", "Optimal")
-        } else {
-            MOVIE_QUALITY_OPTIONS
-        }
+        buildMovieQualityOptions(currentStreams, streamInspection)
     }
 
     val savedQuality = remember { storage.getLastDownloadQuality() }
-    var selectedQuality by remember(qualityOptions) {
+    var hasUserPickedQuality by remember(selectedServerId, movieId, activeBatchSeason, scanEpisode) {
+        mutableStateOf(false)
+    }
+    var selectedQuality by remember {
         mutableStateOf(
-            initialQuality
+            initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
                 ?: savedQuality?.takeIf { sq -> qualityOptions.any { it.id.equals(sq, ignoreCase = true) } }
-                ?: qualityOptions.firstOrNull { it.id.equals("1080p", ignoreCase = true) }?.id
+                ?: qualityOptions.firstOrNull { !it.id.equals("Auto HD", ignoreCase = true) }?.id
                 ?: qualityOptions.firstOrNull()?.id
                 ?: "1080p"
         )
     }
 
-    // Keep selectedQuality synchronized when qualityOptions change
-    LaunchedEffect(qualityOptions) {
-        if (qualityOptions.isNotEmpty() && qualityOptions.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
-            selectedQuality = qualityOptions.firstOrNull { it.id.equals("1080p", ignoreCase = true) }?.id
+    LaunchedEffect(qualityOptions, hasUserPickedQuality) {
+        if (qualityOptions.isEmpty()) return@LaunchedEffect
+        val stillExists = qualityOptions.any { it.id.equals(selectedQuality, ignoreCase = true) }
+        if (!stillExists) {
+            hasUserPickedQuality = false
+        }
+        if (!hasUserPickedQuality) {
+            selectedQuality = initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
+                ?: savedQuality?.takeIf { sq -> qualityOptions.any { it.id.equals(sq, ignoreCase = true) } }
+                ?: qualityOptions.firstOrNull { !it.id.equals("Auto HD", ignoreCase = true) }?.id
                 ?: qualityOptions.first().id
         }
     }
@@ -241,10 +339,10 @@ fun DownloadMovieOptionsSheet(
         } else null
     }
 
-    // Resolve dubs, stream qualities, and captions (MovieBox / CloudStream providers + OpenSubtitles)
     LaunchedEffect(selectedServerId, effectiveFetchDubKey, movieId, type, activeBatchSeason, scanEpisode) {
         isLoadingStreams = true
         isScanningCaptions = true
+        val fetchServerId = selectedServerId
         withContext(Dispatchers.IO) {
             try {
                 coroutineScope {
@@ -259,7 +357,17 @@ fun DownloadMovieOptionsSheet(
                                 year = year,
                                 dubId = effectiveFetchDubKey,
                                 imdbId = imdbId,
-                                serverId = selectedServerId
+                                serverId = fetchServerId,
+                                onPartialResult = { partial ->
+                                    if (partial.streams.isNotEmpty()) {
+                                        uiScope.launch(Dispatchers.Main) {
+                                            if (selectedServerId == fetchServerId) {
+                                                currentStreams = (currentStreams + partial.streams)
+                                                    .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                                            }
+                                        }
+                                    }
+                                }
                             )
                         } catch (_: Exception) { null }
                     }
@@ -284,13 +392,13 @@ fun DownloadMovieOptionsSheet(
                             language = SubtitleRepository.normalizeLanguage(s.language),
                             url = s.url,
                             isDefault = s.language.equals("English", ignoreCase = true) && idx == 0,
-                            source = "MovieBox"
+                            source = streamRes.server.ifBlank { "Server" }
                         )
                     }.orEmpty()
                     val combinedSubs = (mbSubs + osSubs).distinctBy { it.url }
 
                     withContext(Dispatchers.Main) {
-                        if (streamRes != null) {
+                        if (selectedServerId == fetchServerId && streamRes != null) {
                             if (resolvedDubs.isEmpty() && streamRes.dubs.isNotEmpty()) {
                                 resolvedDubs = streamRes.dubs
                             }
@@ -322,9 +430,11 @@ fun DownloadMovieOptionsSheet(
         }
     }
 
-    // Inspect active target stream for HLS #EXT-X-MEDIA audio tracks OR MP4/MKV embedded audio tracks
-    LaunchedEffect(currentStreams, selectedQuality) {
-        val target = currentStreams.find { it.quality.equals(selectedQuality, ignoreCase = true) }
+    LaunchedEffect(currentStreams, selectedQuality, qualityOptions) {
+        val pickedOpt = qualityOptions.firstOrNull { it.id.equals(selectedQuality, ignoreCase = true) }
+        val target = pickedOpt?.streamUrl?.let { optUrl ->
+            currentStreams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
+        } ?: currentStreams.find { it.quality.equals(selectedQuality, ignoreCase = true) }
             ?: currentStreams.firstOrNull()
         val targetUrl = target?.downloadUrl?.takeIf { it.startsWith("http") }
             ?: target?.streamUrl?.takeIf { it.startsWith("http") }
@@ -381,13 +491,13 @@ fun DownloadMovieOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Amoled,
+        containerColor = MonoObsidian,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             Box(
                 Modifier
                     .padding(top = 10.dp, bottom = 2.dp)
-                    .width(36.dp)
+                    .width(38.dp)
                     .height(4.dp)
                     .clip(CircleShape)
                     .background(Color(0x33FFFFFF))
@@ -399,11 +509,10 @@ fun DownloadMovieOptionsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Header
                 val bobT = rememberInfiniteTransition(label = "bob")
                 val bob by bobT.animateFloat(
                     initialValue = 0f,
@@ -419,11 +528,11 @@ fun DownloadMovieOptionsSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .graphicsLayer { translationY = (bob - 0.5f) * 5.dp.toPx() }
-                            .size(42.dp)
+                            .graphicsLayer { translationY = (bob - 0.5f) * 4.dp.toPx() }
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x30FFFFFF), CircleShape),
+                            .background(MonoSurface)
+                            .border(1.dp, MonoBorder, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -437,7 +546,7 @@ fun DownloadMovieOptionsSheet(
                         )
                         Text(
                             text = subtitleText,
-                            color = Muted,
+                            color = MonoMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -447,8 +556,8 @@ fun DownloadMovieOptionsSheet(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x26FFFFFF), CircleShape)
+                            .background(MonoSurface)
+                            .border(1.dp, MonoBorder, CircleShape)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
@@ -456,15 +565,15 @@ fun DownloadMovieOptionsSheet(
                     }
                 }
 
-                // Series Scope / Season Picker (when downloading series)
+                // Series Scope / Season Picker
                 if (showSeasonScope) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = "DOWNLOAD SCOPE",
-                            color = Muted,
-                            fontSize = 11.sp,
+                            color = MonoMuted,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
+                            letterSpacing = 1.sp
                         )
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -472,50 +581,34 @@ fun DownloadMovieOptionsSheet(
                         ) {
                             if (availableSeasons.size > 1) {
                                 item(key = "scope_all") {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (downloadAllSeasons) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (downloadAllSeasons) Color.White else Color(0x1AFFFFFF),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { downloadAllSeasons = true }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    MonoChip(
+                                        selected = downloadAllSeasons,
+                                        onClick = { downloadAllSeasons = true }
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
                                                 text = "All Seasons ($totalSeriesEpisodes)",
-                                                color = if (downloadAllSeasons) Color.White else Soft,
+                                                color = if (downloadAllSeasons) Color.Black else MonoSilver,
                                                 fontSize = 13.sp,
-                                                fontWeight = if (downloadAllSeasons) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = FontWeight.SemiBold
                                             )
-                                            if (downloadAllSeasons) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            if (downloadAllSeasons) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
                                         }
                                     }
                                 }
                             }
                             items(availableSeasons, key = { "scope_s_${it.seasonNumber}" }) { sItem ->
                                 val isSel = !downloadAllSeasons && activeBatchSeason == sItem.seasonNumber
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isSel) Color.White else Color(0x1AFFFFFF),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            downloadAllSeasons = false
-                                            activeBatchSeason = sItem.seasonNumber
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                MonoChip(
+                                    selected = isSel,
+                                    onClick = {
+                                        downloadAllSeasons = false
+                                        activeBatchSeason = sItem.seasonNumber
+                                    }
                                 ) {
                                     Text(
                                         text = "Season ${sItem.seasonNumber} (${sItem.episodeCount})",
-                                        color = if (isSel) Color.White else Soft,
+                                        color = if (isSel) Color.Black else MonoSilver,
                                         fontSize = 13.sp,
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -526,47 +619,40 @@ fun DownloadMovieOptionsSheet(
                 }
 
                 // Server Selection
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "SERVER",
-                        color = Muted,
-                        fontSize = 11.sp,
+                        color = MonoMuted,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 1.sp
                     )
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(MovieRepository.ANIME_TMDB_DIRECT_SERVERS, key = { "dl_srv_${it.first}" }) { (srvKey, srvLabel) ->
+                        items(directServers, key = { "dl_srv_${it.first}" }) { (srvKey, srvLabel) ->
                             val isSel = selectedServerId.equals(srvKey, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSel) Color.White else Color(0x1AFFFFFF),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable {
-                                        if (!isSel) {
-                                            selectedServerId = srvKey
-                                            currentStreams = emptyList()
-                                            resolvedDubs = emptyList()
-                                            onServerChange(srvKey)
-                                        }
+                            MonoChip(
+                                selected = isSel,
+                                onClick = {
+                                    if (!isSel) {
+                                        selectedServerId = srvKey
+                                        currentStreams = emptyList()
+                                        resolvedDubs = emptyList()
+                                        streamInspection = null
+                                        onServerChange(srvKey)
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = srvLabel,
-                                        color = if (isSel) Color.White else Soft,
+                                        color = if (isSel) Color.Black else MonoSilver,
                                         fontSize = 13.sp,
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
                                     )
-                                    if (isSel) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    if (isSel) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
                                 }
                             }
                         }
@@ -574,24 +660,24 @@ fun DownloadMovieOptionsSheet(
                 }
 
                 // Audio Track Selection
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.GraphicEq, null, tint = Muted, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.GraphicEq, null, tint = MonoMuted, modifier = Modifier.size(15.dp))
                             Text(
                                 text = "AUDIO TRACK",
-                                color = Muted,
-                                fontSize = 11.sp,
+                                color = MonoMuted,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
+                                letterSpacing = 1.sp
                             )
                         }
                         if (isLoadingDubs || isInspectingAudio) {
-                            CircularProgressIndicator(color = Soft, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            CircularProgressIndicator(color = MonoSilver, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         }
                     }
 
@@ -602,7 +688,7 @@ fun DownloadMovieOptionsSheet(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "HLS stream · choose specific audio or All Audio (${hlsAudioTracks.size} tracks)",
-                                color = Color(0xFF86EFAC),
+                                color = MonoSilver,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -612,28 +698,20 @@ fun DownloadMovieOptionsSheet(
                             ) {
                                 item(key = "hls_all") {
                                     val isSel = selectedDub == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isSel) Color.White else Color(0x1AFFFFFF),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    MonoChip(
+                                        selected = isSel,
+                                        onClick = { selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN }
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = "All Audio",
-                                                color = if (isSel) Color.White else Soft,
+                                                color = if (isSel) Color.Black else MonoSilver,
                                                 fontSize = 13.5.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = "All ${hlsAudioTracks.size} tracks",
-                                                color = if (isSel) Soft else Muted,
+                                                color = if (isSel) Color(0xFF474750) else MonoMuted,
                                                 fontSize = 10.5.sp
                                             )
                                         }
@@ -646,28 +724,20 @@ fun DownloadMovieOptionsSheet(
                                         track.channels,
                                         if (track.isDefault) "Default" else null
                                     ).joinToString(" · ").ifBlank { "Single track" }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isSel) Color.White else Color(0x1AFFFFFF),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { selectedDub = track.id }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    MonoChip(
+                                        selected = isSel,
+                                        onClick = { selectedDub = track.id }
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = track.name,
-                                                color = if (isSel) Color.White else Soft,
+                                                color = if (isSel) Color.Black else MonoSilver,
                                                 fontSize = 13.5.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = subMeta,
-                                                color = if (isSel) Soft else Muted,
+                                                color = if (isSel) Color(0xFF474750) else MonoMuted,
                                                 fontSize = 10.5.sp
                                             )
                                         }
@@ -681,8 +751,8 @@ fun DownloadMovieOptionsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x1FFFFFFF))
-                                    .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(14.dp))
+                                    .background(MonoSurface)
+                                    .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -691,22 +761,22 @@ fun DownloadMovieOptionsSheet(
                                             text = if (containerTracks.size > 1) "${containerTracks.size} Audio Tracks Available" else "Original Audio",
                                             color = Color.White,
                                             fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = when {
-                                                containerTracks.size > 1 -> "Muxed inside ${(streamInspection?.format ?: "mp4").uppercase()}"
+                                                containerTracks.size > 1 -> "Muxed in ${(streamInspection?.format ?: "mkv").uppercase()}"
                                                 containerTracks.size == 1 -> containerTracks.first().label
                                                 else -> "Default track"
                                             },
-                                            color = if (containerTracks.size > 1) Color(0xFF86EFAC) else Soft,
+                                            color = MonoSilver,
                                             fontSize = 11.sp
                                         )
                                     }
                                     if (containerTracks.size > 1) {
                                         Text(
-                                            text = containerTracks.joinToString("  •  ") { "Track ${it.trackIndex}: ${it.label}" },
-                                            color = Color(0xFF86EFAC),
+                                            text = containerTracks.joinToString(" · ") { "Track ${it.trackIndex}: ${it.label}" },
+                                            color = MonoMuted,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -717,31 +787,22 @@ fun DownloadMovieOptionsSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // "Original / Default" Option
                                 item {
                                     val isSelected = selectedDub == null
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isSelected) Color.White else Color(0x1AFFFFFF),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { selectedDub = null }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    MonoChip(
+                                        selected = isSelected,
+                                        onClick = { selectedDub = null }
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = "Original",
-                                                color = if (isSelected) Color.White else Soft,
+                                                color = if (isSelected) Color.Black else MonoSilver,
                                                 fontSize = 13.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = "Default",
-                                                color = if (isSelected) Soft else Muted,
+                                                color = if (isSelected) Color(0xFF474750) else MonoMuted,
                                                 fontSize = 10.5.sp
                                             )
                                         }
@@ -750,28 +811,20 @@ fun DownloadMovieOptionsSheet(
 
                                 items(resolvedDubs, key = { it.id }) { dub ->
                                     val isSelected = selectedDub == dub.id
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isSelected) Color.White else Color(0x1AFFFFFF),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { selectedDub = dub.id }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    MonoChip(
+                                        selected = isSelected,
+                                        onClick = { selectedDub = dub.id }
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = dub.label,
-                                                color = if (isSelected) Color.White else Soft,
+                                                color = if (isSelected) Color.Black else MonoSilver,
                                                 fontSize = 13.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = "Dubbed",
-                                                color = if (isSelected) Soft else Muted,
+                                                color = if (isSelected) Color(0xFF474750) else MonoMuted,
                                                 fontSize = 10.5.sp
                                             )
                                         }
@@ -780,8 +833,8 @@ fun DownloadMovieOptionsSheet(
                             }
                             if (containerTracks.size > 1) {
                                 Text(
-                                    text = "Available audio in MP4: ${containerTracks.joinToString(" • ") { it.label }}",
-                                    color = Color(0xFF86EFAC),
+                                    text = "Available audio in ${(streamInspection?.format ?: "MP4").uppercase()}: ${containerTracks.joinToString(" · ") { it.label }}",
+                                    color = MonoSilver,
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
@@ -790,58 +843,143 @@ fun DownloadMovieOptionsSheet(
                     }
                 }
 
-                // Video Quality Selection
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Video Quality Selection (shows EVERY MKV / direct encode clearly without truncating)
+                val concreteCount = qualityOptions.count { !it.id.equals("Auto HD", true) }
+                val useDetailedQualityList = currentStreams.isNotEmpty() &&
+                    qualityOptions.any { it.formatTag == "MKV" || it.specTag.isNotBlank() }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.HighQuality, null, tint = Muted, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.HighQuality, null, tint = MonoMuted, modifier = Modifier.size(15.dp))
                             Text(
                                 text = "VIDEO QUALITY",
-                                color = Muted,
-                                fontSize = 11.sp,
+                                color = MonoMuted,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
+                                letterSpacing = 1.sp
                             )
                         }
                         if (isLoadingStreams) {
-                            CircularProgressIndicator(color = Soft, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(color = MonoSilver, strokeWidth = 1.8.dp, modifier = Modifier.size(13.dp))
+                                Text("Scanning qualities...", color = MonoMuted, fontSize = 10.5.sp)
+                            }
+                        } else if (currentStreams.isNotEmpty()) {
+                            Text(
+                                text = "$concreteCount ${if (concreteCount == 1) "quality" else "qualities"} ready",
+                                color = MonoSilver,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
 
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(qualityOptions, key = { it.id }) { opt ->
-                            val isSel = selectedQuality.equals(opt.id, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSel) Color.White else Color(0x1AFFFFFF),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable { selectedQuality = opt.id }
-                                    .padding(horizontal = 16.dp, vertical = 11.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = opt.label,
-                                        color = if (isSel) Color.White else Soft,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = opt.approxSize,
-                                        color = if (isSel) Soft else Muted,
-                                        fontSize = 10.5.sp
-                                    )
+                    if (useDetailedQualityList) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            qualityOptions.forEach { opt ->
+                                val isSel = selectedQuality.equals(opt.id, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isSel) Color(0x1EFFFFFF) else MonoSurface)
+                                        .border(
+                                            width = if (isSel) 1.2.dp else 1.dp,
+                                            color = if (isSel) Color.White else MonoBorderSubtle,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            hasUserPickedQuality = true
+                                            selectedQuality = opt.id
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = opt.label,
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (opt.formatTag.isNotBlank()) {
+                                                Text(
+                                                    text = opt.formatTag,
+                                                    color = MonoSilver,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color(0x18FFFFFF))
+                                                        .border(0.8.dp, MonoBorderSubtle, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        val subSpec = opt.specTag.ifBlank { opt.resolution }
+                                        Text(
+                                            text = subSpec,
+                                            color = if (isSel) MonoSilver else MonoMuted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = opt.approxSize,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSel) Color.White else Color.Transparent)
+                                            .border(1.2.dp, if (isSel) Color.White else Color(0x40FFFFFF), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSel) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(qualityOptions, key = { it.id }) { opt ->
+                                val isSel = selectedQuality.equals(opt.id, ignoreCase = true)
+                                MonoChip(
+                                    selected = isSel,
+                                    onClick = {
+                                        hasUserPickedQuality = true
+                                        selectedQuality = opt.id
+                                    }
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = opt.label,
+                                            color = if (isSel) Color.Black else MonoSilver,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = opt.approxSize,
+                                            color = if (isSel) Color(0xFF474750) else MonoMuted,
+                                            fontSize = 10.5.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -878,6 +1016,7 @@ fun DownloadMovieOptionsSheet(
 
                 val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label
                     ?: DownloadAudioInspector.formatDownloadAudioDisplay(selectedDub)
+                val selectedQualityLabelShort = qualityOptions.firstOrNull { it.id.equals(selectedQuality, true) }?.label ?: selectedQuality
                 val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
                 val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
                 val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)
@@ -898,63 +1037,88 @@ fun DownloadMovieOptionsSheet(
                     }
                 }
 
-                Text(
-                    text = "Saving to: $saveDestLabel",
-                    color = if (storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC || defaultTree != null) Color(0xFF86EFAC) else Muted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Saving to: $saveDestLabel",
+                        color = MonoMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
 
-                val actionLabel = when {
-                    downloadAllSeasons -> "Download All $totalSeriesEpisodes Episodes ($selectedDubLabel • $selectedQuality)"
-                    episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Episodes ($selectedDubLabel • $selectedQuality)"
-                    else -> "Download ($selectedDubLabel • $selectedQuality)"
-                }
+                    val actionLabel = when {
+                        downloadAllSeasons -> "Download All $totalSeriesEpisodes Episodes ($selectedDubLabel · $selectedQualityLabelShort)"
+                        episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Episodes ($selectedDubLabel · $selectedQualityLabelShort)"
+                        else -> "Download ($selectedDubLabel · $selectedQualityLabelShort)"
+                    }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(Color.White)
-                        .clickable(interactionSource = source, indication = null) {
-                            val dispatch: (Uri?) -> Unit = { chosenTree ->
-                                storage.saveDownloadSettings(selectedDubLabel, selectedQuality, "moviebox")
-                                when {
-                                    downloadAllSeasons && onStartAllSeasonsDownload != null -> {
-                                        onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
-                                    }
-                                    episodesRange != null && onStartBatchDownload != null -> {
-                                        onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
-                                    }
-                                    else -> {
-                                        onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(Color.White)
+                            .clickable(interactionSource = source, indication = null) {
+                                val dispatch: (Uri?) -> Unit = { chosenTree ->
+                                    storage.saveDownloadSettings(selectedDubLabel, selectedQuality, selectedServerId)
+                                    when {
+                                        downloadAllSeasons && onStartAllSeasonsDownload != null -> {
+                                            onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                        }
+                                        episodesRange != null && onStartBatchDownload != null -> {
+                                            onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                        }
+                                        else -> {
+                                            onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                        }
                                     }
                                 }
-                            }
-                            if (com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)) {
-                                pendingDispatch = dispatch
-                                folderPickerLauncher.launch(com.nyyrox.aniverse.data.download.DownloadExporter.lastTree(context))
-                            } else {
-                                dispatch(null)
-                                onDismiss()
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                ) {
-                    Icon(Icons.Default.Download, null, tint = Color.Black, modifier = Modifier.size(19.dp))
-                    Text(
-                        text = actionLabel,
-                        color = Color.Black,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                                if (com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)) {
+                                    pendingDispatch = dispatch
+                                    folderPickerLauncher.launch(com.nyyrox.aniverse.data.download.DownloadExporter.lastTree(context))
+                                } else {
+                                    dispatch(null)
+                                    onDismiss()
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(Icons.Default.Download, null, tint = Color.Black, modifier = Modifier.size(19.dp))
+                        Text(
+                            text = actionLabel,
+                            color = Color.Black,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MonoChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color.White else MonoSurface)
+            .border(
+                width = 1.dp,
+                color = if (selected) Color.White else MonoBorderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
     }
 }

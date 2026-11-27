@@ -149,6 +149,7 @@ fun MoviePlayerScreen(
     var selectedDub by remember(id, type) { mutableStateOf<String?>(null) }
     var selectedQuality by remember(id, type) { mutableStateOf<String?>(null) }
     var selectedStreamUrl by remember(id, type) { mutableStateOf<String?>(null) }
+    var autoPickedPartialUrl by remember(id, type) { mutableStateOf<String?>(null) }
     var isAutoQuality by remember(id, type) { mutableStateOf(true) }
 
     val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
@@ -164,7 +165,8 @@ fun MoviePlayerScreen(
     var downloadTargetEpTitle by remember { mutableStateOf<String?>(null) }
     var downloadTargetRange by remember { mutableStateOf<IntRange?>(null) }
 
-    val allServers = remember(id, type, currentSeason, currentEpisode) {
+    val installedExtensions by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.installedExtensions.collectAsState()
+    val allServers = remember(id, type, currentSeason, currentEpisode, installedExtensions) {
         MovieRepository.getMovieServers(id, type, currentSeason, currentEpisode)
     }
     var selectedServerId by remember(id, type) {
@@ -276,6 +278,7 @@ fun MoviePlayerScreen(
         embedError = null
         selectedQuality = null
         selectedStreamUrl = null
+        autoPickedPartialUrl = null
         isAutoQuality = true
         slowExtractionElapsed = false
         isLoadingStream = willTryDirect
@@ -391,15 +394,34 @@ fun MoviePlayerScreen(
                     year = activeDetails?.year,
                     dubId = selectedDub,
                     imdbId = activeDetails?.imdbId,
-                    serverId = srv.id
+                    serverId = srv.id,
+                    onPartialResult = { partial ->
+                        scope.launch {
+                            if (reqSeq != activeRequestSeq) return@launch
+                            streamResult = partial
+                            if (selectedStreamUrl == null) {
+                                val firstPick = if (preferBestQuality) {
+                                    com.nyyrox.aniverse.data.movie.pickBestQualityStream(partial.streams)
+                                } else {
+                                    com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(partial.streams)
+                                }
+                                val pickedUrl = firstPick?.streamUrl ?: partial.streamUrl
+                                autoPickedPartialUrl = pickedUrl
+                                selectedStreamUrl = pickedUrl
+                            }
+                            isLoadingStream = false
+                            streamError = null
+                        }
+                    }
                 )
                 if (reqSeq != activeRequestSeq) return@launch
                 if (res?.success == true) {
                     streamResult = res
                     val currentQuals = res.streams.map { it.quality }
                     val currentUrls = res.streams.map { it.streamUrl }
-                    if (selectedStreamUrl != null && selectedStreamUrl !in currentUrls) {
+                    if (selectedStreamUrl != null && (selectedStreamUrl !in currentUrls || selectedStreamUrl == autoPickedPartialUrl)) {
                         selectedStreamUrl = null
+                        autoPickedPartialUrl = null
                     }
                     if (selectedQuality !in currentQuals) {
                         selectedQuality = null
