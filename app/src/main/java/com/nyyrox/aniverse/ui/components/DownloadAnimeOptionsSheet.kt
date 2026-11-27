@@ -76,6 +76,8 @@ import com.nyyrox.aniverse.data.ALL_PROVIDERS
 import com.nyyrox.aniverse.data.Anime
 import com.nyyrox.aniverse.data.Provider
 import com.nyyrox.aniverse.data.StorageManager
+import com.nyyrox.aniverse.data.download.DownloadAudioInspector
+import com.nyyrox.aniverse.data.download.DownloadStreamInspection
 import com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper
 import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
 import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
@@ -238,6 +240,12 @@ fun DownloadAnimeOptionsSheet(
 
     var isScanningQualities by remember { mutableStateOf(false) }
     var scannedQualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
+    var streamInspection by remember(selectedProvider, selectedAudio, anime.id, episode) {
+        mutableStateOf<DownloadStreamInspection?>(null)
+    }
+    var selectedHlsAudioToken by remember(selectedProvider, selectedAudio, anime.id, episode) {
+        mutableStateOf<String?>(null)
+    }
 
     val qualityOptions = remember(scannedQualities) {
         if (scannedQualities.isNotEmpty()) scannedQualities else QUALITY_OPTIONS
@@ -264,19 +272,31 @@ fun DownloadAnimeOptionsSheet(
                             episode = tgt.episode,
                             title = anime.title,
                             year = anime.seasonYear?.toString(),
-                            dubId = if (isMovieBoxSrv) selectedMovieBoxDub else null,
+                            dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(selectedMovieBoxDub) else null,
                             serverId = selectedProvider.id,
                             imdbId = tgt.imdbId
+                        )
+                    } else null
+
+                    val targetStream = res?.streams?.firstOrNull()
+                    val inspected = if (targetStream != null && targetStream.streamUrl.startsWith("http")) {
+                        DownloadAudioInspector.inspectDownloadStream(
+                            streamUrl = targetStream.streamUrl,
+                            headers = targetStream.headers.ifEmpty { res.headers },
+                            formatHint = targetStream.format,
+                            qualityLabel = targetStream.quality,
+                            specTag = targetStream.downloadFileName.orEmpty()
                         )
                     } else null
 
                     val scanned = if (res != null && res.success && res.streams.isNotEmpty()) {
                         val firstHls = res.streams.firstOrNull { it.format == "hls" || it.streamUrl.contains(".m3u8", true) }
                         if (res.streams.size == 1 && firstHls != null) {
-                            com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
-                                streamUrl = firstHls.streamUrl,
-                                headers = firstHls.headers
-                            ).map { QualityOption(it.id, it.label, it.resolution, it.approxSize) }
+                            inspected?.qualities?.takeIf { it.isNotEmpty() }
+                                ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
+                                    streamUrl = firstHls.streamUrl,
+                                    headers = firstHls.headers
+                                ).map { QualityOption(it.id, it.label, it.resolution, it.approxSize) }
                         } else {
                             res.streams.map { s ->
                                 val resLabel = if ((s.resolutionNum ?: 0) >= 2160) "3840x2160"
@@ -291,6 +311,10 @@ fun DownloadAnimeOptionsSheet(
                     withContext(Dispatchers.Main) {
                         if (isMovieBoxSrv && res != null && res.dubs.isNotEmpty()) {
                             movieBoxDubs = res.dubs
+                        }
+                        streamInspection = inspected
+                        if (inspected != null && inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
+                            selectedHlsAudioToken = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
                         }
                         if (scanned.isNotEmpty()) {
                             scannedQualities = scanned
@@ -330,19 +354,29 @@ fun DownloadAnimeOptionsSheet(
                 val streamHeaders = priorityRes?.result?.headers.orEmpty()
 
                 if (!streamUrl.isNullOrBlank()) {
-                    val scanned = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
+                    val inspected = DownloadAudioInspector.inspectDownloadStream(
                         streamUrl = streamUrl,
-                        headers = streamHeaders
-                    ).map {
-                        QualityOption(
-                            id = it.id,
-                            label = it.label,
-                            resolution = it.resolution,
-                            approxSize = it.approxSize
-                        )
-                    }
+                        headers = streamHeaders,
+                        formatHint = if (streamUrl.contains(".m3u8", true)) "hls" else "mp4"
+                    )
+                    val scanned = inspected.qualities.takeIf { it.isNotEmpty() }
+                        ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.scanAvailableQualities(
+                            streamUrl = streamUrl,
+                            headers = streamHeaders
+                        ).map {
+                            QualityOption(
+                                id = it.id,
+                                label = it.label,
+                                resolution = it.resolution,
+                                approxSize = it.approxSize
+                            )
+                        }
 
                     withContext(Dispatchers.Main) {
+                        streamInspection = inspected
+                        if (inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
+                            selectedHlsAudioToken = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                        }
                         if (scanned.isNotEmpty()) {
                             scannedQualities = scanned
                             if (scanned.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
@@ -545,13 +579,32 @@ fun DownloadAnimeOptionsSheet(
                         }
                     }
                 } else if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id)) {
+                    val containerTracks = streamInspection?.containerAudioTracks.orEmpty()
                     GlassOption(
                         selected = true,
                         onClick = {},
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Text("Multi-Audio (All embedded tracks included)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = when {
+                                    containerTracks.size > 1 -> "${containerTracks.size} Audio Tracks Available in File"
+                                    containerTracks.size == 1 -> "Audio Track: ${containerTracks.first().label}"
+                                    else -> "Multi-Audio (All embedded tracks included)"
+                                },
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (containerTracks.size > 1) {
+                                Text(
+                                    text = containerTracks.joinToString("  •  ") { "Track ${it.trackIndex}: ${it.label}" },
+                                    color = Color(0xFF86EFAC),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 } else {
                     val audioOptions = if (isAcdnMapped) {
@@ -576,6 +629,59 @@ fun DownloadAnimeOptionsSheet(
                                 }
                             }
                         }
+                    }
+                }
+
+                // HLS audio track selector when resolved stream has multiple/separate #EXT-X-MEDIA:TYPE=AUDIO tracks
+                val animeHlsTracks = streamInspection?.hlsAudioTracks.orEmpty()
+                if (animeHlsTracks.isNotEmpty()) {
+                    Text(
+                        text = "HLS tracks (${animeHlsTracks.size}) · click a track or All Audio",
+                        color = Color(0xFF86EFAC),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "anime_hls_all") {
+                            val sel = selectedHlsAudioToken == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedHlsAudioToken = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("All Audio", color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                                    Text("All ${animeHlsTracks.size} tracks", color = if (sel) Soft else Muted, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                        items(animeHlsTracks, key = { it.id }) { track ->
+                            val sel = selectedHlsAudioToken == track.id
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedHlsAudioToken = track.id },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(track.name, color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                                    Text(
+                                        text = listOfNotNull(track.language, track.channels, if (track.isDefault) "Default" else null)
+                                            .joinToString(" · ").ifBlank { "Track" },
+                                        color = if (sel) Soft else Muted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val containerTracks = streamInspection?.containerAudioTracks.orEmpty()
+                    if (!com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) && containerTracks.size > 1) {
+                        Text(
+                            text = "Available audio in file: ${containerTracks.joinToString(" • ") { it.label }}",
+                            color = Color(0xFF86EFAC),
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
@@ -710,14 +816,20 @@ fun DownloadAnimeOptionsSheet(
                 label = "dlPress"
             )
             val effectiveAudio = when {
-                selectedProvider.id.equals("moviebox", ignoreCase = true) -> selectedMovieBoxDub ?: "Original"
-                com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) -> "Multi-Audio"
+                selectedProvider.id.equals("moviebox", ignoreCase = true) ->
+                    selectedMovieBoxDub ?: selectedHlsAudioToken ?: "Original"
+                com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) ->
+                    selectedHlsAudioToken ?: "Multi-Audio"
+                !selectedHlsAudioToken.isNullOrBlank() ->
+                    "$selectedAudio::${selectedHlsAudioToken}"
                 else -> selectedAudio
             }
             val effectiveAudioDisplay = when {
+                !selectedHlsAudioToken.isNullOrBlank() ->
+                    DownloadAudioInspector.formatDownloadAudioDisplay(selectedHlsAudioToken)
                 selectedProvider.id.equals("moviebox", ignoreCase = true) ->
                     movieBoxDubs.firstOrNull { it.id == selectedMovieBoxDub }?.label ?: "Original"
-                else -> effectiveAudio
+                else -> DownloadAudioInspector.formatDownloadAudioDisplay(effectiveAudio)
             }
             val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
             val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)

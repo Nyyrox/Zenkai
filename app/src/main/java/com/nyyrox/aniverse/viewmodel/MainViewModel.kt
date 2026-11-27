@@ -121,6 +121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         com.nyyrox.aniverse.data.config.ServerExtensionManager.init(application.applicationContext)
+        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.init(application.applicationContext)
     }
 
     // Light/dark choice is saved separately so it always survives restarts.

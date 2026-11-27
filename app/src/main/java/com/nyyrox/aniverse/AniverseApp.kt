@@ -330,10 +330,13 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     var pendingUpdateRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
+    var postUpdateChangelogRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
+    var postUpdateStampToAck by remember { mutableStateOf<String?>(null) }
+    var showAllChangelogsAfterUpdate by remember { mutableStateOf(false) }
     var lastUpdateCheckAtMs by remember { mutableStateOf(0L) }
     var dismissedBroadcastId by remember { mutableStateOf<String?>(null) }
-    val activeBroadcastAnnouncement = remember(vm.notifications, pendingUpdateRelease, dismissedBroadcastId, currentRoute) {
-        if (pendingUpdateRelease != null || currentRoute.startsWith("player") || currentRoute.startsWith("movie_player") || currentRoute.startsWith("manga_reader") || currentRoute.startsWith("novel_reader")) {
+    val activeBroadcastAnnouncement = remember(vm.notifications, pendingUpdateRelease, postUpdateChangelogRelease, dismissedBroadcastId, currentRoute) {
+        if (pendingUpdateRelease != null || postUpdateChangelogRelease != null || currentRoute.startsWith("player") || currentRoute.startsWith("movie_player") || currentRoute.startsWith("manga_reader") || currentRoute.startsWith("novel_reader")) {
             null
         } else {
             val prefs = context.getSharedPreferences("zenkai_notifs_cache", android.content.Context.MODE_PRIVATE)
@@ -359,6 +362,20 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
             if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
                 pendingUpdateRelease = latest
+            }
+        } catch (_: Exception) {}
+        try {
+            val storageMgr = com.nyyrox.aniverse.data.StorageManager(context)
+            val pkgInfo = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }.getOrNull()
+            val currentStamp = "${com.nyyrox.aniverse.BuildConfig.VERSION_CODE}:${com.nyyrox.aniverse.BuildConfig.VERSION_NAME}:${pkgInfo?.lastUpdateTime ?: 0L}"
+            if (storageMgr.getLastSeenAppInstallStamp() != currentStamp) {
+                val installedRel = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchReleaseForCurrentBuild(
+                    com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+                )
+                postUpdateStampToAck = currentStamp
+                postUpdateChangelogRelease = installedRel
             }
         } catch (_: Exception) {}
     }
@@ -1354,6 +1371,36 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         ZenkaiUpdateDialog(
                             release = release,
                             onDismiss = { pendingUpdateRelease = null }
+                        )
+                    }
+
+                    // Automatic Post-Update What's New Changelog Modal (shown once per new build/update)
+                    val isPlayerOrReaderRoute = currentRoute.startsWith("player") ||
+                        currentRoute.startsWith("movie_player") ||
+                        currentRoute.startsWith("manga_reader") ||
+                        currentRoute.startsWith("novel_reader")
+                    if (pendingUpdateRelease == null && !isPlayerOrReaderRoute) {
+                        postUpdateChangelogRelease?.let { installedRelease ->
+                            val ackPostUpdate = {
+                                postUpdateStampToAck?.let {
+                                    com.nyyrox.aniverse.data.StorageManager(context).setLastSeenAppInstallStamp(it)
+                                }
+                                postUpdateChangelogRelease = null
+                            }
+                            com.nyyrox.aniverse.ui.screens.ZenkaiWhatsNewDialog(
+                                release = installedRelease,
+                                onOpenAllChangelogs = {
+                                    ackPostUpdate()
+                                    showAllChangelogsAfterUpdate = true
+                                },
+                                onDismiss = { ackPostUpdate() }
+                            )
+                        }
+                    }
+
+                    if (showAllChangelogsAfterUpdate) {
+                        com.nyyrox.aniverse.ui.screens.ZenkaiChangelogsOverlay(
+                            onDismiss = { showAllChangelogsAfterUpdate = false }
                         )
                     }
 

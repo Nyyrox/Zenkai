@@ -838,7 +838,7 @@ class DownloadManager(private val context: Context) {
         val cancelToken = java.util.concurrent.atomic.AtomicBoolean(false)
         animeCancellationTokens[taskKey] = cancelToken
 
-        val isDub = audio.contains("DUB", ignoreCase = true)
+        val isDub = audio.startsWith("DUB", ignoreCase = true) || audio.equals("dub", ignoreCase = true)
         val audioMode = if (isDub) "dub" else "sub"
         val effectiveProvider = provider
             ?: DirectStreamResolver.getDefaultDirectProviders(audioMode).firstOrNull()
@@ -885,7 +885,9 @@ class DownloadManager(private val context: Context) {
                     return@withPermit
                 }
 
-                val isMulti = audio.contains("MULTI", ignoreCase = true)
+                val isMulti = audio.contains("MULTI", ignoreCase = true) ||
+                    audio.contains("ALL_AUDIO", ignoreCase = true) ||
+                    audio.contains("HLS_AUDIO::", ignoreCase = true)
                 var activeProvider = effectiveProvider
                 val maxAttempts = 5
                 var attempt = 0
@@ -974,15 +976,7 @@ class DownloadManager(private val context: Context) {
                             )
                             if (target != null) {
                                 val resolvedDubId = if (activeProvider.id.equals("moviebox", ignoreCase = true)) {
-                                    audio.takeIf {
-                                        it.isNotBlank() &&
-                                            !it.equals("Original", ignoreCase = true) &&
-                                            !it.equals("Default", ignoreCase = true) &&
-                                            !it.equals("SUB", ignoreCase = true) &&
-                                            !it.equals("DUB", ignoreCase = true) &&
-                                            !it.equals("MULTI", ignoreCase = true) &&
-                                            !it.equals("Multi-Audio", ignoreCase = true)
-                                    }
+                                    DownloadAudioInspector.stripHlsAudioTokenForMovieBox(audio)
                                 } else null
                                 val res = com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
                                     id = target.tmdbId,
@@ -2636,7 +2630,7 @@ class DownloadManager(private val context: Context) {
                 check(targetFolder.exists() || targetFolder.mkdirs()) { "Can't create download folder" }
 
                 _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
-                    speedFormatted = "Resolving stream from MovieBox...",
+                    speedFormatted = "Resolving stream from $serverId...",
                     status = DownloadStatus.DOWNLOADING
                 ))
 
@@ -2660,6 +2654,9 @@ class DownloadManager(private val context: Context) {
                 mJson.put("type", type)
                 movieMeta.writeText(mJson.toString(2), Charsets.UTF_8)
 
+                val apiDubId = if (serverId.equals("moviebox", ignoreCase = true)) {
+                    DownloadAudioInspector.stripHlsAudioTokenForMovieBox(dubId)
+                } else null
                 val streamRes = MovieRepository.fetchMovieStream(
                     id = id,
                     type = type,
@@ -2667,7 +2664,7 @@ class DownloadManager(private val context: Context) {
                     episode = episode,
                     title = title,
                     year = year,
-                    dubId = dubId,
+                    dubId = apiDubId,
                     imdbId = imdbId,
                     serverId = serverId
                 )
@@ -2804,6 +2801,7 @@ class DownloadManager(private val context: Context) {
                     put("fileSize", finalFile.length())
                     put("downloadedAt", System.currentTimeMillis())
                     put("quality", quality)
+                    put("audio", DownloadAudioInspector.formatDownloadAudioDisplay(dubId))
                     writeSubtitlesToMeta(this, downloadedSubtitles)
                 }
                 itemMeta.writeText(iJson.toString(2), Charsets.UTF_8)

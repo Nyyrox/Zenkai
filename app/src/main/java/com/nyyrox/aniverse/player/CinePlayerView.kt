@@ -2098,6 +2098,40 @@ fun CinePlayerView(
             mediaItemBuilder.setMediaMetadata(mediaMetadata)
             val mediaItem = mediaItemBuilder.build()
             if (!isTrailerMode) {
+                val lanSubs = allSubs.map { sub ->
+                    NowPlayingSubtitle(
+                        id = sub.id,
+                        label = sub.label,
+                        language = sub.language,
+                        url = sub.url,
+                        source = sub.source.orEmpty()
+                    )
+                }
+                val lanStreams = props.externalQualityTracks.mapNotNull { q ->
+                    val sUrl = q.streamUrl?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    NowPlayingStreamOption(
+                        quality = q.label,
+                        url = sUrl,
+                        format = if (sUrl.contains(".m3u8", ignoreCase = true)) "hls" else "mp4",
+                        headers = effectiveHeaders,
+                        sizeLabel = q.sizeLabel
+                    )
+                }.ifEmpty {
+                    listOf(
+                        NowPlayingStreamOption(
+                            quality = props.streamSpecLabel.ifBlank { "Auto" },
+                            url = playUrl,
+                            format = if (isHlsStream) "hls" else "mp4",
+                            headers = effectiveHeaders
+                        )
+                    )
+                }
+                val detectedMediaType = when {
+                    isMovie -> "movie"
+                    isSeries -> "tv"
+                    props.anilistId > 0 -> "anime"
+                    else -> "movie"
+                }
                 StreamProxyServer.setNowPlaying(
                     NowPlayingState(
                         title = title,
@@ -2107,7 +2141,14 @@ fun CinePlayerView(
                         headers = effectiveHeaders,
                         subtitleUrl = allSubs.firstOrNull()?.url,
                         isHls = isHlsStream,
-                        isLocal = isLocalFile
+                        isLocal = isLocalFile,
+                        subtitles = lanSubs,
+                        streams = lanStreams,
+                        tmdbId = props.tmdbId.takeIf { it > 0 },
+                        mediaType = detectedMediaType,
+                        season = props.season,
+                        episode = props.episode,
+                        serverId = props.serverName
                     )
                 )
                 if (ZenkaiCastManager.state.value.isConnected) {

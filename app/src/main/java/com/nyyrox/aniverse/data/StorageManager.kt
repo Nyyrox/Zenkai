@@ -55,6 +55,7 @@ class StorageManager(context: Context) {
         private const val KEY_HDR_SURFACE_ENABLED = "key_hdr_surface_enabled"
         private const val KEY_SHOW_STREAM_INFO_HUD = "key_show_stream_info_hud"
         private const val KEY_BETA_UPDATES_ENABLED = "key_beta_updates_enabled"
+        private const val KEY_LAST_SEEN_INSTALL_STAMP = "key_last_seen_install_stamp"
     }
 
     fun isBetaUpdatesEnabled(): Boolean {
@@ -69,6 +70,13 @@ class StorageManager(context: Context) {
 
     fun setBetaUpdatesEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BETA_UPDATES_ENABLED, enabled).apply()
+    }
+
+    fun getLastSeenAppInstallStamp(): String? =
+        prefs.getString(KEY_LAST_SEEN_INSTALL_STAMP, null)
+
+    fun setLastSeenAppInstallStamp(stamp: String) {
+        prefs.edit().putString(KEY_LAST_SEEN_INSTALL_STAMP, stamp).apply()
     }
 
     fun isPreferBestQuality(): Boolean = prefs.getBoolean(KEY_PREFER_BEST_QUALITY, true)

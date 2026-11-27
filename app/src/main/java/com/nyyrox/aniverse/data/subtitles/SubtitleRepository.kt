@@ -275,6 +275,11 @@ object SubtitleRepository {
         }
         tracks.addAll(queryStremioSubs(primaryUrl))
 
+        val wyzieKey = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getWyzieSubsKey()
+        if (wyzieKey.isNotBlank()) {
+            tracks.addAll(queryWyzieSubs(tmdbId, normType, season, episode, wyzieKey))
+        }
+
         val result = tracks.distinctBy { it.url }
             .sortedWith(
                 compareByDescending<SubtitleTrack> { it.language.equals("English", ignoreCase = true) }
@@ -283,6 +288,43 @@ object SubtitleRepository {
         subCache[cacheKey] = result
         result
     }
+
+    private fun queryWyzieSubs(
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+        apiKey: String
+    ): List<SubtitleTrack> = runCatching {
+        if (tmdbId <= 0 || apiKey.isBlank()) return emptyList()
+        val url = if (type == "tv") {
+            "https://sub.wyzie.io/search?id=$tmdbId&season=$season&episode=$episode&source=all&key=${URLEncoder.encode(apiKey, "UTF-8")}"
+        } else {
+            "https://sub.wyzie.io/search?id=$tmdbId&source=all&key=${URLEncoder.encode(apiKey, "UTF-8")}"
+        }
+        val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val raw = resp.body.string()
+            if (!raw.trimStart().startsWith("[")) return emptyList()
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val subUrl = obj.optString("url").trim()
+                if (!subUrl.startsWith("http")) return@mapNotNull null
+                val langRaw = obj.optString("display").ifBlank { obj.optString("language") }.ifBlank { "English" }
+                val lang = normalizeLanguage(langRaw)
+                SubtitleTrack(
+                    id = "wyzie_${idx}_${subUrl.hashCode()}",
+                    label = lang,
+                    language = lang,
+                    url = subUrl,
+                    isDefault = lang.equals("English", ignoreCase = true),
+                    source = "WyzieSubs"
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 
     suspend fun fetchOpenSubtitles(
         anilistId: Int,

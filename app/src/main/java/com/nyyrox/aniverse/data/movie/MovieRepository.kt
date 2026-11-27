@@ -395,8 +395,10 @@ object MovieRepository {
         "uhdmovies" to "UHDMovies",
         "4khdhub" to "4KHDHub",
         "streamplay" to "StreamPlay",
+        "vaplayer" to "VaPlayer",
         "hdhub4u" to "HDHub4u",
         "moviesdrive" to "MoviesDrive",
+        "moviesmod" to "MoviesMod",
         "dudefilms" to "DudeFilms",
         "bollyflix" to "Bollyflix",
         "rogmovies" to "RogMovies"
@@ -405,8 +407,8 @@ object MovieRepository {
     fun isTmdbDirectServerId(serverId: String?): Boolean {
         val norm = serverId?.lowercase()?.trim().orEmpty()
         return norm in setOf(
-            "moviebox", "uhdmovies", "4khdhub", "streamplay",
-            "hdhub4u", "moviesdrive", "dudefilms", "bollyflix", "rogmovies"
+            "moviebox", "uhdmovies", "4khdhub", "streamplay", "vaplayer",
+            "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "bollyflix", "rogmovies", "showbox"
         )
     }
 
@@ -423,131 +425,208 @@ object MovieRepository {
 
     fun getMovieServers(id: Int, type: String, season: Int = 1, episode: Int = 1): List<MovieServerOption> {
         val isTv = type.equals("tv", ignoreCase = true)
-        return listOf(
-            MovieServerOption(
-                id = "moviebox",
-                label = "MovieBox",
-                tags = listOf("Direct", "Multi audio"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "uhdmovies",
-                label = "UHDMovies",
-                tags = listOf("4K/2K", "HDR", "5.1 Audio"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "4khdhub",
-                label = "4KHDHub",
-                tags = listOf("4K HDR", "Atmos/5.1", "Dual Audio"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "streamplay",
-                label = "StreamPlay",
-                tags = listOf("MoveNerds HLS", "VadaPav 4K HDR"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "hdhub4u",
-                label = "HDHub4u",
-                tags = listOf("IMDb", "Dual Audio", "4K"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "moviesdrive",
-                label = "MoviesDrive",
-                tags = listOf("IMDb", "4K", "Series"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "dudefilms",
-                label = "DudeFilms",
-                tags = listOf("Dual Audio", "Multi Audio"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "bollyflix",
-                label = "Bollyflix",
-                tags = listOf("Hindi", "Dual Audio"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "rogmovies",
-                label = "RogMovies",
-                tags = listOf("Dual Audio", "Hindi", "CDN"),
-                isDirect = true
-            ),
-            MovieServerOption(
-                id = "vidzee",
-                label = "Captain America",
-                tags = listOf("Multi audio"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://player.vidzee.wtf/embed/tv/$id/$season/$episode?lang=en" else "https://player.vidzee.wtf/embed/movie/$id?lang=en"
-            ),
-            MovieServerOption(
-                id = "vidlink",
-                label = "Iron Man (4K)",
-                tags = listOf("Multi audio", "4K"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidlink.pro/tv/$id/$season/$episode" else "https://vidlink.pro/movie/$id"
-            ),
-            MovieServerOption(
-                id = "vidup",
-                label = "Thor",
-                tags = listOf("1080p"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidup.to/tv/$id/$season/$episode?server=zenith" else "https://vidup.to/movie/$id?server=zenith"
-            ),
-            MovieServerOption(
-                id = "vidcore",
-                label = "Hulk",
-                tags = listOf("HD"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidcore.io/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "https://vidcore.io/movie/$id?server=Crystal&autoPlay=true"
-            ),
-            MovieServerOption(
-                id = "vidsrc-ru",
-                label = "Black Widow",
-                tags = listOf("Multi"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidsrcme.ru/embed/tv/$id/$season/$episode" else "https://vidsrcme.ru/embed/movie/$id"
-            ),
-            MovieServerOption(
-                id = "vidfast",
-                label = "Hawkeye",
-                tags = listOf("4K", "Fast"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidfast.vc/tv/$id/$season/$episode" else "https://vidfast.vc/movie/$id"
-            ),
-            MovieServerOption(
-                id = "vidsrc-su",
-                label = "Spider-Man",
-                tags = listOf("HD"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://vidsrc.su/embed/tv/$id/$season/$episode" else "https://vidsrc.su/embed/movie/$id"
-            ),
-            MovieServerOption(
-                id = "cinesrc",
-                label = "Doctor Strange",
-                tags = listOf("HD"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://cinesrc.st/embed/tv/$id/$season/$episode" else "https://cinesrc.st/embed/movie/$id"
-            ),
-            MovieServerOption(
-                id = "primesrc",
-                label = "Black Panther",
-                tags = listOf("HD"),
-                isDirect = false,
-                embedUrl = if (isTv) "https://primesrc.me/embed/tv?tmdb=$id&season=$season&episode=$episode&fallback=false&serverOrder=PrimeVid,Voe,Dood" else "https://primesrc.me/embed/movie?tmdb=$id"
+        val pluginMgr = com.nyyrox.aniverse.data.config.ZenkaiPluginManager
+        val directDecryptOn = pluginMgr.isDirectDecryptFirstEnabled()
+        val hasShowboxToken = pluginMgr.getShowboxToken().isNotBlank()
+
+        val vidzeeBase = pluginMgr.getEffectiveBaseUrl("vidzee") ?: "https://player.vidzee.wtf"
+        val vidlinkBase = pluginMgr.getEffectiveBaseUrl("vidlink") ?: "https://vidlink.pro"
+        val vidcoreBase = pluginMgr.getEffectiveBaseUrl("vidcore") ?: "https://vidcore.io"
+        val vidfastBase = pluginMgr.getEffectiveBaseUrl("vidfast") ?: "https://vidfast.vc"
+
+        val all = buildList {
+            add(
+                MovieServerOption(
+                    id = "moviebox",
+                    label = "MovieBox",
+                    tags = listOf("Direct", "Multi audio"),
+                    isDirect = true
+                )
             )
-        )
+            add(
+                MovieServerOption(
+                    id = "uhdmovies",
+                    label = "UHDMovies",
+                    tags = listOf("4K/2K", "HDR", "5.1 Audio"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "4khdhub",
+                    label = "4KHDHub",
+                    tags = listOf("4K HDR", "Atmos/5.1", "Dual Audio"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "streamplay",
+                    label = "StreamPlay",
+                    tags = listOf("MoveNerds", "VidRock", "VadaPav"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vaplayer",
+                    label = "VaPlayer",
+                    tags = listOf("Direct API", "MultiSub", "Fast"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "hdhub4u",
+                    label = "HDHub4u",
+                    tags = listOf("IMDb", "Dual Audio", "4K"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "moviesdrive",
+                    label = "MoviesDrive",
+                    tags = listOf("IMDb", "4K", "Series"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "moviesmod",
+                    label = "MoviesMod",
+                    tags = listOf("4K", "1080p", "Direct"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "dudefilms",
+                    label = "DudeFilms",
+                    tags = listOf("Dual Audio", "Multi Audio"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "bollyflix",
+                    label = "Bollyflix",
+                    tags = listOf("Hindi", "Dual Audio"),
+                    isDirect = true
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "rogmovies",
+                    label = "RogMovies",
+                    tags = listOf("Dual Audio", "Hindi", "CDN"),
+                    isDirect = true
+                )
+            )
+            if (hasShowboxToken) {
+                add(
+                    MovieServerOption(
+                        id = "showbox",
+                        label = "ShowBox (FebBox)",
+                        tags = listOf("4K HDR", "Token Active"),
+                        isDirect = true
+                    )
+                )
+            }
+            add(
+                MovieServerOption(
+                    id = "vidlink",
+                    label = "Iron Man (4K)",
+                    tags = if (directDecryptOn) listOf("Direct Decrypt", "4K", "Subtitles") else listOf("Multi audio", "4K"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "$vidlinkBase/tv/$id/$season/$episode" else "$vidlinkBase/movie/$id"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidzee",
+                    label = "Captain America",
+                    tags = if (directDecryptOn) listOf("Direct Decrypt", "Multi audio") else listOf("Multi audio"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "$vidzeeBase/embed/tv/$id/$season/$episode?lang=en" else "$vidzeeBase/embed/movie/$id?lang=en"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidup",
+                    label = "Thor",
+                    tags = listOf("1080p"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "https://vidup.to/tv/$id/$season/$episode?server=zenith" else "https://vidup.to/movie/$id?server=zenith"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidcore",
+                    label = "Hulk",
+                    tags = if (directDecryptOn) listOf("Direct Decrypt", "HD") else listOf("HD"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "$vidcoreBase/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "$vidcoreBase/movie/$id?server=Crystal&autoPlay=true"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidsrc-ru",
+                    label = "Black Widow",
+                    tags = listOf("Multi"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "https://vidsrcme.ru/embed/tv/$id/$season/$episode" else "https://vidsrcme.ru/embed/movie/$id"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidfast",
+                    label = "Hawkeye",
+                    tags = if (directDecryptOn) listOf("Direct Decrypt", "4K") else listOf("4K", "Fast"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "$vidfastBase/tv/$id/$season/$episode" else "$vidfastBase/movie/$id"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "vidsrc-su",
+                    label = "Spider-Man",
+                    tags = listOf("HD"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "https://vidsrc.su/embed/tv/$id/$season/$episode" else "https://vidsrc.su/embed/movie/$id"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "cinesrc",
+                    label = "Doctor Strange",
+                    tags = listOf("HD"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "https://cinesrc.st/embed/tv/$id/$season/$episode" else "https://cinesrc.st/embed/movie/$id"
+                )
+            )
+            add(
+                MovieServerOption(
+                    id = "primesrc",
+                    label = "Black Panther",
+                    tags = listOf("HD"),
+                    isDirect = false,
+                    embedUrl = if (isTv) "https://primesrc.me/embed/tv?tmdb=$id&season=$season&episode=$episode&fallback=false&serverOrder=PrimeVid,Voe,Dood" else "https://primesrc.me/embed/movie?tmdb=$id"
+                )
+            )
+        }
+        val filtered = all.filter { opt ->
+            pluginMgr.isPluginEnabled(opt.id)
+        }
+        return filtered.ifEmpty { all.take(1) }
     }
 
     /**
      * Resolves direct movie/series streams across native providers:
-     * - "moviebox": MovieBoxResolver -> zenkaii worker -> IMDb JSON cascade fallback (HDHub4u / MoviesDrive / Bollyflix / RogMovies)
-     * - "hdhub4u", "moviesdrive", "bollyflix", "rogmovies": dedicated IMDb-verified CloudStream resolvers.
+     * - "moviebox": MovieBoxResolver -> zenkaii worker -> IMDb JSON cascade fallback
+     * - Dedicated CloudStream resolvers: uhdmovies, 4khdhub, streamplay, vaplayer, hdhub4u,
+     *   moviesdrive, moviesmod, dudefilms, bollyflix, rogmovies, showbox
+     * - Hybrid AES/API decryptors (vidlink, vidfast, vidcore, vidzee) with caller fallback to WebView sniffer.
      */
     suspend fun fetchMovieStream(
         id: Int,
@@ -561,7 +640,12 @@ object MovieRepository {
         serverId: String = "moviebox"
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val targetServer = serverId.lowercase()
-        if (targetServer in setOf("uhdmovies", "4khdhub", "streamplay", "hdhub4u", "moviesdrive", "dudefilms", "bollyflix", "rogmovies")) {
+        val directProviders = setOf(
+            "uhdmovies", "4khdhub", "streamplay", "vaplayer",
+            "hdhub4u", "moviesdrive", "moviesmod", "dudefilms",
+            "bollyflix", "rogmovies", "showbox"
+        )
+        if (targetServer in directProviders) {
             val direct = runCatching {
                 CloudStreamMovieProviders.resolveByServer(
                     serverId = targetServer,
@@ -584,25 +668,55 @@ object MovieRepository {
             )
         }
 
-        // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
-        try {
-            val nativeRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                MovieBoxResolver.resolveStream(
+        if (targetServer in setOf("vidlink", "vidfast", "vidcore", "vidzee") &&
+            com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isDirectDecryptFirstEnabled()
+        ) {
+            val directEmbed = runCatching {
+                CloudStreamMovieProviders.resolveEmbedDirect(
+                    serverId = targetServer,
                     tmdbId = id,
                     type = type,
                     season = season,
                     episode = episode,
                     title = title,
-                    year = year,
-                    dubId = dubId
+                    imdbId = imdbId,
+                    year = year
                 )
+            }.getOrNull()
+            if (directEmbed != null && directEmbed.success && directEmbed.streamUrl.isNotBlank()) {
+                return@withContext directEmbed
             }
-            if (nativeRes != null && nativeRes.success && nativeRes.streamUrl.isNotBlank()) {
-                android.util.Log.d("MovieRepository", "Native MovieBox stream resolved successfully: ${nativeRes.quality}")
-                return@withContext nativeRes
+            return@withContext MovieStreamResult(
+                success = false,
+                server = targetServer,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "Auto",
+                error = "Direct decrypt unavailable for $targetServer — switching to sniffer"
+            )
+        }
+
+        // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
+        if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("moviebox")) {
+            try {
+                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    MovieBoxResolver.resolveStream(
+                        tmdbId = id,
+                        type = type,
+                        season = season,
+                        episode = episode,
+                        title = title,
+                        year = year,
+                        dubId = dubId
+                    )
+                }
+                if (nativeRes != null && nativeRes.success && nativeRes.streamUrl.isNotBlank()) {
+                    android.util.Log.d("MovieRepository", "Native MovieBox stream resolved successfully: ${nativeRes.quality}")
+                    return@withContext nativeRes
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MovieRepository", "Native MovieBox resolve exception: ${e.message}")
             }
-        } catch (e: Exception) {
-            android.util.Log.w("MovieRepository", "Native MovieBox resolve exception: ${e.message}")
         }
 
         // 2. Fallback to stream proxy worker if needed

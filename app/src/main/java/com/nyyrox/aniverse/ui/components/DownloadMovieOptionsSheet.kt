@@ -65,6 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.StorageManager
+import com.nyyrox.aniverse.data.download.DownloadAudioInspector
+import com.nyyrox.aniverse.data.download.DownloadStreamInspection
 import com.nyyrox.aniverse.data.movie.MovieDub
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieSeason
@@ -153,7 +155,6 @@ fun DownloadMovieOptionsSheet(
     var isLoadingStreams by remember {
         mutableStateOf(false)
     }
-
     val isTv = type.equals("tv", ignoreCase = true)
     val showSeasonScope = isTv && availableSeasons.isNotEmpty() && episodesRange != null && onStartAllSeasonsDownload != null
     var downloadAllSeasons by remember(showSeasonScope) {
@@ -161,6 +162,11 @@ fun DownloadMovieOptionsSheet(
     }
     var activeBatchSeason by remember(season) { mutableStateOf(season) }
     val scanEpisode = episodesRange?.first ?: episode
+
+    var streamInspection by remember(selectedServerId, movieId, activeBatchSeason, scanEpisode) {
+        mutableStateOf<DownloadStreamInspection?>(null)
+    }
+    var isInspectingAudio by remember { mutableStateOf(false) }
 
     var availableSubtitles by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var isScanningCaptions by remember { mutableStateOf(true) }
@@ -177,9 +183,14 @@ fun DownloadMovieOptionsSheet(
         } catch (_: Exception) {}
     }
 
-    // Dynamic quality options derived from currentStreams
-    val qualityOptions = remember(currentStreams) {
-        if (currentStreams.isNotEmpty()) {
+    // Dynamic quality options derived from currentStreams + inspected HLS master variants
+    val qualityOptions = remember(currentStreams, streamInspection) {
+        val hlsScanned = streamInspection?.qualities.orEmpty()
+        if (currentStreams.size <= 1 && hlsScanned.isNotEmpty()) {
+            hlsScanned.map { q ->
+                MovieQualityOption(q.id, q.label, q.resolution, q.approxSize)
+            }
+        } else if (currentStreams.isNotEmpty()) {
             val streamOpts = currentStreams.map { s ->
                 val label = s.quality
                 val res = when {
@@ -224,8 +235,14 @@ fun DownloadMovieOptionsSheet(
         }
     }
 
-    // Resolve dubs, stream qualities, and captions (MovieBox / HDHub4u / MoviesDrive / Bollyflix / RogMovies + OpenSubtitles)
-    LaunchedEffect(selectedServerId, selectedDub, movieId, type, activeBatchSeason, scanEpisode) {
+    val effectiveFetchDubKey = remember(selectedServerId, selectedDub) {
+        if (selectedServerId.equals("moviebox", ignoreCase = true)) {
+            DownloadAudioInspector.stripHlsAudioTokenForMovieBox(selectedDub)
+        } else null
+    }
+
+    // Resolve dubs, stream qualities, and captions (MovieBox / CloudStream providers + OpenSubtitles)
+    LaunchedEffect(selectedServerId, effectiveFetchDubKey, movieId, type, activeBatchSeason, scanEpisode) {
         isLoadingStreams = true
         isScanningCaptions = true
         withContext(Dispatchers.IO) {
@@ -240,7 +257,7 @@ fun DownloadMovieOptionsSheet(
                                 episode = scanEpisode,
                                 title = title,
                                 year = year,
-                                dubId = selectedDub,
+                                dubId = effectiveFetchDubKey,
                                 imdbId = imdbId,
                                 serverId = selectedServerId
                             )
@@ -303,6 +320,35 @@ fun DownloadMovieOptionsSheet(
                 }
             }
         }
+    }
+
+    // Inspect active target stream for HLS #EXT-X-MEDIA audio tracks OR MP4/MKV embedded audio tracks
+    LaunchedEffect(currentStreams, selectedQuality) {
+        val target = currentStreams.find { it.quality.equals(selectedQuality, ignoreCase = true) }
+            ?: currentStreams.firstOrNull()
+        val targetUrl = target?.downloadUrl?.takeIf { it.startsWith("http") }
+            ?: target?.streamUrl?.takeIf { it.startsWith("http") }
+        if (target == null || targetUrl.isNullOrBlank()) {
+            streamInspection = null
+            isInspectingAudio = false
+            return@LaunchedEffect
+        }
+        isInspectingAudio = true
+        val inspected = DownloadAudioInspector.inspectDownloadStream(
+            streamUrl = targetUrl,
+            headers = target.headers,
+            formatHint = target.format,
+            qualityLabel = target.quality,
+            specTag = target.downloadFileName.orEmpty()
+        )
+        streamInspection = inspected
+        if (inspected.hlsAudioTracks.isNotEmpty()) {
+            val hlsIds = inspected.hlsAudioTracks.map { it.id }.toSet()
+            if (selectedDub != DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN && selectedDub !in hlsIds) {
+                selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+            }
+        }
+        isInspectingAudio = false
     }
 
     val activeSeasonEpList: List<Int> = remember(showSeasonScope, downloadAllSeasons, activeBatchSeason, availableSeasons, episodesRange) {
@@ -544,90 +590,201 @@ fun DownloadMovieOptionsSheet(
                                 letterSpacing = 0.8.sp
                             )
                         }
-                        if (isLoadingDubs) {
+                        if (isLoadingDubs || isInspectingAudio) {
                             CircularProgressIndicator(color = Soft, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         }
                     }
 
-                    if (resolvedDubs.isEmpty() && !isLoadingDubs) {
-                        // Default / Original audio option
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x1FFFFFFF))
-                                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Original Audio", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                Text("Default track", color = Soft, fontSize = 11.sp)
+                    val hlsAudioTracks = streamInspection?.hlsAudioTracks.orEmpty()
+                    val containerTracks = streamInspection?.containerAudioTracks.orEmpty()
+
+                    if (hlsAudioTracks.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "HLS stream · choose specific audio or All Audio (${hlsAudioTracks.size} tracks)",
+                                color = Color(0xFF86EFAC),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item(key = "hls_all") {
+                                    val isSel = selectedDub == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSel) Color.White else Color(0x1AFFFFFF),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "All Audio",
+                                                color = if (isSel) Color.White else Soft,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "All ${hlsAudioTracks.size} tracks",
+                                                color = if (isSel) Soft else Muted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                items(hlsAudioTracks, key = { it.id }) { track ->
+                                    val isSel = selectedDub == track.id
+                                    val subMeta = listOfNotNull(
+                                        track.language?.let { DownloadAudioInspector.normalizeAudioLangName(it) }?.takeIf { !it.equals(track.name, true) },
+                                        track.channels,
+                                        if (track.isDefault) "Default" else null
+                                    ).joinToString(" · ").ifBlank { "Single track" }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isSel) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSel) Color.White else Color(0x1AFFFFFF),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedDub = track.id }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = track.name,
+                                                color = if (isSel) Color.White else Soft,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = subMeta,
+                                                color = if (isSel) Soft else Muted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // "Original / Default" Option
-                            item {
-                                val isSelected = selectedDub == null
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isSelected) Color.White else Color(0x1AFFFFFF),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable { selectedDub = null }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp)
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (resolvedDubs.isEmpty() && !isLoadingDubs) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x1FFFFFFF))
+                                    .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "Original",
-                                            color = if (isSelected) Color.White else Soft,
+                                            text = if (containerTracks.size > 1) "${containerTracks.size} Audio Tracks Available" else "Original Audio",
+                                            color = Color.White,
                                             fontSize = 13.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Default",
-                                            color = if (isSelected) Soft else Muted,
-                                            fontSize = 10.5.sp
+                                            text = when {
+                                                containerTracks.size > 1 -> "Muxed inside ${(streamInspection?.format ?: "mp4").uppercase()}"
+                                                containerTracks.size == 1 -> containerTracks.first().label
+                                                else -> "Default track"
+                                            },
+                                            color = if (containerTracks.size > 1) Color(0xFF86EFAC) else Soft,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (containerTracks.size > 1) {
+                                        Text(
+                                            text = containerTracks.joinToString("  •  ") { "Track ${it.trackIndex}: ${it.label}" },
+                                            color = Color(0xFF86EFAC),
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
                             }
-
-                            items(resolvedDubs, key = { it.id }) { dub ->
-                                val isSelected = selectedDub == dub.id
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isSelected) Color.White else Color(0x1AFFFFFF),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable { selectedDub = dub.id }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp)
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = dub.label,
-                                            color = if (isSelected) Color.White else Soft,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "Dubbed",
-                                            color = if (isSelected) Soft else Muted,
-                                            fontSize = 10.5.sp
-                                        )
+                        } else {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // "Original / Default" Option
+                                item {
+                                    val isSelected = selectedDub == null
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSelected) Color.White else Color(0x1AFFFFFF),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedDub = null }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "Original",
+                                                color = if (isSelected) Color.White else Soft,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "Default",
+                                                color = if (isSelected) Soft else Muted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
                                     }
                                 }
+
+                                items(resolvedDubs, key = { it.id }) { dub ->
+                                    val isSelected = selectedDub == dub.id
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0DFFFFFF))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSelected) Color.White else Color(0x1AFFFFFF),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedDub = dub.id }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = dub.label,
+                                                color = if (isSelected) Color.White else Soft,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "Dubbed",
+                                                color = if (isSelected) Soft else Muted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (containerTracks.size > 1) {
+                                Text(
+                                    text = "Available audio in MP4: ${containerTracks.joinToString(" • ") { it.label }}",
+                                    color = Color(0xFF86EFAC),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
                             }
                         }
                     }
@@ -719,7 +876,8 @@ fun DownloadMovieOptionsSheet(
                     label = "dlPress"
                 )
 
-                val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label ?: "Original Audio"
+                val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label
+                    ?: DownloadAudioInspector.formatDownloadAudioDisplay(selectedDub)
                 val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
                 val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
                 val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)

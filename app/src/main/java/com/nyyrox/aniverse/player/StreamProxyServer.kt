@@ -4,8 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.nyyrox.aniverse.data.AniListRepository
+import com.nyyrox.aniverse.data.extractor.DirectStreamResolver
+import com.nyyrox.aniverse.data.extractor.ServerType
+import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
 import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.movie.MovieRepository
+import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +52,22 @@ data class LocalMediaEntry(
     val fileName: String
 )
 
+data class NowPlayingSubtitle(
+    val id: String,
+    val label: String,
+    val language: String,
+    val url: String,
+    val source: String = ""
+)
+
+data class NowPlayingStreamOption(
+    val quality: String,
+    val url: String,
+    val format: String = "mp4",
+    val headers: Map<String, String> = emptyMap(),
+    val sizeLabel: String? = null
+)
+
 data class NowPlayingState(
     val title: String,
     val episodeTitle: String? = null,
@@ -56,6 +77,13 @@ data class NowPlayingState(
     val subtitleUrl: String? = null,
     val isHls: Boolean = false,
     val isLocal: Boolean = false,
+    val subtitles: List<NowPlayingSubtitle> = emptyList(),
+    val streams: List<NowPlayingStreamOption> = emptyList(),
+    val tmdbId: Int? = null,
+    val mediaType: String? = null,
+    val season: Int = 1,
+    val episode: Int = 1,
+    val serverId: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -119,6 +147,7 @@ object StreamProxyServer {
     private val activeConnections = AtomicInteger(0)
     private val localMediaRegistry = ConcurrentHashMap<String, LocalMediaEntry>()
     private val localMediaByUri = ConcurrentHashMap<String, String>()
+    private val anilistRepo by lazy { AniListRepository() }
 
     @Volatile
     private var nowPlaying: NowPlayingState? = null
@@ -859,27 +888,7 @@ object StreamProxyServer {
             }
 
             if (pathOnly == "/status") {
-                val np = nowPlaying
-                val npJson = if (np != null) {
-                    val lanStream = buildLanProxyUrl(
-                        targetUrl = np.rawStreamUrl,
-                        headers = np.headers,
-                        castMode = true
-                    )
-                    val lanSub = np.subtitleUrl?.takeIf { it.isNotBlank() }?.let { sub ->
-                        buildLanProxyUrl(sub, np.headers, convertSrtToVtt = true)
-                    }
-                    JSONObject().apply {
-                        put("title", np.title)
-                        put("episodeTitle", np.episodeTitle ?: "")
-                        put("posterUrl", np.posterUrl ?: "")
-                        put("streamUrl", lanStream ?: np.rawStreamUrl)
-                        put("subtitleUrl", lanSub ?: "")
-                        put("isHls", np.isHls)
-                        put("isLocal", np.isLocal)
-                        put("updatedAtMs", np.updatedAtMs)
-                    }
-                } else JSONObject.NULL
+                val npJson = buildNowPlayingJson(proxyBaseOrigin)
 
                 val stats = _statsFlow.value
                 val json = JSONObject().apply {
@@ -897,20 +906,201 @@ object StreamProxyServer {
                 return
             }
 
-            // Route 4: LAN Movie Server & Extractor Bridge API
+            // Route 4: LAN Movie, Anime & Captions Extractor Bridge API
             if (pathOnly == "/api/movies/servers") {
+                val tmdbId = (queryMap["id"] ?: queryMap["tmdbId"])?.toIntOrNull() ?: 1
+                val type = queryMap["type"] ?: "movie"
+                val s = queryMap["season"]?.toIntOrNull() ?: 1
+                val e = queryMap["episode"]?.toIntOrNull() ?: 1
                 val arr = JSONArray().apply {
-                    listOf(
-                        "moviebox" to "MovieBox",
-                        "hdhub4u" to "HDHub4u",
-                        "moviesdrive" to "MoviesDrive",
-                        "bollyflix" to "Bollyflix",
-                        "rogmovies" to "RogMovies"
-                    ).forEach { (id, name) ->
-                        put(JSONObject().put("id", id).put("name", name))
+                    MovieRepository.getMovieServers(tmdbId, type, s, e).forEach { srv ->
+                        put(JSONObject().apply {
+                            put("id", srv.id)
+                            put("name", srv.label)
+                            put("isDirect", srv.isDirect)
+                            put("embedUrl", srv.embedUrl)
+                            put("tags", JSONArray(srv.tags))
+                        })
                     }
                 }
                 sendJson(output, 200, JSONObject().put("ok", true).put("servers", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/movies/trending") {
+                val mType = queryMap["type"] ?: "all"
+                val page = queryMap["page"]?.toIntOrNull() ?: 1
+                val items = runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) { MovieRepository.getTrending(mType, page) }.orEmpty()
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("items", movieItemsToJson(items)).toString())
+                return
+            }
+
+            if (pathOnly == "/api/movies/search") {
+                val q = queryMap["q"] ?: queryMap["query"] ?: ""
+                val mType = queryMap["type"] ?: "multi"
+                val page = queryMap["page"]?.toIntOrNull() ?: 1
+                val items = runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) { MovieRepository.search(q, mType, page) }.orEmpty()
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("items", movieItemsToJson(items)).toString())
+                return
+            }
+
+            if (pathOnly == "/api/movies/details") {
+                val id = (queryMap["id"] ?: queryMap["tmdbId"])?.toIntOrNull() ?: 0
+                val mType = queryMap["type"] ?: "movie"
+                val details = if (id > 0) runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) { MovieRepository.getDetails(id, mType) }
+                } else null
+                if (details == null) {
+                    sendHttpError(output, 404, "Title details not found")
+                    return
+                }
+                val json = JSONObject().apply {
+                    put("ok", true)
+                    put("id", details.id)
+                    put("type", details.type)
+                    put("title", details.title)
+                    put("year", details.year ?: "")
+                    put("imdbId", details.imdbId ?: "")
+                    put("poster", details.posterUrl ?: "")
+                    put("backdrop", details.backdropUrl ?: "")
+                    put("seasons", JSONArray().apply {
+                        details.seasons.forEach { s ->
+                            put(JSONObject().apply {
+                                put("seasonNumber", s.seasonNumber)
+                                put("name", s.name)
+                                put("episodeCount", s.episodeCount)
+                            })
+                        }
+                    })
+                }
+                sendJson(output, 200, json.toString())
+                return
+            }
+
+            if (pathOnly == "/api/movies/episodes") {
+                val id = (queryMap["id"] ?: queryMap["tmdbId"])?.toIntOrNull() ?: 0
+                val season = queryMap["season"]?.toIntOrNull() ?: 1
+                val eps = if (id > 0) runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) { MovieRepository.getEpisodes(id, season) }.orEmpty()
+                } else emptyList()
+                val arr = JSONArray().apply {
+                    eps.forEach { ep ->
+                        put(JSONObject().apply {
+                            put("episodeNumber", ep.episodeNumber)
+                            put("name", ep.name)
+                            put("still", ep.stillUrl ?: "")
+                        })
+                    }
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("episodes", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/subtitles") {
+                val tmdbId = queryMap["tmdbId"]?.toIntOrNull() ?: 0
+                val type = queryMap["type"] ?: "movie"
+                val season = queryMap["season"]?.toIntOrNull() ?: 1
+                val episode = queryMap["episode"]?.toIntOrNull() ?: 1
+                val imdbId = queryMap["imdbId"]
+                val title = queryMap["title"] ?: ""
+                val subs = if (tmdbId > 0) runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(10_000L) {
+                        SubtitleRepository.fetchOpenSubtitlesByTmdb(tmdbId, type, title, season, episode, imdbId)
+                    }.orEmpty()
+                } else emptyList()
+                val arr = JSONArray().apply {
+                    subs.forEach { sub ->
+                        put(JSONObject().apply {
+                            put("id", sub.id)
+                            put("url", sub.url)
+                            put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, emptyMap(), true, false, null))
+                            put("lang", sub.language)
+                            put("label", sub.label)
+                            put("source", sub.source)
+                        })
+                    }
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("subtitles", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/anime/search") {
+                val q = queryMap["q"] ?: queryMap["query"] ?: ""
+                val items: List<com.nyyrox.aniverse.data.Anime> = runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) {
+                        if (q.isBlank()) anilistRepo.list(sort = "TRENDING_DESC", page = 1, perPage = 24)
+                        else anilistRepo.searchAnime(q, page = 1, perPage = 24)
+                    }.orEmpty()
+                }
+                val arr = JSONArray().apply {
+                    items.forEach { a ->
+                        put(JSONObject().apply {
+                            put("id", a.id)
+                            put("title", a.title)
+                            put("type", a.format ?: "TV")
+                            put("year", a.seasonYear?.toString() ?: "")
+                            put("poster", a.cover)
+                            put("episodes", a.episodes ?: 12)
+                        })
+                    }
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("items", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/anime/details") {
+                val id = queryMap["id"]?.toIntOrNull() ?: 0
+                val anime = if (id > 0) runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000L) { runCatching { anilistRepo.detail(id) }.getOrNull() }
+                } else null
+                if (anime == null) {
+                    sendHttpError(output, 404, "Anime not found")
+                    return
+                }
+                val json = JSONObject().apply {
+                    put("ok", true)
+                    put("id", anime.id)
+                    put("title", anime.title)
+                    put("episodes", anime.episodes ?: 12)
+                    put("poster", anime.cover)
+                    put("year", anime.seasonYear?.toString() ?: "")
+                }
+                sendJson(output, 200, json.toString())
+                return
+            }
+
+            if (pathOnly == "/api/anime/servers") {
+                val id = queryMap["id"]?.toIntOrNull() ?: 0
+                val audio = queryMap["audio"] ?: "sub"
+                val providers = DirectStreamResolver.getDefaultDirectProviders(audio, id)
+                val arr = JSONArray().apply {
+                    providers.forEach { p ->
+                        put(JSONObject().apply {
+                            put("id", p.id)
+                            put("name", p.name)
+                            put("isDirect", p.isDirectStream)
+                            put("tags", JSONArray(listOf(if (p.isMultiAudio) "Multi-Audio" else audio.uppercase(), p.serverBadge)))
+                        })
+                    }
+                    MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (k, label) ->
+                        put(JSONObject().apply {
+                            put("id", "tmdb:$k")
+                            put("name", label)
+                            put("isDirect", true)
+                            put("tags", JSONArray(listOf("TMDB Bridge", "Multi-Audio")))
+                        })
+                    }
+                }
+                sendJson(output, 200, JSONObject().put("ok", true).put("servers", arr).toString())
+                return
+            }
+
+            if (pathOnly == "/api/anime/stream") {
+                handleApiAnimeStream(queryMap, proxyBaseOrigin, output)
                 return
             }
 
@@ -952,6 +1142,174 @@ object StreamProxyServer {
         }
     }
 
+    private fun movieItemsToJson(items: List<com.nyyrox.aniverse.data.movie.MovieItem>): JSONArray = JSONArray().apply {
+        items.forEach { m ->
+            put(JSONObject().apply {
+                put("id", m.id)
+                put("type", m.type)
+                put("title", m.title)
+                put("year", m.year ?: "")
+                put("poster", m.posterUrl ?: "")
+            })
+        }
+    }
+
+    private fun subtitleHeadersForProxy(url: String, fallbackHeaders: Map<String, String>): Map<String, String> {
+        val low = url.lowercase(Locale.US)
+        return if (low.contains("opensubtitles") || low.contains("wyzie") || low.contains("strem.io")) {
+            emptyMap()
+        } else {
+            fallbackHeaders
+        }
+    }
+
+    private fun handleApiAnimeStream(
+        queryMap: Map<String, String>,
+        proxyBaseOrigin: String,
+        output: OutputStream
+    ) {
+        val anilistId = queryMap["id"]?.toIntOrNull()
+        if (anilistId == null || anilistId <= 0) {
+            sendHttpError(output, 400, "Missing or invalid anime 'id'")
+            return
+        }
+        val ep = queryMap["ep"]?.toIntOrNull() ?: 1
+        val audio = queryMap["audio"] ?: "sub"
+        val isDub = audio.equals("dub", ignoreCase = true)
+        val server = queryMap["server"] ?: "flixcloud-sub"
+
+        if (server.startsWith("tmdb:", ignoreCase = true)) {
+            val tmdbSrv = server.removePrefix("tmdb:")
+            val res = runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(35_000L) {
+                    val anime = runCatching { anilistRepo.detail(anilistId) }.getOrNull()
+                    val target = MovieRepository.resolveAnimeTmdbTarget(
+                        anilistId = anilistId,
+                        episode = ep,
+                        title = anime?.title.orEmpty(),
+                        year = anime?.seasonYear,
+                        format = anime?.format
+                    ) ?: return@withTimeoutOrNull null
+                    MovieRepository.fetchMovieStream(
+                        id = target.tmdbId,
+                        type = target.tmdbType,
+                        season = target.season,
+                        episode = target.episode,
+                        title = anime?.title,
+                        year = anime?.seasonYear?.toString(),
+                        imdbId = target.imdbId,
+                        serverId = tmdbSrv
+                    )
+                }
+            }
+            if (res == null || !res.success || res.streamUrl.isBlank()) {
+                sendJson(output, 404, JSONObject().put("success", false).put("error", res?.error ?: "TMDB anime bridge returned no streams").toString())
+                return
+            }
+            val json = JSONObject().apply {
+                put("success", true)
+                put("server", res.server)
+                put("title", res.title)
+                put("quality", res.quality)
+                put("format", res.format)
+                put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, res.streamUrl, res.headers, false, false, null))
+                put("streams", JSONArray().apply {
+                    res.streams.forEach { opt ->
+                        put(JSONObject().apply {
+                            put("quality", opt.quality)
+                            put("url", opt.streamUrl)
+                            put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, opt.streamUrl, opt.headers.ifEmpty { res.headers }, false, false, null))
+                            put("format", opt.format)
+                            put("sizeLabel", opt.sizeLabel ?: JSONObject.NULL)
+                        })
+                    }
+                })
+                put("subtitles", JSONArray().apply {
+                    res.subtitles.forEach { sub ->
+                        val hdrs = subtitleHeadersForProxy(sub.url, res.headers)
+                        put(JSONObject().apply {
+                            put("id", sub.id)
+                            put("url", sub.url)
+                            put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null))
+                            put("lang", sub.language)
+                            put("label", sub.label)
+                            put("source", sub.source ?: res.server)
+                        })
+                    }
+                })
+            }
+            sendJson(output, 200, json.toString())
+            return
+        }
+
+        val resolved = runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(25_000L) {
+                val anime = runCatching { anilistRepo.detail(anilistId) }.getOrNull()
+                val title = anime?.title.orEmpty()
+                val srvType = when {
+                    server.contains("acdn", true) || server.contains("salt", true) -> ServerType.ACDN
+                    server.contains("flix", true) -> ServerType.FLIXCLOUD
+                    server.contains("vidstream", true) -> ServerType.VIDSTREAM
+                    server.contains("mega", true) -> ServerType.MEGAPLAY
+                    else -> null
+                }
+                val prio = DirectStreamResolver.resolvePriorityStream(
+                    anilistId = anilistId,
+                    episode = ep,
+                    isDub = isDub,
+                    animeTitle = title,
+                    preferredServer = srvType
+                )?.result ?: DirectStreamResolver.resolveDirectStream(anilistId, ep, server, isDub, title)
+                val extraSubs = SubtitleRepository.fetchAllSubtitles(
+                    anilistId = anilistId,
+                    title = title,
+                    episode = ep,
+                    isMovie = anime?.format.equals("MOVIE", ignoreCase = true),
+                    audio = audio,
+                    activeServerName = server,
+                    romajiTitle = anime?.romajiTitle
+                )
+                prio to extraSubs
+            }
+        }
+        val streamRes = resolved?.first
+        val subs = ((streamRes?.subtitles.orEmpty()) + resolved?.second.orEmpty()).distinctBy { it.url }
+        if (streamRes == null || streamRes.streamUrl.isBlank()) {
+            sendJson(output, 404, JSONObject().put("success", false).put("error", "Anime stream unavailable on $server").toString())
+            return
+        }
+        val proxiedMain = encodeProxyUrl(proxyBaseOrigin, streamRes.streamUrl, streamRes.headers, false, false, null)
+        val json = JSONObject().apply {
+            put("success", true)
+            put("server", server)
+            put("quality", "Auto HLS")
+            put("format", "hls")
+            put("proxiedUrl", proxiedMain)
+            put("streams", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("quality", "Auto HLS")
+                    put("url", streamRes.streamUrl)
+                    put("proxiedUrl", proxiedMain)
+                    put("format", "hls")
+                })
+            })
+            put("subtitles", JSONArray().apply {
+                subs.forEach { sub ->
+                    val hdrs = subtitleHeadersForProxy(sub.url, streamRes.headers)
+                    put(JSONObject().apply {
+                        put("id", sub.id)
+                        put("url", sub.url)
+                        put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null))
+                        put("lang", sub.language)
+                        put("label", sub.label)
+                        put("source", sub.source)
+                    })
+                }
+            })
+        }
+        sendJson(output, 200, json.toString())
+    }
+
     private fun handleApiMovieStream(
         queryMap: Map<String, String>,
         proxyBaseOrigin: String,
@@ -969,9 +1327,13 @@ object StreamProxyServer {
         val title = queryMap["title"]
         val year = queryMap["year"]
         val imdbId = queryMap["imdbId"]
+        val dub = queryMap["dub"]?.takeIf { it.isNotBlank() }
+
+        val serverOption = MovieRepository.getMovieServers(tmdbId, type, season, episode)
+            .firstOrNull { it.id.equals(server, ignoreCase = true) }
 
         val res = runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(25_000L) {
+            withTimeoutOrNull(40_000L) {
                 MovieRepository.fetchMovieStream(
                     id = tmdbId,
                     type = type,
@@ -979,50 +1341,158 @@ object StreamProxyServer {
                     episode = episode,
                     title = title,
                     year = year,
+                    dubId = dub,
                     imdbId = imdbId,
                     serverId = server
                 )
             }
         }
-        if (res == null) {
-            sendHttpError(output, 504, "Stream resolution timed out")
+
+        // If hybrid/embed server had no direct URL or failed direct decryption, sniff on phone WebView if available!
+        var sniffedUrl: String? = null
+        var sniffedHeaders: Map<String, String> = emptyMap()
+        var sniffedSubs: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
+        val needSniff = (res == null || !res.success || res.streamUrl.isBlank()) &&
+            serverOption != null && !serverOption.isDirect && serverOption.embedUrl.isNotBlank() &&
+            queryMap["sniff"] != "0"
+
+        if (needSniff && appContext != null) {
+            val sniffed = runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(16_000L) {
+                    runCatching { StreamSniffer.sniff(appContext!!, serverOption!!.embedUrl, timeoutMs = 15_000L) }.getOrNull()
+                }
+            }
+            if (sniffed != null && sniffed.streamUrl.isNotBlank()) {
+                sniffedUrl = sniffed.streamUrl
+                sniffedHeaders = sniffed.headers
+                sniffedSubs = sniffed.subtitles
+            }
+        }
+
+        val osFallbackSubs = if (res == null || res.subtitles.isEmpty()) {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(6_000L) {
+                    SubtitleRepository.fetchOpenSubtitlesByTmdb(tmdbId, type, title.orEmpty(), season, episode, imdbId)
+                }.orEmpty()
+            }
+        } else emptyList()
+
+        if (res != null && res.success && res.streamUrl.isNotBlank()) {
+            val allSubs = (res.subtitles + osFallbackSubs.map {
+                com.nyyrox.aniverse.data.movie.MovieSubtitle(it.id, it.label, it.language, it.url, it.source)
+            }).distinctBy { it.url }
+
+            val json = JSONObject().apply {
+                put("success", true)
+                put("server", res.server)
+                put("title", res.title)
+                put("quality", res.quality)
+                put("format", res.format)
+                put("streamUrl", res.streamUrl)
+                put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, res.streamUrl, res.headers, false, false, null))
+                put("embedUrl", serverOption?.embedUrl ?: "")
+                put("error", JSONObject.NULL)
+                put("headers", JSONObject(res.headers as Map<*, *>))
+                put("dubs", JSONArray().apply {
+                    res.dubs.forEach { d ->
+                        put(JSONObject().apply {
+                            put("id", d.id)
+                            put("label", d.label)
+                            put("selected", d.selected)
+                        })
+                    }
+                })
+                put("streams", JSONArray().apply {
+                    res.streams.forEach { opt ->
+                        val h = opt.headers.ifEmpty { res.headers }
+                        put(JSONObject().apply {
+                            put("id", "${opt.quality}_${opt.format}")
+                            put("quality", opt.quality)
+                            put("url", opt.streamUrl)
+                            put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, opt.streamUrl, h, false, false, null))
+                            put("format", opt.format)
+                            put("resolutionNum", opt.resolutionNum ?: JSONObject.NULL)
+                            put("sizeLabel", opt.sizeLabel ?: JSONObject.NULL)
+                            put("specTag", opt.quality)
+                        })
+                    }
+                })
+                put("subtitles", JSONArray().apply {
+                    allSubs.forEach { sub ->
+                        val hdrs = subtitleHeadersForProxy(sub.url, res.headers)
+                        put(JSONObject().apply {
+                            put("id", sub.id)
+                            put("url", sub.url)
+                            put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null))
+                            put("lang", sub.language)
+                            put("label", sub.label)
+                            put("source", sub.source ?: "")
+                        })
+                    }
+                })
+            }
+            sendJson(output, 200, json.toString())
             return
         }
 
-        val json = JSONObject().apply {
-            put("success", res.success)
-            put("server", res.server)
-            put("title", res.title)
-            put("quality", res.quality)
-            put("streamUrl", res.streamUrl)
-            put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, res.streamUrl, res.headers, false, false, null))
-            put("error", res.error ?: JSONObject.NULL)
-            put("headers", JSONObject(res.headers as Map<*, *>))
-            put("streams", JSONArray().apply {
-                res.streams.forEach { opt ->
+        if (!sniffedUrl.isNullOrBlank()) {
+            val proxiedMain = encodeProxyUrl(proxyBaseOrigin, sniffedUrl!!, sniffedHeaders, false, false, null)
+            val allSubs = (sniffedSubs + osFallbackSubs).distinctBy { it.url }
+            val json = JSONObject().apply {
+                put("success", true)
+                put("server", server)
+                put("title", title ?: "")
+                put("quality", "Auto")
+                put("format", if (sniffedUrl!!.contains(".m3u8", true)) "hls" else "mp4")
+                put("streamUrl", sniffedUrl)
+                put("proxiedUrl", proxiedMain)
+                put("embedUrl", serverOption?.embedUrl ?: "")
+                put("streams", JSONArray().apply {
                     put(JSONObject().apply {
-                        put("id", "${opt.quality}_${opt.format}")
-                        put("quality", opt.quality)
-                        put("url", opt.streamUrl)
-                        put("proxiedUrl", encodeProxyUrl(proxyBaseOrigin, opt.streamUrl, opt.headers.ifEmpty { res.headers }, false, false, null))
-                        put("format", opt.format)
-                        put("sizeLabel", opt.sizeLabel ?: JSONObject.NULL)
+                        put("quality", "Sniffed HD")
+                        put("url", sniffedUrl)
+                        put("proxiedUrl", proxiedMain)
+                        put("format", if (sniffedUrl!!.contains(".m3u8", true)) "hls" else "mp4")
                     })
-                }
-            })
+                })
+                put("subtitles", JSONArray().apply {
+                    allSubs.forEach { sub ->
+                        val hdrs = subtitleHeadersForProxy(sub.url, sniffedHeaders)
+                        put(JSONObject().apply {
+                            put("id", sub.id)
+                            put("url", sub.url)
+                            put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null))
+                            put("lang", sub.language)
+                            put("label", sub.label)
+                            put("source", sub.source)
+                        })
+                    }
+                })
+            }
+            sendJson(output, 200, json.toString())
+            return
+        }
+
+        val errJson = JSONObject().apply {
+            put("success", false)
+            put("server", server)
+            put("title", title ?: "")
+            put("embedUrl", serverOption?.embedUrl ?: "")
+            put("error", res?.error ?: "Could not extract direct stream from $server")
             put("subtitles", JSONArray().apply {
-                res.subtitles.forEach { sub ->
+                osFallbackSubs.forEach { sub ->
                     put(JSONObject().apply {
                         put("id", sub.id)
                         put("url", sub.url)
-                        put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, res.headers, true, false, null))
+                        put("proxiedVttUrl", encodeProxyUrl(proxyBaseOrigin, sub.url, emptyMap(), true, false, null))
                         put("lang", sub.language)
                         put("label", sub.label)
+                        put("source", sub.source)
                     })
                 }
             })
         }
-        sendJson(output, if (res.success) 200 else 404, json.toString())
+        sendJson(output, if (serverOption?.embedUrl?.isNotBlank() == true) 200 else 404, errJson.toString())
     }
 
     private fun handleApiFetch(
@@ -1420,10 +1890,23 @@ object StreamProxyServer {
             val code = resp.code
 
             val upstreamType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
-            if (!convertSrtToVtt && (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) && method != "HEAD") {
-                resp.close()
-                proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
-                return
+            val lowTarget = targetUrl.lowercase(Locale.US)
+            val mightBeHlsPlaylist = !convertSrtToVtt && method != "HEAD" &&
+                !lowTarget.contains(".mp4") && !lowTarget.contains(".mkv") && !lowTarget.endsWith(".ts") &&
+                !lowTarget.endsWith(".m4s") && !lowTarget.endsWith(".aac") && !lowTarget.endsWith(".key") && !lowTarget.endsWith(".bin") &&
+                (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl") ||
+                    headers["X-Is-Hls"] == "1" || upstreamType.contains("text/plain"))
+            if (mightBeHlsPlaylist) {
+                val peekText = if (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) {
+                    "#EXTM3U"
+                } else {
+                    runCatching { resp.peekBody(96).string().trimStart() }.getOrNull().orEmpty()
+                }
+                if (peekText.startsWith("#EXTM3U") || peekText.contains("#EXT-X-")) {
+                    resp.close()
+                    proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
+                    return
+                }
             }
 
             if (convertSrtToVtt && method != "HEAD" && code in 200..299) {
@@ -1757,92 +2240,76 @@ object StreamProxyServer {
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun serveLanHubHtml(proxyBaseOrigin: String, output: OutputStream) {
-        val np = nowPlaying
-        val streamLanUrl = np?.let { buildLanProxyUrl(it.rawStreamUrl, it.headers, castMode = true) }
-        val subLanUrl = np?.subtitleUrl?.takeIf { it.isNotBlank() }?.let { buildLanProxyUrl(it, np.headers, convertSrtToVtt = true) }
-        val safeTitle = htmlEscape(np?.title ?: "Zenkai Wi-Fi Stream Hub")
-        val safeEp = htmlEscape(np?.episodeTitle.orEmpty())
-        val stats = _statsFlow.value
-        val playerSection = if (streamLanUrl != null) {
-            """
-            <div class="card">
-              <div class="badge">NOW PLAYING ON ZENKAI</div>
-              <h2>$safeTitle</h2>
-              ${if (safeEp.isNotEmpty()) "<p class='sub'>$safeEp</p>" else ""}
-              <video id="vid" controls autoplay playsinline crossorigin="anonymous">
-                ${if (!subLanUrl.isNullOrBlank()) "<track kind='subtitles' label='Subtitles' src='${htmlEscape(subLanUrl)}' default>" else ""}
-              </video>
-              <div class="actions">
-                <a class="btn" href="${htmlEscape(streamLanUrl)}" target="_blank">Direct Stream URL</a>
-                <a class="btn secondary" href="https://zenkai.cfd" target="_blank">Open Zenkai Web</a>
-              </div>
-              <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-              <script>
-                (function() {
-                  var v = document.getElementById('vid');
-                  var src = ${JSONObject.quote(streamLanUrl)};
-                  var isHls = ${if (np.isHls || streamLanUrl.contains(".m3u8")) "true" else "false"};
-                  if (isHls && window.Hls && Hls.isSupported() && src.indexOf('/local') === -1) {
-                    var hls = new Hls({ enableWorker: true });
-                    hls.loadSource(src);
-                    hls.attachMedia(v);
-                  } else {
-                    v.src = src;
-                  }
-                })();
-              </script>
-            </div>
-            """.trimIndent()
-        } else {
-            """
-            <div class="card">
-              <div class="badge">READY ON LAN</div>
-              <h2>Start a Video or Movie on Zenkai</h2>
-              <p class="sub">Play any anime, movie, or downloaded episode in Zenkai on your phone and refresh this page on any TV, laptop, or tablet on the same Wi-Fi to watch here.</p>
-              <div class="actions">
-                <a class="btn secondary" href="https://zenkai.cfd" target="_blank">Open Zenkai Web (Auto-Links Local Proxy)</a>
-              </div>
-            </div>
-            """.trimIndent()
+    private fun buildNowPlayingJson(proxyBaseOrigin: String): Any {
+        val np = nowPlaying ?: return JSONObject.NULL
+        val lanStream = buildLanProxyUrl(
+            targetUrl = np.rawStreamUrl,
+            headers = np.headers,
+            castMode = true
+        ) ?: encodeProxyUrl(proxyBaseOrigin, np.rawStreamUrl, np.headers, false, true, null)
+        val lanSub = np.subtitleUrl?.takeIf { it.isNotBlank() }?.let { sub ->
+            val hdrs = subtitleHeadersForProxy(sub, np.headers)
+            buildLanProxyUrl(sub, hdrs, convertSrtToVtt = true)
+                ?: encodeProxyUrl(proxyBaseOrigin, sub, hdrs, true, false, null)
         }
+        return JSONObject().apply {
+            put("title", np.title)
+            put("episodeTitle", np.episodeTitle ?: "")
+            put("posterUrl", np.posterUrl ?: "")
+            put("streamUrl", lanStream)
+            put("subtitleUrl", lanSub ?: "")
+            put("isHls", np.isHls)
+            put("isLocal", np.isLocal)
+            put("tmdbId", np.tmdbId ?: JSONObject.NULL)
+            put("mediaType", np.mediaType ?: JSONObject.NULL)
+            put("season", np.season)
+            put("episode", np.episode)
+            put("serverId", np.serverId ?: "")
+            put("updatedAtMs", np.updatedAtMs)
+            put("streams", JSONArray().apply {
+                if (np.streams.isNotEmpty()) {
+                    np.streams.forEach { st ->
+                        val pUrl = buildLanProxyUrl(st.url, st.headers.ifEmpty { np.headers }, castMode = true)
+                            ?: encodeProxyUrl(proxyBaseOrigin, st.url, st.headers.ifEmpty { np.headers }, false, true, null)
+                        put(JSONObject().apply {
+                            put("quality", st.quality)
+                            put("proxiedUrl", pUrl)
+                            put("format", st.format)
+                            put("sizeLabel", st.sizeLabel ?: JSONObject.NULL)
+                        })
+                    }
+                } else {
+                    put(JSONObject().apply {
+                        put("quality", "Auto")
+                        put("proxiedUrl", lanStream)
+                        put("format", if (np.isHls) "hls" else "mp4")
+                    })
+                }
+            })
+            put("subtitles", JSONArray().apply {
+                np.subtitles.forEach { sub ->
+                    val hdrs = subtitleHeadersForProxy(sub.url, np.headers)
+                    val pSub = buildLanProxyUrl(sub.url, hdrs, convertSrtToVtt = true)
+                        ?: encodeProxyUrl(proxyBaseOrigin, sub.url, hdrs, true, false, null)
+                    put(JSONObject().apply {
+                        put("id", sub.id)
+                        put("label", sub.label)
+                        put("lang", sub.language)
+                        put("source", sub.source)
+                        put("proxiedVttUrl", pSub)
+                    })
+                }
+            })
+        }
+    }
 
-        val html = """
-        <!doctype html>
-        <html lang="en">
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width,initial-scale=1" />
-          <title>$safeTitle • Zenkai Wi-Fi Proxy</title>
-          <style>
-            * { box-sizing: border-box; }
-            body { margin: 0; font-family: system-ui,-apple-system,sans-serif; background: #090b10; color: #f8fafc; padding: 20px; }
-            .wrap { max-width: 900px; margin: 0 auto; }
-            .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
-            .brand { font-weight: 800; letter-spacing: 1px; font-size: 18px; color: #ff4757; }
-            .meta { font-size: 12px; color: #94a3b8; }
-            .card { background: #111622; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 18px; }
-            .badge { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 1px; padding: 4px 9px; border-radius: 999px; background: rgba(255,71,87,.16); color: #ff6b81; }
-            h2 { margin: 10px 0 4px; font-size: 20px; }
-            .sub { margin: 0 0 14px; color: #94a3b8; font-size: 13px; }
-            video { width: 100%; max-height: 70vh; border-radius: 12px; background: #000; }
-            .actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
-            .btn { display: inline-block; padding: 10px 16px; border-radius: 10px; background: #ff4757; color: #fff; text-decoration: none; font-weight: 700; font-size: 13px; }
-            .btn.secondary { background: #1e293b; color: #e2e8f0; }
-          </style>
-        </head>
-        <body>
-          <div class="wrap">
-            <div class="hdr">
-              <div class="brand">ZENKAI WI-FI BRIDGE</div>
-              <div class="meta">${htmlEscape(stats.lanUrl ?: proxyBaseOrigin)} • Requests: ${stats.requestCount}</div>
-            </div>
-            $playerSection
-          </div>
-        </body>
-        </html>
-        """.trimIndent()
-
+    private fun serveLanHubHtml(proxyBaseOrigin: String, output: OutputStream) {
+        val npJsonObj = buildNowPlayingJson(proxyBaseOrigin)
+        val html = LanCinePlayerHub.buildHtml(
+            proxyBaseOrigin = proxyBaseOrigin,
+            stats = _statsFlow.value,
+            nowPlayingJson = if (npJsonObj == JSONObject.NULL) "null" else npJsonObj.toString()
+        )
         val bytes = html.toByteArray(Charsets.UTF_8)
         val headerSb = java.lang.StringBuilder()
         headerSb.append("HTTP/1.1 200 OK\r\n")

@@ -10,8 +10,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -78,6 +80,9 @@ internal object CloudStreamLinkExtractor {
     }
 
     suspend fun getDynamicBaseUrl(key: String, fallback: String): String = withContext(Dispatchers.IO) {
+        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getEffectiveBaseUrl(key)?.let {
+            return@withContext it
+        }
         com.nyyrox.aniverse.data.config.ServerExtensionManager.getUrlOverride(key)?.let {
             return@withContext it
         }
@@ -123,6 +128,32 @@ internal object CloudStreamLinkExtractor {
             val req = Request.Builder()
                 .url(encodeSpaces(url))
                 .header("User-Agent", CHROME_UA)
+                .apply {
+                    if (!referer.isNullOrBlank()) header("Referer", referer)
+                    if (!origin.isNullOrBlank()) header("Origin", origin)
+                    extraHeaders.forEach { (k, v) -> header(k, v) }
+                }
+                .build()
+            client.newCall(req).awaitResponse()?.use { resp ->
+                if (resp.isSuccessful) resp.body.string() else null
+            }
+        }.getOrNull()
+    }
+
+    suspend fun httpPostJson(
+        url: String,
+        jsonBody: String,
+        referer: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        origin: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder()
+                .url(encodeSpaces(url))
+                .post(body)
+                .header("User-Agent", CHROME_UA)
+                .header("Content-Type", "application/json")
                 .apply {
                     if (!referer.isNullOrBlank()) header("Referer", referer)
                     if (!origin.isNullOrBlank()) header("Origin", origin)
@@ -1175,6 +1206,79 @@ internal object CloudStreamLinkExtractor {
         }
     }
 
+    internal fun generateGofileWebsiteToken(
+        userAgent: String,
+        accountToken: String,
+        browserLanguage: String = "en-GB",
+        timeSlot: Long = System.currentTimeMillis() / 1000L / 14400L
+    ): String {
+        val raw = "$userAgent::$browserLanguage::$accountToken::$timeSlot::12af056dacea0b"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun decryptVidzeeUrl(encryptedUrl: String, secret: String): String? {
+        return runCatching {
+            val dec = java.util.Base64.getDecoder()
+            val decodedString = String(dec.decode(encryptedUrl.trim()), Charsets.UTF_8)
+            val parts = decodedString.split(":", limit = 2)
+            if (parts.size < 2) return null
+            val iv = dec.decode(parts[0].trim())
+            val ciphertext = dec.decode(parts[1].trim())
+            val key = secret.padEnd(32, '\u0000').toByteArray(Charsets.UTF_8)
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(key, "AES"),
+                javax.crypto.spec.IvParameterSpec(iv)
+            )
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    internal fun decryptVidrockUrl(encryptedPayload: String): String? {
+        return runCatching {
+            val aesKeyHex = "7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f"
+            val keyBytes = aesKeyHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            var standardBase64 = encryptedPayload.trim().replace("-", "+").replace("_", "/")
+            while (standardBase64.length % 4 != 0) standardBase64 += "="
+            val encryptedData = java.util.Base64.getDecoder().decode(standardBase64)
+            if (encryptedData.size <= 12) return null
+            val nonce = encryptedData.copyOfRange(0, 12)
+            val cipherTextWithTag = encryptedData.copyOfRange(12, encryptedData.size)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                javax.crypto.spec.GCMParameterSpec(128, nonce)
+            )
+            String(cipher.doFinal(cipherTextWithTag), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    internal fun peachifyDecrypt(encrypt: String): String? {
+        return runCatching {
+            val parts = encrypt.split(".")
+            if (parts.size < 3) return null
+            fun b64Url(s: String): ByteArray {
+                val pad = s.replace('-', '+').replace('_', '/').let { it + "=".repeat((4 - it.length % 4) % 4) }
+                return java.util.Base64.getDecoder().decode(pad)
+            }
+            val iv = b64Url(parts[0])
+            val cipherData = b64Url(parts[1]) + b64Url(parts[2])
+            val keyBytes = "a8f2a1b5e9c470814f6b2c3a5d8e7f9c1a2b3c4d5e3f7a8b8cad1e2d0a4d5c5d"
+                .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                javax.crypto.spec.GCMParameterSpec(128, iv)
+            )
+            String(cipher.doFinal(cipherData), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
     suspend fun extractGoFile(
         sourceName: String,
         url: String,
@@ -1183,27 +1287,43 @@ internal object CloudStreamLinkExtractor {
         specHint: String = ""
     ): List<ExtractedVideoLink> = withContext(Dispatchers.IO) {
         try {
-            val contentId = Regex("""/d/([a-zA-Z0-9_-]+)""").find(url)?.groupValues?.get(1) ?: return@withContext emptyList()
+            val contentId = Regex("""/(?:\?c=|d/)([a-zA-Z0-9_-]+)""").find(url)?.groupValues?.get(1) ?: return@withContext emptyList()
             val acctReq = Request.Builder()
                 .url("https://api.gofile.io/accounts")
                 .post(okhttp3.RequestBody.create(null, ByteArray(0)))
                 .header("User-Agent", CHROME_UA)
+                .header("Referer", "https://gofile.io/")
+                .header("Origin", "https://gofile.io")
                 .build()
             val token = client.newCall(acctReq).awaitResponse()?.use { resp ->
                 if (!resp.isSuccessful) null else JSONObject(resp.body.string()).optJSONObject("data")?.optString("token")
             } ?: return@withContext emptyList()
             if (token.isBlank()) return@withContext emptyList()
 
-            val contentReq = Request.Builder()
-                .url("https://api.gofile.io/contents/$contentId?wt=4fd6sg89d7s6")
-                .header("Authorization", "Bearer $token")
+            val websiteToken = generateGofileWebsiteToken(CHROME_UA, token)
+            val signedReq = Request.Builder()
+                .url("https://api.gofile.io/contents/$contentId?page=1&pageSize=100&sortField=name&sortDirection=1")
+                .header("Referer", "https://gofile.io/")
                 .header("User-Agent", CHROME_UA)
+                .header("Authorization", "Bearer $token")
+                .header("X-BL", "en-GB")
+                .header("X-Website-Token", websiteToken)
                 .build()
-            val contentJson = client.newCall(contentReq).awaitResponse()?.use { resp ->
+            var contentJson = client.newCall(signedReq).awaitResponse()?.use { resp ->
                 if (!resp.isSuccessful) null else JSONObject(resp.body.string())
-            } ?: return@withContext emptyList()
+            }
+            if (contentJson?.optJSONObject("data")?.optJSONObject("children") == null) {
+                val legacyReq = Request.Builder()
+                    .url("https://api.gofile.io/contents/$contentId?wt=4fd6sg89d7s6")
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", CHROME_UA)
+                    .build()
+                contentJson = client.newCall(legacyReq).awaitResponse()?.use { resp ->
+                    if (!resp.isSuccessful) null else JSONObject(resp.body.string())
+                }
+            }
 
-            val children = contentJson.optJSONObject("data")?.optJSONObject("children") ?: return@withContext emptyList()
+            val children = contentJson?.optJSONObject("data")?.optJSONObject("children") ?: return@withContext emptyList()
             val out = mutableListOf<ExtractedVideoLink>()
             val keys = children.keys()
             while (keys.hasNext()) {
@@ -1662,6 +1782,7 @@ internal object CloudStreamLinkExtractor {
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .build()
+        val confirmedDead = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
         suspend fun probeOnce(link: ExtractedVideoLink, useCustomHeaders: Boolean): ExtractedVideoLink? {
             val t0 = System.currentTimeMillis()
@@ -1679,6 +1800,20 @@ internal object CloudStreamLinkExtractor {
                     }
                     .build()
                 probeClient.newCall(req).awaitResponse()?.use { resp ->
+                    if (resp.code in listOf(404, 410)) {
+                        confirmedDead.add(link.url)
+                        return@runCatching null
+                    }
+                    // Picky CDNs rejecting Range requests (405 Method Not Allowed / 416 / 501): keep alive without discarding!
+                    if (resp.code in listOf(405, 416, 501)) {
+                        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                        val finalHeaders = if (useCustomHeaders) link.headers else mapOf("User-Agent" to CHROME_UA)
+                        return@runCatching link.copy(
+                            headers = finalHeaders,
+                            isSeekable = link.format == "hls",
+                            responseMs = elapsed
+                        )
+                    }
                     if (resp.code !in listOf(200, 206)) return@runCatching null
                     val ct = resp.header("Content-Type").orEmpty().lowercase()
                     val isM3u = link.format == "hls" || link.url.contains(".m3u8", ignoreCase = true)
@@ -1686,19 +1821,23 @@ internal object CloudStreamLinkExtractor {
                         ct.contains("application/zip") || ct.contains("x-zip") ||
                         (!isM3u && ct.startsWith("text/"))
                     ) {
+                        confirmedDead.add(link.url)
                         return@runCatching null
                     }
                     val bytes = ByteArray(16)
                     val n = resp.body.byteStream().read(bytes)
                     if (n >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
+                        confirmedDead.add(link.url)
                         return@runCatching null // PK ZIP archive
                     }
                     if (n >= 1) {
                         val head = String(bytes, 0, n, Charsets.UTF_8).trimStart()
                         if (head.startsWith("<") || head.startsWith("{")) {
+                            confirmedDead.add(link.url)
                             return@runCatching null
                         }
                         if (isM3u && !head.startsWith("#EXT")) {
+                            confirmedDead.add(link.url)
                             return@runCatching null
                         }
                     }
@@ -1735,7 +1874,15 @@ internal object CloudStreamLinkExtractor {
             }
         }.awaitAll()
 
-        checks.filterNotNull()
+        val verified = checks.filterNotNull()
+        if (verified.isNotEmpty()) {
+            verified
+        } else if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isUnverifiedCdnFallbackEnabled()) {
+            // Unfiltered fallback for picky CDNs if none passed the Range probe (skipping explicit 404/HTML/ZIP)
+            links.filter { it.url !in confirmedDead }.take(8)
+        } else {
+            emptyList()
+        }
     }
 
     private fun encodeSpaces(url: String): String = url.replace(" ", "%20")

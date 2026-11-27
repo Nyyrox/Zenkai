@@ -255,11 +255,22 @@ fun MoviePlayerScreen(
         mutableStateOf<com.nyyrox.aniverse.party.AudioTrackRef?>(null)
     }
     var hasMultiAudioInPlayer by remember(id, type, currentSeason, currentEpisode) { mutableStateOf(false) }
+    val isDirectDecryptFirst by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.directDecryptFirst.collectAsState()
+    val hybridDecryptServerIds = remember { setOf("vidlink", "vidfast", "vidcore", "vidzee") }
+    val isHybridEmbedServer = !currentServer.isDirect &&
+        currentServer.id in hybridDecryptServerIds &&
+        isDirectDecryptFirst
+    var hybridSnifferFallback by remember(id, type, currentSeason, currentEpisode, selectedServerId, selectedDub) {
+        mutableStateOf(false)
+    }
+    val useDirectEngine = currentServer.isDirect || (isHybridEmbedServer && !hybridSnifferFallback)
 
     fun switchToServer(serverId: String) {
         val s = allServers.find { it.id == serverId }
+        val willTryDirect = s != null && (s.isDirect || (s.id in hybridDecryptServerIds && isDirectDecryptFirst))
         activeStreamJob?.cancel()
         activeRequestSeq++
+        hybridSnifferFallback = false
         streamResult = null
         streamError = null
         embedError = null
@@ -267,7 +278,7 @@ fun MoviePlayerScreen(
         selectedStreamUrl = null
         isAutoQuality = true
         slowExtractionElapsed = false
-        isLoadingStream = s?.isDirect == true
+        isLoadingStream = willTryDirect
         selectedServerId = serverId
         storage.savePreferredMovieServerId(id, type, serverId)
         partyController?.localServer(MovieRooms.serverTag(type, serverId))
@@ -300,7 +311,9 @@ fun MoviePlayerScreen(
 
     fun loadDirectStream(targetServerId: String = selectedServerId) {
         val srv = allServers.find { it.id == targetServerId } ?: currentServer
-        if (!srv.isDirect) {
+        val canTryDirect = srv.isDirect ||
+            (srv.id in hybridDecryptServerIds && isDirectDecryptFirst && !hybridSnifferFallback)
+        if (!canTryDirect) {
             activeStreamJob?.cancel()
             activeRequestSeq++
             isLoadingStream = false
@@ -395,16 +408,22 @@ fun MoviePlayerScreen(
                     streamError = null
                 } else {
                     streamResult = res
-                    streamError = res?.error ?: "Could not load stream from ${srv.label}"
-                    // Auto-advance only when the default MovieBox server fails in solo mode; NEVER break WatchParty sync!
-                    if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
-                        val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
-                        if (embedFallback != null) {
-                            Toast.makeText(context, "${srv.label} unavailable, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
-                            selectedServerId = embedFallback.id
-                            storage.savePreferredMovieServerId(id, type, embedFallback.id)
-                            isLoadingStream = false
-                            streamError = null
+                    if (!srv.isDirect) {
+                        // Hybrid decrypt failed cleanly -> fall back seamlessly to WebView StreamSniffer / IframePlayerView
+                        hybridSnifferFallback = true
+                        streamError = null
+                    } else {
+                        streamError = res?.error ?: "Could not load stream from ${srv.label}"
+                        // Auto-advance only when the default MovieBox server fails in solo mode; NEVER break WatchParty sync!
+                        if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
+                            val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
+                            if (embedFallback != null) {
+                                Toast.makeText(context, "${srv.label} unavailable, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
+                                selectedServerId = embedFallback.id
+                                storage.savePreferredMovieServerId(id, type, embedFallback.id)
+                                isLoadingStream = false
+                                streamError = null
+                            }
                         }
                     }
                 }
@@ -415,14 +434,19 @@ fun MoviePlayerScreen(
                 throw ce
             } catch (e: Exception) {
                 if (reqSeq != activeRequestSeq) return@launch
-                streamError = e.message ?: "Stream extraction error"
-                if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
-                    val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
-                    if (embedFallback != null) {
-                        Toast.makeText(context, "${srv.label} error, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
-                        selectedServerId = embedFallback.id
-                        storage.savePreferredMovieServerId(id, type, embedFallback.id)
-                        streamError = null
+                if (!srv.isDirect) {
+                    hybridSnifferFallback = true
+                    streamError = null
+                } else {
+                    streamError = e.message ?: "Stream extraction error"
+                    if (srv.id == "moviebox" && partyController?.isPartyGuest != true) {
+                        val embedFallback = allServers.find { !it.isDirect && it.embedUrl.isNotBlank() }
+                        if (embedFallback != null) {
+                            Toast.makeText(context, "${srv.label} error, switching to ${embedFallback.label}...", Toast.LENGTH_SHORT).show()
+                            selectedServerId = embedFallback.id
+                            storage.savePreferredMovieServerId(id, type, embedFallback.id)
+                            streamError = null
+                        }
                     }
                 }
                 isLoadingStream = false
@@ -430,12 +454,16 @@ fun MoviePlayerScreen(
         }
     }
 
-    LaunchedEffect(id, type, currentSeason, currentEpisode, selectedDub, selectedServerId, partyRoomId, partyController != null) {
+    LaunchedEffect(
+        id, type, currentSeason, currentEpisode, selectedDub,
+        selectedServerId, partyRoomId, partyController != null,
+        isDirectDecryptFirst, hybridSnifferFallback
+    ) {
         if (!partyRoomId.isNullOrBlank() && partyController == null) {
             isLoadingStream = true
             return@LaunchedEffect
         }
-        if (currentServer.isDirect) {
+        if (useDirectEngine) {
             loadDirectStream(selectedServerId)
         } else {
             activeStreamJob?.cancel()
@@ -697,17 +725,18 @@ fun MoviePlayerScreen(
         }
     }
 
-    val playerServerOptions = remember(allServers, selectedServerId, currentStreamUrl) {
+    val playerServerOptions = remember(allServers, selectedServerId, currentStreamUrl, isDirectDecryptFirst) {
         allServers.map { srv ->
+            val supportsNative = srv.isDirect || (srv.id in hybridDecryptServerIds && isDirectDecryptFirst)
             StreamServerOption(
                 serverId = srv.id,
                 serverName = srv.label,
                 streamUrl = when {
                     srv.id == selectedServerId && currentStreamUrl.isNotBlank() -> currentStreamUrl
-                    srv.isDirect -> "direct://${srv.id}"
+                    supportsNative -> "direct://${srv.id}"
                     else -> srv.embedUrl
                 },
-                isHls = srv.isDirect
+                isHls = supportsNative
             )
         }
     }
@@ -764,7 +793,7 @@ fun MoviePlayerScreen(
         if (!isScreenExiting) {
             isScreenExiting = true
             scope.launch {
-                if (currentServer.isDirect && partyController == null) {
+                if (useDirectEngine && partyController == null) {
                     MiniPlayerManager.startAtCollapsed = false
                     MiniPlayerManager.parkRequest = MiniPlayerManager.ParkRequest(
                         routeAnimeId = id,
@@ -1016,7 +1045,7 @@ fun MoviePlayerScreen(
 
                     if (MiniPlayerManager.expanding) {
                         Box(Modifier.fillMaxSize().background(Color.Black))
-                    } else if (currentServer.isDirect) {
+                    } else if (useDirectEngine) {
 
                         if (isLoadingStream && !adopting) {
                             Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -1024,6 +1053,8 @@ fun MoviePlayerScreen(
                                     CineStreamLoader(
                                         subtitle = if (slowExtractionElapsed) {
                                             "Taking longer than usual — wait or switch server"
+                                        } else if (!currentServer.isDirect) {
+                                            "Decrypting ${currentServer.label}..."
                                         } else {
                                             "Loading ${currentServer.label}..."
                                         }
@@ -1243,6 +1274,11 @@ fun MoviePlayerScreen(
                                             selectedQuality = nextUntried.quality
                                             selectedStreamUrl = nextUntried.streamUrl
                                             Toast.makeText(context, "Trying alternate ${currentServer.label} link (${nextUntried.quality})...", Toast.LENGTH_SHORT).show()
+                                        } else if (!currentServer.isDirect) {
+                                            Toast.makeText(context, "Direct stream failed — switching to ${currentServer.label} sniffer...", Toast.LENGTH_SHORT).show()
+                                            streamResult = null
+                                            streamError = null
+                                            hybridSnifferFallback = true
                                         } else {
                                             streamError = "${currentServer.label} link failed to play. Try another server."
                                             streamResult = null
@@ -1432,7 +1468,7 @@ fun MoviePlayerScreen(
                                     )
 
                                     // Show server dropdown pill next to Watch Together when on an embed server OR when extraction exceeds 25s
-                                    if (!currentServer.isDirect || (isLoadingStream && slowExtractionElapsed)) {
+                                    if (!useDirectEngine || (isLoadingStream && slowExtractionElapsed)) {
                                         var embedMenuOpen by remember { mutableStateOf(false) }
                                         val menuBg = if (isDark) Color(0xFF1C1C1C) else Color.White
                                         Box {
@@ -1485,8 +1521,13 @@ fun MoviePlayerScreen(
                                                     val sel = srv.id == selectedServerId
                                                     DropdownMenuItem(
                                                         text = {
+                                                            val suffix = when {
+                                                                srv.isDirect -> " (Direct HD)"
+                                                                srv.id in hybridDecryptServerIds && isDirectDecryptFirst -> " (Decrypt+Fallback)"
+                                                                else -> ""
+                                                            }
                                                             Text(
-                                                                text = srv.label + if (srv.isDirect) " (Direct HD)" else "",
+                                                                text = srv.label + suffix,
                                                                 fontSize = 13.5.sp,
                                                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                                                 color = if (sel) playerTextPrimary else playerTextSecondary

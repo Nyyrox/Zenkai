@@ -471,31 +471,61 @@ class AnimeStreamDownloader(
                 } else audioTracks
 
                 val effectiveTracks = if (groupTracks.isNotEmpty()) groupTracks else audioTracks
+                val parsedSelection = DownloadAudioInspector.parseHlsAudioSelection(preferredAudio)
 
-                val isMultiRequested = preferredAudio?.contains("MULTI", ignoreCase = true) == true
-                if (isMultiRequested) {
-                    // Include all distinct audio tracks ONLY when Multi is explicitly requested
-                    val distinctTracks = (effectiveTracks + audioTracks).distinctBy { it.uri }
-                    tracksToDownload.addAll(distinctTracks)
-                } else {
-                    // For single audio (e.g. DUB or SUB), download strictly one matching audio track
-                    val singleTrack = when {
-                        preferredAudio?.contains("DUB", ignoreCase = true) == true || preferredAudio?.contains("English", ignoreCase = true) == true -> {
-                            audioTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
-                                ?: effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
-                                ?: effectiveTracks.firstOrNull { !it.name.contains("Sub", true) && !it.name.contains("Japanese", true) && it.language?.startsWith("ja", true) != true }
+                when {
+                    parsedSelection?.isAllAudio == true || preferredAudio?.contains("MULTI", ignoreCase = true) == true -> {
+                        val baseGroup = effectiveTracks.ifEmpty { audioTracks }
+                        val extraByLang = audioTracks.filter { cand ->
+                            val cl = cand.language?.lowercase().orEmpty()
+                            val cn = cand.name.lowercase()
+                            baseGroup.none { ex ->
+                                (cl.isNotBlank() && ex.language.equals(cl, true)) ||
+                                    ex.name.equals(cn, true)
+                            }
                         }
-                        preferredAudio?.contains("SUB", ignoreCase = true) == true || preferredAudio?.contains("Japanese", ignoreCase = true) == true -> {
-                            // In HLS streams, the original Japanese/Sub audio is already multiplexed inside the video TS/fMP4 stream.
-                            // Only add an explicit track if there is a dedicated separate Sub/Japanese audio playlist.
-                            // DO NOT fall back to English/Dub audio for a SUB download!
-                            audioTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
-                                ?: effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
-                        }
-                        else -> null
+                        tracksToDownload.addAll((baseGroup + extraByLang).distinctBy { it.uri })
                     }
-                    if (singleTrack != null) {
-                        tracksToDownload.add(singleTrack)
+                    parsedSelection != null -> {
+                        val specific = parsedSelection.uri?.let { wantUri ->
+                            effectiveTracks.firstOrNull { it.uri == wantUri }
+                                ?: audioTracks.firstOrNull { it.uri == wantUri }
+                        } ?: parsedSelection.name?.let { wantName ->
+                            effectiveTracks.firstOrNull { it.name.equals(wantName, true) }
+                                ?: audioTracks.firstOrNull { it.name.equals(wantName, true) }
+                        } ?: parsedSelection.language?.let { wantLang ->
+                            effectiveTracks.firstOrNull { it.language.equals(wantLang, true) }
+                                ?: audioTracks.firstOrNull { it.language.equals(wantLang, true) }
+                        } ?: effectiveTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
+                        if (specific != null) tracksToDownload.add(specific)
+                    }
+                    else -> {
+                        val singleTrack = when {
+                            preferredAudio?.contains("DUB", ignoreCase = true) == true ||
+                                preferredAudio?.contains("English", ignoreCase = true) == true -> {
+                                audioTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
+                                    ?: effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
+                                    ?: effectiveTracks.firstOrNull { !it.name.contains("Sub", true) && !it.name.contains("Japanese", true) && it.language?.startsWith("ja", true) != true }
+                            }
+                            preferredAudio?.contains("SUB", ignoreCase = true) == true ||
+                                preferredAudio?.contains("Japanese", ignoreCase = true) == true -> {
+                                // Only attach separate audio track playlist if explicit SUB/Japanese audio track exists
+                                audioTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
+                                    ?: effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
+                            }
+                            !preferredAudio.isNullOrBlank() &&
+                                !preferredAudio.equals("Original", true) &&
+                                !preferredAudio.equals("Default", true) -> {
+                                effectiveTracks.firstOrNull { it.name.equals(preferredAudio, true) || it.language.equals(preferredAudio, true) }
+                                    ?: audioTracks.firstOrNull { it.name.equals(preferredAudio, true) || it.language.equals(preferredAudio, true) }
+                                    ?: effectiveTracks.firstOrNull { it.isDefault }
+                                    ?: effectiveTracks.firstOrNull()
+                            }
+                            else -> effectiveTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
+                        }
+                        if (singleTrack != null) {
+                            tracksToDownload.add(singleTrack)
+                        }
                     }
                 }
             }

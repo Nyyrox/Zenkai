@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -376,6 +377,7 @@ fun ProfileScreen(
     var showDiscordSheet by remember { mutableStateOf(false) }
     var showAniListSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
+    var showPluginsSheet by remember { mutableStateOf(false) }
     var showWifiProxySheet by remember { mutableStateOf(false) }
     var showChangelogsOverlay by remember { mutableStateOf(false) }
     var betaUpdatesEnabled by remember {
@@ -388,10 +390,13 @@ fun ProfileScreen(
     val serverExtensionItems by com.nyyrox.aniverse.data.config.ServerExtensionManager.items.collectAsState()
     val showServerUpdatesOption by com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.collectAsState()
     val hasServerUpdates = showServerUpdatesOption && serverExtensionItems.any { it.hasUpdate }
+    val pluginStates by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.plugins.collectAsState()
+    val enabledPluginsCount = pluginStates.count { it.enabled }
 
     LaunchedEffect(Unit) {
         vm.refreshCloudProfile()
         com.nyyrox.aniverse.data.config.ServerExtensionManager.init(context)
+        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.init(context)
         if (com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.value) {
             com.nyyrox.aniverse.data.config.ServerExtensionManager.checkForUpdates(context) {
                 vm.refreshRemoteConfigNow()
@@ -1282,6 +1287,12 @@ fun ProfileScreen(
                         ProfileFeatureEntry("Discord Rich Presence", "Live watch activity & profile status", Icons.Default.PlayArrow, "discord_rpc"),
                         ProfileFeatureEntry("Wi-Fi Proxy & Cast", "Share streams on Wi-Fi LAN & Chromecast", Icons.Default.Cast, "wifi_proxy"),
                         ProfileFeatureEntry("Servers", if (hasServerUpdates) "Update available" else "Source extensions", Icons.Default.Dns, "servers"),
+                        ProfileFeatureEntry(
+                            "Plugins",
+                            "$enabledPluginsCount active · hot-swap rules, repos & tokens",
+                            Icons.Default.Build,
+                            "plugins"
+                        ),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
 
@@ -1297,6 +1308,7 @@ fun ProfileScreen(
                                             "discord_rpc" -> showDiscordSheet = true
                                             "wifi_proxy" -> showWifiProxySheet = true
                                             "servers" -> showServersSheet = true
+                                            "plugins" -> showPluginsSheet = true
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }
@@ -3728,6 +3740,13 @@ fun ProfileScreen(
             com.nyyrox.aniverse.ui.components.ServersSheet(
                 onRefreshRemoteConfig = { vm.refreshRemoteConfigNow() },
                 onDismiss = { showServersSheet = false }
+            )
+        }
+
+        // In-App Hot-Swappable Plugin & CloudStream Repo Manager Sheet
+        if (showPluginsSheet) {
+            com.nyyrox.aniverse.ui.components.PluginsSheet(
+                onDismiss = { showPluginsSheet = false }
             )
         }
 

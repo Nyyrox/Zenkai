@@ -1,6 +1,8 @@
 package com.nyyrox.aniverse
 
 import androidx.media3.common.MimeTypes
+import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
+import com.nyyrox.aniverse.data.download.DownloadAudioInspector
 import com.nyyrox.aniverse.data.download.DownloadExporter
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
@@ -10,6 +12,8 @@ import com.nyyrox.aniverse.data.movie.MovieStream
 import com.nyyrox.aniverse.data.movie.pickBestQualityStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
 import com.nyyrox.aniverse.data.update.GithubReleaseExtractor
+import com.nyyrox.aniverse.player.LanCinePlayerHub
+import com.nyyrox.aniverse.player.ProxyServerStats
 import com.nyyrox.aniverse.player.StreamProxyServer
 import com.nyyrox.aniverse.player.scoreAudioTrackFormatRank
 import com.nyyrox.aniverse.player.shouldAutoSwitchQuality
@@ -517,5 +521,247 @@ class ExtractorAndServerUnitTest {
         assertFalse(isNewerVersion("v1.7.5-beta.1", "1.7.5-beta.1"))
         assertTrue(GithubReleaseExtractor.isBetaVersionTag("v1.7.5-beta.1"))
         assertFalse(GithubReleaseExtractor.isBetaVersionTag("v1.7.5"))
+    }
+
+    @Test
+    fun `Pingora Loki vs mis-tagged ECHO tt9140554 selects Loki Season 1 and rejects ECHO`() {
+        val pingoraWithBoth = """
+            {
+              "hits": [
+                {"document": {"post_title": "ECHO (Season 1) Hindi-English 720p [450MB/E]", "imdb_id": "tt9140554", "permalink": "https://old.site/echo-season-1/"}},
+                {"document": {"post_title": "LOKi (Season 2) [Hindi-English] WEB-DL 1080p", "imdb_id": "tt9140554", "permalink": "https://old.site/loki-season-2/"}},
+                {"document": {"post_title": "LOKi (Season 1) [Hindi-English] WEB-DL 1080p", "imdb_id": "tt9140554", "permalink": "https://old.site/loki-season-1/"}}
+              ]
+            }
+        """.trimIndent()
+        val pickedS1 = CloudStreamMovieProviders.selectBestPingoraPermalinks(
+            jsonStr = pingoraWithBoth,
+            imdbId = "tt9140554",
+            cleanTitle = "Loki",
+            targetYear = 2021,
+            isTv = true,
+            season = 1,
+            baseUrl = "https://hdhub.test",
+            requireTitleMatch = false
+        )
+        assertEquals(listOf("https://hdhub.test/loki-season-1/"), pickedS1)
+
+        val pingoraEchoOnly = """
+            {
+              "hits": [
+                {"document": {"post_title": "ECHO (Season 1) Hindi-English 720p", "imdb_id": "tt9140554", "permalink": "https://old.site/echo-season-1/"}}
+              ]
+            }
+        """.trimIndent()
+        val rejectedEcho = CloudStreamMovieProviders.selectBestPingoraPermalinks(
+            jsonStr = pingoraEchoOnly,
+            imdbId = "tt9140554",
+            cleanTitle = "Loki",
+            targetYear = 2021,
+            isTv = true,
+            season = 1,
+            baseUrl = "https://hdhub.test",
+            requireTitleMatch = false
+        )
+        assertTrue(rejectedEcho.isEmpty())
+    }
+
+    @Test
+    fun `ZenkaiPluginManager parses hot-swappable manifests and CloudStream repo catalogs`() {
+        val manifestJson = """
+            {
+              "multiDecryptAPI": "https://custom-decrypt.example/api",
+              "urls": {
+                "hdhub": "https://hdhub.mirror.example",
+                "moviesmod": "https://moviesmod.mirror.example"
+              },
+              "plugins": {
+                "hdhub4u": {
+                  "baseUrl": "https://hdhub.override.example",
+                  "articleSelector": "h1.custom-title",
+                  "version": "2026.11"
+                },
+                "vaplayer": {
+                  "baseUrl": "https://streamdata.vaplayer.ru",
+                  "version": "1.2"
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedManifest = ZenkaiPluginManager.parseHotSwappableManifestJson(manifestJson, "CustomRepo")
+        assertEquals("https://custom-decrypt.example/api", parsedManifest.multiDecryptApiBase)
+        assertEquals("https://hdhub.override.example", parsedManifest.ruleOverrides["hdhub4u"]?.baseUrl)
+        assertEquals("h1.custom-title", parsedManifest.ruleOverrides["hdhub4u"]?.articleSelector)
+        assertEquals("https://moviesmod.mirror.example", parsedManifest.ruleOverrides["moviesmod"]?.baseUrl)
+        assertEquals("https://streamdata.vaplayer.ru", parsedManifest.ruleOverrides["vaplayer"]?.baseUrl)
+
+        val repoJson = """
+            [
+              {"name": "HDHub4u", "internalName": "HDHub4u", "version": 42, "status": 1, "authors": ["CSX"], "description": "Dual Audio"}
+            ]
+        """.trimIndent()
+        val entries = ZenkaiPluginManager.parseCloudStreamPluginsRepoJson(repoJson, "CSX Repo")
+        assertEquals(1, entries.size)
+        assertEquals("hdhub4u", entries[0].mappedBuiltinId)
+        assertEquals(42, entries[0].version)
+    }
+
+    @Test
+    fun `CloudStream AES decryptors, GoFile SHA256 token, and VidLink JSON parser succeed cleanly`() {
+        val b64Enc = java.util.Base64.getEncoder()
+
+        // 1. VidZee AES-256-CBC
+        val vidzeeSecret = "7kP9xM2Qv8Lr4Nz1Ht6Yc3Bw5Jf0DsU"
+        val vzKey = vidzeeSecret.padEnd(32, '\u0000').toByteArray(Charsets.UTF_8)
+        val vzIv = ByteArray(16) { it.toByte() }
+        val vzCipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        vzCipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(vzKey, "AES"),
+            javax.crypto.spec.IvParameterSpec(vzIv)
+        )
+        val vzPlain = "https://cdn.vidzee.example/stream.m3u8"
+        val vzCt = vzCipher.doFinal(vzPlain.toByteArray(Charsets.UTF_8))
+        val vzCombined = "${b64Enc.encodeToString(vzIv)}:${b64Enc.encodeToString(vzCt)}"
+        val vzPayload = b64Enc.encodeToString(vzCombined.toByteArray(Charsets.UTF_8))
+        assertEquals(vzPlain, CloudStreamLinkExtractor.decryptVidzeeUrl(vzPayload, vidzeeSecret))
+
+        // 2. VidRock AES-256-GCM
+        val vrKeyBytes = "7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val vrNonce = ByteArray(12) { (it + 3).toByte() }
+        val vrCipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        vrCipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(vrKeyBytes, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, vrNonce)
+        )
+        val vrPlain = """{"stream":"https://vidrock.example/master.m3u8"}"""
+        val vrCt = vrCipher.doFinal(vrPlain.toByteArray(Charsets.UTF_8))
+        val vrB64Url = b64Enc.withoutPadding().encodeToString(vrNonce + vrCt).replace('+', '-').replace('/', '_')
+        assertEquals(vrPlain, CloudStreamLinkExtractor.decryptVidrockUrl(vrB64Url))
+
+        // 3. GoFile SHA-256 X-Website-Token
+        val gfTok = CloudStreamLinkExtractor.generateGofileWebsiteToken("UA", "ACC_TOK", "en-GB", timeSlot = 12345L)
+        assertEquals(64, gfTok.length)
+        assertTrue(gfTok.all { it in '0'..'9' || it in 'a'..'f' })
+
+        // 4. VidLink JSON multi-quality + captions
+        val vlJson = """
+            {
+              "stream": {
+                "qualities": {
+                  "1080": {"url": "https://cdn.example/1080.mp4", "type": "mp4", "codecName": "hevc", "size": "1500000000"},
+                  "720": {"url": "https://cdn.example/720.mp4", "type": "mp4", "codecName": "h264", "size": "700000000"}
+                },
+                "captions": [
+                  {"url": "https://subs.example/en.vtt", "language": "English"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val (links, subs) = CloudStreamMovieProviders.parseVidLinkResponseJson(vlJson)
+        assertEquals(2, links.size)
+        assertEquals(1080, links[0].resolutionNum)
+        assertTrue(links[0].specTag.contains("HEVC"))
+        assertEquals(1, subs.size)
+        assertEquals("https://subs.example/en.vtt", subs[0].url)
+
+        // 5. MovieRepository exposes new direct + hybrid decrypt servers
+        val servers = MovieRepository.getMovieServers(84958, "tv", 1, 1)
+        val byId = servers.associateBy { it.id }
+        assertTrue("vaplayer" in byId)
+        assertTrue("moviesmod" in byId)
+        assertTrue(byId["vidlink"]?.tags?.any { it.contains("Direct Decrypt") } == true)
+    }
+
+    @Test
+    fun `DownloadAudioInspector parses HLS audio tracks, All Audio tokens, and MP4 multi-audio hints`() {
+        val masterM3u8 = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="eng",DEFAULT=YES,CHANNELS="6",URI="audio/en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hin",DEFAULT=NO,CHANNELS="2",URI="audio/hi.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Japanese",LANGUAGE="jpn",DEFAULT=NO,CHANNELS="2",URI="audio/ja.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=6500000,RESOLUTION=1920x1080,AUDIO="aud"
+            video/1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1280x720,AUDIO="aud"
+            video/720p.m3u8
+        """.trimIndent()
+        val (quals, audios) = DownloadAudioInspector.parseHlsMasterContent(
+            "https://cdn.example.com/hls/master.m3u8",
+            masterM3u8
+        )
+        assertEquals(3, quals.size) // 1080p, 720p, Auto HD
+        assertEquals("1080p", quals[0].id)
+        assertEquals(3, audios.size)
+        assertEquals("English", audios[0].name)
+        assertEquals("5.1", audios[0].channels)
+        assertEquals("https://cdn.example.com/hls/audio/hi.m3u8", audios[1].uri)
+
+        val encAll = DownloadAudioInspector.encodeAllAudioSelection("SUB")
+        assertTrue(DownloadAudioInspector.parseHlsAudioSelection(encAll)?.isAllAudio == true)
+        assertNull(DownloadAudioInspector.stripHlsAudioTokenForMovieBox(encAll))
+        assertEquals("All Audio", DownloadAudioInspector.formatDownloadAudioDisplay(encAll))
+
+        val encHindi = DownloadAudioInspector.encodeHlsAudioSelection(audios[1], "SUB")
+        val parsedHindi = DownloadAudioInspector.parseHlsAudioSelection(encHindi)
+        assertNotNull(parsedHindi)
+        assertFalse(parsedHindi!!.isAllAudio)
+        assertEquals("Hindi", parsedHindi.name)
+        assertEquals("https://cdn.example.com/hls/audio/hi.m3u8", parsedHindi.uri)
+        assertNull(DownloadAudioInspector.stripHlsAudioTokenForMovieBox(encHindi))
+        assertEquals("Hindi", DownloadAudioInspector.formatDownloadAudioDisplay(encHindi))
+        assertEquals("mb_dub_42", DownloadAudioInspector.stripHlsAudioTokenForMovieBox("mb_dub_42"))
+
+        val mp4Tracks = DownloadAudioInspector.parseAudioHintsFromSpec(
+            "1080p · DD+ 5.1",
+            "WEB-DL Dual Audio Hindi English",
+            "https://cdn.example.com/Loki.S01E01.1080p.Dual.Audio.Hindi.English.DDP5.1.mkv"
+        )
+        assertTrue(mp4Tracks.size >= 2)
+        assertEquals("Hindi", mp4Tracks[0].language)
+        assertEquals("English", mp4Tracks[1].language)
+        assertEquals("DD+ (EAC3)", mp4Tracks[0].codec)
+        assertEquals("5.1", mp4Tracks[0].channels)
+    }
+
+    @Test
+    fun `StreamProxyServer rewrites HLS audio renditions and LanCinePlayerHub serves full Web CinePlayer`() {
+        val m3u8 = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hin",URI="audio_hi.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO="aud"
+            video_1080.m3u8
+        """.trimIndent()
+        val rewritten = StreamProxyServer.rewriteM3u8Playlist(
+            rawText = m3u8,
+            baseUrl = java.net.URL("https://cdn.example.com/stream/master.m3u8"),
+            proxyBaseOrigin = "http://192.168.1.50:8765",
+            headersJson = "",
+            castMode = true
+        )
+        assertTrue(rewritten.contains("http://192.168.1.50:8765/proxy?url="))
+        assertTrue(rewritten.contains("audio_hi.m3u8"))
+        assertTrue(rewritten.contains("video_1080.m3u8"))
+
+        val html = LanCinePlayerHub.buildHtml(
+            proxyBaseOrigin = "http://192.168.1.50:8765",
+            stats = ProxyServerStats(running = true, port = 8765, lanUrl = "http://192.168.1.50:8765", requestCount = 12),
+            nowPlayingJson = "null"
+        )
+        assertTrue(html.contains("ZENKAI WEB CINEPLAYER"))
+        assertTrue(html.contains("parseSubtitleCues"))
+        assertTrue(html.contains("AUDIO_TRACKS_UPDATED"))
+        assertTrue(html.contains("/api/movies/servers"))
+        assertTrue(html.contains("/api/anime/servers"))
+    }
+
+    @Test
+    fun githubReleaseExtractorMatchesVersionTagsCleanly() {
+        assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("v1.7.5-beta.1", "1.7.5-beta.1"))
+        assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("1.7.5-beta.1", "v1.7.5-beta.1"))
+        assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("V1.7.5-BETA.1", "1.7.5-beta.1"))
+        assertFalse(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("v1.7.4", "1.7.5-beta.1"))
+        assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.isBetaVersionTag("v1.7.5-beta.1"))
     }
 }
