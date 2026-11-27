@@ -392,15 +392,22 @@ object MovieRepository {
 
     val ANIME_TMDB_DIRECT_SERVERS: List<Pair<String, String>> = listOf(
         "moviebox" to "MovieBox",
+        "uhdmovies" to "UHDMovies",
+        "4khdhub" to "4KHDHub",
+        "streamplay" to "StreamPlay",
         "hdhub4u" to "HDHub4u",
         "moviesdrive" to "MoviesDrive",
+        "dudefilms" to "DudeFilms",
         "bollyflix" to "Bollyflix",
         "rogmovies" to "RogMovies"
     )
 
     fun isTmdbDirectServerId(serverId: String?): Boolean {
         val norm = serverId?.lowercase()?.trim().orEmpty()
-        return norm in setOf("moviebox", "hdhub4u", "moviesdrive", "bollyflix", "rogmovies")
+        return norm in setOf(
+            "moviebox", "uhdmovies", "4khdhub", "streamplay",
+            "hdhub4u", "moviesdrive", "dudefilms", "bollyflix", "rogmovies"
+        )
     }
 
     suspend fun resolveAnimeTmdbTarget(
@@ -424,6 +431,24 @@ object MovieRepository {
                 isDirect = true
             ),
             MovieServerOption(
+                id = "uhdmovies",
+                label = "UHDMovies",
+                tags = listOf("4K/2K", "HDR", "5.1 Audio"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "4khdhub",
+                label = "4KHDHub",
+                tags = listOf("4K HDR", "Atmos/5.1", "Dual Audio"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "streamplay",
+                label = "StreamPlay",
+                tags = listOf("MoveNerds HLS", "VadaPav 4K HDR"),
+                isDirect = true
+            ),
+            MovieServerOption(
                 id = "hdhub4u",
                 label = "HDHub4u",
                 tags = listOf("IMDb", "Dual Audio", "4K"),
@@ -433,6 +458,12 @@ object MovieRepository {
                 id = "moviesdrive",
                 label = "MoviesDrive",
                 tags = listOf("IMDb", "4K", "Series"),
+                isDirect = true
+            ),
+            MovieServerOption(
+                id = "dudefilms",
+                label = "DudeFilms",
+                tags = listOf("Dual Audio", "Multi Audio"),
                 isDirect = true
             ),
             MovieServerOption(
@@ -530,7 +561,7 @@ object MovieRepository {
         serverId: String = "moviebox"
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val targetServer = serverId.lowercase()
-        if (targetServer in setOf("hdhub4u", "moviesdrive", "bollyflix", "rogmovies")) {
+        if (targetServer in setOf("uhdmovies", "4khdhub", "streamplay", "hdhub4u", "moviesdrive", "dudefilms", "bollyflix", "rogmovies")) {
             val direct = runCatching {
                 CloudStreamMovieProviders.resolveByServer(
                     serverId = targetServer,

@@ -13,6 +13,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
@@ -123,6 +125,18 @@ object ZenkaiPlayerEngine {
      * standard TextRenderer so subtitle tracks never trigger ERROR_CODE_FAILED_RUNTIME_CHECK.
      */
     class ZenkaiRenderersFactory(context: Context) : NextRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParameters: Boolean
+        ): AudioSink {
+            // Enable 32-bit float PCM output for E-AC-3 5.1 / TrueHD / DTS-HD decode headroom
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(true)
+                .setEnableAudioOutputPlaybackParameters(true)
+                .build()
+        }
+
         override fun buildTextRenderers(
             context: Context,
             output: TextOutput,

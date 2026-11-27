@@ -153,6 +153,7 @@ fun MoviePlayerScreen(
 
     val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     var isAutoSkipIntroOutro by remember { mutableStateOf(storage.isAutoSkipIntroOutro()) }
+    var preferBestQuality by remember { mutableStateOf(storage.isPreferBestQuality()) }
     val downloadManager = remember { DownloadManager.getInstance(context) }
     val movieTasks by downloadManager.movieTasks.collectAsState()
     val downloadedMovies by downloadManager.downloadedMovies.collectAsState()
@@ -595,7 +596,7 @@ fun MoviePlayerScreen(
     }
 
     // Stream & track models
-    val activeStream: MovieStream? = remember(streamResult, selectedQuality, selectedStreamUrl) {
+    val activeStream: MovieStream? = remember(streamResult, selectedQuality, selectedStreamUrl, preferBestQuality) {
         val list = streamResult?.streams ?: emptyList()
         if (selectedStreamUrl != null) {
             list.find { it.streamUrl == selectedStreamUrl }
@@ -605,7 +606,11 @@ fun MoviePlayerScreen(
             list.find { it.quality.equals(selectedQuality, ignoreCase = true) }
         } else {
             null
-        } ?: com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(list) ?: list.firstOrNull()
+        } ?: if (preferBestQuality) {
+            com.nyyrox.aniverse.data.movie.pickBestQualityStream(list)
+        } else {
+            com.nyyrox.aniverse.data.movie.pickOptimalAutoStream(list)
+        } ?: list.firstOrNull()
     }
     val currentStreamUrl = activeStream?.streamUrl?.ifBlank { streamResult?.streamUrl.orEmpty() } ?: streamResult?.streamUrl.orEmpty()
     val activeServerDisplay = if (currentServer.id == "moviebox" &&
@@ -1253,7 +1258,13 @@ fun MoviePlayerScreen(
                                     isMovie = isMovie,
                                     isSeries = isTv,
                                     tmdbId = id,
-                                    imdbId = details?.imdbId
+                                    imdbId = details?.imdbId,
+                                    preferBestQuality = preferBestQuality,
+                                    onTogglePreferBestQuality = { checked ->
+                                        preferBestQuality = checked
+                                        storage.setPreferBestQuality(checked)
+                                    },
+                                    streamSpecLabel = activeStream?.quality.orEmpty()
                                 ),
                                 modifier = Modifier.fillMaxSize()
                             )

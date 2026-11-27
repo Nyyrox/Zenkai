@@ -234,6 +234,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -261,7 +262,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
@@ -405,7 +408,76 @@ data class AudioTrackInfo(
     val trackIndex: Int,
     val label: String,
     val language: String,
-    val isSelected: Boolean
+    val isSelected: Boolean,
+    val channelCount: Int = 2,
+    val sampleMimeType: String? = null,
+    val isSupported: Boolean = true
+)
+
+internal fun scoreAudioTrackFormatRank(
+    sampleMimeType: String?,
+    channelCount: Int,
+    isSupported: Boolean
+): Int {
+    if (!isSupported) return -1000
+    val chScore = when {
+        channelCount >= 8 -> 400
+        channelCount >= 6 -> 300
+        channelCount >= 3 -> 150
+        channelCount == 2 -> 50
+        else -> 10
+    }
+    val mimeScore = when (sampleMimeType?.lowercase(Locale.US)) {
+        MimeTypes.AUDIO_E_AC3_JOC -> 95
+        MimeTypes.AUDIO_E_AC3 -> 85
+        MimeTypes.AUDIO_TRUEHD -> 80
+        MimeTypes.AUDIO_DTS_HD -> 75
+        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_EXPRESS -> 65
+        MimeTypes.AUDIO_AC3 -> 55
+        MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_FLAC -> 45
+        MimeTypes.AUDIO_AAC -> 25
+        else -> 10
+    }
+    return chScore + mimeScore
+}
+
+internal fun detectHdrLabelFromFormat(videoFormat: Format?, specHint: String): String {
+    val mime = videoFormat?.sampleMimeType?.lowercase(Locale.US).orEmpty()
+    val codecs = videoFormat?.codecs?.lowercase(Locale.US).orEmpty()
+    val transfer = videoFormat?.colorInfo?.colorTransfer ?: Format.NO_VALUE
+    val bitDepth = videoFormat?.colorInfo?.lumaBitdepth ?: Format.NO_VALUE
+    val hintLower = specHint.lowercase(Locale.US)
+    return when {
+        mime == MimeTypes.VIDEO_DOLBY_VISION || codecs.startsWith("dvhe") || codecs.startsWith("dvh1") || codecs.startsWith("dav1") -> "Dolby Vision"
+        transfer == C.COLOR_TRANSFER_ST2084 -> when {
+            hintLower.contains("hdr10+") -> "HDR10+"
+            else -> "HDR10"
+        }
+        transfer == C.COLOR_TRANSFER_HLG -> "HLG HDR"
+        hintLower.contains("dolby vision") || Regex("""\bdv\b""").containsMatchIn(hintLower) -> "Dolby Vision"
+        hintLower.contains("hdr10+") -> "HDR10+"
+        hintLower.contains("hdr10") -> "HDR10"
+        hintLower.contains("hdr") -> "HDR"
+        bitDepth >= 10 -> "10-bit SDR"
+        else -> "SDR"
+    }
+}
+
+data class StreamPlaybackInfo(
+    val server: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Float = 0f,
+    val videoCodec: String = "",
+    val colorFormat: String = "SDR",
+    val bitDepth: Int = 8,
+    val videoBitrateBps: Long = 0L,
+    val audioCodec: String = "",
+    val audioChannels: Int = 0,
+    val audioSampleRateHz: Int = 0,
+    val audioBitrateBps: Long = 0L,
+    val container: String = "",
+    val surfaceMode: String = ""
 )
 
 data class QualityTrackInfo(
@@ -675,7 +747,10 @@ data class CinePlayerProps(
     val isMovie: Boolean = false,
     val isSeries: Boolean = false,
     val tmdbId: Int = 0,
-    val imdbId: String? = null
+    val imdbId: String? = null,
+    val preferBestQuality: Boolean = true,
+    val onTogglePreferBestQuality: ((Boolean) -> Unit)? = null,
+    val streamSpecLabel: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -830,6 +905,12 @@ fun CinePlayerView(
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val upscalePrefs = remember { context.getSharedPreferences("cine_upscaler", Context.MODE_PRIVATE) }
     var upscaleLevel by remember { mutableStateOf(UpscaleLevel.from(upscalePrefs.getString("level", null))) }
+    var hdrSurfaceEnabled by remember { mutableStateOf(storageManager.isHdrSurfaceEnabled()) }
+    var showStreamInfoHud by remember { mutableStateOf(storageManager.isShowStreamInfoHud()) }
+    var isStreamInfoHudTempOpen by remember(streamUrl) { mutableStateOf(false) }
+    var streamPlaybackInfo by remember(streamUrl, serverName) { mutableStateOf(StreamPlaybackInfo(server = serverName)) }
+    val useHdrSurface = hdrSurfaceEnabled && videoFilters.isDefault && upscaleLevel == UpscaleLevel.OFF
+    var preferBestQualityState by remember(props.preferBestQuality) { mutableStateOf(props.preferBestQuality) }
     LaunchedEffect(upscaleLevel, playerViewRef) {
         lastUpscalerLevel = null
         playerViewRef?.let { applyUpscaler(it, upscaleLevel) }
@@ -869,6 +950,68 @@ fun CinePlayerView(
     var sniffedStream by remember(streamUrl) { mutableStateOf<SniffedStream?>(handoff?.sniffed) }
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(handoff?.player) }
     val listenerRefs = remember { mutableListOf<Player.Listener>() }
+
+    val refreshStreamInfo: (ExoPlayer?) -> Unit = { p ->
+        val vf = p?.videoFormat
+        val af = p?.audioFormat
+        val vs = p?.videoSize
+        val selV = p?.currentTracks?.groups?.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
+            (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+        }
+        val selA = p?.currentTracks?.groups?.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g ->
+            (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+        }
+        val activeV = vf ?: selV
+        val activeA = af ?: selA
+        val w = vs?.width?.takeIf { it > 0 } ?: activeV?.width?.takeIf { it > 0 } ?: 0
+        val h = vs?.height?.takeIf { it > 0 } ?: activeV?.height?.takeIf { it > 0 } ?: 0
+        val vCodec = when (activeV?.sampleMimeType?.lowercase(Locale.US)) {
+            MimeTypes.VIDEO_DOLBY_VISION -> "DV / HEVC"
+            MimeTypes.VIDEO_H265 -> "HEVC"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            else -> activeV?.codecs?.substringBefore('.')?.uppercase(Locale.US).orEmpty()
+        }
+        val aCodec = when (activeA?.sampleMimeType?.lowercase(Locale.US)) {
+            MimeTypes.AUDIO_E_AC3_JOC -> "DD+ Atmos"
+            MimeTypes.AUDIO_E_AC3 -> "EAC3"
+            MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+            MimeTypes.AUDIO_AC3 -> "AC3"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            else -> activeA?.codecs?.uppercase(Locale.US).orEmpty()
+        }
+        val containerLbl = when {
+            activeV?.containerMimeType?.contains("matroska", true) == true || streamUrl.contains(".mkv", true) -> "MKV"
+            sniffedStream?.isHls == true || streamUrl.contains(".m3u8", true) -> "HLS"
+            else -> "MP4"
+        }
+        streamPlaybackInfo = StreamPlaybackInfo(
+            server = serverName,
+            width = w,
+            height = h,
+            fps = activeV?.frameRate?.takeIf { it > 0f } ?: 0f,
+            videoCodec = vCodec,
+            colorFormat = detectHdrLabelFromFormat(activeV, props.streamSpecLabel),
+            bitDepth = activeV?.colorInfo?.lumaBitdepth?.takeIf { it > 0 }
+                ?: if (props.streamSpecLabel.contains("10bit", true) || detectHdrLabelFromFormat(activeV, props.streamSpecLabel) != "SDR") 10 else 8,
+            videoBitrateBps = activeV?.bitrate?.takeIf { it > 0 }?.toLong() ?: 0L,
+            audioCodec = aCodec,
+            audioChannels = activeA?.channelCount?.takeIf { it > 0 } ?: 0,
+            audioSampleRateHz = activeA?.sampleRate?.takeIf { it > 0 } ?: 0,
+            audioBitrateBps = activeA?.bitrate?.takeIf { it > 0 }?.toLong() ?: 0L,
+            container = containerLbl,
+            surfaceMode = if (useHdrSurface) "SurfaceView HDR" else "TextureView Shader"
+        )
+    }
+
+    LaunchedEffect(useHdrSurface, serverName, props.streamSpecLabel, exoPlayer) {
+        refreshStreamInfo(exoPlayer)
+    }
 
     LaunchedEffect(exoPlayer, props.watchPartyController) {
         props.watchPartyController?.bindPlayer(exoPlayer)
@@ -1432,10 +1575,13 @@ fun CinePlayerView(
         }
         if (isPartyGuest) return@LaunchedEffect
         if (!hasUserSelectedAudioInSession && preferredAudioLanguage.isNotBlank() && audioTracks.isNotEmpty()) {
-            val targetAudio = audioTracks.firstOrNull {
+            val matching = audioTracks.filter {
                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
                 it.label.contains(preferredAudioLanguage, ignoreCase = true)
+            }
+            val targetAudio = matching.maxByOrNull {
+                scoreAudioTrackFormatRank(it.sampleMimeType, it.channelCount, it.isSupported)
             }
             if (targetAudio != null && !targetAudio.isSelected) {
                 applyExoAudioTrack(p, targetAudio)
@@ -1481,7 +1627,8 @@ fun CinePlayerView(
             return (activeServer.isNotBlank() && s.contains(activeServer)) ||
                 s == "downloaded" || s.startsWith("direct") || s == "moviebox" ||
                 s == "flixcloud" || s == "acdn" || s == "anikoto" || s == "megaplay" || s == "vidstream" ||
-                s == "hdhub4u" || s == "moviesdrive" || s == "bollyflix" || s == "rogmovies"
+                s == "hdhub4u" || s == "moviesdrive" || s == "bollyflix" || s == "rogmovies" ||
+                s == "uhdmovies" || s == "4khdhub" || s == "streamplay" || s == "dudefilms"
         }
         fun matchesLang(tr: SubtitleTrack, lang: String): Boolean =
             tr.language.equals(lang, ignoreCase = true) || tr.label.contains(lang, ignoreCase = true)
@@ -1868,6 +2015,13 @@ fun CinePlayerView(
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
                 .setBandwidthMeter(bandwidthMeter)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true
+                )
                 .setSeekParameters(SeekParameters(300_000L, 300_000L))
                 .build()
             if (adopted != null) hasAppliedInitialSeek = true // keep adopted position, don't re-seek to saved pos
@@ -2034,8 +2188,23 @@ fun CinePlayerView(
                 val trackParamsBuilder = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                     .setMaxVideoSize(Int.MAX_VALUE, initMaxH)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .setPreferredAudioMimeTypes(
+                        MimeTypes.AUDIO_E_AC3_JOC,
+                        MimeTypes.AUDIO_E_AC3,
+                        MimeTypes.AUDIO_TRUEHD,
+                        MimeTypes.AUDIO_DTS_HD,
+                        MimeTypes.AUDIO_DTS,
+                        MimeTypes.AUDIO_AC3,
+                        MimeTypes.AUDIO_OPUS,
+                        MimeTypes.AUDIO_AAC
+                    )
                 if (!isTrailerMode) {
-                    val initialAudioLang = if (isDub) "en" else "ja"
+                    val initialAudioLang = when {
+                        !isPartyGuest && preferredAudioLanguage.isNotBlank() -> preferredAudioLanguage
+                        isMovie || isSeries || isDub -> "en"
+                        else -> "ja"
+                    }
                     trackParamsBuilder.setPreferredAudioLanguage(initialAudioLang)
                 }
                 player.trackSelectionParameters = trackParamsBuilder.build()
@@ -2104,6 +2273,7 @@ fun CinePlayerView(
                 }
 
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                    refreshStreamInfo(player)
                     if (!isTrailerMode && videoSize.width > 0 && videoSize.height > 0) {
                         (context as? ComponentActivity)?.let { act ->
                             MainActivity.updatePipParams(
@@ -2150,7 +2320,10 @@ fun CinePlayerView(
                                         trackIndex = tIdx,
                                         label = if (!supported) "$label (Unsupported)" else label,
                                         language = lang,
-                                        isSelected = group.isTrackSelected(tIdx)
+                                        isSelected = group.isTrackSelected(tIdx),
+                                        channelCount = format.channelCount.coerceAtLeast(1),
+                                        sampleMimeType = format.sampleMimeType,
+                                        isSupported = supported
                                     )
                                 )
                             }
@@ -2229,6 +2402,7 @@ fun CinePlayerView(
                     audioTracks = filteredAudios
                     qualityTracks = qualities.sortedByDescending { it.height }
                     subtitleTracks = embeddedSubs
+                    refreshStreamInfo(player)
                     onActiveAudioTracksState?.invoke(
                         filteredAudios.firstOrNull { it.isSelected },
                         filteredAudios.size > 1
@@ -2248,31 +2422,35 @@ fun CinePlayerView(
                             onActiveAudioTracksState?.invoke(hostMatch, filteredAudios.size > 1)
                         }
                     } else if (!hasUserSelectedAudioInSession && audios.isNotEmpty()) {
+                        fun pickRankedAudio(predicate: (AudioTrackInfo) -> Boolean): AudioTrackInfo? =
+                            audios.filter(predicate).maxByOrNull {
+                                scoreAudioTrackFormatRank(it.sampleMimeType, it.channelCount, it.isSupported)
+                            }
                         val targetAudio = if (!isPartyGuest && preferredAudioLanguage.isNotBlank()) {
-                            audios.firstOrNull {
+                            pickRankedAudio {
                                 it.language.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.equals(preferredAudioLanguage, ignoreCase = true) ||
                                 it.label.contains(preferredAudioLanguage, ignoreCase = true)
                             }
                         } else if (isMovie || isSeries) {
-                            audios.firstOrNull {
+                            pickRankedAudio {
                                 it.language.startsWith("en", ignoreCase = true) ||
                                 it.label.contains("english", ignoreCase = true)
-                            } ?: audios.firstOrNull()
+                            } ?: pickRankedAudio { true }
                         } else if (isDub || props.audioMode?.contains("DUB", ignoreCase = true) == true) {
                             // In DUB mode: default to English track if user hasn't explicitly selected
-                            audios.firstOrNull {
+                            pickRankedAudio {
                                 it.language.startsWith("en", ignoreCase = true) ||
                                 it.label.contains("english", ignoreCase = true) ||
                                 it.label.contains("dub", ignoreCase = true)
-                            } ?: audios.firstOrNull()
+                            } ?: pickRankedAudio { true }
                         } else {
                             // In SUB mode: default to Japanese/Native track
-                            audios.firstOrNull {
+                            pickRankedAudio {
                                 it.language.startsWith("ja", ignoreCase = true) ||
                                 it.label.contains("japanese", ignoreCase = true) ||
                                 it.label.contains("native", ignoreCase = true)
-                            } ?: audios.firstOrNull()
+                            } ?: pickRankedAudio { true }
                         }
 
                         if (targetAudio != null && !targetAudio.isSelected) {
@@ -2470,6 +2648,7 @@ fun CinePlayerView(
                         durationMs = liveDur
                         if (livePos > 0L && (now - lastProgressReport >= 1000L)) {
                             onProgressUpdate(livePos, durationMs)
+                            refreshStreamInfo(p)
                             lastProgressReport = now
                         }
                     }
@@ -3125,53 +3304,70 @@ fun CinePlayerView(
                             }
                         }
                 ) {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onSizeChanged { glassBackdrop.hostWidth = it.width },
-                        factory = { ctx ->
-                            (LayoutInflater.from(ctx).inflate(com.nyyrox.aniverse.R.layout.cine_player_texture, null, false) as PlayerView).apply {
-                                playerViewRef = this
-                                useController = false
-                                this.resizeMode = resizeMode
-                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.GONE
-                                player = exoPlayer
-                                subtitleView?.visibility = View.GONE
-                                subtitleView?.alpha = 0f
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                post {
-                                    if (!videoFilters.isDefault) {
-                                        applyVideoEffects(this, videoFilters)
+                    key(useHdrSurface) {
+                        val playerLayoutRes = if (useHdrSurface) {
+                            com.nyyrox.aniverse.R.layout.cine_player_surface
+                        } else {
+                            com.nyyrox.aniverse.R.layout.cine_player_texture
+                        }
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onSizeChanged { glassBackdrop.hostWidth = it.width },
+                            factory = { ctx ->
+                                (LayoutInflater.from(ctx).inflate(playerLayoutRes, null, false) as PlayerView).apply {
+                                    playerViewRef = this
+                                    useController = false
+                                    this.resizeMode = resizeMode
+                                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.GONE
+                                    player = exoPlayer
+                                    subtitleView?.visibility = View.GONE
+                                    subtitleView?.alpha = 0f
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    post {
+                                        if (!useHdrSurface && !videoFilters.isDefault) {
+                                            applyVideoEffects(this, videoFilters)
+                                        }
+                                        if (!useHdrSurface) {
+                                            applyUpscaler(this, upscaleLevel)
+                                        }
+                                        refreshStreamInfo(exoPlayer)
                                     }
-                                    applyUpscaler(this, upscaleLevel)
+                                }
+                            },
+                            update = { view ->
+                                playerViewRef = view
+                                if (view.player !== exoPlayer) {
+                                    view.player = exoPlayer
+                                }
+                                view.resizeMode = resizeMode
+                                if (!useHdrSurface && !videoFilters.isDefault) {
+                                    applyVideoEffects(view, videoFilters)
+                                }
+                                if (!useHdrSurface) {
+                                    applyUpscaler(view, upscaleLevel)
+                                }
+                                // Hide basic Android SubtitleView whenever player UI caption is shown
+                                if (isCaptionsEnabled && activeCuesText != null) {
+                                    view.subtitleView?.visibility = View.GONE
+                                    view.subtitleView?.alpha = 0f
+                                    view.subtitleView?.setCues(emptyList())
+                                } else {
+                                    view.subtitleView?.visibility = View.GONE
+                                    view.subtitleView?.alpha = 0f
+                                }
+                            },
+                            onRelease = { view ->
+                                if (view.player === exoPlayer) {
+                                    view.player = null
                                 }
                             }
-                        },
-                        update = { view ->
-                            playerViewRef = view
-                            if (view.player !== exoPlayer) {
-                                view.player = exoPlayer
-                            }
-                            view.resizeMode = resizeMode
-                            if (!videoFilters.isDefault) {
-                                applyVideoEffects(view, videoFilters)
-                            }
-                            applyUpscaler(view, upscaleLevel)
-                            // Hide basic Android SubtitleView whenever player UI caption is shown
-                            if (isCaptionsEnabled && activeCuesText != null) {
-                                view.subtitleView?.visibility = View.GONE
-                                view.subtitleView?.alpha = 0f
-                                view.subtitleView?.setCues(emptyList())
-                            } else {
-                                view.subtitleView?.visibility = View.GONE
-                                view.subtitleView?.alpha = 0f
-                            }
-                        }
-                    )
+                        )
+                    }
 
 
                     val volumeInteractingScale by animateFloatAsState(
@@ -4226,8 +4422,70 @@ CxPillIcon(
                                 }
                             }
 
-                            // Top-right spacer for balance
-                            Spacer(Modifier.size(36.dp))
+                            // Top-right clickable Stream Info Pill (shows resolution, HDR/Dolby Vision, Audio 5.1 codec)
+                            if (!isTrailerMode) {
+                                val resTag = when {
+                                    streamPlaybackInfo.height >= 2100 || streamPlaybackInfo.width >= 3500 -> "4K"
+                                    streamPlaybackInfo.height >= 1400 || streamPlaybackInfo.width >= 2400 -> "2K"
+                                    streamPlaybackInfo.height > 0 -> "${streamPlaybackInfo.height}p"
+                                    else -> ""
+                                }
+                                val hdrTagShort = streamPlaybackInfo.colorFormat.takeIf { it != "SDR" && it != "10-bit SDR" }
+                                val chTagShort = when {
+                                    streamPlaybackInfo.audioChannels >= 8 -> "7.1"
+                                    streamPlaybackInfo.audioChannels >= 6 -> "5.1"
+                                    streamPlaybackInfo.audioChannels == 2 -> "2.0"
+                                    else -> ""
+                                }
+                                val audioBadgeShort = listOfNotNull(
+                                    streamPlaybackInfo.audioCodec.takeIf { it.isNotBlank() },
+                                    chTagShort.takeIf { it.isNotBlank() }
+                                ).joinToString(" ")
+                                val compactInfoSummary = listOfNotNull(
+                                    listOfNotNull(resTag.takeIf { it.isNotBlank() }, hdrTagShort).joinToString(" ").takeIf { it.isNotBlank() },
+                                    audioBadgeShort.takeIf { it.isNotBlank() },
+                                    serverName.takeIf { it.isNotBlank() && resTag.isBlank() }
+                                ).joinToString(" · ").ifBlank { serverName.ifBlank { "Stream Info" } }
+                                val dotColor = when {
+                                    streamPlaybackInfo.colorFormat != "SDR" && streamPlaybackInfo.colorFormat != "10-bit SDR" && useHdrSurface -> Color(0xFF34D399)
+                                    !useHdrSurface -> Color(0xFFF59E0B)
+                                    else -> Color(0xFF60A5FA)
+                                }
+                                GlassPill {
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable {
+                                                isStreamInfoHudTempOpen = !(showStreamInfoHud || isStreamInfoHudTempOpen)
+                                                if (!isStreamInfoHudTempOpen && showStreamInfoHud) {
+                                                    showStreamInfoHud = false
+                                                    storageManager.setShowStreamInfoHud(false)
+                                                }
+                                                controlsTimeoutKey++
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .widthIn(max = 185.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                        )
+                                        Text(
+                                            text = compactInfoSummary,
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.size(36.dp))
+                            }
                         }
                     }
 
@@ -4519,6 +4777,39 @@ CxPillIcon(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (!isTrailerMode) {
+                                    val liveBarRes = when {
+                                        streamPlaybackInfo.width >= 3500 || streamPlaybackInfo.height >= 2100 -> "${streamPlaybackInfo.width}x${streamPlaybackInfo.height} (4K)"
+                                        streamPlaybackInfo.width >= 2400 || streamPlaybackInfo.height >= 1400 -> "${streamPlaybackInfo.width}x${streamPlaybackInfo.height} (2K)"
+                                        streamPlaybackInfo.height > 0 -> "${streamPlaybackInfo.height}p"
+                                        else -> ""
+                                    }
+                                    val liveBarCh = when {
+                                        streamPlaybackInfo.audioChannels >= 8 -> "7.1"
+                                        streamPlaybackInfo.audioChannels >= 6 -> "5.1"
+                                        streamPlaybackInfo.audioChannels == 2 -> "2.0"
+                                        else -> ""
+                                    }
+                                    val liveBarParts = listOfNotNull(
+                                        serverName.takeIf { it.isNotBlank() },
+                                        liveBarRes.takeIf { it.isNotBlank() },
+                                        streamPlaybackInfo.colorFormat.takeIf { it != "SDR" },
+                                        streamPlaybackInfo.videoCodec.takeIf { it.isNotBlank() },
+                                        listOfNotNull(streamPlaybackInfo.audioCodec.takeIf { it.isNotBlank() }, liveBarCh.takeIf { it.isNotBlank() }).joinToString(" ").takeIf { it.isNotBlank() },
+                                        props.streamSpecLabel.takeIf { it.isNotBlank() && liveBarRes.isBlank() }
+                                    )
+                                    if (liveBarParts.isNotEmpty()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = liveBarParts.joinToString(" · "),
+                                            fontSize = if (glassCompact) 10.sp else 11.sp,
+                                            color = Color(0xCC94A3B8),
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val rightBtnSize = if (glassCompact) 36.dp else 42.dp
@@ -4815,6 +5106,141 @@ CxPillIcon(
                                 .padding(top = 6.dp, bottom = 6.dp, end = 6.dp)
                         )
                     }
+
+                    // Live Stream Information Overlay HUD Card (Top-Right, toggled by pill or pinned in Settings)
+                    AnimatedVisibility(
+                        visible = !isInPip && !isTrailerMode && !isScreenLocked && (showStreamInfoHud || isStreamInfoHudTempOpen),
+                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(160)),
+                        exit = fadeOut(tween(120)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = if (glassCompact) 50.dp else 60.dp, end = 14.dp)
+                    ) {
+                        val info = streamPlaybackInfo
+                        val vResText = if (info.width > 0 && info.height > 0) {
+                            val tag = when {
+                                info.height >= 2100 || info.width >= 3500 -> "4K UHD"
+                                info.height >= 1400 || info.width >= 2400 -> "2K QHD"
+                                info.height >= 1000 -> "FHD"
+                                else -> "HD"
+                            }
+                            val fpsStr = if (info.fps > 1f) String.format(Locale.US, " @ %.2ffps", info.fps).replace(".00", "") else ""
+                            "${info.width}×${info.height} ($tag)$fpsStr"
+                        } else {
+                            props.streamSpecLabel.ifBlank { "Buffering stream…" }
+                        }
+                        val vCodecText = buildString {
+                            if (info.videoCodec.isNotBlank()) append(info.videoCodec)
+                            if (info.bitDepth > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${info.bitDepth}-bit")
+                            }
+                            if (info.videoBitrateBps > 0L) {
+                                if (isNotEmpty()) append(" · ")
+                                append(String.format(Locale.US, "%.1f Mbps", info.videoBitrateBps / 1_000_000.0))
+                            }
+                        }.ifBlank { "Auto" }
+                        val audioChStr = when {
+                            info.audioChannels >= 8 -> "7.1 ch"
+                            info.audioChannels >= 6 -> "5.1 ch"
+                            info.audioChannels == 2 -> "2.0 Stereo"
+                            info.audioChannels == 1 -> "1.0 Mono"
+                            info.audioChannels > 0 -> "${info.audioChannels} ch"
+                            else -> ""
+                        }
+                        val audioText = buildString {
+                            if (info.audioCodec.isNotBlank()) append(info.audioCodec)
+                            if (audioChStr.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(audioChStr)
+                            }
+                            if (info.audioSampleRateHz > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${info.audioSampleRateHz / 1000} kHz")
+                            }
+                            if (info.audioBitrateBps > 0L) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${info.audioBitrateBps / 1000} kbps")
+                            }
+                        }.ifBlank { "Default Audio" }
+
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 230.dp, max = 320.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xDE0B0B10))
+                                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Info, null, tint = Color(0xFF34D399), modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "STREAM INFO",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (showStreamInfoHud) "Pinned" else "Pin",
+                                        color = if (showStreamInfoHud) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0x18FFFFFF))
+                                            .clickable {
+                                                val next = !showStreamInfoHud
+                                                showStreamInfoHud = next
+                                                storageManager.setShowStreamInfoHud(next)
+                                                isStreamInfoHudTempOpen = next
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Hide Stream Info",
+                                        tint = Color(0xFF94A3B8),
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable {
+                                                isStreamInfoHudTempOpen = false
+                                                if (showStreamInfoHud) {
+                                                    showStreamInfoHud = false
+                                                    storageManager.setShowStreamInfoHud(false)
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x18FFFFFF)))
+                            StreamInfoRow("Server", listOfNotNull(serverName.takeIf { it.isNotBlank() }, info.container.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Direct" })
+                            StreamInfoRow("Video", vResText)
+                            StreamInfoRow("Codec", vCodecText)
+                            StreamInfoRow(
+                                "Range",
+                                info.colorFormat,
+                                valueColor = if (info.colorFormat != "SDR" && info.colorFormat != "10-bit SDR") Color(0xFF34D399) else Color(0xFFE2E8F0)
+                            )
+                            StreamInfoRow("Audio", audioText, valueColor = if (info.audioChannels >= 6) Color(0xFF38BDF8) else Color(0xFFE2E8F0))
+                            StreamInfoRow(
+                                "Surface",
+                                if (useHdrSurface) "Native HDR SurfaceView" else "TextureView (Shaders/Upscaler)",
+                                valueColor = if (useHdrSurface) Color(0xFF34D399) else Color(0xFFF59E0B)
+                            )
+                            if (props.streamSpecLabel.isNotBlank()) {
+                                StreamInfoRow("Source Spec", props.streamSpecLabel)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -5013,7 +5439,25 @@ CxPillIcon(
                 showPlayerSettingsModal = false
                 activeSettingsTab = PlayerSettingsTab.MAIN
                 showCastSheet = true
-            }
+            },
+            preferBestQuality = preferBestQualityState,
+            onTogglePreferBestQuality = { checked ->
+                preferBestQualityState = checked
+                storageManager.setPreferBestQuality(checked)
+                props.onTogglePreferBestQuality?.invoke(checked)
+            },
+            hdrSurfaceEnabled = hdrSurfaceEnabled,
+            onToggleHdrSurface = { checked ->
+                hdrSurfaceEnabled = checked
+                storageManager.setHdrSurfaceEnabled(checked)
+            },
+            showStreamInfoHud = showStreamInfoHud,
+            onToggleShowStreamInfoHud = { checked ->
+                showStreamInfoHud = checked
+                storageManager.setShowStreamInfoHud(checked)
+                isStreamInfoHudTempOpen = checked
+            },
+            useHdrSurfaceActive = useHdrSurface
         )
     }
 
@@ -5779,6 +6223,37 @@ internal fun shouldAutoSwitchQuality(
 }
 
 @Composable
+private fun StreamInfoRow(
+    label: String,
+    value: String,
+    valueColor: Color = Color(0xFFE2E8F0)
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF94A3B8),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(end = 10.dp)
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
 private fun PlayerSettingsModal(
     activeTab: PlayerSettingsTab,
     onTabChange: (PlayerSettingsTab) -> Unit,
@@ -5826,6 +6301,13 @@ private fun PlayerSettingsModal(
     castSummary: String = "",
     onOpenCast: () -> Unit = {},
     isTrailerMode: Boolean = false,
+    preferBestQuality: Boolean = true,
+    onTogglePreferBestQuality: (Boolean) -> Unit = {},
+    hdrSurfaceEnabled: Boolean = true,
+    onToggleHdrSurface: (Boolean) -> Unit = {},
+    showStreamInfoHud: Boolean = false,
+    onToggleShowStreamInfoHud: (Boolean) -> Unit = {},
+    useHdrSurfaceActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -6095,6 +6577,47 @@ private fun PlayerSettingsModal(
                                     onCheckedChange = { onToggleAutoSkipIntroOutro(it) }
                                 )
                             }
+
+                            // 12. Live Stream Info Card
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleShowStreamInfoHud(!showStreamInfoHud) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Stream Info Overlay",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (showStreamInfoHud) "Pinned on screen (codec, HDR, 5.1)" else "Tap top-right badge to view",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                }
+                                CxSwitch(
+                                    checked = showStreamInfoHud,
+                                    onCheckedChange = { onToggleShowStreamInfoHud(it) }
+                                )
+                            }
                         }
 
                         Spacer(Modifier.height(4.dp))
@@ -6110,6 +6633,38 @@ private fun PlayerSettingsModal(
                     ) {
                         SubHeader(title = "Quality", onBack = { onTabChange(PlayerSettingsTab.MAIN) }, onClose = onDismiss)
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
+
+                        if (!isTrailerMode) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x14FFFFFF))
+                                    .clickable { onTogglePreferBestQuality(!preferBestQuality) }
+                                    .padding(vertical = 10.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Best Audio & Video (4K/2K · HDR · 5.1)",
+                                        color = if (preferBestQuality) OttPrimary else Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (preferBestQuality) "Auto-picks highest res, HDR10/DV & E-AC-3 5.1" else "Balanced 1080p for faster startup",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                CxSwitch(
+                                    checked = preferBestQuality,
+                                    onCheckedChange = { onTogglePreferBestQuality(it) }
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
 
                         if (externalQualityTracks.isNotEmpty()) {
                             // MP4 & external direct stream qualities (switches stream URL)
@@ -7199,6 +7754,46 @@ PlayerSettingsTab.PICTURE -> {
                                 .height(1.dp)
                                 .background(Color(0x14FFFFFF))
                         )
+
+                        Text(
+                            text = "HDR OUTPUT MODE",
+                            color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x14FFFFFF))
+                                .clickable { onToggleHdrSurface(!hdrSurfaceEnabled) }
+                                .padding(vertical = 10.dp, horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Native HDR Hardware Surface",
+                                    color = if (hdrSurfaceEnabled) OttPrimary else Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when {
+                                        !hdrSurfaceEnabled -> "Disabled (using TextureView)"
+                                        useHdrSurfaceActive -> "Active: True HDR10 / HDR10+ / Dolby Vision via SurfaceView"
+                                        else -> "Paused while Upscaler or Color Filters use TextureView"
+                                    },
+                                    color = if (useHdrSurfaceActive) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                            CxSwitch(
+                                checked = hdrSurfaceEnabled,
+                                onCheckedChange = { onToggleHdrSurface(it) }
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(Color(0x14FFFFFF)))
 
                         Text(
                             text = "UPSCALER" + if (Build.VERSION.SDK_INT < 33) "  (needs Android 13+)" else "",

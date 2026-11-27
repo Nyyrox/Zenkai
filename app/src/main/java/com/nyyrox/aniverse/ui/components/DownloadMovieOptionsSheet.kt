@@ -184,6 +184,7 @@ fun DownloadMovieOptionsSheet(
                 val label = s.quality
                 val res = when {
                     (s.resolutionNum != null && s.resolutionNum >= 2160) || s.quality.contains("4k", ignoreCase = true) -> "3840x2160"
+                    (s.resolutionNum != null && s.resolutionNum >= 1440) || s.quality.contains("1440") || s.quality.contains("2k", ignoreCase = true) -> "2560x1440"
                     s.quality.contains("1080") -> "1920x1080"
                     s.quality.contains("720") -> "1280x720"
                     s.quality.contains("480") -> "854x480"

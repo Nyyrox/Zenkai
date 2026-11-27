@@ -238,3 +238,49 @@ fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
         )
     ) ?: streams.firstOrNull()
 }
+
+fun scoreHdrSpec(quality: String?): Int {
+    val l = quality.orEmpty().lowercase()
+    return when {
+        l.contains("dolby vision") || Regex("""\bdv\b""").containsMatchIn(l) || l.contains("dovi") -> 4
+        l.contains("hdr10+") -> 3
+        l.contains("hdr10") -> 2
+        l.contains("hdr") || l.contains("hlg") -> 1
+        else -> 0
+    }
+}
+
+fun scoreAudioSpec(quality: String?): Int {
+    val l = quality.orEmpty().lowercase()
+    return when {
+        l.contains("truehd") || l.contains("atmos") -> 5
+        l.contains("dts-hd") || l.contains("dtshd") || l.contains("dts hd") -> 4
+        l.contains("dd+ 5.1") || l.contains("ddp 5.1") || l.contains("ddp5.1") || l.contains("eac3") || l.contains("e-ac-3") || l.contains("dd+") -> 3
+        l.contains("5.1") || l.contains("7.1") || l.contains("dts") || l.contains("ac3") -> 2
+        else -> 0
+    }
+}
+
+/**
+ * Selects the highest-fidelity video & audio stream (4K/2K/1080p, HDR10/Dolby Vision,
+ * E-AC-3 5.1/Atmos/TrueHD, 10-bit HEVC/AV1), breaking ties in favor of seekable CDNs and richer bitrates.
+ */
+fun pickBestQualityStream(streams: List<MovieStream>): MovieStream? {
+    if (streams.isEmpty()) return null
+    return streams.minWithOrNull(
+        compareBy<MovieStream>(
+            // 1. Highest resolution first (2160 > 1440 > 1080 > 720)
+            { -(it.resolutionNum ?: 1080) },
+            // 2. HDR10 / HDR10+ / Dolby Vision first
+            { -scoreHdrSpec(it.quality) },
+            // 3. Best multi-channel audio (TrueHD/Atmos > DD+ 5.1/EAC3 > 5.1/DTS/AC3)
+            { -scoreAudioSpec(it.quality) },
+            // 4. 10-bit HEVC / AV1 before 8-bit x264 at equal resolution/HDR/audio
+            { val q = it.quality; if (q.contains("HEVC", true) || q.contains("10bit", true) || q.contains("x265", true) || q.contains("AV1", true)) 0 else 1 },
+            // 5. Prefer seekable CDN mirrors when quality tier matches
+            { if (it.isSeekable) 0 else 1 },
+            // 6. Larger encode / REMUX bitrate first (with unknown/HLS treated cleanly after explicit high-bitrate files)
+            { -(it.size ?: 0L) }
+        )
+    ) ?: streams.firstOrNull()
+}

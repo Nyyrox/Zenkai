@@ -51,6 +51,42 @@ class StorageManager(context: Context) {
         private const val KEY_VIDEO_FILTERS = "key_video_filters"
         private const val KEY_AUTO_SERVER_ENABLED = "key_auto_server_enabled"
         private const val KEY_ANIME_ONLY_MODE = "key_anime_only_mode"
+        private const val KEY_PREFER_BEST_QUALITY = "key_prefer_best_quality"
+        private const val KEY_HDR_SURFACE_ENABLED = "key_hdr_surface_enabled"
+        private const val KEY_SHOW_STREAM_INFO_HUD = "key_show_stream_info_hud"
+        private const val KEY_BETA_UPDATES_ENABLED = "key_beta_updates_enabled"
+    }
+
+    fun isBetaUpdatesEnabled(): Boolean {
+        if (prefs.contains(KEY_BETA_UPDATES_ENABLED)) {
+            return prefs.getBoolean(KEY_BETA_UPDATES_ENABLED, false)
+        }
+        val ver = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+        return ver.contains("beta", ignoreCase = true) ||
+            ver.contains("rc", ignoreCase = true) ||
+            ver.contains("alpha", ignoreCase = true)
+    }
+
+    fun setBetaUpdatesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BETA_UPDATES_ENABLED, enabled).apply()
+    }
+
+    fun isPreferBestQuality(): Boolean = prefs.getBoolean(KEY_PREFER_BEST_QUALITY, true)
+
+    fun setPreferBestQuality(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_BEST_QUALITY, enabled).apply()
+    }
+
+    fun isHdrSurfaceEnabled(): Boolean = prefs.getBoolean(KEY_HDR_SURFACE_ENABLED, true)
+
+    fun setHdrSurfaceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HDR_SURFACE_ENABLED, enabled).apply()
+    }
+
+    fun isShowStreamInfoHud(): Boolean = prefs.getBoolean(KEY_SHOW_STREAM_INFO_HUD, false)
+
+    fun setShowStreamInfoHud(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_STREAM_INFO_HUD, enabled).apply()
     }
 
     fun isAnimeOnlyMode(): Boolean = prefs.getBoolean(KEY_ANIME_ONLY_MODE, false)

@@ -7,7 +7,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.nyyrox.aniverse.BuildConfig
+import com.nyyrox.aniverse.data.StorageManager
 import com.nyyrox.aniverse.ui.screens.ZenkaiRelease
+import com.nyyrox.aniverse.ui.screens.isNewerVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -91,10 +94,16 @@ object GithubReleaseExtractor {
             ?: candidates.first()
     }
 
+    fun isBetaVersionTag(tag: String): Boolean {
+        val l = tag.lowercase()
+        return l.contains("beta") || l.contains("alpha") || l.contains("rc")
+    }
+
     private fun parseReleaseJson(obj: JSONObject): ZenkaiRelease {
         val tag = obj.optString("tag_name", "")
         val name = obj.optString("name", tag).ifBlank { tag }
         val body = obj.optString("body", "")
+        val isPrerelease = obj.optBoolean("prerelease", false) || isBetaVersionTag(tag)
         val publishedAt = obj.optString("published_at", "")
         val date = if (publishedAt.length >= 10) publishedAt.substring(0, 10) else ""
         val htmlUrl = obj.optString("html_url", "").ifBlank {
@@ -116,15 +125,24 @@ object GithubReleaseExtractor {
             htmlUrl = htmlUrl,
             assetName = bestAsset?.name ?: "ZENKAI.apk",
             assetSizeBytes = bestAsset?.sizeBytes ?: 0L,
+            isPrerelease = isPrerelease,
         )
     }
 
-    suspend fun fetchLatestRelease(context: Context? = null, forceRefresh: Boolean = false): ZenkaiRelease? =
+    suspend fun fetchLatestRelease(
+        context: Context? = null,
+        forceRefresh: Boolean = false,
+        includeBeta: Boolean? = null
+    ): ZenkaiRelease? =
         withContext(Dispatchers.IO) {
+            val wantBeta = includeBeta
+                ?: context?.let { StorageManager(it).isBetaUpdatesEnabled() }
+                ?: isBetaVersionTag(BuildConfig.VERSION_NAME)
+            val chPrefix = if (wantBeta) "beta" else "latest"
             val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             if (!forceRefresh && prefs != null) {
-                val checkedAt = prefs.getLong("latest_checked_at", 0L)
-                val cachedRaw = prefs.getString("latest_json", null)
+                val checkedAt = prefs.getLong("${chPrefix}_checked_at", 0L)
+                val cachedRaw = prefs.getString("${chPrefix}_json", null)
                 if (cachedRaw != null && (System.currentTimeMillis() - checkedAt) < CHECK_COOLDOWN_MS) {
                     try {
                         val parsed = parseReleaseJson(JSONObject(cachedRaw))
@@ -133,7 +151,22 @@ object GithubReleaseExtractor {
                 }
             }
 
-            // 1. Primary: GitHub Releases REST API
+            if (wantBeta) {
+                // Beta channel: inspect recent non-draft releases (including prereleases) and pick newest SemVer
+                val recent = fetchRecentReleases(limit = 8, fallbackToWeb = true)
+                val best = recent.firstOrNull { cand ->
+                    recent.none { other -> other.tag != cand.tag && isNewerVersion(other.tag, cand.tag) }
+                } ?: recent.firstOrNull()
+                if (best != null && best.tag.isNotBlank()) {
+                    prefs?.edit()
+                        ?.putLong("${chPrefix}_checked_at", System.currentTimeMillis())
+                        ?.putString("${chPrefix}_tag", best.tag)
+                        ?.apply()
+                    return@withContext best
+                }
+            }
+
+            // 1. Primary: GitHub Releases REST API (stable channel)
             var apiRelease: ZenkaiRelease? = null
             var apiRaw: String? = null
             try {
@@ -158,24 +191,24 @@ object GithubReleaseExtractor {
 
             // If REST API failed OR returned a CDN-cached older tag, check GitHub web redirect (no-cache, no API rate limit)
             val cachedTagMatches = apiRelease?.let {
-                prefs?.getString("latest_tag", null) == it.tag
+                prefs?.getString("${chPrefix}_tag", null) == it.tag
             } ?: false
             if (apiRelease == null || forceRefresh || cachedTagMatches) {
                 try {
-                    val webRel = fetchLatestViaWebHtmlFallback()
+                    val webRel = fetchLatestViaWebHtmlFallback(tagOverride = null)
                     if (webRel != null) {
                         val apiVer = apiRelease?.tag
                         if (apiRelease != null && apiVer != null && webRel.tag.equals(apiVer, ignoreCase = true)) {
                             prefs?.edit()
-                                ?.putLong("latest_checked_at", System.currentTimeMillis())
-                                ?.putString("latest_tag", apiRelease!!.tag)
-                                ?.putString("latest_json", apiRaw)
+                                ?.putLong("${chPrefix}_checked_at", System.currentTimeMillis())
+                                ?.putString("${chPrefix}_tag", apiRelease!!.tag)
+                                ?.putString("${chPrefix}_json", apiRaw)
                                 ?.apply()
                             return@withContext apiRelease
                         }
                         prefs?.edit()
-                            ?.putLong("latest_checked_at", System.currentTimeMillis())
-                            ?.putString("latest_tag", webRel.tag)
+                            ?.putLong("${chPrefix}_checked_at", System.currentTimeMillis())
+                            ?.putString("${chPrefix}_tag", webRel.tag)
                             ?.apply()
                         return@withContext webRel
                     }
@@ -184,15 +217,15 @@ object GithubReleaseExtractor {
 
             apiRelease?.let { rel ->
                 prefs?.edit()
-                    ?.putLong("latest_checked_at", System.currentTimeMillis())
-                    ?.putString("latest_tag", rel.tag)
-                    ?.putString("latest_json", apiRaw)
+                    ?.putLong("${chPrefix}_checked_at", System.currentTimeMillis())
+                    ?.putString("${chPrefix}_tag", rel.tag)
+                    ?.putString("${chPrefix}_json", apiRaw)
                     ?.apply()
                 return@withContext rel
             }
 
             // 3. Stale cache last resort
-            prefs?.getString("latest_json", null)?.let { cachedRaw ->
+            prefs?.getString("${chPrefix}_json", null)?.let { cachedRaw ->
                 try {
                     val parsed = parseReleaseJson(JSONObject(cachedRaw))
                     if (parsed.tag.isNotBlank()) return@withContext parsed
@@ -201,9 +234,14 @@ object GithubReleaseExtractor {
             null
         }
 
-    private fun fetchLatestViaWebHtmlFallback(): ZenkaiRelease? {
+    private fun fetchLatestViaWebHtmlFallback(tagOverride: String? = null): ZenkaiRelease? {
+        val targetUrl = if (!tagOverride.isNullOrBlank()) {
+            "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$tagOverride"
+        } else {
+            WEB_RELEASES_LATEST_URL
+        }
         val req = Request.Builder()
-            .url(WEB_RELEASES_LATEST_URL)
+            .url(targetUrl)
             .header("User-Agent", "Mozilla/5.0 (Android) ZenkaiUpdater")
             .build()
         val finalUrl: String
@@ -213,7 +251,8 @@ object GithubReleaseExtractor {
             finalUrl = resp.request.url.toString()
             pageHtml = resp.body?.string().orEmpty()
         }
-        val tag = Regex("""/releases/tag/([^/?#]+)""").find(finalUrl)?.groupValues?.get(1)?.trim()
+        val tag = tagOverride?.takeIf { it.isNotBlank() }
+            ?: Regex("""/releases/tag/([^/?#]+)""").find(finalUrl)?.groupValues?.get(1)?.trim()
             ?: return null
 
         var apkUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tag/ZENKAI.apk"
@@ -264,6 +303,7 @@ object GithubReleaseExtractor {
                 .joinToString("\n")
         } else ""
         val relDate = Regex("""<relative-time[^>]*datetime="(\d{4}-\d{2}-\d{2})""").find(pageHtml)?.groupValues?.get(1).orEmpty()
+        val isPre = isBetaVersionTag(tag) || pageHtml.contains("Pre-release", ignoreCase = true)
 
         return ZenkaiRelease(
             tag = tag,
@@ -274,28 +314,50 @@ object GithubReleaseExtractor {
             htmlUrl = finalUrl,
             assetName = apkName,
             assetSizeBytes = 0L,
+            isPrerelease = isPre,
         )
     }
 
-    suspend fun fetchRecentReleases(limit: Int = 6): List<ZenkaiRelease> = withContext(Dispatchers.IO) {
+    suspend fun fetchRecentReleases(limit: Int = 8, fallbackToWeb: Boolean = true): List<ZenkaiRelease> = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder()
                 .url(RELEASES_API_URL)
                 .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache")
                 .header("User-Agent", "Zenkai-Android-Updater")
                 .build()
             apiClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful || !raw.startsWith("[")) return@withContext emptyList()
-                val arr = JSONArray(raw)
-                val list = mutableListOf<ZenkaiRelease>()
-                for (i in 0 until minOf(arr.length(), limit)) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val rel = parseReleaseJson(obj)
-                    if (rel.tag.isNotBlank()) list.add(rel)
+                if (resp.isSuccessful && raw.startsWith("[")) {
+                    val arr = JSONArray(raw)
+                    val list = mutableListOf<ZenkaiRelease>()
+                    for (i in 0 until arr.length()) {
+                        if (list.size >= limit) break
+                        val obj = arr.optJSONObject(i) ?: continue
+                        if (obj.optBoolean("draft", false)) continue
+                        val rel = parseReleaseJson(obj)
+                        if (rel.tag.isNotBlank()) list.add(rel)
+                    }
+                    if (list.isNotEmpty()) return@withContext list
                 }
-                list
             }
+        } catch (_: Exception) {}
+        if (!fallbackToWeb) return@withContext emptyList()
+        return@withContext try {
+            val webReq = Request.Builder()
+                .url("https://github.com/$REPO_OWNER/$REPO_NAME/releases")
+                .header("User-Agent", "Mozilla/5.0 (Android) ZenkaiUpdater")
+                .build()
+            val html = apiClient.newCall(webReq).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            val tags = Regex("""/$REPO_OWNER/$REPO_NAME/releases/tag/([^"?#]+)""")
+                .findAll(html)
+                .map { it.groupValues[1].trim() }
+                .distinct()
+                .take(minOf(limit, 5))
+                .toList()
+            tags.mapNotNull { tag -> runCatching { fetchLatestViaWebHtmlFallback(tag) }.getOrNull() }
         } catch (_: Exception) {
             emptyList()
         }

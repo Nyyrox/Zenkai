@@ -199,6 +199,18 @@ internal object CloudStreamLinkExtractor {
                     )
                 )
             }
+            lower.contains("driveseed.") || lower.contains("driveleech.") ->
+                extractDriveSeedOrLeech(sourceName, url, referer, resolutionHint, sizeHint, specHint)
+            lower.contains("thenaukriadda.") -> {
+                val unmasked = bypassUhdRedirect(url, referer)
+                if (!unmasked.isNullOrBlank() && unmasked != url) {
+                    extractAny(sourceName, unmasked, url, depth + 1, resolutionHint, sizeHint, specHint)
+                } else {
+                    emptyList()
+                }
+            }
+            lower.contains("video-seed.") ->
+                extractInstantDlRedirect(sourceName, url, referer, "", resolutionHint, sizeHint, specHint)
             lower.contains("hubcloud.") || lower.contains("vcloud.") ->
                 extractHubCloud(sourceName, url, resolutionHint, sizeHint, specHint)
             lower.contains("gdflix.") || lower.contains("gdlink.") ->
@@ -437,10 +449,17 @@ internal object CloudStreamLinkExtractor {
         val urlBytes = extractBytesParam(url)
         val effSizeBytes = sizeHint?.first ?: urlBytes
         val effSizeLabel = sizeHint?.second ?: urlBytes?.let { formatBytes(it) }
-        val directLoc = resolveRedirectLocation(url, referer.ifBlank { null })
-        val finalUrl = when {
-            !directLoc.isNullOrBlank() && (directLoc.contains("url=") || isDirectVideoUrl(directLoc.lowercase()) || directLoc.contains("googleusercontent.com") || directLoc.contains("r2.")) -> directLoc
-            else -> resolveFinalUrl(url, referer.ifBlank { null }) ?: directLoc ?: url
+        val rawUrlParam = runCatching { URI(url).rawQuery.orEmpty() }.getOrDefault("")
+            .split("&").firstOrNull { it.startsWith("url=") }?.substringAfter("url=")
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+        val finalUrl = if (!rawUrlParam.isNullOrBlank() && rawUrlParam.startsWith("http")) {
+            url
+        } else {
+            val directLoc = resolveRedirectLocation(url, referer.ifBlank { null })
+            when {
+                !directLoc.isNullOrBlank() && (directLoc.contains("url=") || isDirectVideoUrl(directLoc.lowercase()) || directLoc.contains("googleusercontent.com") || directLoc.contains("r2.")) -> directLoc
+                else -> resolveFinalUrl(url, referer.ifBlank { null }) ?: directLoc ?: url
+            }
         }
         val query = runCatching { URI(finalUrl).rawQuery.orEmpty() }.getOrDefault("")
         val rawParam = query.split("&").firstOrNull { it.startsWith("url=") }?.substringAfter("url=")
@@ -472,6 +491,268 @@ internal object CloudStreamLinkExtractor {
                 specTag = effSpec
             )
         )
+    }
+
+    internal fun parseThenaukriaddaGoCookieUrl(html: String): Pair<String, Pair<String, String>>? {
+        val unescaped = html.replace("\\/", "/")
+        val goUrl = Regex("""["']([^"']*[?&](?:lp_go|go)=[^"']+)["']""")
+            .find(unescaped)?.groupValues?.get(1)?.trim() ?: return null
+        val scMatch = Regex("""sc\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']""")
+            .find(unescaped) ?: return null
+        return goUrl to (scMatch.groupValues[1] to scMatch.groupValues[2])
+    }
+
+    internal fun parseDriveSeedRedirectPath(html: String): String? {
+        val unescaped = html.replace("\\/", "/")
+        return Regex("""window\.location\.replace\(\s*["']([^"']+)["']\s*\)""")
+            .find(unescaped)?.groupValues?.get(1)?.trim()
+            ?: Regex("""location\.replace\(\s*["']([^"']+)["']\s*\)""")
+                .find(unescaped)?.groupValues?.get(1)?.trim()
+    }
+
+    suspend fun bypassUhdRedirect(url: String, referer: String? = null): String? = withContext(Dispatchers.IO) {
+        val lUrl = url.lowercase()
+        if (lUrl.contains("driveseed.") || lUrl.contains("driveleech.") || lUrl.contains("hubcloud.") || lUrl.contains("vcloud.") || lUrl.contains("gdflix.")) {
+            return@withContext url
+        }
+        val cookieMap = linkedMapOf<String, String>()
+        fun absorbCookies(resp: Response) {
+            resp.headers("Set-Cookie").forEach { raw ->
+                val nv = raw.substringBefore(";").trim()
+                val eq = nv.indexOf('=')
+                if (eq > 0) cookieMap[nv.substring(0, eq).trim()] = nv.substring(eq + 1).trim()
+            }
+        }
+        fun cookieHeader(): String? = if (cookieMap.isEmpty()) null else cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+        suspend fun requestPage(
+            targetUrl: String,
+            ref: String?,
+            postForm: Map<String, String>? = null
+        ): Pair<String, String>? {
+            val req = Request.Builder()
+                .url(encodeSpaces(targetUrl))
+                .header("User-Agent", CHROME_UA)
+                .apply {
+                    if (!ref.isNullOrBlank()) header("Referer", ref)
+                    cookieHeader()?.let { header("Cookie", it) }
+                    if (postForm != null) {
+                        val fb = okhttp3.FormBody.Builder()
+                        postForm.forEach { (k, v) -> fb.add(k, v) }
+                        post(fb.build())
+                        baseOrigin(targetUrl).takeIf { it.isNotBlank() }?.let { header("Origin", it) }
+                    }
+                }
+                .build()
+            return client.newCall(req).awaitResponse()?.use { resp ->
+                absorbCookies(resp)
+                if (!resp.isSuccessful) return@use null
+                resp.request.url.toString() to resp.body.string()
+            }
+        }
+
+        // First try fast direct cookie-chain (thenaukriadda _lp_http/_lp_http2 -> lp_go -> driveseed, and generic hrefli form#landing)
+        var current = requestPage(url, referer) ?: return@withContext null
+        repeat(5) {
+            val (curUrl, html) = current
+            // Check direct JS redirect (e.g. window.location.replace("https://driveseed.org/r?key=..."))
+            val directReplace = parseDriveSeedRedirectPath(html)
+            if (!directReplace.isNullOrBlank() && directReplace != "/404") {
+                val resolved = if (directReplace.startsWith("http")) directReplace else baseOrigin(curUrl).trimEnd('/') + "/" + directReplace.trimStart('/')
+                if (resolved.contains("driveseed.") || resolved.contains("driveleech.") || resolved.contains("hubcloud.") || resolved.contains("gdflix.")) {
+                    return@withContext resolved
+                }
+            }
+            // Check meta refresh
+            val metaRefresh = Jsoup.parse(html, curUrl).selectFirst("meta[http-equiv=refresh]")
+                ?.attr("content")?.substringAfter("url=", "")?.trim()
+            if (!metaRefresh.isNullOrBlank() && metaRefresh.startsWith("http")) {
+                val nextPage = requestPage(metaRefresh, curUrl) ?: return@withContext null
+                val nextReplace = parseDriveSeedRedirectPath(nextPage.second)
+                if (!nextReplace.isNullOrBlank() && nextReplace != "/404") {
+                    return@withContext if (nextReplace.startsWith("http")) nextReplace else baseOrigin(nextPage.first).trimEnd('/') + "/" + nextReplace.trimStart('/')
+                }
+                return@withContext metaRefresh
+            }
+            // Check thenaukriadda lp_go + sc(cookie, value)
+            val goPair = parseThenaukriaddaGoCookieUrl(html)
+            if (goPair != null) {
+                val (goRawUrl, ck) = goPair
+                cookieMap[ck.first] = ck.second
+                val absGoUrl = if (goRawUrl.startsWith("http")) goRawUrl else baseOrigin(curUrl).trimEnd('/') + "/" + goRawUrl.trimStart('/')
+                current = requestPage(absGoUrl, curUrl) ?: return@withContext null
+                return@repeat
+            }
+            val doc = Jsoup.parse(html, curUrl)
+            // Check generic CSX hrefli ?go=skToken pattern
+            val skToken = doc.selectFirst("script:containsData(?go=)")?.data()
+                ?.substringAfter("?go=", "")?.substringBefore("\"", "")?.substringBefore("'", "")?.trim()
+            val wp2 = doc.select("form#landing input[name=_wp_http2], form input[name=_wp_http2]").attr("value")
+            if (!skToken.isNullOrBlank() && wp2.isNotBlank()) {
+                cookieMap[skToken] = wp2
+                current = requestPage("${baseOrigin(curUrl)}?go=$skToken", curUrl) ?: return@withContext null
+                return@repeat
+            }
+            // Check auto-submit landing form (_lp_http, _lp_http2, _wp_http, form#landing)
+            val form = doc.selectFirst("form#landing") ?: doc.selectFirst("form:has(input[name~=_lp_|_wp_])") ?: doc.selectFirst("form")
+            if (form != null) {
+                val formAction = form.attr("abs:action").ifBlank { form.attr("action") }.let { act ->
+                    when {
+                        act.startsWith("http") -> act
+                        act.isNotBlank() -> baseOrigin(curUrl).trimEnd('/') + "/" + act.trimStart('/')
+                        else -> curUrl
+                    }
+                }
+                val formData = linkedMapOf<String, String>()
+                form.select("input[name]").forEach { inp ->
+                    val k = inp.attr("name").trim()
+                    if (k.isNotBlank()) formData[k] = inp.attr("value")
+                }
+                if (formData.isNotEmpty()) {
+                    current = requestPage(formAction, curUrl, formData) ?: return@withContext null
+                    return@repeat
+                }
+            }
+            return@withContext null
+        }
+        null
+    }
+
+    suspend fun extractDriveSeedOrLeech(
+        sourceName: String,
+        url: String,
+        referer: String = "",
+        resolutionHint: Int? = null,
+        sizeHint: Pair<Long, String>? = null,
+        specHint: String = ""
+    ): List<ExtractedVideoLink> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = baseOrigin(url).ifBlank { "https://driveseed.org" }
+            var pageUrl = url
+            var html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                httpGet(pageUrl, referer = referer.ifBlank { "$base/" })
+            } ?: return@withContext emptyList()
+
+            if (pageUrl.contains("r?key=", ignoreCase = true) || !html.contains("list-group-item")) {
+                val redirPath = parseDriveSeedRedirectPath(html)
+                if (!redirPath.isNullOrBlank() && redirPath != "/404") {
+                    pageUrl = if (redirPath.startsWith("http")) redirPath else "$base/${redirPath.trimStart('/')}"
+                    html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                        httpGet(pageUrl, referer = url)
+                    } ?: return@withContext emptyList()
+                }
+            }
+
+            val doc = Jsoup.parse(html, pageUrl)
+            val fileName = doc.select("ul > li.list-group-item:contains(Name)")
+                .text().substringAfter("Name :", "").ifBlank { doc.title() }.trim()
+            val fileSizeText = doc.select("ul > li.list-group-item:contains(Size)")
+                .text().substringAfter("Size :", "").trim()
+            val parsedSize = parseSizeInfo(fileSizeText.ifBlank { fileName }) ?: sizeHint
+            val q = parseResolutionOrNull(fileName)
+                ?: resolutionHint
+                ?: inferResolutionFromSize(parsedSize?.first)
+                ?: 1080
+            val qLabel = formatQualityLabel(q)
+            val effSpec = extractSpecTag(fileName).ifBlank { specHint }
+            val extFmt = if (fileName.contains(".mkv", true)) "mkv" else inferFormat(fileName.ifBlank { pageUrl })
+
+            fun makeLink(directUrl: String, mirrorTag: String, seekable: Boolean = true, hdrs: Map<String, String> = mapOf("User-Agent" to CHROME_UA)): ExtractedVideoLink =
+                ExtractedVideoLink(
+                    source = sourceName,
+                    label = "$sourceName · $qLabel ($mirrorTag)",
+                    url = encodeSpaces(directUrl),
+                    qualityLabel = qLabel,
+                    resolutionNum = q,
+                    format = if (directUrl.contains(".mkv", true) || fileName.contains(".mkv", true)) "mkv" else extFmt,
+                    headers = hdrs,
+                    isSeekable = seekable && !directUrl.contains("googleusercontent.com", ignoreCase = true),
+                    sizeBytes = parsedSize?.first,
+                    sizeLabel = parsedSize?.second,
+                    specTag = effSpec
+                )
+
+            val anchors = doc.select("div.text-center > a[href], a.btn[href]")
+            coroutineScope {
+                anchors.map { a ->
+                    async {
+                        val txt = a.text().trim()
+                        val href = a.attr("abs:href").ifBlank {
+                            val raw = a.attr("href").trim()
+                            if (raw.startsWith("http")) raw else "$base/${raw.trimStart('/')}"
+                        }
+                        if (!href.startsWith("http")) return@async emptyList<ExtractedVideoLink>()
+                        when {
+                            txt.contains("Cloud Download", ignoreCase = true) -> {
+                                if (isArchiveOrJunk(href)) emptyList() else listOf(makeLink(href, "Cloud", seekable = true))
+                            }
+                            txt.contains("Instant Download", ignoreCase = true) -> {
+                                kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                                    extractInstantDlRedirect(sourceName, href, pageUrl, fileName, q, parsedSize, effSpec)
+                                }.orEmpty()
+                            }
+                            txt.contains("Direct Links", ignoreCase = true) -> {
+                                listOf("1", "2").map { t ->
+                                    async {
+                                        kotlinx.coroutines.withTimeoutOrNull(6500L) {
+                                            val cfHtml = httpGet("$href?type=$t", referer = pageUrl) ?: return@withTimeoutOrNull emptyList()
+                                            Jsoup.parse(cfHtml, href).select("a.btn-success[href]")
+                                                .map { it.attr("abs:href") }
+                                                .filter { it.startsWith("http") && !isArchiveOrJunk(it) }
+                                                .map { makeLink(it, "CF Direct", seekable = true) }
+                                        }.orEmpty()
+                                    }
+                                }.awaitAll().flatten()
+                            }
+                            txt.contains("Resume Cloud", ignoreCase = true) -> {
+                                kotlinx.coroutines.withTimeoutOrNull(6500L) {
+                                    val rcHtml = httpGet(href, referer = pageUrl) ?: return@withTimeoutOrNull emptyList()
+                                    val rcUrl = Jsoup.parse(rcHtml, href).selectFirst("a.btn-success[href]")?.attr("abs:href").orEmpty()
+                                    if (rcUrl.startsWith("http") && !isArchiveOrJunk(rcUrl)) listOf(makeLink(rcUrl, "ResumeCloud", seekable = true)) else emptyList()
+                                }.orEmpty()
+                            }
+                            txt.contains("Resume Worker Bot", ignoreCase = true) -> {
+                                kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                                    var phpsessid = ""
+                                    val botGetReq = Request.Builder().url(encodeSpaces(href)).header("User-Agent", CHROME_UA).header("Referer", pageUrl).build()
+                                    val botHtml = client.newCall(botGetReq).awaitResponse()?.use { resp ->
+                                        resp.headers("Set-Cookie").firstOrNull { it.contains("PHPSESSID=", true) }
+                                            ?.substringAfter("PHPSESSID=", "")?.substringBefore(";")
+                                            ?.let { phpsessid = it.trim() }
+                                        if (resp.isSuccessful) resp.body.string() else null
+                                    } ?: return@withTimeoutOrNull emptyList()
+                                    val token = Regex("""formData\.append\(\s*['"]token['"]\s*,\s*['"]([a-f0-9]+)['"]\s*\)""").find(botHtml)?.groupValues?.get(1) ?: return@withTimeoutOrNull emptyList()
+                                    val pathId = Regex("""fetch\(\s*['"]/download\?id=([^'"]+)['"]""").find(botHtml)?.groupValues?.get(1) ?: return@withTimeoutOrNull emptyList()
+                                    val botBase = href.substringBefore("/download").ifBlank { baseOrigin(href) }
+                                    val postBody = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                                        .addFormDataPart("token", token).build()
+                                    val postReq = Request.Builder()
+                                        .url("$botBase/download?id=$pathId")
+                                        .post(postBody)
+                                        .header("User-Agent", CHROME_UA)
+                                        .header("Accept", "*/*")
+                                        .header("Origin", botBase)
+                                        .header("Referer", href)
+                                        .apply { if (phpsessid.isNotBlank()) header("Cookie", "PHPSESSID=$phpsessid") }
+                                        .build()
+                                    val jsonRaw = client.newCall(postReq).awaitResponse()?.use { resp ->
+                                        if (resp.isSuccessful) resp.body.string() else null
+                                    } ?: return@withTimeoutOrNull emptyList()
+                                    val directBot = JSONObject(jsonRaw).optString("url").trim()
+                                    if (directBot.startsWith("http") && !isArchiveOrJunk(directBot)) {
+                                        listOf(makeLink(directBot, "WorkerBot", seekable = true))
+                                    } else emptyList()
+                                }.orEmpty()
+                            }
+                            txt.contains("gofile", ignoreCase = true) || href.contains("gofile.", ignoreCase = true) -> {
+                                extractGoFile(sourceName, href, q, fileName, effSpec)
+                            }
+                            else -> emptyList()
+                        }
+                    }
+                }.awaitAll().flatten().distinctBy { it.url }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun fastRaceHtml(primaryUrl: String, fallbackUrl: String?, referer: String? = null): Pair<String, String>? {
@@ -1273,25 +1554,44 @@ internal object CloudStreamLinkExtractor {
     fun extractSpecTag(text: String?): String {
         if (text.isNullOrBlank()) return ""
         val l = text.lowercase()
-        val tags = mutableListOf<String>()
+        val coreTags = mutableListOf<String>()
         when {
-            l.contains("bluray") || l.contains("bdrip") || l.contains("brrip") -> tags += "BluRay"
-            l.contains("web-dl") || l.contains("webdl") -> tags += "WEB-DL"
-            l.contains("webrip") -> tags += "WEBRip"
-            l.contains("hdts") || l.contains("hdcam") || l.contains("camrip") -> tags += "CAM"
+            l.contains("remux") -> coreTags += "REMUX"
+            l.contains("bluray") || l.contains("bdrip") || l.contains("brrip") -> coreTags += "BluRay"
+            l.contains("web-dl") || l.contains("webdl") -> coreTags += "WEB-DL"
+            l.contains("webrip") -> coreTags += "WEBRip"
+            l.contains("hdts") || l.contains("hdcam") || l.contains("camrip") -> coreTags += "CAM"
         }
         when {
-            l.contains("x265") || l.contains("hevc") || l.contains("h.265") -> tags += "HEVC"
-            l.contains("av1") -> tags += "AV1"
-            l.contains("x264") || l.contains("h.264") || l.contains("h264") || l.contains("avc") -> tags += "x264"
+            l.contains("x265") || l.contains("hevc") || l.contains("h.265") || l.contains("h265") -> coreTags += "HEVC"
+            l.contains("av1") -> coreTags += "AV1"
+            l.contains("x264") || l.contains("h.264") || l.contains("h264") || l.contains("avc") -> coreTags += "x264"
         }
-        if (l.contains("10bit") || l.contains("10-bit") || l.contains("10 bit")) tags += "10bit"
-        when {
-            l.contains("dolby vision") || Regex("""\bdv\b""").containsMatchIn(l) -> tags += "DV"
-            l.contains("hdr10+") -> tags += "HDR10+"
-            l.contains("hdr") -> tags += "HDR"
+        if (l.contains("10bit") || l.contains("10-bit") || l.contains("10 bit")) coreTags += "10bit"
+        val hdrTag = when {
+            l.contains("dolby vision") || l.contains("dovi") || Regex("""\bdv\b""").containsMatchIn(l) -> "DV"
+            l.contains("hdr10+") -> "HDR10+"
+            l.contains("hdr10") -> "HDR10"
+            l.contains("hdr") -> "HDR"
+            else -> null
         }
-        return tags.take(2).joinToString(" ")
+        val audioTag = when {
+            l.contains("truehd") && l.contains("atmos") -> "TrueHD Atmos"
+            l.contains("atmos") -> "Atmos"
+            l.contains("truehd") -> "TrueHD"
+            l.contains("dts-hd") || l.contains("dtshd") || l.contains("dts hd") -> "DTS-HD"
+            l.contains("ddp") || l.contains("dd+") || l.contains("e-ac-3") || l.contains("eac3") -> {
+                if (l.contains("7.1") || Regex("""\b7\s+1\b""").containsMatchIn(l)) "DD+ 7.1"
+                else if (l.contains("5.1") || Regex("""\b5\s+1\b""").containsMatchIn(l)) "DD+ 5.1"
+                else "DD+"
+            }
+            l.contains("dd 5.1") || l.contains("dd5.1") || (l.contains("ac3") && l.contains("5.1")) -> "DD 5.1"
+            l.contains("dts") -> "DTS"
+            l.contains("7.1") -> "7.1"
+            l.contains("5.1") -> "5.1"
+            else -> null
+        }
+        return (coreTags.take(2) + listOfNotNull(hdrTag, audioTag)).joinToString(" ")
     }
 
     fun formatQualityLabel(res: Int): String = when {

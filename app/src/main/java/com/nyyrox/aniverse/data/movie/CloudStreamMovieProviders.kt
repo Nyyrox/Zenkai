@@ -41,16 +41,21 @@ internal object CloudStreamMovieProviders {
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
         val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
         val targetYearNum = parseTargetYearInt(year)
+        val normServer = serverId.lowercase().trim()
         val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") }
             ?: resolveImdbId(tmdbId, targetType)
-            ?: return@withContext null
+            ?: if (normServer in setOf("uhdmovies", "4khdhub", "streamplay")) "" else return@withContext null
 
         val links = kotlinx.coroutines.withTimeoutOrNull(45000L) {
-            when (serverId.lowercase()) {
+            when (normServer) {
                 "hdhub4u" -> resolveHdHub4u(resolvedImdb, targetType, season, episode, title, targetYearNum)
                 "moviesdrive" -> resolveMoviesDrive(resolvedImdb, targetType, season, episode, title, targetYearNum)
                 "bollyflix" -> resolveBollyflix(resolvedImdb, targetType, season, episode, title, targetYearNum)
                 "rogmovies" -> resolveRogOrVega(resolvedImdb, targetType, season, episode, title, targetYearNum)
+                "uhdmovies" -> resolveUhdMovies(resolvedImdb, targetType, season, episode, title, targetYearNum)
+                "4khdhub" -> resolve4kHdHubLinks(null, cleanSearchTitle(title), targetType, season, episode, targetYearNum)
+                "streamplay" -> resolveStreamPlay(tmdbId, targetType, season, episode, title, targetYearNum)
+                "dudefilms" -> resolveDudeFilms(resolvedImdb, targetType, season, episode, title, targetYearNum)
                 else -> emptyList()
             }
         }.orEmpty()
@@ -407,6 +412,362 @@ internal object CloudStreamMovieProviders {
                 }.orEmpty()
             }
         }.awaitAll().flatten()
+    }
+
+    // ── 1b. UHDMovies (4K/2K/1080p HDR10 DV + DD+ 5.1 / TrueHD Atmos -> thenaukriadda -> DriveSeed/DriveLeech) ──
+
+    private suspend fun resolveUhdMovies(
+        imdbId: String,
+        type: String,
+        season: Int,
+        episode: Int,
+        title: String? = null,
+        targetYear: Int? = null
+    ): List<ExtractedVideoLink> = coroutineScope {
+        val base = CloudStreamLinkExtractor.getDynamicBaseUrl("uhdmovies", "https://uhdmovies.ceo")
+        val cleanTitle = cleanSearchTitle(title)
+        if (cleanTitle.length < 2) return@coroutineScope emptyList()
+
+        val searchQueries = buildList {
+            if (targetYear != null) add("$cleanTitle $targetYear")
+            add(cleanTitle)
+        }.distinct()
+
+        val postUrls = linkedSetOf<String>()
+        for (q in searchQueries) {
+            val pathEnc = URLEncoder.encode(q, "UTF-8").replace("+", "%20")
+            val qEnc = URLEncoder.encode(q, "UTF-8")
+            val html = kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                CloudStreamLinkExtractor.httpGet("$base/search/$pathEnc", referer = "$base/")
+                    ?: CloudStreamLinkExtractor.httpGet("$base/?s=$qEnc", referer = "$base/")
+            } ?: continue
+            val normClean = normalizeTitleForMatch(cleanTitle)
+            Jsoup.parse(html, base)
+                .select("article")
+                .mapNotNull { art ->
+                    val a = art.selectFirst("div.entry-image a[href], h2.entry-title a[href], h1.entry-title a[href], a[href]")
+                        ?: return@mapNotNull null
+                    val href = a.attr("abs:href").trim()
+                    if (!href.startsWith("http") || href.contains("/category/")) return@mapNotNull null
+                    val candText = listOf(
+                        a.attr("title"),
+                        art.selectFirst("h2, h1, .entry-title")?.text().orEmpty(),
+                        a.text()
+                    ).firstOrNull { it.isNotBlank() }.orEmpty()
+                    if (!titlesLooselyMatch(candText, cleanTitle, targetYear, type == "tv")) return@mapNotNull null
+                    val head = normalizeTitleForMatch(extractCoreCandidateHeadline(candText))
+                    var score = 0
+                    if (head == normClean) score += 40 else if (head.startsWith("$normClean ")) score += 12
+                    if (candText.contains("2160p", true) || candText.contains("4k", true)) score += 4
+                    if (candText.contains("1440p", true) || candText.contains("2k", true)) score += 3
+                    href to score
+                }
+                .distinctBy { it.first }
+                .sortedByDescending { it.second }
+                .take(2)
+                .forEach { postUrls += it.first }
+            if (postUrls.isNotEmpty()) break
+        }
+        if (postUrls.isEmpty()) return@coroutineScope emptyList()
+
+        val hints = mutableListOf<CandidateAnchorHint>()
+        val sRegex = Regex("""(?i)(?:S0?$season|Season\s*0?$season)\b""")
+        val otherSeasonRegex = Regex("""(?i)\b(?:S|Season\s*)0*(\d+)\b""")
+        val epRegex = Regex("""(?i)\b(?:Episode|Ep|E)\s*0*$episode\b""")
+
+        for (postUrl in postUrls) {
+            val html = kotlinx.coroutines.withTimeoutOrNull(9000L) {
+                CloudStreamLinkExtractor.httpGet(postUrl, referer = "$base/")
+            } ?: continue
+            val doc = Jsoup.parse(html, postUrl)
+            val entry = doc.selectFirst("div.entry-content") ?: doc.body()
+
+            if (type == "movie") {
+                val infoParas = entry.select("p, h3, h4, h5").filter { el ->
+                    val t = el.text()
+                    (targetYear != null && t.contains(targetYear.toString())) ||
+                        Regex("""(?i)2160p|1440p|1080p|720p|480p|\b4k\b|\b2k\b""").containsMatchIn(t)
+                }
+                for (p in infoParas) {
+                    val infoTxt = p.text()
+                    val candidateAnchors = mutableListOf<Element>()
+                    candidateAnchors += p.select("a[href]")
+                    var sib = p.nextElementSibling()
+                    var steps = 0
+                    while (sib != null && steps < 2) {
+                        val sibTxt = sib.text()
+                        if (steps > 0 && Regex("""(?i)2160p|1440p|1080p|720p""").containsMatchIn(sibTxt) && sib.select("a[href]").isEmpty()) break
+                        candidateAnchors += sib.select("a[href]")
+                        if (sib.select("a[href]").isNotEmpty()) break
+                        sib = sib.nextElementSibling()
+                        steps++
+                    }
+                    candidateAnchors.forEach { a ->
+                        val href = a.attr("abs:href")
+                        val atxt = a.text()
+                        if (href.startsWith("http") && !atxt.contains("Zip", true) &&
+                            (atxt.contains("Download", true) || atxt.contains("Drive", true) || isSupportedHost(href))
+                        ) {
+                            val h = buildAnchorHint(href, atxt, infoTxt)
+                            if (hints.none { it.url == h.url }) hints += h
+                        }
+                    }
+                }
+            } else {
+                val seasonParas = entry.select("p, h3, h4, h5").filter { el ->
+                    val t = el.text()
+                    val hasTargetSeason = sRegex.containsMatchIn(t)
+                    val matchedSeasons = otherSeasonRegex.findAll(t).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+                    hasTargetSeason || (matchedSeasons.isEmpty() && Regex("""(?i)2160p|1440p|1080p|720p""").containsMatchIn(t))
+                }
+                for (p in seasonParas) {
+                    val infoTxt = p.text()
+                    var sib = p.nextElementSibling()
+                    var steps = 0
+                    while (sib != null && steps < 3) {
+                        val epAnchors = sib.select("a[href]").filter { epRegex.containsMatchIn(it.text()) }
+                        if (epAnchors.isNotEmpty()) {
+                            epAnchors.forEach { a ->
+                                val href = a.attr("abs:href")
+                                if (href.startsWith("http") && !a.text().contains("Zip", true)) {
+                                    val h = buildAnchorHint(href, a.text(), infoTxt)
+                                    if (hints.none { it.url == h.url }) hints += h
+                                }
+                            }
+                            break
+                        }
+                        if (steps > 0 && Regex("""(?i)S0*\d+|Season\s*0*\d+""").containsMatchIn(sib.text())) break
+                        sib = sib.nextElementSibling()
+                        steps++
+                    }
+                }
+            }
+            if (hints.isNotEmpty()) break
+        }
+
+        val curated = hints.filterNot { it.isLowCam }.ifEmpty { hints }.take(6)
+        curated.map { h ->
+            async {
+                kotlinx.coroutines.withTimeoutOrNull(18000L) {
+                    val raw = h.url
+                    val l = raw.lowercase()
+                    val unmasked = when {
+                        l.contains("driveseed.") || l.contains("driveleech.") || l.contains("hubcloud.") || l.contains("vcloud.") || l.contains("gdflix.") -> raw
+                        else -> CloudStreamLinkExtractor.bypassUhdRedirect(raw, base)
+                            ?: CloudStreamLinkExtractor.decodeRedirectLinks(raw).takeIf { it.startsWith("http") }
+                    } ?: return@withTimeoutOrNull emptyList()
+                    CloudStreamLinkExtractor.extractAny(
+                        sourceName = "UHDMovies",
+                        rawUrl = unmasked,
+                        referer = raw,
+                        resolutionHint = h.resHint,
+                        sizeHint = h.sizeHint,
+                        specHint = h.specHint
+                    )
+                }.orEmpty()
+            }
+        }.awaitAll().flatten().distinctBy { it.url }
+    }
+
+    // ── 1c. StreamPlay Multi-API (MoveNerds HLS Multi-Audio + VadaPav 4K HDR/Remux MKV) ──
+
+    private suspend fun resolveStreamPlay(
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+        title: String? = null,
+        targetYear: Int? = null
+    ): List<ExtractedVideoLink> = coroutineScope {
+        val cleanTitle = cleanSearchTitle(title)
+        val moveNerdsJob = async {
+            kotlinx.coroutines.withTimeoutOrNull(10000L) {
+                fetchMoveNerdsStreams(tmdbId, type, season, episode)
+            }.orEmpty()
+        }
+        val vadapavJob = async {
+            if (cleanTitle.length >= 2) {
+                kotlinx.coroutines.withTimeoutOrNull(9500L) {
+                    fetchVadaPavStreams(cleanTitle, type, season, episode, targetYear)
+                }.orEmpty()
+            } else {
+                emptyList()
+            }
+        }
+        (vadapavJob.await() + moveNerdsJob.await()).distinctBy { it.url }
+    }
+
+    internal suspend fun fetchMoveNerdsStreams(
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int
+    ): List<ExtractedVideoLink> {
+        if (tmdbId <= 0) return emptyList()
+        val apiUrl = if (type == "movie") {
+            "https://api.movenerds.space/api/stream?tmdbId=$tmdbId&type=movie"
+        } else {
+            "https://api.movenerds.space/api/stream?tmdbId=$tmdbId&type=tv&season=$season&episode=$episode"
+        }
+        val raw = CloudStreamLinkExtractor.httpGet(
+            url = apiUrl,
+            referer = "https://movenerds.space/",
+            origin = "https://movenerds.space",
+            extraHeaders = mapOf("Accept" to "application/json")
+        ) ?: return emptyList()
+        return parseMoveNerdsResponseJson(raw)
+    }
+
+    internal fun parseMoveNerdsResponseJson(rawJson: String): List<ExtractedVideoLink> {
+        val root = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(rawJson) as? kotlinx.serialization.json.JsonObject
+        }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<ExtractedVideoLink>()
+        for (arrayKey in listOf("primarySources", "sources", "streams")) {
+            val arr = (root[arrayKey] as? kotlinx.serialization.json.JsonArray) ?: continue
+            for (el in arr) {
+                val obj = (el as? kotlinx.serialization.json.JsonObject) ?: continue
+                fun str(k: String): String =
+                    (obj[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content.orEmpty().trim()
+                val streamUrl = str("url").ifBlank { str("file") }.ifBlank { str("src") }
+                if (!streamUrl.startsWith("http")) continue
+                val name = str("name")
+                val qualityText = str("quality").ifBlank { name }
+                val lang = str("language")
+                    .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                val is4k = str("is4K").equals("true", ignoreCase = true)
+                val res = when {
+                    is4k -> 2160
+                    else -> CloudStreamLinkExtractor.parseResolutionOrNull("$qualityText $name") ?: 1080
+                }
+                val qLabel = CloudStreamLinkExtractor.formatQualityLabel(res)
+                val langBadge = lang.takeIf { it.isNotBlank() }
+                val serverShort = name.substringBefore("•").trim().ifBlank { "MoveNerds" }
+                val spec = listOfNotNull(
+                    CloudStreamLinkExtractor.extractSpecTag("$name $qualityText").takeIf { it.isNotBlank() },
+                    langBadge
+                ).joinToString(" · ")
+                out += ExtractedVideoLink(
+                    source = "StreamPlay",
+                    label = "StreamPlay · $serverShort ($qLabel${langBadge?.let { " $it" } ?: ""})",
+                    url = streamUrl,
+                    qualityLabel = qLabel,
+                    resolutionNum = res,
+                    format = if (streamUrl.contains(".m3u8", true) || str("type").contains("hls", true)) "hls" else "mp4",
+                    headers = mapOf(
+                        "Referer" to "https://api.movenerds.space/",
+                        "Origin" to "https://api.movenerds.space"
+                    ),
+                    isSeekable = true,
+                    specTag = spec
+                )
+            }
+        }
+        // Keep a diverse prioritized subset (up to 10) so probing finishes quickly
+        return out
+            .distinctBy { it.url }
+            .sortedBy { link ->
+                val sp = link.specTag.lowercase()
+                when {
+                    sp.contains("english") -> 0
+                    sp.contains("hindi") -> 1
+                    else -> 2
+                }
+            }
+            .take(10)
+    }
+
+    private suspend fun fetchVadaPavStreams(
+        cleanTitle: String,
+        type: String,
+        season: Int,
+        episode: Int,
+        targetYear: Int?
+    ): List<ExtractedVideoLink> = coroutineScope {
+        val base = "https://a.111477.xyz"
+        fun encSegment(seg: String): String =
+            URLEncoder.encode(seg, "UTF-8").replace("+", "%20").replace("%2F", "/")
+
+        val safeTitle = cleanTitle.replace(":", "").replace(Regex("\\s+"), " ").trim()
+        val folderNames = linkedSetOf<String>().apply {
+            if (targetYear != null) {
+                add("$cleanTitle ($targetYear)")
+                add("$safeTitle ($targetYear)")
+            }
+            add(cleanTitle)
+            add(safeTitle)
+        }
+
+        val dirPrefix = if (type == "movie") "/movies/" else "/tvs/"
+        val links = mutableListOf<ExtractedVideoLink>()
+        for (folder in folderNames) {
+            val dirUrl = "$base$dirPrefix${encSegment(folder)}/"
+            val html = CloudStreamLinkExtractor.httpGet(dirUrl, referer = "$base$dirPrefix") ?: continue
+            val doc = Jsoup.parse(html, dirUrl)
+            if (type == "movie") {
+                doc.select("a[href]").forEach { a ->
+                    val abs = a.attr("abs:href")
+                    val l = abs.lowercase()
+                    if ((l.endsWith(".mkv") || l.endsWith(".mp4")) && !l.contains("sample") && !l.contains("trailer")) {
+                        val decodedName = runCatching { java.net.URLDecoder.decode(abs.substringAfterLast("/"), "UTF-8") }
+                            .getOrDefault(a.text())
+                        val res = CloudStreamLinkExtractor.parseResolutionOrNull(decodedName) ?: 1080
+                        val spec = CloudStreamLinkExtractor.extractSpecTag(decodedName)
+                        links += ExtractedVideoLink(
+                            source = "VadaPav",
+                            label = "VadaPav · ${CloudStreamLinkExtractor.formatQualityLabel(res)} Direct",
+                            url = abs,
+                            qualityLabel = CloudStreamLinkExtractor.formatQualityLabel(res),
+                            resolutionNum = res,
+                            format = if (l.endsWith(".mkv")) "mkv" else "mp4",
+                            isSeekable = true,
+                            specTag = spec.ifBlank { "Direct" }
+                        )
+                    }
+                }
+            } else {
+                val sPad = season.toString().padStart(2, '0')
+                val ePad = episode.toString().padStart(2, '0')
+                val epPattern = Regex("""(?i)(?:S0*$season[\s._-]*E0*$episode\b|\b0*${season}x0*$episode\b)""")
+                val seasonFolders = doc.select("a[href]")
+                    .mapNotNull { a ->
+                        val abs = a.attr("abs:href")
+                        val dec = runCatching { java.net.URLDecoder.decode(a.text().ifBlank { abs }, "UTF-8") }.getOrDefault("")
+                        if (abs.endsWith("/") && abs != dirUrl && !abs.endsWith("../") &&
+                            Regex("""(?i)(?:Season\s*0*$season|S0*$season)\b""").containsMatchIn(dec)
+                        ) abs else null
+                    }
+                    .distinct()
+                    .take(2)
+                for (sUrl in seasonFolders.ifEmpty { listOf(dirUrl) }) {
+                    val sHtml = if (sUrl == dirUrl) html else CloudStreamLinkExtractor.httpGet(sUrl, referer = dirUrl) ?: continue
+                    Jsoup.parse(sHtml, sUrl).select("a[href]").forEach { a ->
+                        val abs = a.attr("abs:href")
+                        val l = abs.lowercase()
+                        val decodedName = runCatching { java.net.URLDecoder.decode(abs.substringAfterLast("/"), "UTF-8") }
+                            .getOrDefault(a.text())
+                        if ((l.endsWith(".mkv") || l.endsWith(".mp4")) && !l.contains("sample") &&
+                            (epPattern.containsMatchIn(decodedName) || decodedName.contains("S${sPad}E${ePad}", true))
+                        ) {
+                            val res = CloudStreamLinkExtractor.parseResolutionOrNull(decodedName) ?: 1080
+                            val spec = CloudStreamLinkExtractor.extractSpecTag(decodedName)
+                            links += ExtractedVideoLink(
+                                source = "VadaPav",
+                                label = "VadaPav · ${CloudStreamLinkExtractor.formatQualityLabel(res)} Direct",
+                                url = abs,
+                                qualityLabel = CloudStreamLinkExtractor.formatQualityLabel(res),
+                                resolutionNum = res,
+                                format = if (l.endsWith(".mkv")) "mkv" else "mp4",
+                                isSeekable = true,
+                                specTag = spec.ifBlank { "Direct" }
+                            )
+                        }
+                    }
+                }
+            }
+            if (links.isNotEmpty()) break
+        }
+        links.sortedByDescending { it.resolutionNum }.take(8)
     }
 
     private suspend fun resolveHdHub4u(
@@ -1565,6 +1926,8 @@ internal object CloudStreamMovieProviders {
             l.contains("streamtape.") || l.contains("gofile.") ||
             l.contains("greenmount") || l.contains("greenmotors") ||
             l.contains("gadgetweb") || l.contains("hubcdn.") ||
-            l.contains("techyboy") || l.contains("cryptoinsights")
+            l.contains("techyboy") || l.contains("cryptoinsights") ||
+            l.contains("thenaukriadda.") || l.contains("driveseed.") ||
+            l.contains("driveleech.") || l.contains("video-seed.")
     }
 }

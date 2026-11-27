@@ -95,14 +95,48 @@ data class ZenkaiRelease(
     val htmlUrl: String? = null,
     val assetName: String? = "ZENKAI.apk",
     val assetSizeBytes: Long = 0L,
+    val isPrerelease: Boolean = false,
 )
+
+private fun comparePrereleaseSuffix(latestPre: String?, currentPre: String?): Int {
+    if (latestPre.isNullOrBlank() && currentPre.isNullOrBlank()) return 0
+    if (latestPre.isNullOrBlank()) return 1
+    if (currentPre.isNullOrBlank()) return -1
+
+    fun rankStage(s: String): Int = when {
+        s.startsWith("alpha", ignoreCase = true) -> 0
+        s.startsWith("beta", ignoreCase = true) -> 1
+        s.startsWith("rc", ignoreCase = true) -> 2
+        else -> 3
+    }
+    val lClean = latestPre.lowercase().trim()
+    val cClean = currentPre.lowercase().trim()
+    val lStage = rankStage(lClean)
+    val cStage = rankStage(cClean)
+    if (lStage != cStage) return lStage.compareTo(cStage)
+
+    val lNums = Regex("""\d+""").findAll(lClean).map { it.value.toIntOrNull() ?: 0 }.toList()
+    val cNums = Regex("""\d+""").findAll(cClean).map { it.value.toIntOrNull() ?: 0 }.toList()
+    val maxN = maxOf(lNums.size, cNums.size)
+    for (i in 0 until maxN) {
+        val ln = lNums.getOrElse(i) { 0 }
+        val cn = cNums.getOrElse(i) { 0 }
+        if (ln != cn) return ln.compareTo(cn)
+    }
+    return lClean.compareTo(cClean)
+}
 
 fun isNewerVersion(latest: String, current: String): Boolean {
     return try {
-        val cleanLatest = latest.trim().removePrefix("v").removePrefix("V")
-        val cleanCurrent = current.trim().removePrefix("v").removePrefix("V")
-        val latestParts = cleanLatest.split(".").mapNotNull { it.takeWhile { ch -> ch.isDigit() }.toIntOrNull() }
-        val currentParts = cleanCurrent.split(".").mapNotNull { it.takeWhile { ch -> ch.isDigit() }.toIntOrNull() }
+        val cleanLatest = latest.trim().removePrefix("v").removePrefix("V").substringBefore("+")
+        val cleanCurrent = current.trim().removePrefix("v").removePrefix("V").substringBefore("+")
+        val latestCoreStr = cleanLatest.substringBefore("-")
+        val latestPre = cleanLatest.substringAfter("-", "").takeIf { it.isNotBlank() }
+        val currentCoreStr = cleanCurrent.substringBefore("-")
+        val currentPre = cleanCurrent.substringAfter("-", "").takeIf { it.isNotBlank() }
+
+        val latestParts = latestCoreStr.split(".").map { it.takeWhile { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val currentParts = currentCoreStr.split(".").map { it.takeWhile { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
         val maxLen = maxOf(latestParts.size, currentParts.size)
         for (i in 0 until maxLen) {
             val l = latestParts.getOrElse(i) { 0 }
@@ -110,7 +144,7 @@ fun isNewerVersion(latest: String, current: String): Boolean {
             if (l > c) return true
             if (l < c) return false
         }
-        false
+        comparePrereleaseSuffix(latestPre, currentPre) > 0
     } catch (_: Exception) {
         false
     }
@@ -483,13 +517,35 @@ fun ZenkaiUpdateDialog(
                         Spacer(Modifier.width(12.dp))
 
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "UPDATE AVAILABLE",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.4.sp,
-                                color = MonoMuted
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (release.isPrerelease) "BETA UPDATE AVAILABLE" else "UPDATE AVAILABLE",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.4.sp,
+                                    color = if (release.isPrerelease) Color(0xFFF59E0B) else MonoMuted
+                                )
+                                if (release.isPrerelease) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0x28F59E0B))
+                                            .border(0.7.dp, Color(0x88F59E0B), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "BETA",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.8.sp,
+                                            color = Color(0xFFF59E0B)
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = release.name.ifBlank { "Zenkai ${release.tag}" },
@@ -584,11 +640,11 @@ fun ZenkaiUpdateDialog(
                     Spacer(Modifier.height(14.dp))
 
                     Text(
-                        text = "WHAT'S NEW",
+                        text = if (release.isPrerelease) "BETA RELEASE NOTES" else "WHAT'S NEW",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.2.sp,
-                        color = MonoMuted
+                        color = if (release.isPrerelease) Color(0xFFF59E0B) else MonoMuted
                     )
 
                     Spacer(Modifier.height(6.dp))
@@ -806,12 +862,22 @@ fun ZenkaiUpdateDialog(
 @Composable
 fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val storage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     var releases by remember { mutableStateOf<List<ZenkaiRelease>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var betaChannelEnabled by remember { mutableStateOf(storage.isBetaUpdatesEnabled()) }
+    var selectedInstallRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
 
     LaunchedEffect(Unit) {
-        releases = GithubReleaseExtractor.fetchRecentReleases(6)
+        releases = GithubReleaseExtractor.fetchRecentReleases(8)
         isLoading = false
+    }
+
+    selectedInstallRelease?.let { targetRel ->
+        ZenkaiUpdateDialog(
+            release = targetRel,
+            onDismiss = { selectedInstallRelease = null }
+        )
     }
 
     Dialog(
@@ -833,7 +899,7 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             "ZENKAI CHANGELOGS",
                             fontFamily = ZenkaiFontFamily,
@@ -843,25 +909,58 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                             letterSpacing = 1.sp
                         )
                         Text(
-                            "Release history & direct APK builds",
+                            "Stable & Beta release notes · Direct APK builds",
                             fontSize = 11.sp,
                             color = MonoMuted
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MonoSurface)
-                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (betaChannelEnabled) Color(0x28F59E0B) else MonoSurface)
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (betaChannelEnabled) Color(0x99F59E0B) else MonoBorderSubtle,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    val next = !betaChannelEnabled
+                                    betaChannelEnabled = next
+                                    storage.setBetaUpdatesEnabled(next)
+                                    Toast.makeText(
+                                        context,
+                                        if (next) "Beta updates & release notes enabled" else "Switched to Stable updates",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (betaChannelEnabled) "Beta: ON" else "Beta: OFF",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (betaChannelEnabled) Color(0xFFF59E0B) else MonoMuted
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MonoSurface)
+                                .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
@@ -885,12 +984,17 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         releases.forEach { rel ->
+                            val isCurrentTag = rel.tag.removePrefix("v").equals(BuildConfig.VERSION_NAME, ignoreCase = true)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MonoSurface)
-                                    .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
+                                    .border(
+                                        width = if (rel.isPrerelease) 1.dp else 0.7.dp,
+                                        color = if (rel.isPrerelease) Color(0x55F59E0B) else MonoBorderSubtle,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
                                     .padding(14.dp)
                             ) {
                                 Row(
@@ -900,13 +1004,13 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(Color.White)
+                                                .background(if (rel.isPrerelease) Color(0xFFF59E0B) else Color.White)
                                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                                         ) {
                                             Text(
@@ -915,6 +1019,30 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MonoObsidian
+                                            )
+                                        }
+                                        if (rel.isPrerelease) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(Color(0x22F59E0B))
+                                                    .border(0.6.dp, Color(0x77F59E0B), RoundedCornerShape(5.dp))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    "BETA",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFFF59E0B)
+                                                )
+                                            }
+                                        }
+                                        if (isCurrentTag) {
+                                            Text(
+                                                "Installed",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF34D399)
                                             )
                                         }
                                         Text(
@@ -932,6 +1060,41 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 ReleaseNotesMarkdownView(rawNotes = rel.body)
+                                if (!rel.downloadUrl.isNullOrBlank()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0x18FFFFFF))
+                                                .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(8.dp))
+                                                .clickable { selectedInstallRelease = rel }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = null,
+                                                    tint = if (rel.isPrerelease) Color(0xFFF59E0B) else Color.White,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = if (rel.isPrerelease) "Download Beta APK" else "Download APK",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

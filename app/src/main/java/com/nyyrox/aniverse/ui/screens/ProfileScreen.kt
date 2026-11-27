@@ -377,6 +377,13 @@ fun ProfileScreen(
     var showAniListSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
     var showWifiProxySheet by remember { mutableStateOf(false) }
+    var showChangelogsOverlay by remember { mutableStateOf(false) }
+    var betaUpdatesEnabled by remember {
+        mutableStateOf(com.nyyrox.aniverse.data.StorageManager(context).isBetaUpdatesEnabled())
+    }
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+    val updateScope = androidx.compose.runtime.rememberCoroutineScope()
+    var checkedUpdateRelease by remember { mutableStateOf<com.nyyrox.aniverse.ui.screens.ZenkaiRelease?>(null) }
 
     val serverExtensionItems by com.nyyrox.aniverse.data.config.ServerExtensionManager.items.collectAsState()
     val showServerUpdatesOption by com.nyyrox.aniverse.data.config.ServerExtensionManager.showUpdatesOption.collectAsState()
@@ -2230,6 +2237,88 @@ fun ProfileScreen(
 
                         HorizontalDivider(color = borderColor, thickness = 1.dp)
 
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Updates & Beta Release Notes",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            SettingRow(
+                                title = "Beta release channel",
+                                hint = "Receive beta pre-releases & view beta release notes"
+                            ) {
+                                Switch(
+                                    checked = betaUpdatesEnabled,
+                                    onCheckedChange = { checked ->
+                                        betaUpdatesEnabled = checked
+                                        com.nyyrox.aniverse.data.StorageManager(context).setBetaUpdatesEnabled(checked)
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(cardElevated)
+                                        .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                        .clickable { showChangelogsOverlay = true }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Release Notes",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.accent.copy(alpha = 0.14f))
+                                        .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isCheckingAppUpdate) {
+                                            isCheckingAppUpdate = true
+                                            updateScope.launch {
+                                                val rel = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(
+                                                    context = context,
+                                                    forceRefresh = true,
+                                                    includeBeta = betaUpdatesEnabled
+                                                )
+                                                isCheckingAppUpdate = false
+                                                val cur = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+                                                if (rel != null && com.nyyrox.aniverse.ui.screens.isNewerVersion(rel.tag, cur)) {
+                                                    checkedUpdateRelease = rel
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Zenkai v$cur is up to date",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isCheckingAppUpdate) "Checking..." else "Check for Update",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accent
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -2248,7 +2337,7 @@ fun ProfileScreen(
                         }
 
                         Text(
-                            text = "Zenkai v2.1.0 • Android Native & Web Unified",
+                            text = "Zenkai v${com.nyyrox.aniverse.BuildConfig.VERSION_NAME} (Build ${com.nyyrox.aniverse.BuildConfig.VERSION_CODE}) • Android Native",
                             fontSize = 11.sp,
                             color = textMuted
                         )
@@ -3646,6 +3735,19 @@ fun ProfileScreen(
         if (showWifiProxySheet) {
             com.nyyrox.aniverse.ui.components.CastAndProxySheet(
                 onDismiss = { showWifiProxySheet = false }
+            )
+        }
+
+        if (showChangelogsOverlay) {
+            com.nyyrox.aniverse.ui.screens.ZenkaiChangelogsOverlay(
+                onDismiss = { showChangelogsOverlay = false }
+            )
+        }
+
+        checkedUpdateRelease?.let { rel ->
+            com.nyyrox.aniverse.ui.screens.ZenkaiUpdateDialog(
+                release = rel,
+                onDismiss = { checkedUpdateRelease = null }
             )
         }
     }

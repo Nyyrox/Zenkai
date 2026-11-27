@@ -1,14 +1,20 @@
 package com.nyyrox.aniverse
 
+import androidx.media3.common.MimeTypes
 import com.nyyrox.aniverse.data.download.DownloadExporter
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
+import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieStream
+import com.nyyrox.aniverse.data.movie.pickBestQualityStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
+import com.nyyrox.aniverse.data.update.GithubReleaseExtractor
 import com.nyyrox.aniverse.player.StreamProxyServer
+import com.nyyrox.aniverse.player.scoreAudioTrackFormatRank
 import com.nyyrox.aniverse.player.shouldAutoSwitchQuality
 import com.nyyrox.aniverse.player.shouldShowAnimeSubDubToggle
+import com.nyyrox.aniverse.ui.screens.isNewerVersion
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -375,5 +381,141 @@ class ExtractorAndServerUnitTest {
                 isTv = true
             )
         )
+    }
+
+    @Test
+    fun `pickBestQualityStream prioritizes 4K and 2K HDR with EAC3 5-1 audio cleanly`() {
+        val fhdAac = MovieStream(
+            quality = "1080p · WEB-DL x264 · CF",
+            resolutionNum = 1080,
+            format = "mp4",
+            size = 1_800_000_000L,
+            streamUrl = "https://cdn.example/1080p.mp4",
+            downloadUrl = "https://cdn.example/1080p.mp4",
+            isSeekable = true
+        )
+        val twoKHdrDdp51 = MovieStream(
+            quality = "1440p · WEB-DL HEVC HDR10 DD+ 5.1 · R2",
+            resolutionNum = 1440,
+            format = "mkv",
+            size = 3_900_000_000L,
+            streamUrl = "https://r2.example/1440p.mkv",
+            downloadUrl = "https://r2.example/1440p.mkv",
+            isSeekable = true
+        )
+        val fourKSdr = MovieStream(
+            quality = "2160p 4K · WEB-DL x264 · Direct",
+            resolutionNum = 2160,
+            format = "mkv",
+            size = 6_200_000_000L,
+            streamUrl = "https://cdn.example/4k_sdr.mkv",
+            downloadUrl = "https://cdn.example/4k_sdr.mkv",
+            isSeekable = true
+        )
+        val fourKDvAtmosUnseekable = MovieStream(
+            quality = "2160p 4K · BluRay HEVC DV TrueHD Atmos · Instant",
+            resolutionNum = 2160,
+            format = "mkv",
+            size = 14_500_000_000L,
+            streamUrl = "https://video-downloads.googleusercontent.com/4k_dv.mkv",
+            downloadUrl = "https://video-downloads.googleusercontent.com/4k_dv.mkv",
+            isSeekable = false
+        )
+        val fourKDvAtmosSeekable = fourKDvAtmosUnseekable.copy(
+            quality = "2160p 4K · BluRay HEVC DV TrueHD Atmos · CF",
+            streamUrl = "https://cf.example/4k_dv.mkv",
+            downloadUrl = "https://cf.example/4k_dv.mkv",
+            isSeekable = true
+        )
+        assertEquals(
+            "1440p · WEB-DL HEVC HDR10 DD+ 5.1 · R2",
+            pickBestQualityStream(listOf(fhdAac, twoKHdrDdp51))?.quality
+        )
+        assertEquals(
+            fourKDvAtmosSeekable.streamUrl,
+            pickBestQualityStream(listOf(fhdAac, fourKSdr, fourKDvAtmosUnseekable, fourKDvAtmosSeekable))?.streamUrl
+        )
+    }
+
+    @Test
+    fun `extractSpecTag detects 2K HDR10 DV and EAC3 5-1 while preserving legacy tag format`() {
+        assertEquals(
+            "BluRay HEVC",
+            CloudStreamLinkExtractor.extractSpecTag("Movie 2026 1080p BluRay x265 HEVC 10bit")
+        )
+        assertEquals(
+            "WEB-DL HEVC HDR10 DD+ 5.1",
+            CloudStreamLinkExtractor.extractSpecTag("Dune Part Two 2024 1440p 2K WEB-DL x265 10bit HDR10 DDP 5.1")
+        )
+        assertEquals(
+            "REMUX HEVC DV TrueHD Atmos",
+            CloudStreamLinkExtractor.extractSpecTag("Oppenheimer 2023 2160p UHD BluRay REMUX x265 HEVC 10bit DV HDR10+ TrueHD Atmos 7.1")
+        )
+    }
+
+    @Test
+    fun `thenaukriadda lp_go cookie and DriveSeed escaped JS redirect parse cleanly`() {
+        val hop3Html = """
+            <script>
+            var goUrl = "https:\/\/en.thenaukriadda.in\/?lp_go=lp-6b09cd679fd32";
+            sc("lp-6b09cd679fd32","eJyLDIkKSck==",60);
+            </script>
+        """.trimIndent()
+        val parsed = CloudStreamLinkExtractor.parseThenaukriaddaGoCookieUrl(hop3Html)
+        assertNotNull(parsed)
+        assertEquals("https://en.thenaukriadda.in/?lp_go=lp-6b09cd679fd32", parsed!!.first)
+        assertEquals("lp-6b09cd679fd32" to "eJyLDIkKSck==", parsed.second)
+
+        val hop4Html = """<script>window.location.replace("https:\/\/driveseed.org\/r?key=abc123");</script>"""
+        assertEquals(
+            "https://driveseed.org/r?key=abc123",
+            CloudStreamLinkExtractor.parseDriveSeedRedirectPath(hop4Html)
+        )
+    }
+
+    @Test
+    fun `MoveNerds JSON parser and surround audio ranking select highest quality options`() {
+        val json = """
+            {
+              "primarySources": [
+                {"id":"vidrock-vega","name":"VidRock • Vega","quality":"1080p Ultra FHD","url":"https://api.movenerds.space/api/proxy/master.m3u8?url=hi","language":"hindi","is4K":false},
+                {"id":"vidrock-nova","name":"VidRock • Nova (2160p)","quality":"2160p Pure Master","url":"https://api.movenerds.space/api/proxy/master.m3u8?url=en","language":"english","is4K":true}
+              ]
+            }
+        """.trimIndent()
+        val parsed = CloudStreamMovieProviders.parseMoveNerdsResponseJson(json)
+        assertEquals(2, parsed.size)
+        assertEquals(2160, parsed[0].resolutionNum)
+        assertEquals("English", parsed[0].specTag.substringAfterLast("· "))
+
+        val aacStereo = scoreAudioTrackFormatRank(MimeTypes.AUDIO_AAC, 2, true)
+        val eac3FiveOne = scoreAudioTrackFormatRank(MimeTypes.AUDIO_E_AC3, 6, true)
+        val eac3JocFiveOne = scoreAudioTrackFormatRank(MimeTypes.AUDIO_E_AC3_JOC, 6, true)
+        val trueHdSevenOne = scoreAudioTrackFormatRank(MimeTypes.AUDIO_TRUEHD, 8, true)
+        val unsupported = scoreAudioTrackFormatRank(MimeTypes.AUDIO_TRUEHD, 8, false)
+        assertTrue(eac3FiveOne > aacStereo)
+        assertTrue(eac3JocFiveOne > eac3FiveOne)
+        assertTrue(trueHdSevenOne > eac3JocFiveOne)
+        assertTrue(aacStereo > unsupported)
+    }
+
+    @Test
+    fun `MovieRepository exposes UHDMovies, 4KHDHub, StreamPlay, and DudeFilms servers`() {
+        val ids = MovieRepository.getMovieServers(693134, "movie").map { it.id }.toSet()
+        assertTrue("uhdmovies" in ids)
+        assertTrue("4khdhub" in ids)
+        assertTrue("streamplay" in ids)
+        assertTrue("dudefilms" in ids)
+    }
+
+    @Test
+    fun `beta version comparator handles stable, beta revisions, and prerelease tags cleanly`() {
+        assertTrue(isNewerVersion("v1.7.5-beta.1", "1.7.4"))
+        assertTrue(isNewerVersion("v1.7.5-beta.2", "1.7.5-beta.1"))
+        assertTrue(isNewerVersion("v1.7.5", "1.7.5-beta.1"))
+        assertFalse(isNewerVersion("v1.7.5-beta.1", "1.7.5"))
+        assertFalse(isNewerVersion("v1.7.5-beta.1", "1.7.5-beta.1"))
+        assertTrue(GithubReleaseExtractor.isBetaVersionTag("v1.7.5-beta.1"))
+        assertFalse(GithubReleaseExtractor.isBetaVersionTag("v1.7.5"))
     }
 }
