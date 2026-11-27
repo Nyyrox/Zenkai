@@ -28,10 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -238,6 +240,98 @@ fun DownloadSettingsSheet(
                         color = TextMuted,
                         lineHeight = 16.sp
                     )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // ── Multi-Thread Direct Download ──
+                GlassSection(layer) {
+                    SectionTitle(
+                        Icons.Default.Speed,
+                        TextWhite,
+                        "Direct Stream Threads",
+                        "Parallel Range chunks for large MP4/MKV files."
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 4, 8).forEach { threads ->
+                            val selected = settings.directThreadCount == threads
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) Color.White else Color(0x0EFFFFFF))
+                                    .border(1.dp, if (selected) Color.White else Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                                    .clickable { DownloadPreferences.setDirectThreadCount(context, threads) }
+                                    .padding(vertical = 11.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "${threads}x",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color(0xFF0F1117) else TextWhite
+                                )
+                                Text(
+                                    if (threads == 1) "single" else "threads",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (selected) Color(0xFF475569) else TextMuted
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        when (settings.directThreadCount) {
+                            1 -> "Single connection — safest for strict rate-limited hosts."
+                            8 -> "Maximum acceleration (8 parallel byte-range chunks)."
+                            else -> "Recommended: 4 parallel chunks when the server supports Range resume."
+                        },
+                        fontSize = 11.5.sp,
+                        color = TextMuted,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // ── Default Downloader Mode ──
+                GlassSection(layer) {
+                    SectionTitle(
+                        Icons.Default.OpenInNew,
+                        TextWhite,
+                        "Default Downloader",
+                        "Choose how Zenkai starts single-file downloads."
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    LocationOption(
+                        layer,
+                        Icons.Default.Download,
+                        "Built-in Engine",
+                        "Downloads directly in-app with Range resume, subtitles & offline library support.",
+                        "Default",
+                        settings.externalDownloaderMode == com.nyyrox.aniverse.data.download.ExternalDownloaderMode.BUILTIN
+                    ) {
+                        DownloadPreferences.setExternalDownloaderMode(
+                            context,
+                            com.nyyrox.aniverse.data.download.ExternalDownloaderMode.BUILTIN
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LocationOption(
+                        layer,
+                        Icons.Default.OpenInNew,
+                        "External (1DM / ADM / Share)",
+                        "Opens external download manager or system chooser with stream headers.",
+                        null,
+                        settings.externalDownloaderMode == com.nyyrox.aniverse.data.download.ExternalDownloaderMode.ASK_EXTERNAL
+                    ) {
+                        DownloadPreferences.setExternalDownloaderMode(
+                            context,
+                            com.nyyrox.aniverse.data.download.ExternalDownloaderMode.ASK_EXTERNAL
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))

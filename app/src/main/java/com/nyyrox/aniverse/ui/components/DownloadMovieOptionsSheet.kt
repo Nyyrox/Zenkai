@@ -40,8 +40,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -65,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.StorageManager
 import com.nyyrox.aniverse.data.download.DownloadAudioInspector
+import com.nyyrox.aniverse.data.download.DownloadPreferences
 import com.nyyrox.aniverse.data.download.DownloadStreamInspection
+import com.nyyrox.aniverse.data.download.ExternalDownloaderMode
 import com.nyyrox.aniverse.data.movie.MovieDub
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieSeason
@@ -132,7 +137,7 @@ internal fun buildMovieQualityOptions(
             )
         }
     }
-    if (streams.isEmpty()) return MOVIE_QUALITY_OPTIONS
+    if (streams.isEmpty()) return emptyList()
 
     val uniqueStreams = streams.distinctBy { s ->
         val u = s.downloadUrl?.takeIf { it.isNotBlank() } ?: s.streamUrl
@@ -271,8 +276,9 @@ fun DownloadMovieOptionsSheet(
         mutableStateOf(availableStreams ?: emptyList())
     }
     var isLoadingStreams by remember {
-        mutableStateOf(false)
+        mutableStateOf(availableStreams.isNullOrEmpty())
     }
+    var rescanNonce by remember { mutableStateOf(0) }
     val isTv = type.equals("tv", ignoreCase = true)
     val showSeasonScope = isTv && availableSeasons.isNotEmpty() && episodesRange != null && onStartAllSeasonsDownload != null
     var downloadAllSeasons by remember(showSeasonScope) {
@@ -339,7 +345,7 @@ fun DownloadMovieOptionsSheet(
         } else null
     }
 
-    LaunchedEffect(selectedServerId, effectiveFetchDubKey, movieId, type, activeBatchSeason, scanEpisode) {
+    LaunchedEffect(selectedServerId, effectiveFetchDubKey, movieId, type, activeBatchSeason, scanEpisode, rescanNonce) {
         isLoadingStreams = true
         isScanningCaptions = true
         val fetchServerId = selectedServerId
@@ -399,7 +405,7 @@ fun DownloadMovieOptionsSheet(
 
                     withContext(Dispatchers.Main) {
                         if (selectedServerId == fetchServerId && streamRes != null) {
-                            if (resolvedDubs.isEmpty() && streamRes.dubs.isNotEmpty()) {
+                            if (fetchServerId.equals("moviebox", ignoreCase = true) && resolvedDubs.isEmpty() && streamRes.dubs.isNotEmpty()) {
                                 resolvedDubs = streamRes.dubs
                             }
                             if (streamRes.streams.isNotEmpty()) {
@@ -509,10 +515,15 @@ fun DownloadMovieOptionsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
                 val bobT = rememberInfiniteTransition(label = "bob")
                 val bob by bobT.animateFloat(
                     initialValue = 0f,
@@ -640,6 +651,7 @@ fun DownloadMovieOptionsSheet(
                                         selectedServerId = srvKey
                                         currentStreams = emptyList()
                                         resolvedDubs = emptyList()
+                                        selectedDub = null
                                         streamInspection = null
                                         onServerChange(srvKey)
                                     }
@@ -879,7 +891,81 @@ fun DownloadMovieOptionsSheet(
                         }
                     }
 
-                    if (useDetailedQualityList) {
+                    if (isLoadingStreams && qualityOptions.isEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(62.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MonoSurface)
+                                        .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
+                                )
+                            }
+                        }
+                    } else if (qualityOptions.isEmpty()) {
+                        val srvIdx = directServers.indexOfFirst { it.first.equals(selectedServerId, ignoreCase = true) }
+                        val nextSrv = if (directServers.size > 1 && srvIdx >= 0) directServers[(srvIdx + 1) % directServers.size] else null
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MonoSurface)
+                                .border(1.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "No downloadable streams found on this server",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Try switching to another server or retry scanning links.",
+                                color = MonoMuted,
+                                fontSize = 11.5.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (nextSrv != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White)
+                                            .clickable {
+                                                selectedServerId = nextSrv.first
+                                                currentStreams = emptyList()
+                                                resolvedDubs = emptyList()
+                                                selectedDub = null
+                                                streamInspection = null
+                                                onServerChange(nextSrv.first)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Switch to ${nextSrv.second}",
+                                            color = Color.Black,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(1.dp, MonoBorder, RoundedCornerShape(10.dp))
+                                        .clickable { rescanNonce++ }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Text("Retry Scan", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    } else if (useDetailedQualityList) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             qualityOptions.forEach { opt ->
                                 val isSel = selectedQuality.equals(opt.id, ignoreCase = true)
@@ -1005,60 +1091,128 @@ fun DownloadMovieOptionsSheet(
                     }
                 )
 
-                // Action Download Button
-                val source = remember { MutableInteractionSource() }
-                val pressed by source.collectIsPressedAsState()
-                val scale by animateFloatAsState(
-                    targetValue = if (pressed) 0.97f else 1f,
-                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-                    label = "dlPress"
-                )
+                Spacer(Modifier.height(6.dp))
+            }
 
-                val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label
-                    ?: DownloadAudioInspector.formatDownloadAudioDisplay(selectedDub)
-                val selectedQualityLabelShort = qualityOptions.firstOrNull { it.id.equals(selectedQuality, true) }?.label ?: selectedQuality
-                val storageLoc = com.nyyrox.aniverse.data.download.DownloadPreferences.getStorageLocation(context)
-                val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
-                val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)
-                val saveDestLabel = when {
-                    askEachTime -> "Ask folder every time"
-                    defaultTree != null -> "Folder: ${com.nyyrox.aniverse.data.download.DownloadExporter.folderLabel(context, defaultTree) ?: "Custom"}"
-                    storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC -> "Movies / Zenkai (Public)"
-                    else -> "App Storage (Private)"
-                }
-                var pendingDispatch by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
-                val folderPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
-                    val act = pendingDispatch
-                    pendingDispatch = null
-                    if (picked != null && act != null) {
-                        com.nyyrox.aniverse.data.download.DownloadExporter.persistTree(context, picked)
-                        act(picked)
-                        onDismiss()
-                    }
-                }
+            // Sticky Two-Line Footer (Primary Download + 1DM / Link Handoff)
+            val source = remember { MutableInteractionSource() }
+            val pressed by source.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.97f else 1f,
+                animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                label = "dlPress"
+            )
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val selectedDubLabel = resolvedDubs.firstOrNull { it.id == selectedDub }?.label
+                ?: DownloadAudioInspector.formatDownloadAudioDisplay(selectedDub)
+            val selectedQualityLabelShort = qualityOptions.firstOrNull { it.id.equals(selectedQuality, true) }?.label ?: selectedQuality
+            val storageLoc = DownloadPreferences.getStorageLocation(context)
+            val defaultTree = com.nyyrox.aniverse.data.download.DownloadExporter.defaultTree(context)
+            val askEachTime = com.nyyrox.aniverse.data.download.DownloadExporter.askEveryTime(context)
+            val extMode = DownloadPreferences.getExternalDownloaderMode(context)
+            val saveDestLabel = when {
+                extMode == ExternalDownloaderMode.ASK_EXTERNAL -> "External Downloader (1DM / ADM)"
+                askEachTime -> "Ask folder every time"
+                defaultTree != null -> "Folder: ${com.nyyrox.aniverse.data.download.DownloadExporter.folderLabel(context, defaultTree) ?: "Custom"}"
+                storageLoc == com.nyyrox.aniverse.data.download.DownloadStorageLocation.EXTERNAL_PUBLIC -> "Movies / Zenkai (Public)"
+                else -> "App Storage (Private)"
+            }
+            var pendingDispatch by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+            val folderPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                val act = pendingDispatch
+                pendingDispatch = null
+                if (picked != null && act != null) {
+                    com.nyyrox.aniverse.data.download.DownloadExporter.persistTree(context, picked)
+                    act(picked)
+                    onDismiss()
+                }
+            }
+
+            val pickedOpt = qualityOptions.firstOrNull { it.id.equals(selectedQuality, ignoreCase = true) }
+            val targetStream = pickedOpt?.streamUrl?.let { optUrl ->
+                currentStreams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
+            } ?: currentStreams.firstOrNull { it.quality.equals(selectedQuality, ignoreCase = true) }
+                ?: currentStreams.firstOrNull()
+            val resolvedDirectUrl = targetStream?.downloadUrl?.takeIf { it.startsWith("http") }
+                ?: targetStream?.streamUrl?.takeIf { it.startsWith("http") }
+            val resolvedDirectHeaders = targetStream?.headers.orEmpty()
+            val hasStreamReady = currentStreams.isNotEmpty() || qualityOptions.isNotEmpty()
+
+            val triggerExternalHandoff: () -> Unit = {
+                val url = resolvedDirectUrl
+                if (url != null) {
+                    DownloadPreferences.launchExternalDownloader(
+                        context = context,
+                        url = url,
+                        title = "$title ($selectedQualityLabelShort)",
+                        headers = resolvedDirectHeaders
+                    )
+                } else {
+                    android.widget.Toast.makeText(context, "Select a server with an available stream first", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            HorizontalDivider(color = MonoBorderSubtle)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MonoObsidian)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Saving to: $saveDestLabel",
                         color = MonoMuted,
                         fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-
-                    val actionLabel = when {
-                        downloadAllSeasons -> "Download All $totalSeriesEpisodes Episodes ($selectedDubLabel · $selectedQualityLabelShort)"
-                        episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Episodes ($selectedDubLabel · $selectedQualityLabelShort)"
-                        else -> "Download ($selectedDubLabel · $selectedQualityLabelShort)"
+                    if (selectedDubLabel.isNotBlank()) {
+                        Text(
+                            text = "$selectedDubLabel · $selectedQualityLabelShort",
+                            color = MonoSilver,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
+                }
 
+                val isBatchRequest = downloadAllSeasons || (episodesRange != null && activeSeasonEpList.size > 1)
+                val actionLabel = when {
+                    isLoadingStreams && !hasStreamReady -> "Scanning Streams..."
+                    !hasStreamReady -> "No Stream Found"
+                    downloadAllSeasons -> "Download All $totalSeriesEpisodes Eps"
+                    episodesRange != null && activeSeasonEpList.size > 1 -> "Download ${activeSeasonEpList.size} Eps"
+                    extMode == ExternalDownloaderMode.ASK_EXTERNAL -> "Send to 1DM / External"
+                    else -> "Download ($selectedQualityLabelShort)"
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .clip(RoundedCornerShape(26.dp))
+                            .weight(1f)
+                            .height(50.dp)
+                            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (hasStreamReady) 1f else 0.45f }
+                            .clip(RoundedCornerShape(25.dp))
                             .background(Color.White)
-                            .clickable(interactionSource = source, indication = null) {
+                            .clickable(enabled = hasStreamReady, interactionSource = source, indication = null) {
+                                if (!isBatchRequest && extMode == ExternalDownloaderMode.ASK_EXTERNAL && resolvedDirectUrl != null) {
+                                    storage.saveDownloadSettings(selectedDubLabel, selectedQuality, selectedServerId)
+                                    triggerExternalHandoff()
+                                    onDismiss()
+                                    return@clickable
+                                }
                                 val dispatch: (Uri?) -> Unit = { chosenTree ->
                                     storage.saveDownloadSettings(selectedDubLabel, selectedQuality, selectedServerId)
                                     when {
@@ -1084,7 +1238,7 @@ fun DownloadMovieOptionsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     ) {
-                        Icon(Icons.Default.Download, null, tint = Color.Black, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Default.Download, null, tint = Color.Black, modifier = Modifier.size(18.dp))
                         Text(
                             text = actionLabel,
                             color = Color.Black,
@@ -1094,9 +1248,26 @@ fun DownloadMovieOptionsSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .height(50.dp)
+                            .graphicsLayer { alpha = if (resolvedDirectUrl != null) 1f else 0.4f }
+                            .clip(RoundedCornerShape(25.dp))
+                            .background(MonoSurface)
+                            .border(1.dp, MonoBorder, RoundedCornerShape(25.dp))
+                            .clickable(enabled = resolvedDirectUrl != null) { triggerExternalHandoff() }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.OpenInNew, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("1DM / Link", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
+    }
     }
 }
 

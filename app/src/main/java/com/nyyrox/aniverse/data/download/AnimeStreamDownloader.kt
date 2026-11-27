@@ -87,6 +87,30 @@ class AnimeStreamDownloader(
             "Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36"
         private const val TS_PACKET_SIZE = 188
         private const val TS_SYNC_BYTE: Byte = 0x47
+
+        internal fun parseContentRangeTotal(contentRange: String?): Long? {
+            if (contentRange.isNullOrBlank()) return null
+            val slashIdx = contentRange.lastIndexOf('/')
+            if (slashIdx < 0) return null
+            val totalStr = contentRange.substring(slashIdx + 1).trim()
+            if (totalStr == "*" || totalStr.isBlank()) return null
+            return totalStr.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        internal fun computeChunkRanges(totalBytes: Long, threadCount: Int): List<LongRange> {
+            if (totalBytes <= 0L) return emptyList()
+            val count = threadCount.coerceIn(1, 8).coerceAtMost(totalBytes.toInt().coerceAtLeast(1))
+            if (count == 1) return listOf(0L until totalBytes)
+            val baseSize = totalBytes / count
+            val ranges = ArrayList<LongRange>(count)
+            var start = 0L
+            for (i in 0 until count) {
+                val end = if (i == count - 1) totalBytes - 1L else (start + baseSize - 1L)
+                ranges.add(start..end)
+                start = end + 1L
+            }
+            return ranges
+        }
     }
 
     /**
@@ -98,6 +122,7 @@ class AnimeStreamDownloader(
         headers: Map<String, String> = emptyMap(),
         preferredQuality: String? = null,
         preferredAudio: String? = null,
+        directThreadCount: Int = 4,
         isCancelled: () -> Boolean = { false },
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedFormatted: String, completedSegments: Int, totalSegments: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
@@ -108,7 +133,7 @@ class AnimeStreamDownloader(
 
         if (!isHlsStream) {
             val destFile = File(outputDir, "video.$directExt")
-            downloadDirectFile(cleanUrl, destFile, headers, isCancelled, onProgress)
+            downloadDirectFile(cleanUrl, destFile, headers, directThreadCount, isCancelled, onProgress)
             return@withContext destFile
         }
 
@@ -117,7 +142,7 @@ class AnimeStreamDownloader(
         if (mediaInfo.segments.isEmpty()) {
             // Fallback: If it's not a valid HLS manifest, attempt direct progressive download
             val destFile = File(outputDir, "video.$directExt")
-            downloadDirectFile(cleanUrl, destFile, headers, isCancelled, onProgress)
+            downloadDirectFile(cleanUrl, destFile, headers, directThreadCount, isCancelled, onProgress)
             return@withContext destFile
         }
 
@@ -726,16 +751,15 @@ class AnimeStreamDownloader(
         url: String,
         destFile: File,
         headers: Map<String, String>,
+        directThreadCount: Int = 4,
         isCancelled: () -> Boolean,
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedFormatted: String, completedSegments: Int, totalSegments: Int) -> Unit
     ) = withContext(Dispatchers.IO) {
         destFile.parentFile?.mkdirs()
         val tempFile = File(destFile.parentFile, "${destFile.name}.tmp")
-        if (tempFile.exists()) tempFile.delete()
+        val metaFile = File(destFile.parentFile, "${destFile.name}.tmp.meta.json")
+        val chunksFile = File(destFile.parentFile, "${destFile.name}.tmp.chunks.json")
 
-        // Build header strategies:
-        // Native MovieBox requires ExoPlayer UA and NO Referer/Origin (browser UA gets 428 Precondition Required).
-        // Web MovieBox requires browser UA with Referer: https://123moviesfree.club/
         val host = try { URI(url).host ?: "" } catch (_: Exception) { "" }
         val isWebMb = url.contains("bcdnxw") || url.contains("hakunaymatata.com/bt/")
         val isNativeMb = (host.contains("hakunaymatata") || host.contains("aoneroom") || host.contains("febbox") || url.contains("hakunaymatata") || url.contains("aoneroom")) && !isWebMb
@@ -756,61 +780,171 @@ class AnimeStreamDownloader(
             strategies.add(mapOf("User-Agent" to DEFAULT_UA, "Accept" to "*/*"))
         }
 
+        fun readSavedMeta(): Triple<String, String, Long>? {
+            if (!metaFile.exists()) return null
+            return runCatching {
+                val o = org.json.JSONObject(metaFile.readText(Charsets.UTF_8))
+                Triple(o.optString("url"), o.optString("etag"), o.optLong("totalBytes", -1L))
+            }.getOrNull()
+        }
+
+        fun writeSavedMeta(etag: String, totalBytes: Long) {
+            runCatching {
+                metaFile.writeText(
+                    org.json.JSONObject()
+                        .put("url", url)
+                        .put("etag", etag)
+                        .put("totalBytes", totalBytes)
+                        .toString(),
+                    Charsets.UTF_8
+                )
+            }
+        }
+
         var lastException: Exception? = null
         for (strategyHeaders in strategies) {
             if (isCancelled()) throw CancellationException("Download cancelled")
-            if (tempFile.exists()) tempFile.delete()
-
-            val reqBuilder = Request.Builder().url(url)
-            strategyHeaders.forEach { (k, v) ->
-                reqBuilder.header(k, v)
-            }
 
             var successful = false
             try {
-                client.newCall(reqBuilder.build()).execute().use { response ->
-                    if (response.code == 428 || response.code == 429 || response.code == 403 || response.code == 401) {
-                        Log.w(TAG, "Direct download got HTTP ${response.code} with UA '${strategyHeaders["User-Agent"]}', trying next strategy...")
-                        lastException = IllegalStateException("HTTP ${response.code} downloading video")
-                        return@use
+                // Probe Range capability + Content-Length + ETag cleanly via 1-byte Range request
+                var acceptsRanges = false
+                var totalBytes = -1L
+                var serverEtag = ""
+                var authBlocked = false
+
+                val probeBuilder = Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-0")
+                strategyHeaders.forEach { (k, v) -> probeBuilder.header(k, v) }
+
+                runCatching {
+                    client.newCall(probeBuilder.build()).execute().use { pResp ->
+                        if (pResp.code in listOf(401, 403, 428, 429)) {
+                            authBlocked = true
+                            lastException = IllegalStateException("HTTP ${pResp.code} probing video")
+                            return@use
+                        }
+                        if (pResp.code == 410 || pResp.code == 404) {
+                            throw IllegalStateException("HTTP ${pResp.code} resource expired or not found")
+                        }
+                        serverEtag = pResp.header("ETag").orEmpty()
+                        acceptsRanges = pResp.code == 206 || pResp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                        totalBytes = parseContentRangeTotal(pResp.header("Content-Range"))
+                            ?: pResp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
+                            ?: -1L
                     }
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("HTTP ${response.code} downloading video")
+                }
+                if (authBlocked) continue
+
+                val savedMeta = readSavedMeta()
+                val sameResource = savedMeta != null && (
+                    savedMeta.first == url ||
+                        (serverEtag.isNotBlank() && savedMeta.second == serverEtag) ||
+                        (totalBytes > 0L && savedMeta.third == totalBytes)
+                    )
+                if (!sameResource) {
+                    if (tempFile.exists()) tempFile.delete()
+                    if (chunksFile.exists()) chunksFile.delete()
+                }
+                writeSavedMeta(serverEtag, totalBytes)
+
+                val useParallelChunks = directThreadCount > 1 &&
+                    acceptsRanges &&
+                    totalBytes > 20L * 1024L * 1024L &&
+                    (!tempFile.exists() || chunksFile.exists())
+
+                if (useParallelChunks) {
+                    val ranOk = runCatching {
+                        downloadDirectMultiThread(
+                            url = url,
+                            tempFile = tempFile,
+                            chunksFile = chunksFile,
+                            strategyHeaders = strategyHeaders,
+                            totalBytes = totalBytes,
+                            threadCount = directThreadCount.coerceIn(2, 8),
+                            isCancelled = isCancelled,
+                            onProgress = onProgress
+                        )
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        Log.w(TAG, "Multi-thread chunk download fell back to single stream: ${err.message}")
+                    }.isSuccess
+
+                    if (ranOk) {
+                        successful = true
+                    } else {
+                        if (tempFile.exists()) tempFile.delete()
+                        if (chunksFile.exists()) chunksFile.delete()
                     }
+                }
 
-                    val body = response.body ?: throw IllegalStateException("Empty body")
-                    val rawContentLength = body.contentLength()
-                    val totalBytes = if (rawContentLength > 0L) rawContentLength else -1L
+                if (!successful) {
+                    if (chunksFile.exists()) chunksFile.delete()
+                    val existingBytes = if (acceptsRanges && tempFile.exists() && sameResource) tempFile.length() else 0L
+                    if (totalBytes > 0L && existingBytes >= totalBytes) {
+                        successful = true
+                    } else {
+                        val reqBuilder = Request.Builder().url(url)
+                        strategyHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        if (existingBytes > 0L && acceptsRanges) {
+                            reqBuilder.header("Range", "bytes=$existingBytes-")
+                        }
 
-                    var downloadedBytes = 0L
-                    val startTime = System.currentTimeMillis()
-                    var lastReportTime = 0L
-                    val buffer = ByteArray(64 * 1024)
+                        client.newCall(reqBuilder.build()).execute().use { response ->
+                            if (response.code == 428 || response.code == 429 || response.code == 403 || response.code == 401) {
+                                Log.w(TAG, "Direct download got HTTP ${response.code} with UA '${strategyHeaders["User-Agent"]}', trying next strategy...")
+                                lastException = IllegalStateException("HTTP ${response.code} downloading video")
+                                return@use
+                            }
+                            if (!response.isSuccessful) {
+                                throw IllegalStateException("HTTP ${response.code} downloading video")
+                            }
 
-                    FileOutputStream(tempFile).use { fos ->
-                        body.byteStream().use { input ->
-                            while (true) {
-                                if (isCancelled()) throw CancellationException("Download cancelled")
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                fos.write(buffer, 0, read)
-                                downloadedBytes += read
+                            val isPartialAppend = response.code == 206 && existingBytes > 0L
+                            val body = response.body ?: throw IllegalStateException("Empty body")
+                            val rawLen = body.contentLength()
+                            val finalTotal = parseContentRangeTotal(response.header("Content-Range"))
+                                ?: totalBytes.takeIf { it > 0L }
+                                ?: if (rawLen > 0L) (existingBytes.takeIf { isPartialAppend } ?: 0L) + rawLen else -1L
 
-                                val now = System.currentTimeMillis()
-                                if (now - lastReportTime > 200) {
-                                    lastReportTime = now
-                                    val elapsedSec = (now - startTime) / 1000.0
-                                    val speed = if (elapsedSec > 0.5) (downloadedBytes / elapsedSec).toLong() else 0L
-                                    val rawProg2 = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0.05f
-                                    val progress = if (rawProg2.isNaN() || !rawProg2.isFinite()) 0.05f else rawProg2
-                                    onProgress(progress, downloadedBytes, if (totalBytes > 0L) totalBytes else 0L, formatSpeed(speed), 1, 1)
+                            if (!isPartialAppend && tempFile.exists()) {
+                                tempFile.delete()
+                            }
+                            writeSavedMeta(response.header("ETag").orEmpty().ifBlank { serverEtag }, finalTotal)
+
+                            var downloadedBytes = if (isPartialAppend) existingBytes else 0L
+                            var sessionBytes = 0L
+                            val startTime = System.currentTimeMillis()
+                            var lastReportTime = 0L
+                            val buffer = ByteArray(64 * 1024)
+
+                            FileOutputStream(tempFile, isPartialAppend).use { fos ->
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        if (isCancelled()) throw CancellationException("Download cancelled")
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        fos.write(buffer, 0, read)
+                                        downloadedBytes += read
+                                        sessionBytes += read
+
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastReportTime > 200) {
+                                            lastReportTime = now
+                                            val elapsedSec = (now - startTime) / 1000.0
+                                            val speed = if (elapsedSec > 0.4) (sessionBytes / elapsedSec).toLong() else 0L
+                                            val rawProg2 = if (finalTotal > 0L) (downloadedBytes.toFloat() / finalTotal).coerceIn(0f, 0.99f) else 0.05f
+                                            val progress = if (rawProg2.isNaN() || !rawProg2.isFinite()) 0.05f else rawProg2
+                                            onProgress(progress, downloadedBytes, if (finalTotal > 0L) finalTotal else 0L, formatSpeed(speed), 1, 1)
+                                        }
+                                    }
+                                    fos.flush()
                                 }
                             }
-                            fos.flush()
+                            successful = true
                         }
                     }
-
-                    successful = true
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -826,6 +960,8 @@ class AnimeStreamDownloader(
                     tempFile.copyTo(destFile, overwrite = true)
                     tempFile.delete()
                 }
+                metaFile.delete()
+                chunksFile.delete()
                 val finalLen = destFile.length()
                 onProgress(1.0f, finalLen, finalLen, "Completed", 1, 1)
                 return@withContext
@@ -833,6 +969,127 @@ class AnimeStreamDownloader(
         }
 
         throw lastException ?: IllegalStateException("Failed to download video file")
+    }
+
+    private suspend fun downloadDirectMultiThread(
+        url: String,
+        tempFile: File,
+        chunksFile: File,
+        strategyHeaders: Map<String, String>,
+        totalBytes: Long,
+        threadCount: Int,
+        isCancelled: () -> Boolean,
+        onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedFormatted: String, completedSegments: Int, totalSegments: Int) -> Unit
+    ) = coroutineScope {
+        val baseRanges = computeChunkRanges(totalBytes, threadCount)
+        val cursors = LongArray(baseRanges.size) { idx -> baseRanges[idx].first }
+        if (chunksFile.exists()) {
+            runCatching {
+                val arr = org.json.JSONArray(chunksFile.readText(Charsets.UTF_8))
+                if (arr.length() == baseRanges.size) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val c = o.optLong("cursor", baseRanges[i].first)
+                        cursors[i] = c.coerceIn(baseRanges[i].first, baseRanges[i].last + 1L)
+                    }
+                }
+            }
+        }
+
+        java.io.RandomAccessFile(tempFile, "rw").use { raf ->
+            raf.setLength(totalBytes)
+        }
+
+        val initialDone = baseRanges.indices.sumOf { i -> (cursors[i] - baseRanges[i].first).coerceAtLeast(0L) }
+        val totalDownloaded = AtomicLong(initialDone)
+        val sessionDownloaded = AtomicLong(0L)
+        val startTime = System.currentTimeMillis()
+        val lastReportMs = AtomicLong(0L)
+        val checkpointLock = Any()
+
+        fun saveChunkCheckpoints(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastReportMs.get() < 400L) return
+            synchronized(checkpointLock) {
+                runCatching {
+                    val arr = org.json.JSONArray()
+                    baseRanges.indices.forEach { i ->
+                        arr.put(
+                            org.json.JSONObject()
+                                .put("start", baseRanges[i].first)
+                                .put("cursor", cursors[i])
+                                .put("end", baseRanges[i].last)
+                        )
+                    }
+                    chunksFile.writeText(arr.toString(), Charsets.UTF_8)
+                }
+            }
+        }
+
+        val channel = java.io.RandomAccessFile(tempFile, "rw").channel
+        try {
+            val sem = Semaphore(threadCount)
+            val jobs = baseRanges.indices.map { idx ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        val rangeEnd = baseRanges[idx].last
+                        var writePos = cursors[idx]
+                        if (writePos > rangeEnd) return@withPermit
+
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("Range", "bytes=$writePos-$rangeEnd")
+                        strategyHeaders.forEach { (k, v) -> req.header(k, v) }
+
+                        client.newCall(req.build()).execute().use { resp ->
+                            if (resp.code != 206) {
+                                throw IllegalStateException("Server did not honor chunk Range (HTTP ${resp.code})")
+                            }
+                            val body = resp.body ?: throw IllegalStateException("Empty chunk body")
+                            val buf = ByteArray(64 * 1024)
+                            body.byteStream().use { inp ->
+                                while (writePos <= rangeEnd) {
+                                    if (isCancelled()) throw CancellationException("Download cancelled")
+                                    val maxNeed = ((rangeEnd - writePos) + 1L).coerceAtMost(buf.size.toLong()).toInt()
+                                    val n = inp.read(buf, 0, maxNeed)
+                                    if (n <= 0) break
+                                    val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
+                                    var posOffset = 0
+                                    while (bb.hasRemaining()) {
+                                        val written = channel.write(bb, writePos + posOffset)
+                                        if (written <= 0) break
+                                        posOffset += written
+                                    }
+                                    writePos += n
+                                    cursors[idx] = writePos
+                                    val curTotal = totalDownloaded.addAndGet(n.toLong())
+                                    val sessTotal = sessionDownloaded.addAndGet(n.toLong())
+
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastReportMs.get()
+                                    if (now - prev > 220L && lastReportMs.compareAndSet(prev, now)) {
+                                        saveChunkCheckpoints(force = false)
+                                        val elapsedSec = (now - startTime) / 1000.0
+                                        val speed = if (elapsedSec > 0.4) (sessTotal / elapsedSec).toLong() else 0L
+                                        val prog = (curTotal.toFloat() / totalBytes).coerceIn(0f, 0.99f)
+                                        val doneChunks = baseRanges.indices.count { c -> cursors[c] > baseRanges[c].last }
+                                        onProgress(prog, curTotal, totalBytes, "${formatSpeed(speed)} · ${threadCount}x", doneChunks, baseRanges.size)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            jobs.awaitAll()
+            saveChunkCheckpoints(force = true)
+        } catch (ce: CancellationException) {
+            saveChunkCheckpoints(force = true)
+            throw ce
+        } finally {
+            runCatching { channel.force(true) }
+            runCatching { channel.close() }
+        }
     }
 
     private fun decryptAes128(

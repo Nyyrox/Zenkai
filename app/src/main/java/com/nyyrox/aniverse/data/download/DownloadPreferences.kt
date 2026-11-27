@@ -12,10 +12,17 @@ enum class DownloadStorageLocation {
     EXTERNAL_PUBLIC  // Device public storage: /storage/emulated/0/Movies/Zenkai
 }
 
+enum class ExternalDownloaderMode {
+    BUILTIN,
+    ASK_EXTERNAL
+}
+
 data class DownloadSettings(
     val maxConcurrentDownloads: Int = 2,
     val storageLocation: DownloadStorageLocation = DownloadStorageLocation.INTERNAL,
-    val notificationsEnabled: Boolean = true
+    val notificationsEnabled: Boolean = true,
+    val directThreadCount: Int = 4,
+    val externalDownloaderMode: ExternalDownloaderMode = ExternalDownloaderMode.BUILTIN
 )
 
 object DownloadPreferences {
@@ -23,6 +30,8 @@ object DownloadPreferences {
     private const val KEY_MAX_CONCURRENT = "max_concurrent_downloads"
     private const val KEY_STORAGE_LOCATION = "storage_location"
     private const val KEY_NOTIFICATIONS_ENABLED = "download_notifications_enabled"
+    private const val KEY_DIRECT_THREADS = "direct_download_threads"
+    private const val KEY_EXTERNAL_DOWNLOADER = "external_downloader_mode"
 
     private val _settings = MutableStateFlow(DownloadSettings())
     val settings: StateFlow<DownloadSettings> = _settings.asStateFlow()
@@ -44,11 +53,21 @@ object DownloadPreferences {
                 DownloadStorageLocation.INTERNAL
             }
             val notifEnabled = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+            val directThreads = prefs.getInt(KEY_DIRECT_THREADS, 4).let { if (it in listOf(1, 4, 8)) it else 4 }
+            val extModeStr = prefs.getString(KEY_EXTERNAL_DOWNLOADER, ExternalDownloaderMode.BUILTIN.name)
+                ?: ExternalDownloaderMode.BUILTIN.name
+            val extMode = try {
+                ExternalDownloaderMode.valueOf(extModeStr)
+            } catch (_: Exception) {
+                ExternalDownloaderMode.BUILTIN
+            }
 
             _settings.value = DownloadSettings(
                 maxConcurrentDownloads = maxConcurrent,
                 storageLocation = location,
-                notificationsEnabled = notifEnabled
+                notificationsEnabled = notifEnabled,
+                directThreadCount = directThreads,
+                externalDownloaderMode = extMode
             )
             isInitialized = true
         }
@@ -89,6 +108,60 @@ object DownloadPreferences {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(notificationsEnabled = enabled)
+    }
+
+    fun getDirectThreadCount(context: Context): Int {
+        init(context)
+        return _settings.value.directThreadCount
+    }
+
+    fun setDirectThreadCount(context: Context, threads: Int) {
+        init(context)
+        val valid = if (threads in listOf(1, 4, 8)) threads else 4
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_DIRECT_THREADS, valid).apply()
+        _settings.value = _settings.value.copy(directThreadCount = valid)
+    }
+
+    fun getExternalDownloaderMode(context: Context): ExternalDownloaderMode {
+        init(context)
+        return _settings.value.externalDownloaderMode
+    }
+
+    fun setExternalDownloaderMode(context: Context, mode: ExternalDownloaderMode) {
+        init(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_EXTERNAL_DOWNLOADER, mode.name).apply()
+        _settings.value = _settings.value.copy(externalDownloaderMode = mode)
+    }
+
+    fun launchExternalDownloader(
+        context: Context,
+        url: String,
+        title: String,
+        headers: Map<String, String> = emptyMap()
+    ): Boolean {
+        if (!url.startsWith("http", ignoreCase = true)) return false
+        runCatching {
+            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cb?.setPrimaryClip(android.content.ClipData.newPlainText(title, url))
+        }
+        val flatHeaders = headers.entries.flatMap { listOf(it.key, it.value) }.toTypedArray()
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(android.net.Uri.parse(url), "video/*")
+            putExtra("title", title)
+            if (flatHeaders.isNotEmpty()) putExtra("headers", flatHeaders)
+            headers["Referer"]?.let { putExtra("referer", it) }
+            headers["User-Agent"]?.let { putExtra("user-agent", it) }
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            val chooser = android.content.Intent.createChooser(intent, "Open in Downloader (1DM / ADM / Player)").apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
     }
 
     /**

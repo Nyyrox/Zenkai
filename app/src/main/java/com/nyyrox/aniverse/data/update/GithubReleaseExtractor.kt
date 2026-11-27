@@ -43,22 +43,15 @@ object GithubReleaseExtractor {
     private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val BUILTIN_CURRENT_RELEASE_NOTES = """
-        ### Zenkai LAN Providers & Web CinePlayer
-        - Upgraded the built-in LAN Hub (`/` and `/watch`) into **Web CinePlayer** with multi-language VTT/SRT captions, CC styling & sync offset, HLS quality/ABR switching, and audio/dub selection.
-        - Exposed active Zenkai Movies/TV & Anime extractors, server lists, episode/detail APIs, and WyzieSubs/OpenSubtitles over LAN alongside Phone Now Playing sync.
+        ### Faster Downloads, Resume & External Downloader
+        - Added pause/resume across restarts, multi-thread accelerated direct downloads (`1` / `4` / `8` threads), and automatic mirror switching when a CDN drops mid-transfer.
+        - Fixed server selection persistence across Change Server, Pause/Resume, and Retry, and fixed subtitle exporting to `Movies/Zenkai` alongside downloaded videos.
+        - Upgraded Movie & Anime download sheets with real MKV/stream quality cards, empty-server recovery, sticky footer actions, and direct **1DM / ADM / Copy URL** handoff.
 
-        ### Smart Audio Selection for Downloads
-        - **HLS (`.m3u8`) Streams**: Inspects `#EXT-X-MEDIA:TYPE=AUDIO` tracks and lets you pick a specific language/audio track or **All Audio** right inside the Movie & Anime download sheets.
-        - **MP4 / MKV Direct Streams**: Detects embedded container audio tracks & codec/channel tags and displays multi-audio availability before downloading.
-
-        ### Hybrid CloudStream Extractors & Plugins Profile
-        - Added the **Plugins & Repositories** manager inside Profile to import CloudStream `.json` / `.cs3` repos, configure extension keys (ShowBox UI token / WyzieSubs key), and override mirrors.
-        - Upgraded embed resolution to run fast direct HTTP/AES decryption first with automatic WebView `StreamSniffer` & iframe fallback.
-        - Added `GoFile` dynamic `X-Website-Token` signing, `VaPlayer`, `MoviesMod` & `ShowBox` extractors, picky CDN playback fallback, and fixed IMDb `tt9140554` (*Loki*) series matching on `HDHub4u`.
-
-        ### Playback, Chromecast & Release Updates
-        - Improved SurfaceView HDR/2K/EAC-3 5.1 playback options, external `Downloads/Zenkai` movie/anime saving, and ChromeCast proxy stability.
-        - Added automatic **What's New** release changelog popup after app updates and full Beta release notes support in Profile.
+        ### LAN Hub, Wi-Fi Proxy & CinePlayer
+        - Fixed Wi-Fi LAN URL visibility so active hub and local stream URLs always appear clearly with instant refresh when sharing on local Wi-Fi or Hotspot.
+        - Consolidated CinePlayer **Video Information** inside the monochrome Player Settings menu and removed the duplicate floating overlay.
+        - Polished Queue cards with **Cancel All**, **Retry All**, **Clear Failed**, and active server/quality/audio badges.
     """.trimIndent()
 
     private val apiClient = OkHttpClient.Builder()

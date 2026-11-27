@@ -330,8 +330,9 @@ class DownloadManager(private val context: Context) {
                     totalCount = it.totalSegments,
                     speed = it.speedFormatted,
                     error = it.error,
-                    providerId = "moviebox",
-                    providerName = "MovieBox",
+                    providerId = it.serverId,
+                    providerName = it.serverLabel,
+                    audio = DownloadAudioInspector.formatDownloadAudioDisplay(it.dubId),
                     quality = it.quality,
                     downloadedBytes = it.downloadedBytes,
                     totalBytes = it.totalBytes
@@ -349,6 +350,7 @@ class DownloadManager(private val context: Context) {
                 animeCancellationTokens.remove(taskKey)
                 exportTargets.remove(taskKey)
                 _animeTasks.value = _animeTasks.value - taskKey
+                persistQueueState()
                 DownloadNotificationHelper.cancelNotification(context, taskKey)
             }
             DownloadType.NOVEL -> {
@@ -361,6 +363,7 @@ class DownloadManager(private val context: Context) {
                 movieCancellationTokens[taskKey]?.set(true)
                 movieCancellationTokens.remove(taskKey)
                 _movieTasks.value = _movieTasks.value - taskKey
+                persistQueueState()
                 DownloadNotificationHelper.cancelNotification(context, taskKey)
             }
         }
@@ -376,6 +379,7 @@ class DownloadManager(private val context: Context) {
         movieCancellationTokens.forEach { (_, token) -> token.set(true) }
         movieCancellationTokens.clear()
         _movieTasks.value = emptyMap()
+        persistQueueState()
         ZenkaiDownloadService.stop(context)
     }
 
@@ -390,6 +394,7 @@ class DownloadManager(private val context: Context) {
                     status = DownloadStatus.PAUSED,
                     speedFormatted = "Paused"
                 ))
+                persistQueueState()
             }
             DownloadType.NOVEL -> {
                 val current = _novelTasks.value[taskKey] ?: return
@@ -411,6 +416,7 @@ class DownloadManager(private val context: Context) {
                     status = DownloadStatus.PAUSED,
                     speedFormatted = "Paused"
                 ))
+                persistQueueState()
             }
         }
         val active = tasks.value.filter {
@@ -437,7 +443,9 @@ class DownloadManager(private val context: Context) {
                     provider = null,
                     episodeTitle = current.episodeTitle,
                     quality = current.quality,
-                    audio = current.audio
+                    audio = current.audio,
+                    exportTo = current.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
+                    selectedSubtitleLanguages = current.subtitleLanguages
                 )
             }
             DownloadType.NOVEL -> {
@@ -474,17 +482,24 @@ class DownloadManager(private val context: Context) {
             }
             DownloadType.MOVIE -> {
                 val current = _movieTasks.value[taskKey] ?: return
+                _movieTasks.value = _movieTasks.value - taskKey
                 downloadMovie(
                     id = current.movieId,
                     title = current.title,
                     poster = current.poster,
                     backdrop = current.backdrop,
+                    overview = current.overview,
+                    year = current.year,
                     type = current.type,
                     season = current.season,
                     episode = current.episode,
                     episodeTitle = current.episodeTitle,
                     quality = current.quality,
-                    dubId = current.dubId
+                    dubId = current.dubId,
+                    selectedSubtitleLanguages = current.subtitleLanguages,
+                    serverId = current.serverId,
+                    imdbId = current.imdbId,
+                    exportTo = current.exportTreeUri?.let { Uri.parse(it) }
                 )
             }
         }
@@ -555,26 +570,48 @@ class DownloadManager(private val context: Context) {
             }
             DownloadType.MOVIE -> {
                 val existing = _movieTasks.value[taskKey] ?: return
+                _movieTasks.value = _movieTasks.value - taskKey
                 downloadMovie(
                     id = existing.movieId,
                     title = existing.title,
                     poster = existing.poster,
                     backdrop = existing.backdrop,
+                    overview = existing.overview,
+                    year = existing.year,
                     type = existing.type,
                     season = existing.season,
                     episode = existing.episode,
                     episodeTitle = existing.episodeTitle,
                     quality = existing.quality,
-                    dubId = existing.dubId
+                    dubId = existing.dubId,
+                    selectedSubtitleLanguages = existing.subtitleLanguages,
+                    serverId = existing.serverId,
+                    imdbId = existing.imdbId,
+                    exportTo = existing.exportTreeUri?.let { Uri.parse(it) }
                 )
             }
         }
+    }
+
+    fun retryAllFailed() {
+        val failed = tasks.value.filter { it.status == DownloadStatus.FAILED }
+        failed.forEach { retryTask(it.type, it.itemId, it.chapterId) }
+    }
+
+    fun clearFailedTasks() {
+        _animeTasks.value = _animeTasks.value.filterValues { it.status != DownloadStatus.FAILED }
+        _novelTasks.value = _novelTasks.value.filterValues { it.status != DownloadStatus.FAILED }
+        _mangaTasks.value = _mangaTasks.value.filterValues { it.status != DownloadStatus.FAILED }
+        _movieTasks.value = _movieTasks.value.filterValues { it.status != DownloadStatus.FAILED }
+        persistQueueState()
     }
 
     fun clearCompletedTasks() {
         _animeTasks.value = _animeTasks.value.filterValues { it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.FAILED }
         _novelTasks.value = _novelTasks.value.filterValues { it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.FAILED }
         _mangaTasks.value = _mangaTasks.value.filterValues { it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.FAILED }
+        _movieTasks.value = _movieTasks.value.filterValues { it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.FAILED }
+        persistQueueState()
     }
 
     private val _downloadedAnime = MutableStateFlow<List<DownloadedAnime>>(emptyList())
@@ -592,7 +629,160 @@ class DownloadManager(private val context: Context) {
     init {
         instance = this
         DownloadPreferences.init(context)
+        restoreQueueState()
         refreshDownloadedLists()
+    }
+
+    private val queueStateFile: File
+        get() = File(context.filesDir, "downloads/queue_state.json").apply { parentFile?.mkdirs() }
+
+    private fun persistQueueState() {
+        scope.launch {
+            runCatching {
+                val root = JSONObject()
+                val mvArr = JSONArray()
+                _movieTasks.value.values
+                    .filter { it.status != DownloadStatus.COMPLETED }
+                    .forEach { t ->
+                        mvArr.put(JSONObject().apply {
+                            put("movieId", t.movieId)
+                            put("title", t.title)
+                            put("poster", t.poster.orEmpty())
+                            put("backdrop", t.backdrop.orEmpty())
+                            put("type", t.type)
+                            put("season", t.season)
+                            put("episode", t.episode)
+                            put("episodeTitle", t.episodeTitle.orEmpty())
+                            put("quality", t.quality)
+                            put("dubId", t.dubId.orEmpty())
+                            put("serverId", t.serverId)
+                            put("serverLabel", t.serverLabel)
+                            put("overview", t.overview.orEmpty())
+                            put("year", t.year.orEmpty())
+                            put("imdbId", t.imdbId.orEmpty())
+                            put("exportTreeUri", t.exportTreeUri.orEmpty())
+                            put("subLangs", JSONArray(t.subtitleLanguages.orEmpty().toList()))
+                            put("downloadedBytes", t.downloadedBytes)
+                            put("totalBytes", t.totalBytes)
+                            put("progress", t.progress.toDouble())
+                            put("status", t.status.name)
+                            put("error", t.error.orEmpty())
+                        })
+                    }
+                root.put("movies", mvArr)
+                val anArr = JSONArray()
+                _animeTasks.value.values
+                    .filter { it.status != DownloadStatus.COMPLETED }
+                    .forEach { t ->
+                        anArr.put(JSONObject().apply {
+                            put("animeId", t.animeId)
+                            put("animeTitle", t.animeTitle)
+                            put("animeCover", t.animeCover)
+                            put("episode", t.episode)
+                            put("episodeTitle", t.episodeTitle.orEmpty())
+                            put("providerId", t.providerId)
+                            put("providerName", t.providerName)
+                            put("quality", t.quality)
+                            put("audio", t.audio)
+                            put("exportTreeUri", t.exportTreeUri.orEmpty())
+                            put("subLangs", JSONArray(t.subtitleLanguages.orEmpty().toList()))
+                            put("downloadedBytes", t.downloadedBytes)
+                            put("totalBytes", t.totalBytes)
+                            put("progress", t.progress.toDouble())
+                            put("status", t.status.name)
+                            put("error", t.error.orEmpty())
+                        })
+                    }
+                root.put("anime", anArr)
+                queueStateFile.writeText(root.toString(), Charsets.UTF_8)
+            }
+        }
+    }
+
+    private fun restoreQueueState() {
+        runCatching {
+            if (!queueStateFile.exists()) return
+            val root = JSONObject(queueStateFile.readText(Charsets.UTF_8))
+            val mvMap = mutableMapOf<String, MovieDownloadTask>()
+            root.optJSONArray("movies")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optInt("movieId", 0)
+                    if (id <= 0) continue
+                    val tp = o.optString("type", "movie")
+                    val s = o.optInt("season", 1)
+                    val ep = o.optInt("episode", 1)
+                    val key = if (tp == "tv") "$id:s${s}_e$ep" else "$id:movie"
+                    val rawStatus = runCatching { DownloadStatus.valueOf(o.optString("status")) }.getOrDefault(DownloadStatus.PAUSED)
+                    val restoredStatus = if (rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED) DownloadStatus.PAUSED else rawStatus
+                    val subs = o.optJSONArray("subLangs")?.let { sa ->
+                        (0 until sa.length()).mapNotNull { sa.optString(it).takeIf { v -> v.isNotBlank() } }.toSet()
+                    }
+                    mvMap[key] = MovieDownloadTask(
+                        movieId = id,
+                        title = o.optString("title"),
+                        poster = o.optString("poster").takeIf { it.isNotBlank() },
+                        backdrop = o.optString("backdrop").takeIf { it.isNotBlank() },
+                        type = tp,
+                        season = s,
+                        episode = ep,
+                        episodeTitle = o.optString("episodeTitle").takeIf { it.isNotBlank() },
+                        quality = o.optString("quality", "Auto HD"),
+                        dubId = o.optString("dubId").takeIf { it.isNotBlank() },
+                        serverId = o.optString("serverId", "moviebox").ifBlank { "moviebox" },
+                        serverLabel = o.optString("serverLabel", "MovieBox").ifBlank { "MovieBox" },
+                        subtitleLanguages = subs,
+                        exportTreeUri = o.optString("exportTreeUri").takeIf { it.isNotBlank() },
+                        overview = o.optString("overview").takeIf { it.isNotBlank() },
+                        year = o.optString("year").takeIf { it.isNotBlank() },
+                        imdbId = o.optString("imdbId").takeIf { it.isNotBlank() },
+                        downloadedBytes = o.optLong("downloadedBytes", 0L),
+                        totalBytes = o.optLong("totalBytes", 0L),
+                        progress = o.optDouble("progress", 0.0).toFloat(),
+                        speedFormatted = if (restoredStatus == DownloadStatus.PAUSED) "Paused" else "",
+                        status = restoredStatus,
+                        error = o.optString("error").takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            if (mvMap.isNotEmpty()) _movieTasks.value = mvMap
+
+            val anMap = mutableMapOf<String, AnimeDownloadTask>()
+            root.optJSONArray("anime")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optInt("animeId", 0)
+                    if (id <= 0) continue
+                    val ep = o.optInt("episode", 1)
+                    val key = "$id:$ep"
+                    val rawStatus = runCatching { DownloadStatus.valueOf(o.optString("status")) }.getOrDefault(DownloadStatus.PAUSED)
+                    val restoredStatus = if (rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED) DownloadStatus.PAUSED else rawStatus
+                    val subs = o.optJSONArray("subLangs")?.let { sa ->
+                        (0 until sa.length()).mapNotNull { sa.optString(it).takeIf { v -> v.isNotBlank() } }.toSet()
+                    }
+                    anMap[key] = AnimeDownloadTask(
+                        animeId = id,
+                        animeTitle = o.optString("animeTitle"),
+                        animeCover = o.optString("animeCover"),
+                        episode = ep,
+                        episodeTitle = o.optString("episodeTitle").takeIf { it.isNotBlank() },
+                        providerId = o.optString("providerId"),
+                        providerName = o.optString("providerName"),
+                        quality = o.optString("quality", "Auto HD"),
+                        audio = o.optString("audio", "SUB"),
+                        downloadedBytes = o.optLong("downloadedBytes", 0L),
+                        totalBytes = o.optLong("totalBytes", 0L),
+                        progress = o.optDouble("progress", 0.0).toFloat(),
+                        speedFormatted = if (restoredStatus == DownloadStatus.PAUSED) "Paused" else "",
+                        status = restoredStatus,
+                        error = o.optString("error").takeIf { it.isNotBlank() },
+                        subtitleLanguages = subs,
+                        exportTreeUri = o.optString("exportTreeUri").takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            if (anMap.isNotEmpty()) _animeTasks.value = anMap
+        }
     }
 
     fun refreshDownloadedLists() {
@@ -916,11 +1106,14 @@ class DownloadManager(private val context: Context) {
             providerName = effectiveProvider.name,
             quality = quality,
             audio = audio,
+            subtitleLanguages = selectedSubtitleLanguages,
+            exportTreeUri = exportTo?.toString(),
             status = DownloadStatus.QUEUED,
             speedFormatted = "Queued...",
             progress = 0f
         )
         _animeTasks.value = _animeTasks.value + (taskKey to initialTask)
+        persistQueueState()
         ZenkaiDownloadService.start(context)
         DownloadNotificationHelper.updateProgressNotification(context, initialTask)
 
@@ -933,6 +1126,7 @@ class DownloadManager(private val context: Context) {
                 error = "Download failed: ${e.message ?: "Storage error"}. Tap Retry."
             )
             _animeTasks.value = _animeTasks.value + (taskKey to failed)
+            persistQueueState()
             try { DownloadNotificationHelper.showFailedNotification(context, failed, e.message ?: "Error") } catch (_: Exception) {}
         }
 
@@ -1184,6 +1378,7 @@ class DownloadManager(private val context: Context) {
                             headers = streamHeaders,
                             preferredQuality = quality,
                             preferredAudio = audio,
+                            directThreadCount = DownloadPreferences.getDirectThreadCount(context),
                             isCancelled = { cancelToken.get() },
                             onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
                                 val currentTask = initialTask.copy(
@@ -1272,7 +1467,23 @@ class DownloadManager(private val context: Context) {
                         ))
                         try {
                             val subFiles = downloadedSubtitles.mapNotNull { st -> File(st.url).takeIf { it.exists() } }
-                            val exported = DownloadExporter.export(context, finalFile, "${anime.title} - Episode $episode", exportTree, subFiles)
+                            val exported = DownloadExporter.export(
+                                context = context,
+                                originalFile = finalFile,
+                                displayName = "${anime.title} - Episode $episode",
+                                tree = exportTree,
+                                subtitleFiles = subFiles,
+                                onProgress = { copied, tot ->
+                                    val pct = if (tot > 0L) ((copied * 100L) / tot).toInt().coerceIn(0, 100) else 0
+                                    _animeTasks.value = _animeTasks.value + (taskKey to initialTask.copy(
+                                        providerId = activeProvider.id,
+                                        providerName = activeProvider.name,
+                                        progress = 1f,
+                                        speedFormatted = if (tot > 0L) "Saving ($pct%)..." else "Saving to your device...",
+                                        status = DownloadStatus.DOWNLOADING
+                                    ))
+                                }
+                            )
                             DownloadExporter.toast(context, "Saved to ${exported.displayPath}")
                         } catch (e: Exception) {
                             Log.e("DownloadManager", "Export failed: ${e.message}", e)
@@ -1289,6 +1500,7 @@ class DownloadManager(private val context: Context) {
                         localFilePath = finalFile.absolutePath
                     )
                     _animeTasks.value = _animeTasks.value + (taskKey to completedTask)
+                    persistQueueState()
                     DownloadNotificationHelper.showCompleteNotification(context, completedTask)
                     refreshDownloadedLists()
                     downloadSucceeded = true
@@ -1315,6 +1527,7 @@ class DownloadManager(private val context: Context) {
                     error = userErrorMessage
                 )
                 _animeTasks.value = _animeTasks.value + (taskKey to failedTask)
+                persistQueueState()
                 DownloadNotificationHelper.showFailedNotification(context, failedTask, lastFailureReason)
             }
             }
@@ -1394,7 +1607,9 @@ class DownloadManager(private val context: Context) {
             provider = targetProvider,
             episodeTitle = episodeTitle ?: existingTask?.episodeTitle,
             quality = if (quality != "Auto HD") quality else (existingTask?.quality ?: "Auto HD"),
-            audio = if (audio != "Default") audio else (existingTask?.audio ?: "Default")
+            audio = if (audio != "Default") audio else (existingTask?.audio ?: "Default"),
+            exportTo = existingTask?.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
+            selectedSubtitleLanguages = existingTask?.subtitleLanguages
         )
     }
 
@@ -2657,11 +2872,21 @@ class DownloadManager(private val context: Context) {
             episodeTitle = episodeTitle ?: if (type == "tv") "S$season E$episode" else title,
             quality = quality,
             dubId = dubId,
+            serverId = serverId,
+            serverLabel = com.nyyrox.aniverse.data.movie.MovieRepository.getDownloadDirectServers(id, type)
+                .firstOrNull { it.first.equals(serverId, ignoreCase = true) }?.second
+                ?: serverId.replaceFirstChar { it.uppercase() },
+            subtitleLanguages = selectedSubtitleLanguages,
+            exportTreeUri = exportTo?.toString(),
+            overview = overview,
+            year = year,
+            imdbId = imdbId,
             status = DownloadStatus.QUEUED,
             speedFormatted = "Queued...",
             progress = 0f
         )
         _movieTasks.value = _movieTasks.value + (taskKey to initialTask)
+        persistQueueState()
         ZenkaiDownloadService.start(context)
 
         val failHandler = CoroutineExceptionHandler { _, e ->
@@ -2672,6 +2897,7 @@ class DownloadManager(private val context: Context) {
                 error = "Download failed: ${e.message ?: "Error"}. Tap Retry."
             )
             _movieTasks.value = _movieTasks.value + (taskKey to failed)
+            persistQueueState()
         }
 
         scope.launch(failHandler) {
@@ -2731,64 +2957,107 @@ class DownloadManager(private val context: Context) {
                 }
 
                 val validStreams = streamRes.streams.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
-
-                val matchedStream = matchBestStreamForQuality(validStreams, quality)
-
-                val targetUrl = (matchedStream?.downloadUrl?.takeIf { isValidDownloadUrl(it) }
-                    ?: matchedStream?.streamUrl?.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
-                    ?: streamRes.downloadUrl?.takeIf { isValidDownloadUrl(it) }
-                    ?: streamRes.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") })
-                    ?: throw IllegalStateException(streamRes.error ?: "Stream not available for download")
-
-                val srvDisplay = streamRes.server.ifBlank { serverId }
-                _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
-                    speedFormatted = "Downloading from $srvDisplay...",
-                    status = DownloadStatus.DOWNLOADING
-                ))
-
-                val isWebCdn = targetUrl.contains("bcdnxw") || targetUrl.contains("hakunaymatata.com/bt/")
-                val isNativeMb = (targetUrl.contains("hakunaymatata") || targetUrl.contains("aoneroom") || targetUrl.contains("febbox")) && !isWebCdn
-
-                // Native MovieBox CDN returns HTTP 428 (Precondition Required) if a browser User-Agent or Referer is sent.
-                // It requires ExoPlayer UA and NO Referer. Web CDN (series) requires browser UA + Referer.
-                val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() } ?: streamRes.headers
-                val headers = mutableMapOf<String, String>()
-                if (isNativeMb) {
-                    headers["User-Agent"] = "ExoPlayerLib/2.19.1"
-                    headers["Accept"] = "*/*"
-                } else if (isWebCdn) {
-                    headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                    headers["Referer"] = "https://123moviesfree.club/"
-                    headers["Accept"] = "*/*"
-                } else if (resolvedStreamHeaders.isNotEmpty()) {
-                    headers.putAll(resolvedStreamHeaders)
-                    headers.putIfAbsent("Accept", "*/*")
-                } else {
-                    headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
-                    headers["Accept"] = "*/*"
+                val primaryMatch = matchBestStreamForQuality(validStreams, quality)
+                val reqResNum = primaryMatch?.resolutionNum
+                val candidateStreams = buildList {
+                    if (primaryMatch != null) add(primaryMatch)
+                    validStreams
+                        .filter { it != primaryMatch && (reqResNum == null || it.resolutionNum == reqResNum) }
+                        .forEach { if (size < 4) add(it) }
+                    validStreams
+                        .filter { it !in this }
+                        .forEach { if (size < 4) add(it) }
                 }
 
-                val finalFile = animeDownloader.downloadStream(
-                    streamUrl = targetUrl,
-                    outputDir = targetFolder,
-                    headers = headers,
-                    preferredQuality = quality,
-                    preferredAudio = dubId,
-                    isCancelled = { cancelToken.get() },
-                    onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
-                        val safeProg = if (prog.isNaN() || !prog.isFinite()) 0f else prog.coerceIn(0f, 1f)
-                        val currentTask = initialTask.copy(
-                            progress = safeProg,
-                            downloadedBytes = dlBytes,
-                            totalBytes = totBytes,
-                            speedFormatted = speedStr,
-                            downloadedSegments = compSegs,
-                            totalSegments = totSegs,
-                            status = DownloadStatus.DOWNLOADING
-                        )
-                        _movieTasks.value = _movieTasks.value + (taskKey to currentTask)
+                val fallbackUrl = streamRes.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                    ?: streamRes.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
+                val mirrorTargets = if (candidateStreams.isNotEmpty()) {
+                    candidateStreams.mapNotNull { ms ->
+                        val u = ms.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                            ?: ms.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
+                        if (u != null) ms to u else null
                     }
-                )
+                } else if (fallbackUrl != null) {
+                    listOf(null to fallbackUrl)
+                } else {
+                    emptyList()
+                }
+                if (mirrorTargets.isEmpty()) {
+                    throw IllegalStateException(streamRes.error ?: "Stream not available for download")
+                }
+
+                val srvDisplay = streamRes.server.ifBlank { initialTask.serverLabel }
+                val threadCount = DownloadPreferences.getDirectThreadCount(context)
+                var downloadedFile: File? = null
+                var lastMirrorErr: Exception? = null
+
+                for ((mirrorIdx, pair) in mirrorTargets.withIndex()) {
+                    if (cancelToken.get()) throw kotlinx.coroutines.CancellationException("Cancelled")
+                    val (matchedStream, targetUrl) = pair
+                    _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
+                        serverLabel = srvDisplay,
+                        speedFormatted = if (mirrorIdx == 0) "Downloading from $srvDisplay..." else "Mirror #${mirrorIdx + 1} ($srvDisplay)...",
+                        status = DownloadStatus.DOWNLOADING
+                    ))
+
+                    // Wipe partial file only when failing over to a DIFFERENT mirror URL
+                    if (mirrorIdx > 0) {
+                        targetFolder.listFiles { f -> f.name.endsWith(".tmp") || f.name.endsWith(".tmp.meta.json") || f.name.endsWith(".tmp.chunks.json") }
+                            ?.forEach { it.delete() }
+                    }
+
+                    val isWebCdn = targetUrl.contains("bcdnxw") || targetUrl.contains("hakunaymatata.com/bt/")
+                    val isNativeMb = (targetUrl.contains("hakunaymatata") || targetUrl.contains("aoneroom") || targetUrl.contains("febbox")) && !isWebCdn
+                    val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() } ?: streamRes.headers
+                    val headers = mutableMapOf<String, String>()
+                    if (isNativeMb) {
+                        headers["User-Agent"] = "ExoPlayerLib/2.19.1"
+                        headers["Accept"] = "*/*"
+                    } else if (isWebCdn) {
+                        headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                        headers["Referer"] = "https://123moviesfree.club/"
+                        headers["Accept"] = "*/*"
+                    } else if (resolvedStreamHeaders.isNotEmpty()) {
+                        headers.putAll(resolvedStreamHeaders)
+                        headers.putIfAbsent("Accept", "*/*")
+                    } else {
+                        headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+                        headers["Accept"] = "*/*"
+                    }
+
+                    try {
+                        downloadedFile = animeDownloader.downloadStream(
+                            streamUrl = targetUrl,
+                            outputDir = targetFolder,
+                            headers = headers,
+                            preferredQuality = quality,
+                            preferredAudio = dubId,
+                            directThreadCount = threadCount,
+                            isCancelled = { cancelToken.get() },
+                            onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
+                                val safeProg = if (prog.isNaN() || !prog.isFinite()) 0f else prog.coerceIn(0f, 1f)
+                                val currentTask = initialTask.copy(
+                                    serverLabel = srvDisplay,
+                                    progress = safeProg,
+                                    downloadedBytes = dlBytes,
+                                    totalBytes = totBytes,
+                                    speedFormatted = speedStr,
+                                    downloadedSegments = compSegs,
+                                    totalSegments = totSegs,
+                                    status = DownloadStatus.DOWNLOADING
+                                )
+                                _movieTasks.value = _movieTasks.value + (taskKey to currentTask)
+                            }
+                        )
+                        break
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        lastMirrorErr = e
+                        Log.w("DownloadManager", "Mirror ${mirrorIdx + 1}/${mirrorTargets.size} failed ($targetUrl): ${e.message}")
+                    }
+                }
+                val finalFile = downloadedFile ?: throw (lastMirrorErr ?: IllegalStateException("All mirrors failed"))
 
                 // Download all captions matching the user's chosen language(s) alongside the movie/episode
                 val downloadedSubtitles = try {
@@ -2864,7 +3133,21 @@ class DownloadManager(private val context: Context) {
                             val yr = year?.take(4)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
                             "$title$yr"
                         }
-                        val exported = DownloadExporter.export(context, finalFile, exportBaseName, exportTree, subFiles)
+                        val exported = DownloadExporter.export(
+                            context = context,
+                            originalFile = finalFile,
+                            displayName = exportBaseName,
+                            tree = exportTree,
+                            subtitleFiles = subFiles,
+                            onProgress = { copied, tot ->
+                                val pct = if (tot > 0L) ((copied * 100L) / tot).toInt().coerceIn(0, 100) else 0
+                                _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
+                                    progress = (copied.toFloat() / tot.coerceAtLeast(1L)).coerceIn(0f, 1f),
+                                    speedFormatted = "Saving to folder ($pct%)...",
+                                    status = DownloadStatus.DOWNLOADING
+                                ))
+                            }
+                        )
                         if (!exported.contentUri.isNullOrBlank() && DownloadExporter.isUriAccessible(context, exported.contentUri)) {
                             iJson.put("externalUri", exported.contentUri)
                             iJson.put("exportPath", exported.displayPath)
@@ -2889,6 +3172,7 @@ class DownloadManager(private val context: Context) {
                     speedFormatted = "Complete",
                     localFilePath = finalPlayablePath
                 ))
+                persistQueueState()
 
                 refreshDownloadedLists()
             }
@@ -2983,5 +3267,92 @@ class DownloadManager(private val context: Context) {
                 )
             }
         }
+    }
+
+    suspend fun resolveMovieDirectUrlForExternal(
+        movieId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+        title: String,
+        year: String?,
+        quality: String,
+        dubId: String?,
+        imdbId: String?,
+        serverId: String
+    ): Pair<String, Map<String, String>>? = withContext(Dispatchers.IO) {
+        val cleanDubId = if (serverId.equals("moviebox", ignoreCase = true)) {
+            DownloadAudioInspector.stripHlsAudioTokenForMovieBox(dubId)
+        } else null
+        val res = MovieRepository.fetchMovieStream(
+            id = movieId,
+            type = type,
+            season = season,
+            episode = episode,
+            title = title,
+            year = year,
+            dubId = cleanDubId,
+            serverId = serverId,
+            imdbId = imdbId
+        )
+        if (!res.success || res.streams.isEmpty()) return@withContext null
+        val picked = matchBestStreamForQuality(res.streams, quality) ?: res.streams.firstOrNull() ?: return@withContext null
+        val url = picked.downloadUrl?.takeIf { it.startsWith("http") }
+            ?: picked.streamUrl.takeIf { it.startsWith("http") }
+            ?: return@withContext null
+        val headers = picked.headers.takeIf { it.isNotEmpty() } ?: res.headers
+        url to headers
+    }
+
+    suspend fun resolveAnimeDirectUrlForExternal(
+        anime: Anime,
+        episode: Int,
+        provider: Provider,
+        quality: String,
+        audio: String
+    ): Pair<String, Map<String, String>>? = withContext(Dispatchers.IO) {
+        if (MovieRepository.isTmdbDirectServerId(provider.id)) {
+            val target = MovieRepository.resolveAnimeTmdbTarget(
+                anilistId = anime.id,
+                episode = episode,
+                title = anime.title,
+                year = anime.seasonYear,
+                format = anime.format
+            ) ?: return@withContext null
+            val resolvedDubId = if (provider.id.equals("moviebox", ignoreCase = true)) {
+                DownloadAudioInspector.stripHlsAudioTokenForMovieBox(audio)
+            } else null
+            val res = MovieRepository.fetchMovieStream(
+                id = target.tmdbId,
+                type = target.tmdbType,
+                season = target.season,
+                episode = target.episode,
+                title = anime.title,
+                year = anime.seasonYear?.toString(),
+                dubId = resolvedDubId,
+                serverId = provider.id,
+                imdbId = target.imdbId
+            )
+            if (!res.success || res.streams.isEmpty()) return@withContext null
+            val picked = matchBestStreamForQuality(res.streams, quality) ?: res.streams.firstOrNull() ?: return@withContext null
+            val url = picked.downloadUrl?.takeIf { it.startsWith("http") }
+                ?: picked.streamUrl.takeIf { it.startsWith("http") }
+                ?: return@withContext null
+            val headers = picked.headers.takeIf { it.isNotEmpty() } ?: res.headers
+            return@withContext url to headers
+        }
+
+        val isDub = audio.startsWith("DUB", ignoreCase = true) || audio.equals("dub", ignoreCase = true)
+        val direct = if (provider.isDirectStream) {
+            DirectStreamResolver.resolveDirectStream(
+                anilistId = anime.id,
+                episode = episode,
+                providerId = provider.id,
+                isDub = provider.isDub || isDub,
+                animeTitle = anime.title
+            )
+        } else null
+        val url = direct?.streamUrl?.takeIf { it.startsWith("http") } ?: return@withContext null
+        url to (direct.headers)
     }
 }

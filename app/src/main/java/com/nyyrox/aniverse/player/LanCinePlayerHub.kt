@@ -49,15 +49,15 @@ internal object LanCinePlayerHub {
       -webkit-font-smoothing: antialiased;
     }
     button, input, select { font-family: inherit; color: inherit; }
-    .app { max-width: 1320px; margin: 0 auto; padding: 14px 16px 48px; }
+    .app { max-width: 1380px; margin: 0 auto; padding: 20px 22px 64px; }
 
     /* Sleek Monochrome-Crimson LAN Topbar */
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
-      padding: 10px 14px; border-radius: 14px;
-      background: rgba(14, 14, 18, 0.78);
-      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      gap: 14px; flex-wrap: wrap; margin-bottom: 18px;
+      padding: 14px 18px; border-radius: 16px;
+      background: rgba(14, 14, 18, 0.84);
+      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
       border: 1px solid var(--border);
     }
     .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -67,10 +67,10 @@ internal object LanCinePlayerHub {
     }
     .brand-title { font-weight: 800; letter-spacing: 0.6px; font-size: 14.5px; }
     .brand-sub { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .nav-tabs { display: flex; gap: 4px; background: rgba(255,255,255,.04); padding: 3px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); }
+    .nav-tabs { display: flex; gap: 6px; background: rgba(255,255,255,.04); padding: 4px; border-radius: 12px; border: 1px solid rgba(255,255,255,.08); }
     .tab-btn {
-      border: 0; background: transparent; color: var(--muted); padding: 7px 14px;
-      border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; transition: background .15s, color .15s;
+      border: 0; background: transparent; color: var(--muted); padding: 8px 16px;
+      border-radius: 9px; font-weight: 700; font-size: 12.5px; cursor: pointer; transition: background .15s, color .15s;
     }
     .tab-btn:hover { color: #fff; }
     .tab-btn.active { background: #fff; color: #09090b; }
@@ -78,12 +78,12 @@ internal object LanCinePlayerHub {
     /* Exact CinePlayer.tsx (.zp) Stage */
     .zp {
       position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 78vh;
-      background: #000; border-radius: 14px; overflow: hidden;
-      border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(0,0,0,.72);
+      background: #000; border-radius: 18px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 28px 72px rgba(0,0,0,.78);
       container-type: size; isolation: isolate; color: #fff; user-select: none;
       --u: clamp(8px, min(2.4cqw, 4.2cqh), 14px);
-      --tap: clamp(28px, min(6.5cqw, 12cqh), 36px);
-      --bar: 86px;
+      --tap: clamp(32px, min(6.6cqw, 12cqh), 40px);
+      --bar: 92px;
     }
     .zp.zp-fs { max-height: none; border-radius: 0; border: 0; width: 100vw; height: 100dvh; }
     .zp-v {
@@ -118,44 +118,44 @@ internal object LanCinePlayerHub {
     /* Top Bar */
     .zp-top {
       position: relative; z-index: 2;
-      display: flex; align-items: flex-start; gap: 10px;
-      padding: 14px 16px 0; transform: translateY(-10px);
+      display: flex; align-items: flex-start; gap: 14px;
+      padding: 18px 20px 0; transform: translateY(-10px);
     }
     .zp-ti { flex: 1; min-width: 0; }
     .zp-ti h3 {
-      margin: 0; font-size: clamp(13px, 1.3vw, 17px); font-weight: 700;
+      margin: 0; font-size: clamp(14px, 1.4vw, 18px); font-weight: 700;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .zp-ti p {
-      margin: 3px 0 0; font-size: 12px; font-weight: 500; opacity: 0.78;
+      margin: 4px 0 0; font-size: 12.5px; font-weight: 500; opacity: 0.82;
       display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
     }
     .zp-spec {
-      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
-      background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.15); color: #fff;
+      font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+      background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.18); color: #fff;
     }
-    .zp-ac { display: flex; gap: 6px; flex: none; align-items: center; flex-wrap: wrap; }
+    .zp-ac { display: flex; gap: 8px; flex: none; align-items: center; flex-wrap: wrap; }
 
     /* CinePlayer minimal flat buttons & pills */
     .zp-b {
       all: unset; box-sizing: border-box; position: relative; display: inline-grid; place-items: center; flex: none;
-      width: var(--tap); height: var(--tap); border-radius: 7px; cursor: pointer;
-      color: #fff; opacity: .92; transition: opacity .15s, background .15s, transform .15s;
+      width: var(--tap); height: var(--tap); border-radius: 9px; cursor: pointer;
+      color: #fff; opacity: .94; transition: opacity .15s, background .15s, transform .15s;
     }
-    .zp-b:hover { background: rgba(255,255,255,.12); opacity: 1; }
+    .zp-b:hover { background: rgba(255,255,255,.14); opacity: 1; }
     .zp-b:active { transform: scale(.92); }
     .zp-b:disabled { opacity: .32; pointer-events: none; }
-    .zp-b svg { width: 18px; height: 18px; grid-area: 1/1; }
+    .zp-b svg { width: 19px; height: 19px; grid-area: 1/1; }
     .zp-b.on { color: var(--a); }
     .zp-b.pill {
-      width: auto; height: 32px; min-height: 32px; padding: 0 11px; gap: 6px;
-      grid-auto-flow: column; border-radius: 7px; font-size: 12px; font-weight: 600;
-      background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.1);
+      width: auto; height: 36px; min-height: 36px; padding: 0 13px; gap: 7px;
+      grid-auto-flow: column; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      background: rgba(18,18,24,.72); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(8px);
     }
-    .zp-b.pill:hover { background: rgba(255,255,255,.16); }
-    .zp-b.pill svg { width: 14px; height: 14px; }
+    .zp-b.pill:hover { background: rgba(255,255,255,.18); }
+    .zp-b.pill svg { width: 15px; height: 15px; }
     .zp-b em {
-      font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 4px;
+      font-style: normal; font-size: 10px; padding: 2px 6px; border-radius: 5px;
       background: var(--a); color: #fff; font-weight: 700;
     }
     .zp-t { font-size: 11px; font-weight: 800; letter-spacing: .02em; }
@@ -163,26 +163,26 @@ internal object LanCinePlayerHub {
     /* Center Controls */
     .zp-mid {
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-      gap: clamp(14px, 3vw, 28px); pointer-events: none;
+      gap: clamp(18px, 3.6vw, 34px); pointer-events: none;
     }
-    .zp-sd { width: 46px; height: 46px; border-radius: 50%; }
+    .zp-sd { width: 48px; height: 48px; border-radius: 50%; }
     .zp-sd svg { width: 22px; height: 22px; }
     .zp-n { grid-area: 1/1; font-size: 10px; font-weight: 800; margin-top: 2px; }
     .zp-hero {
-      width: clamp(54px, 7.5vw, 70px); height: clamp(54px, 7.5vw, 70px);
-      border-radius: 50%; background: rgba(0,0,0,.62); border: 1px solid rgba(255,255,255,.16);
+      width: clamp(58px, 7.8vw, 74px); height: clamp(58px, 7.8vw, 74px);
+      border-radius: 50%; background: rgba(0,0,0,.64); border: 1px solid rgba(255,255,255,.2);
       opacity: 1; position: relative;
     }
     .zp-hero:hover { background: rgba(229, 9, 20, 0.88); border-color: rgba(255,255,255,.35); }
     .zp-hero svg { width: 44%; height: 44%; }
-    .zp-pn { width: 40px; height: 40px; border-radius: 50%; }
+    .zp-pn { width: 42px; height: 42px; border-radius: 50%; }
 
     /* Bottom Bar + Seek */
     .zp-bot {
       position: relative; z-index: 2;
-      padding: 0 16px 10px; transform: translateY(10px);
+      padding: 0 20px 14px; transform: translateY(10px);
     }
-    .zp-sr { display: flex; align-items: center; gap: 10px; }
+    .zp-sr { display: flex; align-items: center; gap: 12px; }
     .zp-tm { min-width: 3.4em; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
     .zp-tm.r { text-align: right; opacity: .78; }
     .zp-seek {
@@ -207,7 +207,7 @@ internal object LanCinePlayerHub {
     }
     .zp-tip.on { opacity: 1; }
 
-    .zp-cr { display: flex; align-items: center; gap: 4px; margin-top: 2px; flex-wrap: wrap; }
+    .zp-cr { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
     .zp-flex { flex: 1; }
     .zp-vg { display: flex; align-items: center; gap: 6px; }
     .zp-vol {
@@ -261,6 +261,21 @@ internal object LanCinePlayerHub {
       pointer-events: none; display: none;
     }
     .zp-toast.on { display: block; }
+    .zp-aud-warn {
+      position: absolute; z-index: 34; left: 50%; top: 58px; transform: translateX(-50%);
+      display: none; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+      max-width: min(92%, 520px); padding: 7px 12px; border-radius: 999px;
+      background: rgba(20, 12, 16, 0.92); backdrop-filter: blur(16px);
+      border: 1px solid rgba(251, 113, 133, 0.45); color: #fecdd3; font-size: 11.5px; font-weight: 600;
+      box-shadow: 0 12px 32px rgba(0,0,0,.6);
+    }
+    .zp-aud-warn.on { display: flex; }
+    .zp-aud-warn button {
+      border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.12); color: #fff;
+      border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .zp-b.warn { border-color: rgba(251,113,133,.5) !important; color: #fda4af !important; }
+    .zp-badge.warn { border-color: rgba(251,113,133,.45); color: #fda4af; background: rgba(251,113,133,.14); }
     .zp-er {
       position: absolute; inset: 0; z-index: 40; display: none; flex-direction: column;
       align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px;
@@ -270,25 +285,25 @@ internal object LanCinePlayerHub {
 
     /* Frosted Glass Popups (exact CinePlayer.tsx .zp-pop match) */
     .zp-pop {
-      position: absolute; z-index: 32; right: 16px; bottom: 88px;
-      min-width: 210px; max-width: min(350px, 88vw); max-height: min(440px, 72cqh);
-      overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 12px;
-      background: rgba(11, 11, 15, 0.90); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
-      border: 1px solid rgba(255,255,255,.13); box-shadow: 0 18px 44px -8px rgba(0,0,0,.8);
+      position: absolute; z-index: 32; right: 20px; bottom: 98px;
+      min-width: 248px; max-width: min(370px, 90vw); max-height: min(460px, 74cqh);
+      overflow-y: auto; overscroll-behavior: contain; padding: 12px; border-radius: 14px;
+      background: rgba(11, 11, 15, 0.94); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255,255,255,.14); box-shadow: 0 20px 52px -8px rgba(0,0,0,.85);
       display: none; scrollbar-width: thin;
     }
     .zp-pop.on { display: block; }
-    .zp-pop.top-pop { top: 56px; bottom: auto; right: 16px; }
-    .zp-pop-cc { min-width: min(330px, 88vw); }
+    .zp-pop.top-pop { top: 64px; bottom: auto; right: 20px; }
+    .zp-pop-cc { min-width: min(340px, 90vw); }
     .zp-ph {
-      margin: 0; padding: 4px 8px 6px; font-size: 10px; font-weight: 700;
-      letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.55;
+      margin: 0; padding: 4px 10px 8px; font-size: 10.5px; font-weight: 700;
+      letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.62;
       display: flex; align-items: center; justify-content: space-between;
     }
     .zp-row {
-      all: unset; box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 10px;
-      border-radius: 9px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      cursor: pointer; font-size: 12.5px; font-weight: 500; color: rgba(255,255,255,.86);
+      all: unset; box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 12px;
+      border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      cursor: pointer; font-size: 13px; font-weight: 500; color: rgba(255,255,255,.88);
       transition: background .15s, color .15s;
     }
     .zp-row:hover { background: rgba(255,255,255,.07); color: #fff; }
@@ -340,44 +355,44 @@ internal object LanCinePlayerHub {
 
     /* Quick Server Strip & Catalog UI (Sleek Monochrome Obsidian Card Design) */
     .panel {
-      margin-top: 14px; background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 14px 16px;
+      margin-top: 18px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px 20px;
     }
     .panel-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
     }
     .panel-title { font-size: 11px; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase; color: var(--muted); }
-    .srv-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+    .srv-grid { display: flex; flex-wrap: wrap; gap: 10px; }
     .srv-chip {
-      border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: var(--text);
-      border-radius: 10px; padding: 7px 11px; cursor: pointer; text-align: left; transition: border-color .15s, background .15s;
+      border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: var(--text);
+      border-radius: 12px; padding: 9px 14px; cursor: pointer; text-align: left; transition: border-color .15s, background .15s;
     }
     .srv-chip:hover { border-color: rgba(255,255,255,.32); }
     .srv-chip.active { background: rgba(229,9,20,.16); border-color: var(--a); }
-    .srv-chip-name { font-size: 12px; font-weight: 700; }
-    .srv-chip-tags { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .srv-chip-name { font-size: 12.5px; font-weight: 700; }
+    .srv-chip-tags { font-size: 10.5px; color: var(--muted); margin-top: 3px; }
 
-    .search-row { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .search-row { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
     .search-input {
-      flex: 1; min-width: 200px; background: rgba(255,255,255,.05); color: #fff;
-      border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; outline: none;
+      flex: 1; min-width: 220px; background: rgba(255,255,255,.05); color: #fff;
+      border: 1px solid var(--border); border-radius: 12px; padding: 11px 16px; font-size: 13.5px; outline: none;
     }
     .primary-btn {
-      border: 0; background: #fff; color: #09090b; border-radius: 10px;
-      padding: 9px 16px; font-weight: 800; font-size: 12.5px; cursor: pointer;
+      border: 0; background: #fff; color: #09090b; border-radius: 12px;
+      padding: 10px 18px; font-weight: 800; font-size: 12.5px; cursor: pointer;
     }
     .ghost-btn {
       border: 1px solid var(--border); background: rgba(255,255,255,.06); color: #fff;
-      border-radius: 9px; padding: 7px 12px; font-weight: 600; font-size: 12px; cursor: pointer; text-decoration: none;
+      border-radius: 10px; padding: 8px 14px; font-weight: 600; font-size: 12px; cursor: pointer; text-decoration: none;
     }
-    .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 12px; }
+    .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(154px, 1fr)); gap: 16px; }
     .media-card {
-      background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.08);
-      border-radius: 11px; overflow: hidden; cursor: pointer; transition: transform .15s, border-color .15s;
+      background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.09);
+      border-radius: 13px; overflow: hidden; cursor: pointer; transition: transform .15s, border-color .15s;
     }
     .media-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.35); }
     .media-poster { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; background: #0c0c10; }
-    .media-info { padding: 8px; }
+    .media-info { padding: 10px 12px; }
     .media-name { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .media-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
     .ep-grid { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; margin-top: 8px; }
@@ -417,6 +432,12 @@ internal object LanCinePlayerHub {
     <div class="zp-fb r" id="fbRight"><span>+10s</span></div>
     <div class="zp-hold" id="holdPill">2x Speed</div>
     <div class="zp-toast" id="zpToast"></div>
+    <div class="zp-aud-warn" id="audWarnBanner">
+      <span id="audWarnText">Audio format unsupported in browser</span>
+      <button onclick="openSheet('set','audio')">Audio</button>
+      <button onclick="copyActiveDirectUrl()">Copy VLC Link</button>
+      <button onclick="state.audioDismissed=true;document.getElementById('audWarnBanner').classList.remove('on')" style="padding:2px 7px;">×</button>
+    </div>
     <div class="zp-spn" id="zpSpin"></div>
 
     <div class="zp-sub"><span id="subText" style="font-size:18px;background:rgba(8,8,10,0.65);color:#fff;"></span></div>
@@ -598,6 +619,14 @@ internal object LanCinePlayerHub {
     activeStreamUrl: '',
     embedUrl: '',
     audioTracks: [],
+    audioMode: 'orig',
+    audioUnsupported: false,
+    audioUnsupportedReason: '',
+    audioDismissed: false,
+    audioCtx: null,
+    audioGain: null,
+    audioSrcNode: null,
+    audioCheckTimer: null,
     dubsList: [],
     selectedDub: '',
     servers: [],
@@ -610,6 +639,7 @@ internal object LanCinePlayerHub {
     vfx: { preset: 'off', brightness: 100, contrast: 100, saturation: 100 },
     speed: 1,
     idleTimer: null,
+    uiHover: false,
     activePop: null,
     sheetTab: 'video',
     streamSpecText: ''
@@ -678,12 +708,21 @@ internal object LanCinePlayerHub {
   function bumpHud() {
     stage.classList.add('show');
     clearTimeout(state.idleTimer);
-    if (!vid.paused && !state.activePop) {
-      state.idleTimer = setTimeout(function() { stage.classList.remove('show'); }, 3200);
+    var sheetOpen = document.getElementById('zpSheetWrap').classList.contains('on');
+    if (!vid.paused && !state.activePop && !state.uiHover && !sheetOpen) {
+      state.idleTimer = setTimeout(function() {
+        var stillClosed = !state.activePop && !state.uiHover && !document.getElementById('zpSheetWrap').classList.contains('on');
+        if (!vid.paused && stillClosed) stage.classList.remove('show');
+      }, 6500);
     }
   }
   stage.addEventListener('mousemove', bumpHud);
+  stage.addEventListener('pointermove', bumpHud);
   stage.addEventListener('touchstart', bumpHud, { passive: true });
+  var uiChromeEl = document.getElementById('zpUi');
+  uiChromeEl.addEventListener('mouseenter', function() { state.uiHover = true; clearTimeout(state.idleTimer); });
+  uiChromeEl.addEventListener('mouseleave', function() { state.uiHover = false; bumpHud(); });
+  uiChromeEl.addEventListener('touchstart', function() { bumpHud(); }, { passive: true });
 
   var tapTimer = null;
   function onSurfaceTap(e) {
@@ -931,6 +970,144 @@ internal object LanCinePlayerHub {
     vid.style.filter = flt;
   }
 
+  function isAudioCodecSupported(codecStr, labelHint) {
+    var raw = String((codecStr || '') + ' ' + (labelHint || '')).toLowerCase();
+    var hasMs = typeof window.MediaSource !== 'undefined' && typeof MediaSource.isTypeSupported === 'function';
+    function canMime(mime) {
+      try {
+        if (hasMs && MediaSource.isTypeSupported(mime)) return true;
+        var res = vid.canPlayType(mime);
+        return res === 'probably' || res === 'maybe';
+      } catch (e) { return false; }
+    }
+    if (/(ec-3|eac3|e-ac-3|dd\+|ddp)/.test(raw)) return canMime('audio/mp4; codecs="ec-3"');
+    if (/(ac-3|\bac3\b|dolby digital(?! plus))/.test(raw)) return canMime('audio/mp4; codecs="ac-3"');
+    if (/(\bdts\b|dtsc|dts-hd|dtsx)/.test(raw)) return canMime('audio/mp4; codecs="dtsc"');
+    if (/(truehd|mlp\b|atmos)/.test(raw)) return canMime('audio/mp4; codecs="mlpa"');
+    if (codecStr && String(codecStr).trim()) {
+      return canMime('audio/mp4; codecs="' + String(codecStr).trim() + '"') || canMime('audio/webm; codecs="' + String(codecStr).trim() + '"');
+    }
+    return true;
+  }
+
+  function detectAudioSupportAndWarn(forceReason) {
+    var unsupportedReason = forceReason || '';
+    if (!unsupportedReason && state.hls && state.audioTracks.length && state.hls.audioTrack >= 0) {
+      var actTr = state.audioTracks[state.hls.audioTrack];
+      if (actTr && !isAudioCodecSupported(actTr.audioCodec, actTr.name)) {
+        unsupportedReason = 'Selected HLS track (' + (actTr.audioCodec || actTr.name || 'surround') + ') is not supported by this browser';
+      }
+    }
+    if (!unsupportedReason) {
+      var activeHint = (state.streamSpecText || '') + ' ' + (state.activeStreamUrl || '');
+      if (/(ec-3|eac3|e-ac-3|dd\+|ddp|ac-3|\bac3\b|\bdts\b|truehd|atmos)/i.test(activeHint) && !isAudioCodecSupported('', activeHint)) {
+        unsupportedReason = 'Audio codec in this stream (E-AC-3 / AC-3 / DTS / TrueHD) is unsupported in browser';
+      }
+    }
+    state.audioUnsupported = !!unsupportedReason;
+    state.audioUnsupportedReason = unsupportedReason;
+    var warnEl = document.getElementById('audWarnBanner');
+    var warnTxt = document.getElementById('audWarnText');
+    if (unsupportedReason && !state.audioDismissed) {
+      warnTxt.textContent = unsupportedReason;
+      warnEl.classList.add('on');
+    } else {
+      warnEl.classList.remove('on');
+    }
+    updateQualityAndAudioPills();
+  }
+
+  function startRuntimeAudioProbe() {
+    clearTimeout(state.audioCheckTimer);
+    state.audioCheckTimer = setTimeout(function() {
+      if (!state.activeStreamUrl || vid.paused || vid.muted) return;
+      var silentChrome = (typeof vid.webkitAudioDecodedByteCount === 'number' && vid.currentTime > 1.8 && vid.webkitAudioDecodedByteCount === 0);
+      var noMozAudio = (typeof vid.mozHasAudio === 'boolean' && vid.mozHasAudio === false && vid.currentTime > 1.8);
+      if (silentChrome || noMozAudio) {
+        detectAudioSupportAndWarn('No playable audio decoded in browser (switch track or copy URL for VLC)');
+      }
+    }, 2600);
+  }
+
+  function copyActiveDirectUrl() {
+    var target = state.activeStreamUrl || '';
+    if (!target) { flashToast('No active stream URL'); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(target).then(function(){ flashToast('Stream URL copied for VLC / MX Player'); });
+    } else {
+      window.prompt('Copy Stream URL for VLC / MX Player:', target);
+    }
+  }
+
+  function ensureAudioGraph() {
+    if (state.audioSrcNode) return true;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      var ctx = new AC();
+      var src = ctx.createMediaElementSource(vid);
+      var gain = ctx.createGain();
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      state.audioCtx = ctx;
+      state.audioSrcNode = src;
+      state.audioGain = gain;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setAudioMode(mode) {
+    state.audioMode = mode || 'orig';
+    if (mode !== 'orig') {
+      if (!ensureAudioGraph()) {
+        flashToast('Browser blocked Web Audio processing for this external mirror');
+        updateQualityAndAudioPills();
+        return;
+      }
+      if (state.audioCtx && state.audioCtx.state === 'suspended') {
+        state.audioCtx.resume().catch(function(){});
+      }
+      var dest = state.audioCtx.destination;
+      try {
+        if (mode === 'mono') {
+          dest.channelCountMode = 'explicit';
+          dest.channelCount = 1;
+          state.audioGain.gain.value = 1.2;
+        } else if (mode === 'stereo') {
+          dest.channelCountMode = 'explicit';
+          dest.channelCount = Math.min(dest.maxChannelCount || 2, 2);
+          state.audioGain.gain.value = 1.08;
+        } else if (mode === 'boost') {
+          dest.channelCountMode = 'explicit';
+          dest.channelCount = Math.min(dest.maxChannelCount || 2, 2);
+          state.audioGain.gain.value = 1.85;
+        }
+      } catch (e) {}
+    } else if (state.audioCtx && state.audioGain) {
+      try {
+        state.audioCtx.destination.channelCount = Math.min(state.audioCtx.destination.maxChannelCount || 2, 6);
+        state.audioGain.gain.value = 1.0;
+      } catch (e) {}
+    }
+    var labels = { orig: 'Original Channels', stereo: 'Stereo 2.0 Downmix', boost: 'Voice Boost (+6dB)', mono: 'Mono 1.0' };
+    flashToast('Audio: ' + (labels[state.audioMode] || mode));
+    updateQualityAndAudioPills();
+  }
+
+  function getBrowserNativeAudioTracks() {
+    try {
+      return vid.audioTracks ? Array.prototype.slice.call(vid.audioTracks) : [];
+    } catch (e) { return []; }
+  }
+
+  function selectNativeAudioTrack(idx) {
+    var list = getBrowserNativeAudioTracks();
+    for (var i = 0; i < list.length; i++) list[i].enabled = (i === idx);
+    detectAudioSupportAndWarn('');
+  }
+
   function destroyHls() {
     if (state.hls) { try { state.hls.destroy(); } catch (e) {} state.hls = null; }
   }
@@ -939,6 +1116,16 @@ internal object LanCinePlayerHub {
     stage.classList.remove('is-embed');
     embedFrame.src = 'about:blank';
     state.activeStreamUrl = url;
+    state.audioUnsupported = false;
+    state.audioUnsupportedReason = '';
+    state.audioDismissed = false;
+    clearTimeout(state.audioCheckTimer);
+    document.getElementById('audWarnBanner').classList.remove('on');
+    if (url.indexOf(window.location.origin) === 0 || url.charAt(0) === '/') {
+      vid.crossOrigin = 'anonymous';
+    } else {
+      vid.removeAttribute('crossorigin');
+    }
     var dl = document.getElementById('btnDirectLink');
     dl.href = url;
     dl.style.display = url ? 'inline-grid' : 'none';
@@ -952,12 +1139,17 @@ internal object LanCinePlayerHub {
       h.on(Hls.Events.MANIFEST_PARSED, function() {
         state.hlsLevels = h.levels || [];
         state.audioTracks = h.audioTracks || [];
+        detectAudioSupportAndWarn('');
         updateQualityAndAudioPills();
         vid.play().catch(function(){});
       });
       h.on(Hls.Events.AUDIO_TRACKS_UPDATED, function(_e, d) {
         state.audioTracks = d.audioTracks || [];
+        detectAudioSupportAndWarn('');
         updateQualityAndAudioPills();
+      });
+      h.on(Hls.Events.AUDIO_TRACK_SWITCHED, function() {
+        detectAudioSupportAndWarn('');
       });
       h.on(Hls.Events.ERROR, function(_e, d) {
         if (d.fatal) {
@@ -977,6 +1169,11 @@ internal object LanCinePlayerHub {
       state.audioTracks = [];
       updateQualityAndAudioPills();
       vid.src = url;
+      vid.addEventListener('loadedmetadata', function onMetaAudioCheck() {
+        vid.removeEventListener('loadedmetadata', onMetaAudioCheck);
+        detectAudioSupportAndWarn('');
+        startRuntimeAudioProbe();
+      });
       if (resumeAtSec > 2) {
         vid.addEventListener('loadedmetadata', function seekOnce() {
           vid.removeEventListener('loadedmetadata', seekOnce);
@@ -985,6 +1182,8 @@ internal object LanCinePlayerHub {
       }
       vid.play().catch(function(){});
     }
+    startRuntimeAudioProbe();
+    detectAudioSupportAndWarn('');
     applyVideoTransform();
   }
 
@@ -1013,8 +1212,12 @@ internal object LanCinePlayerHub {
     } else {
       qBtn.textContent = 'Auto';
     }
-    var hasAud = state.audioTracks.length > 1 || state.dubsList.length > 1;
-    aBtn.style.display = hasAud ? 'inline-grid' : 'none';
+    var nativeTracks = getBrowserNativeAudioTracks();
+    var hasStream = !!state.activeStreamUrl || state.audioTracks.length > 0 || nativeTracks.length > 0 || state.dubsList.length > 0;
+    aBtn.style.display = hasStream ? 'inline-grid' : 'none';
+    aBtn.classList.toggle('warn', !!state.audioUnsupported);
+    var modeShort = { orig: '', stereo: ' · 2.0', boost: ' · Boost', mono: ' · Mono' }[state.audioMode] || '';
+    aBtn.textContent = state.audioUnsupported ? 'Audio · Unsupported' : ('Audio' + modeShort);
   }
 
   /* ── CinePlayer.tsx Popups (spd / q / aud / srv / cc) ── */
@@ -1023,6 +1226,7 @@ internal object LanCinePlayerHub {
       document.getElementById(id).classList.remove('on');
     });
     state.activePop = null;
+    bumpHud();
   }
   function togglePop(name, e) {
     if (e) e.stopPropagation();
@@ -1066,19 +1270,54 @@ internal object LanCinePlayerHub {
       boxQ.innerHTML = hq;
     } else if (name === 'aud') {
       var boxA = document.getElementById('popAud');
-      var ha = '<div class="zp-ph">Audio &amp; Dubs</div>';
+      var ha = '<div class="zp-ph"><span>Audio, Channels &amp; Dubs</span><button class="ghost-btn" style="padding:3px 8px;font-size:11px;" onclick="closePop();openSheet(\'set\',\'audio\')">Settings</button></div>';
+      if (state.audioUnsupported) {
+        ha += '<div style="padding:8px 10px;border-radius:9px;background:rgba(251,113,133,.12);border:1px solid rgba(251,113,133,.35);margin-bottom:6px;font-size:11.5px;color:#fecdd3;">' + escHtml(state.audioUnsupportedReason || 'Audio format not supported in browser') + '</div>';
+      }
+      ha += '<div class="zp-sec" style="margin-top:4px;">Audio Channel Mode</div><div class="zp-pg" style="margin-bottom:6px;">';
+      [['orig','Original'],['stereo','Stereo 2.0'],['boost','Boost +6dB'],['mono','Mono']].forEach(function(md) {
+        ha += '<button class="zp-pi' + (state.audioMode === md[0] ? ' on' : '') + '" onclick="setAudioMode(\'' + md[0] + '\');renderPop(\'aud\')">' + md[1] + '</button>';
+      });
+      ha += '</div>';
       if (state.audioTracks.length) {
+        ha += '<div class="zp-sec">HLS Audio Tracks (' + state.audioTracks.length + ')</div>';
         for (var i2 = 0; i2 < state.audioTracks.length; i2++) {
           var t = state.audioTracks[i2];
           var onA = state.hls && state.hls.audioTrack === i2;
-          ha += '<button class="zp-row' + (onA ? ' on' : '') + '" onclick="if(state.hls)state.hls.audioTrack=' + i2 + ';closePop()"><span>' + escHtml(t.name || t.lang || 'Track ' + (i2 + 1)) + '</span>' + (onA ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+          var supported = isAudioCodecSupported(t.audioCodec, t.name);
+          var badge = !supported ? '<span class="zp-badge warn">Unsupported</span>' : (t.audioCodec ? '<span class="zp-badge">' + escHtml(t.audioCodec) + '</span>' : '');
+          ha += '<button class="zp-row' + (onA ? ' on' : '') + '" onclick="if(state.hls){state.hls.audioTrack=' + i2 + ';detectAudioSupportAndWarn(\'\');}closePop()"><span><span>' + escHtml(t.name || t.lang || 'Track ' + (i2 + 1)) + '</span> ' + badge + '</span>' + (onA ? '<span class="zp-chk">✓</span>' : '') + '</button>';
         }
       }
+      var nativeAuds = getBrowserNativeAudioTracks();
+      if (nativeAuds.length) {
+        ha += '<div class="zp-sec">Video Audio Tracks (' + nativeAuds.length + ')</div>';
+        for (var ni = 0; ni < nativeAuds.length; ni++) {
+          var nt = nativeAuds[ni];
+          var onN = !!nt.enabled;
+          var nLabel = nt.label || nt.language || ('Audio Track ' + (ni + 1));
+          ha += '<button class="zp-row' + (onN ? ' on' : '') + '" onclick="selectNativeAudioTrack(' + ni + ');closePop()"><span>' + escHtml(nLabel) + '</span>' + (onN ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+        }
+      } else if (state.activeStreamUrl && state.activeStreamUrl.indexOf('.mkv') !== -1 && !state.audioTracks.length) {
+        ha += '<div style="padding:6px 4px;font-size:11px;color:var(--muted);">MKV multi-track switching requires VLC / MX Player or switching to an MP4/HLS mirror below.</div>';
+      }
       if (state.dubsList.length) {
+        ha += '<div class="zp-sec">Languages &amp; Dubs</div>';
         for (var d = 0; d < state.dubsList.length; d++) {
           var dub = state.dubsList[d];
           var onD = dub.selected || dub.id === state.selectedDub;
           ha += '<button class="zp-row' + (onD ? ' on' : '') + '" onclick="pickDubIdx(' + d + ');closePop()"><span>' + escHtml(dub.label) + '</span>' + (onD ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+        }
+      }
+      if (state.streamsList.length > 1) {
+        ha += '<div class="zp-sec">Alternate Quality / Format Mirrors</div>';
+        for (var sm = 0; sm < state.streamsList.length; sm++) {
+          var stM = state.streamsList[sm];
+          var suM = sameOriginUrl(stM.proxiedUrl || stM.url);
+          var onM = suM === state.activeStreamUrl;
+          var mCodecOk = isAudioCodecSupported('', stM.quality || '');
+          var mBadge = !mCodecOk ? '<span class="zp-badge warn">Unsupported Audio</span>' : '';
+          ha += '<button class="zp-row' + (onM ? ' on' : '') + '" onclick="pickStreamIdx(' + sm + ');closePop()"><span><span>' + escHtml(stM.quality || 'Stream ' + (sm + 1)) + '</span> ' + mBadge + '</span>' + (onM ? '<span class="zp-chk">✓</span>' : '') + '</button>';
         }
       }
       boxA.innerHTML = ha;
@@ -1171,7 +1410,10 @@ internal object LanCinePlayerHub {
     renderSheetBody(kind);
     wrap.classList.add('on');
   }
-  function closeSheet() { document.getElementById('zpSheetWrap').classList.remove('on'); }
+  function closeSheet() {
+    document.getElementById('zpSheetWrap').classList.remove('on');
+    bumpHud();
+  }
   function renderSheetBody(kind) {
     var body = document.getElementById('zpSheetBody');
     if (kind === 'eps' && state.media) {
@@ -1201,7 +1443,7 @@ internal object LanCinePlayerHub {
 
     var t = state.sheetTab || 'video';
     var hs = '<div class="zp-tabs">';
-    [['video','Video'],['picture','Picture'],['subs','Captions'],['info','Video Info']].forEach(function(pair) {
+    [['video','Video'],['audio','Audio'],['picture','Picture'],['subs','Captions'],['info','Video Info']].forEach(function(pair) {
       hs += '<button class="zp-tab' + (t === pair[0] ? ' on' : '') + '" onclick="state.sheetTab=\'' + pair[0] + '\';renderSheetBody(\'set\')">' + pair[1] + '</button>';
     });
     hs += '</div>';
@@ -1213,6 +1455,45 @@ internal object LanCinePlayerHub {
       });
       hs += '</div><div class="zp-sec">Zoom (' + state.zoom + '%)</div><input type="range" min="100" max="150" step="5" value="' + state.zoom + '" oninput="state.zoom=+this.value;applyVideoTransform();renderSheetBody(\'set\')" />';
       hs += '<button class="zp-row' + (state.flip ? ' on' : '') + '" onclick="state.flip=!state.flip;applyVideoTransform();renderSheetBody(\'set\')"><span>Mirror Video</span><span>' + (state.flip ? 'ON' : 'OFF') + '</span></button>';
+    } else if (t === 'audio') {
+      if (state.audioUnsupported) {
+        hs += '<div style="padding:10px;border-radius:10px;background:rgba(251,113,133,.12);border:1px solid rgba(251,113,133,.4);color:#fecdd3;font-size:12px;">' + escHtml(state.audioUnsupportedReason || 'Audio format unsupported in this browser.') + '<div style="margin-top:8px;display:flex;gap:8px;"><button class="zp-pi" onclick="copyActiveDirectUrl()">Copy Stream URL (VLC / MX)</button></div></div>';
+      }
+      hs += '<div class="zp-sec">Channel &amp; Output Mode</div><div class="zp-pg">';
+      [['orig','Original'],['stereo','Stereo 2.0'],['boost','Boost +6dB'],['mono','Mono 1.0']].forEach(function(md) {
+        hs += '<button class="zp-pi' + (state.audioMode === md[0] ? ' on' : '') + '" onclick="setAudioMode(\'' + md[0] + '\');renderSheetBody(\'set\')">' + md[1] + '</button>';
+      });
+      hs += '</div>';
+      if (state.audioTracks.length) {
+        hs += '<div class="zp-sec">HLS Audio Tracks (' + state.audioTracks.length + ')</div>';
+        for (var ai = 0; ai < state.audioTracks.length; ai++) {
+          var atr = state.audioTracks[ai];
+          var aOn = state.hls && state.hls.audioTrack === ai;
+          var aOk = isAudioCodecSupported(atr.audioCodec, atr.name);
+          var aBdg = !aOk ? '<span class="zp-badge warn">Unsupported</span>' : (atr.audioCodec ? '<span class="zp-badge">' + escHtml(atr.audioCodec) + '</span>' : '');
+          hs += '<button class="zp-row' + (aOn ? ' on' : '') + '" onclick="if(state.hls){state.hls.audioTrack=' + ai + ';detectAudioSupportAndWarn(\'\');}renderSheetBody(\'set\')"><span><span>' + escHtml(atr.name || atr.lang || 'Track ' + (ai + 1)) + '</span> ' + aBdg + '</span>' + (aOn ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+        }
+      }
+      var natAud = getBrowserNativeAudioTracks();
+      if (natAud.length) {
+        hs += '<div class="zp-sec">Container Audio Tracks (' + natAud.length + ')</div>';
+        for (var nai = 0; nai < natAud.length; nai++) {
+          var natTr = natAud[nai];
+          var natOn = !!natTr.enabled;
+          hs += '<button class="zp-row' + (natOn ? ' on' : '') + '" onclick="selectNativeAudioTrack(' + nai + ');renderSheetBody(\'set\')"><span>' + escHtml(natTr.label || natTr.language || 'Track ' + (nai + 1)) + '</span>' + (natOn ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+        }
+      }
+      if (state.dubsList.length) {
+        hs += '<div class="zp-sec">Server Audio / Dubs</div>';
+        for (var di = 0; di < state.dubsList.length; di++) {
+          var dItem = state.dubsList[di];
+          var dOn = dItem.selected || dItem.id === state.selectedDub;
+          hs += '<button class="zp-row' + (dOn ? ' on' : '') + '" onclick="pickDubIdx(' + di + ');closeSheet()"><span>' + escHtml(dItem.label) + '</span>' + (dOn ? '<span class="zp-chk">✓</span>' : '') + '</button>';
+        }
+      }
+      if (!state.audioTracks.length && !natAud.length && !state.dubsList.length) {
+        hs += '<div style="font-size:11.5px;color:var(--muted);padding:4px 2px;">Browser exposed 1 default audio track. Use Stereo 2.0 / Boost above, or switch mirror in Quality if MKV audio is silent.</div>';
+      }
     } else if (t === 'picture') {
       hs += '<div class="zp-sec">Visual Shaders</div><div class="zp-pg">';
       [['off','Default'],['vibrant','Vibrance'],['cinema','Cinema HDR'],['sharp','Crisp'],['warm','Warm']].forEach(function(p) {

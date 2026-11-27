@@ -3518,6 +3518,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    fun retryAllFailedDownloads() {
+
+        downloadManager.retryAllFailed()
+
+    }
+
+    fun clearFailedDownloads() {
+
+        downloadManager.clearFailedTasks()
+
+    }
+
+    fun cancelAllDownloads() {
+
+        downloadManager.cancelAll()
+
+    }
+
     fun deleteDownloadedAnimeWithProgress(animeId: Int, onProgress: ((Int, Int) -> Unit)? = null) {
 
         downloadManager.deleteDownloadedAnimeWithProgress(animeId, onProgress)

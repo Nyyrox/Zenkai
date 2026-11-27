@@ -4,9 +4,12 @@ import androidx.media3.common.MimeTypes
 import com.nyyrox.aniverse.data.config.ExtensionKind
 import com.nyyrox.aniverse.data.config.ZenkaiJsEngine
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
+import com.nyyrox.aniverse.data.download.AnimeStreamDownloader
 import com.nyyrox.aniverse.data.download.DownloadAudioInspector
 import com.nyyrox.aniverse.data.download.DownloadExporter
 import com.nyyrox.aniverse.data.download.DownloadManager
+import com.nyyrox.aniverse.data.download.DownloadSettings
+import com.nyyrox.aniverse.data.download.ExternalDownloaderMode
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
@@ -966,5 +969,43 @@ class ExtractorAndServerUnitTest {
         assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("V1.7.5-BETA.1", "1.7.5-beta.1"))
         assertFalse(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.matchesVersionTag("v1.7.4", "1.7.5-beta.1"))
         assertTrue(com.nyyrox.aniverse.data.update.GithubReleaseExtractor.isBetaVersionTag("v1.7.5-beta.1"))
+    }
+
+    @Test
+    fun `beta3 download range helpers chunk boundaries and empty-stream guard`() {
+        assertEquals(1048576L, AnimeStreamDownloader.parseContentRangeTotal("bytes 0-0/1048576"))
+        assertNull(AnimeStreamDownloader.parseContentRangeTotal("bytes 0-10/*"))
+        assertNull(AnimeStreamDownloader.parseContentRangeTotal(null))
+
+        val single = AnimeStreamDownloader.computeChunkRanges(1000L, 1)
+        assertEquals(listOf(0L..999L), single)
+
+        val four = AnimeStreamDownloader.computeChunkRanges(1003L, 4)
+        assertEquals(4, four.size)
+        assertEquals(0L, four.first().first)
+        assertEquals(1002L, four.last().last)
+        for (i in 0 until four.size - 1) {
+            assertEquals(four[i].last + 1L, four[i + 1].first)
+        }
+
+        val emptyOpts = buildMovieQualityOptions(emptyList(), null)
+        assertTrue(emptyOpts.isEmpty())
+
+        val defaults = DownloadSettings()
+        assertEquals(4, defaults.directThreadCount)
+        assertEquals(ExternalDownloaderMode.BUILTIN, defaults.externalDownloaderMode)
+    }
+
+    @Test
+    fun `lan cineplayer exposes audio modes and unsupported codec notice`() {
+        val html = LanCinePlayerHub.buildHtml(
+            "http://192.168.1.10:8765",
+            ProxyServerStats(port = 8765, lanUrl = "http://192.168.1.10:8765"),
+            "null"
+        )
+        assertTrue(html.contains("audWarnBanner"))
+        assertTrue(html.contains("setAudioMode"))
+        assertTrue(html.contains("isAudioCodecSupported"))
+        assertTrue(html.contains("6500"))
     }
 }

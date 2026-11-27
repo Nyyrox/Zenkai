@@ -83,6 +83,18 @@ fun CastAndProxySheet(
         ZenkaiCastManager.startDiscovery(context)
     }
 
+    LaunchedEffect(proxyStats.wifiProxyEnabled, proxyStats.lanUrl) {
+        if (proxyStats.wifiProxyEnabled) {
+            StreamProxyServer.refreshStats()
+            if (proxyStats.lanUrl == null) {
+                while (proxyStats.wifiProxyEnabled && proxyStats.lanUrl == null) {
+                    kotlinx.coroutines.delay(2000L)
+                    StreamProxyServer.refreshStats()
+                }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             ZenkaiCastManager.stopActiveDiscovery()
@@ -120,9 +132,9 @@ fun CastAndProxySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header
             Row(
@@ -461,7 +473,11 @@ fun CastAndProxySheet(
                             Column {
                                 Text("Share on Local Wi-Fi", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = "Bind 0.0.0.0:${proxyStats.port} for TVs, PCs, phones & zenkai.cfd",
+                                    text = if (proxyStats.lanUrl != null) {
+                                        "Active on ${proxyStats.lanUrl} for TVs, PCs & browsers"
+                                    } else {
+                                        "Exposes port ${proxyStats.port} on local Wi-Fi or Hotspot"
+                                    },
                                     color = CastMonoMuted,
                                     fontSize = 11.5.sp
                                 )
@@ -522,10 +538,12 @@ fun CastAndProxySheet(
                         }
                     }
 
-                    // LAN Bridge URL Box (+ all reachable Wi-Fi / Hotspot URLs)
+                    // LAN Bridge URL Box (+ all reachable Wi-Fi / Hotspot URLs + fallback refresh when enabled)
                     val urls = proxyStats.allLanUrls.ifEmpty { listOfNotNull(proxyStats.lanUrl) }
-                    if (urls.isNotEmpty()) {
-                        val hubUrl = urls.first()
+                    if (proxyStats.wifiProxyEnabled) {
+                        val localFallbackUrl = "http://127.0.0.1:${proxyStats.port}"
+                        val primaryDisplayUrls = if (urls.isNotEmpty()) urls else listOf(localFallbackUrl)
+                        val hubUrl = primaryDisplayUrls.first()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -535,20 +553,47 @@ fun CastAndProxySheet(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "WI-FI CINEMA HUB URL",
-                                color = CastMonoMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            )
-                            urls.forEach { candidate ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (urls.isNotEmpty()) "WI-FI CINEMA HUB URL" else "LOCAL HUB URL (NO WI-FI LAN IP)",
+                                    color = CastMonoMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { StreamProxyServer.refreshStats() }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh IP", tint = CastMonoSilver, modifier = Modifier.size(12.dp))
+                                    Text("Refresh IP", color = CastMonoSilver, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (urls.isEmpty()) {
+                                Text(
+                                    text = "Connect to Wi-Fi or turn on Hotspot so TVs, PCs and other phones can reach this URL. Using loopback for this device until LAN IP is ready.",
+                                    color = CastMonoMuted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                            primaryDisplayUrls.forEach { candidate ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0x0DFFFFFF))
+                                        .border(0.8.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
                                         .clickable { copyToClipboard(context, "Zenkai Wi-Fi Proxy URL", candidate) }
-                                        .padding(vertical = 2.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -561,7 +606,8 @@ fun CastAndProxySheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Icon(Icons.Default.ContentCopy, null, tint = CastMonoMuted, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.Default.ContentCopy, null, tint = CastMonoSilver, modifier = Modifier.size(14.dp))
                                 }
                             }
                             Row(

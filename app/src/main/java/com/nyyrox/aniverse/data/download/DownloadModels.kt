@@ -34,7 +34,9 @@ data class AnimeDownloadTask(
     val status: DownloadStatus = DownloadStatus.IDLE,
     val progress: Float = 0f,
     val error: String? = null,
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    val subtitleLanguages: Set<String>? = null,
+    val exportTreeUri: String? = null
 )
 
 data class MovieDownloadTask(
@@ -48,6 +50,13 @@ data class MovieDownloadTask(
     val episodeTitle: String? = null,
     val quality: String = "Auto HD",
     val dubId: String? = null,
+    val serverId: String = "moviebox",
+    val serverLabel: String = "MovieBox",
+    val subtitleLanguages: Set<String>? = null,
+    val exportTreeUri: String? = null,
+    val overview: String? = null,
+    val year: String? = null,
+    val imdbId: String? = null,
     val totalSegments: Int = 0,
     val downloadedSegments: Int = 0,
     val downloadedBytes: Long = 0L,

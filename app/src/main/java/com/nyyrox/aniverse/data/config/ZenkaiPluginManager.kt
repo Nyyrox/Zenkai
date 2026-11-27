@@ -909,7 +909,7 @@ object ZenkaiPluginManager {
             upsertInstalledExtension(context, merged)
             return@withContext Result.success(merged)
         }
-        Result.failure(IllegalStateException("CloudStream .cs3 DEX entries map to built-in extractors; use a Stremio addon or .js plugin for standalone install."))
+        Result.failure(IllegalStateException("This entry already maps to built-in servers; install a Stremio addon or .js plugin URL instead."))
     }
 
     suspend fun updateInstalledExtension(

@@ -907,8 +907,6 @@ fun CinePlayerView(
     val upscalePrefs = remember { context.getSharedPreferences("cine_upscaler", Context.MODE_PRIVATE) }
     var upscaleLevel by remember { mutableStateOf(UpscaleLevel.from(upscalePrefs.getString("level", null))) }
     var hdrSurfaceEnabled by remember { mutableStateOf(storageManager.isHdrSurfaceEnabled()) }
-    var showStreamInfoHud by remember { mutableStateOf(storageManager.isShowStreamInfoHud()) }
-    var isStreamInfoHudTempOpen by remember(streamUrl) { mutableStateOf(false) }
     var streamPlaybackInfo by remember(streamUrl, serverName) { mutableStateOf(StreamPlaybackInfo(server = serverName)) }
     val useHdrSurface = hdrSurfaceEnabled && videoFilters.isDefault && upscaleLevel == UpscaleLevel.OFF
     var preferBestQualityState by remember(props.preferBestQuality) { mutableStateOf(props.preferBestQuality) }
@@ -5147,136 +5145,6 @@ CxPillIcon(
                                 .padding(top = 6.dp, bottom = 6.dp, end = 6.dp)
                         )
                     }
-
-                    // Live Stream Information Overlay HUD Card (Top-Right, toggled by pill or pinned in Settings)
-                    AnimatedVisibility(
-                        visible = !isInPip && !isTrailerMode && !isScreenLocked && (showStreamInfoHud || isStreamInfoHudTempOpen),
-                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(160)),
-                        exit = fadeOut(tween(120)),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = if (glassCompact) 50.dp else 60.dp, end = 14.dp)
-                    ) {
-                        val info = streamPlaybackInfo
-                        val vResText = if (info.width > 0 && info.height > 0) {
-                            val tag = when {
-                                info.height >= 2100 || info.width >= 3500 -> "4K UHD"
-                                info.height >= 1400 || info.width >= 2400 -> "2K QHD"
-                                info.height >= 1000 -> "FHD"
-                                else -> "HD"
-                            }
-                            val fpsStr = if (info.fps > 1f) String.format(Locale.US, " @ %.2ffps", info.fps).replace(".00", "") else ""
-                            "${info.width}×${info.height} ($tag)$fpsStr"
-                        } else {
-                            props.streamSpecLabel.ifBlank { "Buffering stream…" }
-                        }
-                        val vCodecText = buildString {
-                            if (info.videoCodec.isNotBlank()) append(info.videoCodec)
-                            if (info.bitDepth > 0) {
-                                if (isNotEmpty()) append(" · ")
-                                append("${info.bitDepth}-bit")
-                            }
-                            if (info.videoBitrateBps > 0L) {
-                                if (isNotEmpty()) append(" · ")
-                                append(String.format(Locale.US, "%.1f Mbps", info.videoBitrateBps / 1_000_000.0))
-                            }
-                        }.ifBlank { "Auto" }
-                        val audioChStr = when {
-                            info.audioChannels >= 8 -> "7.1 ch"
-                            info.audioChannels >= 6 -> "5.1 ch"
-                            info.audioChannels == 2 -> "2.0 Stereo"
-                            info.audioChannels == 1 -> "1.0 Mono"
-                            info.audioChannels > 0 -> "${info.audioChannels} ch"
-                            else -> ""
-                        }
-                        val audioText = buildString {
-                            if (info.audioCodec.isNotBlank()) append(info.audioCodec)
-                            if (audioChStr.isNotBlank()) {
-                                if (isNotEmpty()) append(" · ")
-                                append(audioChStr)
-                            }
-                            if (info.audioSampleRateHz > 0) {
-                                if (isNotEmpty()) append(" · ")
-                                append("${info.audioSampleRateHz / 1000} kHz")
-                            }
-                            if (info.audioBitrateBps > 0L) {
-                                if (isNotEmpty()) append(" · ")
-                                append("${info.audioBitrateBps / 1000} kbps")
-                            }
-                        }.ifBlank { "Default Audio" }
-
-                        Column(
-                            modifier = Modifier
-                                .widthIn(min = 230.dp, max = 320.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xDE0B0B10))
-                                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.Info, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Text(
-                                        text = "VIDEO INFORMATION",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = if (showStreamInfoHud) "Pinned" else "Pin",
-                                        color = if (showStreamInfoHud) Color.White else Color(0xFF94A3B8),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0x18FFFFFF))
-                                            .clickable {
-                                                val next = !showStreamInfoHud
-                                                showStreamInfoHud = next
-                                                storageManager.setShowStreamInfoHud(next)
-                                                isStreamInfoHudTempOpen = next
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hide Stream Info",
-                                        tint = Color(0xFF94A3B8),
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable {
-                                                isStreamInfoHudTempOpen = false
-                                                if (showStreamInfoHud) {
-                                                    showStreamInfoHud = false
-                                                    storageManager.setShowStreamInfoHud(false)
-                                                }
-                                            }
-                                    )
-                                }
-                            }
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
-                            StreamInfoRow("Server", listOfNotNull(serverName.takeIf { it.isNotBlank() }, info.container.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Direct" })
-                            StreamInfoRow("Video", vResText)
-                            StreamInfoRow("Codec", vCodecText)
-                            StreamInfoRow("Range", info.colorFormat)
-                            StreamInfoRow("Audio", audioText)
-                            StreamInfoRow(
-                                "Surface",
-                                if (useHdrSurface) "Native HDR SurfaceView" else "TextureView (Shaders/Upscaler)"
-                            )
-                            if (props.streamSpecLabel.isNotBlank()) {
-                                StreamInfoRow("Source Spec", props.streamSpecLabel)
-                            }
-                        }
-                    }
                 }
             }
 
@@ -5486,12 +5354,6 @@ CxPillIcon(
             onToggleHdrSurface = { checked ->
                 hdrSurfaceEnabled = checked
                 storageManager.setHdrSurfaceEnabled(checked)
-            },
-            showStreamInfoHud = showStreamInfoHud,
-            onToggleShowStreamInfoHud = { checked ->
-                showStreamInfoHud = checked
-                storageManager.setShowStreamInfoHud(checked)
-                isStreamInfoHudTempOpen = checked
             },
             useHdrSurfaceActive = useHdrSurface,
             streamPlaybackInfo = streamPlaybackInfo,
@@ -6261,37 +6123,6 @@ internal fun shouldAutoSwitchQuality(
 }
 
 @Composable
-private fun StreamInfoRow(
-    label: String,
-    value: String,
-    valueColor: Color = Color(0xFFE2E8F0)
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = Color(0xFF94A3B8),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(end = 10.dp)
-        )
-        Text(
-            text = value,
-            color = valueColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
 private fun PlayerSettingsModal(
     activeTab: PlayerSettingsTab,
     onTabChange: (PlayerSettingsTab) -> Unit,
@@ -6343,8 +6174,6 @@ private fun PlayerSettingsModal(
     onTogglePreferBestQuality: (Boolean) -> Unit = {},
     hdrSurfaceEnabled: Boolean = true,
     onToggleHdrSurface: (Boolean) -> Unit = {},
-    showStreamInfoHud: Boolean = false,
-    onToggleShowStreamInfoHud: (Boolean) -> Unit = {},
     useHdrSurfaceActive: Boolean = true,
     streamPlaybackInfo: StreamPlaybackInfo = StreamPlaybackInfo(),
     streamSpecLabel: String = "",
@@ -7275,35 +7104,6 @@ private fun PlayerSettingsModal(
                             }
                         }
 
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Color(0x14FFFFFF)))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleShowStreamInfoHud(!showStreamInfoHud) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = "Pin Stream Info Overlay",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Keep live playback details pinned on video",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                            CxSwitch(
-                                checked = showStreamInfoHud,
-                                onCheckedChange = { onToggleShowStreamInfoHud(it) }
-                            )
-                        }
                         Spacer(Modifier.height(4.dp))
                     }
                 }

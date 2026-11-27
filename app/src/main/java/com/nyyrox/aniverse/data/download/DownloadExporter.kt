@@ -146,7 +146,8 @@ object DownloadExporter {
         originalFile: File,
         displayName: String,
         tree: Uri?,
-        subtitleFiles: List<File> = emptyList()
+        subtitleFiles: List<File> = emptyList(),
+        onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): ExportResult {
         // If the episode has separate audio tracks, merge them with the video into one MP4 first.
         val muxed = prepareMuxed(context, originalFile)
@@ -156,6 +157,7 @@ object DownloadExporter {
             val mime = mimeForContainer(ext)
             val safe = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "video" }
             val fileName = "$safe.$ext"
+            val totalEstBytes = finalFile.length().coerceAtLeast(1L)
 
             return if (tree != null) {
                 val root = DocumentFile.fromTreeUri(context, tree)
@@ -168,7 +170,7 @@ object DownloadExporter {
                 val writtenBytes: Long
                 try {
                     writtenBytes = context.contentResolver.openOutputStream(doc.uri, "w")!!.use {
-                        writeSingleFile(finalFile, it)
+                        writeSingleFile(finalFile, it, totalEstBytes, onProgress)
                     }
                 } catch (e: Exception) {
                     doc.delete() // never leave a broken 0-byte file
@@ -197,7 +199,8 @@ object DownloadExporter {
                     sizeBytes = writtenBytes
                 )
             } else {
-                val (uriStr, writtenBytes) = exportToMovies(context, finalFile, fileName, mime)
+                val (uriStr, writtenBytes) = exportToMovies(context, finalFile, fileName, mime, totalEstBytes, onProgress)
+                exportSubtitlesToMovies(context, safe, subtitleFiles)
                 ExportResult(
                     displayPath = "Movies/Zenkai/$fileName",
                     contentUri = uriStr,
@@ -209,7 +212,44 @@ object DownloadExporter {
         }
     }
 
-    private fun exportToMovies(context: Context, finalFile: File, fileName: String, mime: String): Pair<String, Long> {
+    private fun exportSubtitlesToMovies(context: Context, safeBase: String, subtitleFiles: List<File>) {
+        subtitleFiles.filter { it.exists() && it.length() in 1L..2_097_152L }.forEachIndexed { idx, subFile ->
+            runCatching {
+                val subExt = subFile.extension.lowercase().ifBlank { "vtt" }
+                val subMime = if (subExt == "vtt") "text/vtt" else "application/x-subrip"
+                val subSuffix = if (idx == 0) "" else "_${idx + 1}"
+                val subName = "$safeBase$subSuffix.$subExt"
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val resolver = context.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, subName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, subMime)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Zenkai")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val subUri = resolver.insert(MediaStore.Files.getContentUri("external"), values)
+                    if (subUri != null) {
+                        resolver.openOutputStream(subUri)?.use { out -> subFile.inputStream().use { it.copyTo(out) } }
+                        resolver.update(subUri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                    }
+                } else {
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zenkai")
+                    if (dir.exists() || dir.mkdirs()) {
+                        File(dir, subName).outputStream().use { out -> subFile.inputStream().use { it.copyTo(out) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun exportToMovies(
+        context: Context,
+        finalFile: File,
+        fileName: String,
+        mime: String,
+        totalEstBytes: Long,
+        onProgress: ((Long, Long) -> Unit)? = null
+    ): Pair<String, Long> {
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -234,7 +274,7 @@ object DownloadExporter {
             } ?: error("MediaStore refused the file")
 
             return try {
-                val written = resolver.openOutputStream(uri)!!.use { writeSingleFile(finalFile, it) }
+                val written = resolver.openOutputStream(uri)!!.use { writeSingleFile(finalFile, it, totalEstBytes, onProgress) }
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 uri.toString() to written
             } catch (e: Exception) {
@@ -245,7 +285,7 @@ object DownloadExporter {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zenkai")
             check(dir.exists() || dir.mkdirs()) { "Can't create ${dir.absolutePath}" }
             val dest = File(dir, fileName)
-            val written = dest.outputStream().use { writeSingleFile(finalFile, it) }
+            val written = dest.outputStream().use { writeSingleFile(finalFile, it, totalEstBytes, onProgress) }
             MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
             return Uri.fromFile(dest).toString() to written
         }
@@ -257,11 +297,35 @@ object DownloadExporter {
 
     // ── Merge ───────────────────────────────────────────────────────────────────
 
-    private fun writeSingleFile(finalFile: File, out: OutputStream): Long {
+    private fun writeSingleFile(
+        finalFile: File,
+        out: OutputStream,
+        totalEstBytes: Long,
+        onProgress: ((Long, Long) -> Unit)? = null
+    ): Long {
         val written = if (finalFile.extension.equals("m3u8", ignoreCase = true)) {
-            mergeHls(finalFile, out)
+            val merged = mergeHls(finalFile, out)
+            onProgress?.invoke(merged, merged)
+            merged
         } else {
-            finalFile.inputStream().use { it.copyTo(out, 256 * 1024) }
+            finalFile.inputStream().use { inp ->
+                val buf = ByteArray(256 * 1024)
+                var total = 0L
+                var lastEmit = 0L
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                    val now = System.currentTimeMillis()
+                    if (onProgress != null && now - lastEmit > 250L) {
+                        lastEmit = now
+                        onProgress(total, totalEstBytes)
+                    }
+                }
+                onProgress?.invoke(total, maxOf(total, totalEstBytes))
+                total
+            }
         }
         out.flush()
         return written

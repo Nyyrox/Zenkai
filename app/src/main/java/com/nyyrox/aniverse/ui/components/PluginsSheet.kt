@@ -591,7 +591,7 @@ fun PluginsSheet(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Paste a Stremio addon manifest URL, Nuvio/LNReader .js plugin URL, or repo JSON (plugins.json / providers.json).",
+                                    text = "Paste an addon manifest URL, .js plugin URL, or provider repo JSON.",
                                     fontSize = 11.5.sp,
                                     color = MonoMuted
                                 )
@@ -805,9 +805,9 @@ fun PluginsSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                        Text("Direct HTTP / AES Decrypt First", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text("Fast Direct Extraction First", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                         Text(
-                                            "Runs pure HTTP/AES extraction on VidLink, VidFast, VidCore & VidZee first, falling back to WebView StreamSniffer if needed.",
+                                            "Tries fast direct stream links first before falling back to in-app web loading.",
                                             fontSize = 11.5.sp,
                                             color = MonoMuted
                                         )
@@ -825,9 +825,9 @@ fun PluginsSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                        Text("Expose Picky CDNs Without Range", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text("Keep All Working Mirrors", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                         Text(
-                                            "Keeps mirrors that reject partial bytes=0-63 probes instead of dropping them, matching CloudStream mirror exposure.",
+                                            "Keeps extra stream mirrors active even when a host skips quick link checks.",
                                             fontSize = 11.5.sp,
                                             color = MonoMuted
                                         )

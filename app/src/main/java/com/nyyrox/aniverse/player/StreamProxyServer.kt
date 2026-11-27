@@ -1,6 +1,10 @@
 package com.nyyrox.aniverse.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
@@ -146,6 +150,9 @@ object StreamProxyServer {
     @Volatile
     private var watchdogStarted = false
 
+    @Volatile
+    private var networkCallbackRegistered = false
+
     private val requestCounter = AtomicLong(0L)
     private val activeConnections = AtomicInteger(0)
     private val localMediaRegistry = ConcurrentHashMap<String, LocalMediaEntry>()
@@ -170,16 +177,45 @@ object StreamProxyServer {
         keepAliveEnabled = savedKeepAlive
 
         if (firstAttach || bindChanged) {
-            if (isServerRunning() && bindChanged) {
-                restartInternal()
-            } else {
-                start()
+            threadPool.execute {
+                if (isServerRunning() && bindChanged) {
+                    restartInternal()
+                } else {
+                    start()
+                }
+                publishStats()
             }
             if (wifiProxyEnabled && keepAliveEnabled && !WifiProxyService.isRunning.value) {
                 WifiProxyService.start(appCtx)
             }
         }
+        registerNetworkCallbackIfNeeded(appCtx)
         publishStats()
+    }
+
+    private fun registerNetworkCallbackIfNeeded(appCtx: Context) {
+        if (networkCallbackRegistered) return
+        networkCallbackRegistered = true
+        runCatching {
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                .build()
+            cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    publishStats()
+                }
+                override fun onLost(network: Network) {
+                    publishStats()
+                }
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    publishStats()
+                }
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                    publishStats()
+                }
+            })
+        }
     }
 
     fun isWifiProxyEnabled(): Boolean = wifiProxyEnabled
@@ -199,8 +235,11 @@ object StreamProxyServer {
             keepAliveEnabled = false
             ctx?.let { WifiProxyService.stop(it) }
         }
-        restartInternal()
         publishStats()
+        threadPool.execute {
+            restartInternal()
+            publishStats()
+        }
     }
 
     fun setKeepAliveEnabled(enabled: Boolean, context: Context? = null) {
@@ -216,12 +255,16 @@ object StreamProxyServer {
             apply()
         }
         if (enabled) {
-            restartInternal()
             ctx?.let { WifiProxyService.start(it) }
+            publishStats()
+            threadPool.execute {
+                restartInternal()
+                publishStats()
+            }
         } else {
             ctx?.let { WifiProxyService.stop(it) }
+            publishStats()
         }
-        publishStats()
     }
 
     internal fun onForegroundServiceStopped() {
@@ -391,13 +434,25 @@ object StreamProxyServer {
         // 1. Android ConnectivityManager active Wi-Fi / Ethernet transports
         appContext?.let { ctx ->
             runCatching {
-                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val activeNet = cm?.activeNetwork
+                if (activeNet != null) {
+                    val activeCaps = cm.getNetworkCapabilities(activeNet)
+                    if (activeCaps == null || !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        cm.getLinkProperties(activeNet)?.linkAddresses?.forEach { la ->
+                            val addr = la.address
+                            if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                                addCandidate(8, addr.hostAddress)
+                            }
+                        }
+                    }
+                }
                 cm?.allNetworks?.forEach { net ->
                     val caps = cm.getNetworkCapabilities(net) ?: return@forEach
                     val lp = cm.getLinkProperties(net) ?: return@forEach
                     val netScore = when {
-                        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> 10
-                        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> 9
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 10
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 9
                         else -> -1
                     }
                     if (netScore > 0) {
@@ -413,17 +468,19 @@ object StreamProxyServer {
             @Suppress("DEPRECATION")
             runCatching {
                 val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-                val ipInt = wm?.connectionInfo?.ipAddress ?: 0
-                if (ipInt != 0) {
-                    val ip = String.format(
-                        Locale.US,
-                        "%d.%d.%d.%d",
-                        ipInt and 0xff,
-                        ipInt shr 8 and 0xff,
-                        ipInt shr 16 and 0xff,
-                        ipInt shr 24 and 0xff
-                    )
-                    addCandidate(9, ip)
+                val ipCandidates = listOf(wm?.connectionInfo?.ipAddress ?: 0, wm?.dhcpInfo?.ipAddress ?: 0)
+                ipCandidates.forEach { ipInt ->
+                    if (ipInt != 0) {
+                        val ip = String.format(
+                            Locale.US,
+                            "%d.%d.%d.%d",
+                            ipInt and 0xff,
+                            ipInt shr 8 and 0xff,
+                            ipInt shr 16 and 0xff,
+                            ipInt shr 24 and 0xff
+                        )
+                        addCandidate(9, ip)
+                    }
                 }
             }
         }
@@ -433,18 +490,19 @@ object StreamProxyServer {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ranked.sortedByDescending { it.first }.map { it.second }.distinct()
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
-                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                if (!iface.isUp || iface.isLoopback) continue
                 val name = iface.name.lowercase(Locale.US)
                 if (name.contains("rmnet") || name.contains("ccmni") || name.contains("clat") ||
                     name.startsWith("v4-") || name.contains("tun") || name.contains("tap") ||
                     name.startsWith("ppp") || name.startsWith("wg") || name.contains("tailscale") ||
-                    name.startsWith("dummy") || name.startsWith("p2p") || name.startsWith("lo")
+                    name.startsWith("dummy") || name.startsWith("lo")
                 ) {
                     continue
                 }
                 val score = when {
                     name.startsWith("wlan") || name.startsWith("wifi") -> 7
                     name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") -> 6
+                    name.startsWith("p2p") -> 5
                     name.startsWith("eth") || name.startsWith("en") -> 5
                     name.startsWith("rndis") || name.startsWith("usb") -> 4
                     else -> 2

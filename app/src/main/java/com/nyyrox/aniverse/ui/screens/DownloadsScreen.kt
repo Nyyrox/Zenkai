@@ -183,7 +183,10 @@ fun DownloadsScreen(
     }
     var deleteConfirmation by remember { mutableStateOf<DeleteConfirmationTarget?>(null) }
     var isDownloadingExpanded by remember { mutableStateOf(true) }
-    var isFailedExpanded by remember { mutableStateOf(false) }
+    var isFailedExpanded by remember { mutableStateOf(true) }
+    LaunchedEffect(failedTasks.size) {
+        if (failedTasks.isNotEmpty()) isFailedExpanded = true
+    }
     var showDownloadSettingsSheet by remember { mutableStateOf(false) }
     var showWifiProxySheet by remember { mutableStateOf(false) }
     var movieChangeServerTarget by remember { mutableStateOf<DownloadTaskInfo?>(null) }
@@ -376,21 +379,37 @@ fun DownloadsScreen(
                                     color = OttTextSecondary,
                                     fontSize = 11.5.sp
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0x22FFFFFF))
-                                        .clickable {
-                                            if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        if (anyDownloading) "Pause All" else "Resume All",
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0x22FFFFFF))
+                                            .clickable {
+                                                if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            if (anyDownloading) "Pause All" else "Resume All",
+                                            color = Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                                            .clickable { vm.cancelAllDownloads() }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Cancel All",
+                                            color = MonoMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                             activeTasks.forEach { task ->
@@ -417,6 +436,30 @@ fun DownloadsScreen(
                             tint = if (glassOn) Color(0x14E57373) else Color(0xFF151012),
                             modifier = ItemPad
                         ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0x22FFFFFF))
+                                        .clickable { vm.retryAllFailedDownloads() }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Retry All", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                                        .clickable { vm.clearFailedDownloads() }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Clear Failed", color = MonoMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                             failedTasks.forEach { task ->
                                 FailedDownloadTaskRow(
                                     task = task,
@@ -571,6 +614,9 @@ fun DownloadsScreen(
         val isTv = target.chapterId.contains("s") && target.chapterId.contains("e")
         val s = if (isTv) target.chapterId.substringAfter("s").substringBefore("_e").substringBefore(":").toIntOrNull() ?: 1 else 1
         val e = if (isTv) target.chapterId.substringAfter("_e").toIntOrNull() ?: 1 else 1
+        var retryServerId by remember(target.itemId, target.chapterId) {
+            mutableStateOf(target.providerId?.takeIf { it.isNotBlank() } ?: "moviebox")
+        }
 
         com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet(
             movieId = movieId,
@@ -582,9 +628,12 @@ fun DownloadsScreen(
             poster = target.cover,
             initialQuality = target.quality,
             initialDubId = target.audio,
+            initialServerId = retryServerId,
+            onServerChange = { retryServerId = it },
             onDismiss = { movieChangeServerTarget = null },
             onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                 val prev = movieChangeServerTarget
+                val chosenServer = retryServerId
                 movieChangeServerTarget = null
                 if (prev != null) {
                     vm.downloadManager.cancelTask(prev.type, prev.itemId, prev.chapterId)
@@ -599,9 +648,10 @@ fun DownloadsScreen(
                         quality = quality,
                         dubId = dubId,
                         selectedSubtitleLanguages = selectedSubLangs,
+                        serverId = chosenServer,
                         exportTo = exportTo
                     )
-                    android.widget.Toast.makeText(context, "Retrying download with new server/audio...", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, "Retrying download on $chosenServer...", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -1249,6 +1299,33 @@ private fun ActiveDownloadTaskRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val metaTags = listOfNotNull(
+                    task.providerName?.takeIf { it.isNotBlank() },
+                    task.quality?.takeIf { it.isNotBlank() },
+                    task.audio?.takeIf { it.isNotBlank() }?.let {
+                        com.nyyrox.aniverse.data.download.DownloadAudioInspector.formatDownloadAudioDisplay(it)
+                    }
+                )
+                if (metaTags.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        metaTags.take(3).forEach { tag ->
+                            Text(
+                                text = tag,
+                                color = MonoSilver,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0x16FFFFFF))
+                                    .border(0.6.dp, Color(0x28FFFFFF), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 val statusText = if (isPaused) {
                     "Download paused"
@@ -1321,6 +1398,33 @@ private fun FailedDownloadTaskRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val metaTags = listOfNotNull(
+                    task.providerName?.takeIf { it.isNotBlank() },
+                    task.quality?.takeIf { it.isNotBlank() },
+                    task.audio?.takeIf { it.isNotBlank() }?.let {
+                        com.nyyrox.aniverse.data.download.DownloadAudioInspector.formatDownloadAudioDisplay(it)
+                    }
+                )
+                if (metaTags.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        metaTags.take(3).forEach { tag ->
+                            Text(
+                                text = tag,
+                                color = MonoSilver,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0x16FFFFFF))
+                                    .border(0.6.dp, Color(0x28FFFFFF), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = task.error ?: "Download stopped. Tap Retry to resume.",
