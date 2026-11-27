@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.config.PluginRuleOverride
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.config.ZenkaiPluginState
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import kotlinx.coroutines.launch
 
 private val MonoObsidian = Color(0xFF09090B)
@@ -91,6 +94,7 @@ fun PluginsSheet(
     val installedExtensions by ZenkaiPluginManager.installedExtensions.collectAsState()
     val repos by ZenkaiPluginManager.repos.collectAsState()
     val externalEntries by ZenkaiPluginManager.externalEntries.collectAsState()
+    val selectedCatalogKeys by ZenkaiPluginManager.selectedCatalogKeys.collectAsState()
     val isSyncing by ZenkaiPluginManager.isSyncing.collectAsState()
     val directDecryptFirst by ZenkaiPluginManager.directDecryptFirst.collectAsState()
     val unverifiedCdnFallback by ZenkaiPluginManager.unverifiedCdnFallback.collectAsState()
@@ -100,6 +104,35 @@ fun PluginsSheet(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var editingPlugin by remember { mutableStateOf<ZenkaiPluginState?>(null) }
+    var catalogSearchQuery by remember { mutableStateOf("") }
+    var catalogFilterMode by remember { mutableStateOf("all") } // "all", "ready", "selected"
+    var showExtensionsGuide by remember { mutableStateOf(false) }
+
+    val filteredCatalogEntries = remember(externalEntries, catalogSearchQuery, catalogFilterMode, installedExtensions, plugins, selectedCatalogKeys) {
+        val q = catalogSearchQuery.trim().lowercase()
+        externalEntries.filter { ext ->
+            val matchesQuery = q.isBlank() ||
+                ext.name.lowercase().contains(q) ||
+                ext.internalName.lowercase().contains(q) ||
+                ext.description.lowercase().contains(q) ||
+                ext.repoName.lowercase().contains(q)
+            if (!matchesQuery) return@filter false
+            when (catalogFilterMode) {
+                "ready" -> ext.pluginKind != null ||
+                    ext.mappedBuiltinId != null ||
+                    ext.downloadUrl.endsWith(".js", true) ||
+                    ext.downloadUrl.endsWith("/manifest.json", true)
+                "selected" -> ZenkaiPluginManager.isCatalogEntrySelected(ext) ||
+                    installedExtensions.any { it.id.equals(ext.internalName, true) || it.name.equals(ext.name, true) } ||
+                    (ext.mappedBuiltinId != null && (plugins.firstOrNull { it.spec.id == ext.mappedBuiltinId }?.enabled == true))
+                else -> true
+            }
+        }.take(250)
+    }
+
+    if (showExtensionsGuide) {
+        ExtensionsGuideSheet(onDismiss = { showExtensionsGuide = false })
+    }
 
     val monoFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color.White,
@@ -160,11 +193,32 @@ fun PluginsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // How to use guide button
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x18FFFFFF))
                             .border(0.7.dp, MonoBorder, RoundedCornerShape(18.dp))
+                            .zenkaiFocus(shape = RoundedCornerShape(18.dp))
+                            .clickable { showExtensionsGuide = true }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Default.Info,
+                            contentDescription = "Extensions Guide",
+                            tint = MonoSilver,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text("Guide", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MonoSilver)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x18FFFFFF))
+                            .border(0.7.dp, MonoBorder, RoundedCornerShape(18.dp))
+                            .zenkaiFocus(shape = RoundedCornerShape(18.dp))
                             .clickable(enabled = !isSyncing) {
                                 scope.launch {
                                     val updated = ZenkaiPluginManager.syncAllRepos(context)
@@ -201,7 +255,7 @@ fun PluginsSheet(
                             color = Color.White
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp).zenkaiFocus(CircleShape)) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
@@ -235,6 +289,7 @@ fun PluginsSheet(
                             .weight(1f)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (active) Color.White else Color.Transparent)
+                            .zenkaiFocus(shape = RoundedCornerShape(9.dp))
                             .clickable { selectedTab = idx }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
@@ -307,6 +362,23 @@ fun PluginsSheet(
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = MonoSilver
                                                     )
+                                                }
+                                                // Metadata-only warning for Stremio addons without stream support
+                                                if (ext.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON && ext.types.contains("no_stream")) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(Color(0x30FBBF24))
+                                                            .border(0.6.dp, Color(0x40FBBF24), RoundedCornerShape(6.dp))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "⚠ Metadata only",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFFBBF24)
+                                                        )
+                                                    }
                                                 }
                                             }
                                             if (ext.description.isNotBlank()) {
@@ -701,10 +773,60 @@ fun PluginsSheet(
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
-                            items(externalEntries.take(50), key = { "${it.repoName}:${it.internalName}:${it.name}" }) { ext ->
+                            // Search bar for filtering catalog entries
+                            item {
+                                OutlinedTextField(
+                                    value = catalogSearchQuery,
+                                    onValueChange = { catalogSearchQuery = it },
+                                    placeholder = { Text("Filter ${externalEntries.size} repo entries...", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    colors = monoFieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    leadingIcon = { Icon(Icons.Default.Search, null, tint = MonoMuted, modifier = Modifier.size(16.dp)) },
+                                    trailingIcon = {
+                                        if (catalogSearchQuery.isNotBlank()) {
+                                            IconButton(onClick = { catalogSearchQuery = "" }, modifier = Modifier.size(20.dp)) {
+                                                Icon(Icons.Default.Close, null, tint = MonoMuted, modifier = Modifier.size(14.dp))
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            val filteredEntries = filteredCatalogEntries
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "all" to "All (${externalEntries.size})",
+                                        "ready" to "Runnable / Mapped",
+                                        "selected" to "Active"
+                                    ).forEach { (modeId, label) ->
+                                        val active = catalogFilterMode == modeId
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (active) Color.White else Color(0x18FFFFFF))
+                                                .border(0.6.dp, if (active) Color.White else MonoBorderSubtle, RoundedCornerShape(8.dp))
+                                                .clickable { catalogFilterMode = modeId }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (active) MonoObsidian else MonoSilver
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            items(filteredEntries, key = { "${it.repoName}:${it.internalName}:${it.name}:${it.downloadUrl}" }) { ext ->
                                 val alreadyInstalled = installedExtensions.any {
                                     it.id.equals(ext.internalName, true) || it.name.equals(ext.name, true)
                                 }
+                                val isSelected = ZenkaiPluginManager.isCatalogEntrySelected(ext)
                                 val canStandaloneInstall = ext.pluginKind != null ||
                                     ext.downloadUrl.endsWith(".js", true) ||
                                     ext.downloadUrl.endsWith("/manifest.json", true)
@@ -712,8 +834,45 @@ fun PluginsSheet(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(MonoSurface)
-                                        .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) Color(0x20FFFFFF) else MonoSurface)
+                                        .border(
+                                            if (isSelected) 1.dp else 0.7.dp,
+                                            if (isSelected) Color.White else MonoBorderSubtle,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .zenkaiFocus(shape = RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (canStandaloneInstall && !alreadyInstalled) {
+                                                scope.launch {
+                                                    val res = ZenkaiPluginManager.installCatalogEntry(context, ext)
+                                                    Toast.makeText(
+                                                        context,
+                                                        res.fold(
+                                                            onSuccess = { "Installed ${it.name}" },
+                                                            onFailure = { it.message ?: "Install failed" }
+                                                        ),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            } else if (ext.mappedBuiltinId != null) {
+                                                // Toggle built-in plugin
+                                                val curEnabled = ZenkaiPluginManager.isPluginEnabled(ext.mappedBuiltinId)
+                                                ZenkaiPluginManager.setPluginEnabled(context, ext.mappedBuiltinId, !curEnabled)
+                                                Toast.makeText(
+                                                    context,
+                                                    "${ext.name} → ${ext.mappedBuiltinId} ${if (!curEnabled) "enabled" else "disabled"}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                // Generic selection toggle for unrecognized entries
+                                                ZenkaiPluginManager.toggleCatalogEntrySelected(ext)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ZenkaiPluginManager.isCatalogEntrySelected(ext)) "${ext.name} selected" else "${ext.name} deselected",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -739,28 +898,42 @@ fun PluginsSheet(
                                             color = MonoSilver
                                         )
                                     }
+                                    // Action pill
                                     when {
-                                        alreadyInstalled || ext.mappedBuiltinId != null -> {
-                                            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        alreadyInstalled -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0x30FFFFFF))
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                                    Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                        ext.mappedBuiltinId != null -> {
+                                            val builtinEnabled = plugins.firstOrNull { it.spec.id == ext.mappedBuiltinId }?.enabled ?: true
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (builtinEnabled) Color.White else Color(0x30FFFFFF))
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    if (builtinEnabled) "Enabled" else "Enable",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (builtinEnabled) MonoObsidian else Color.White
+                                                )
+                                            }
                                         }
                                         canStandaloneInstall -> {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .background(Color.White)
-                                                    .clickable {
-                                                        scope.launch {
-                                                            val res = ZenkaiPluginManager.installCatalogEntry(context, ext)
-                                                            Toast.makeText(
-                                                                context,
-                                                                res.fold(
-                                                                    onSuccess = { "Installed ${it.name}" },
-                                                                    onFailure = { it.message ?: "Install failed" }
-                                                                ),
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                        }
-                                                    }
                                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                                             ) {
                                                 Row(
@@ -770,6 +943,21 @@ fun PluginsSheet(
                                                     Icon(Icons.Default.Download, null, tint = MonoObsidian, modifier = Modifier.size(12.dp))
                                                     Text("Install", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MonoObsidian)
                                                 }
+                                            }
+                                        }
+                                        else -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (isSelected) Color.White else Color(0x20FFFFFF))
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    if (isSelected) "Selected" else "Select",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSelected) MonoObsidian else Color.White
+                                                )
                                             }
                                         }
                                     }

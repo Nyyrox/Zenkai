@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.Anime
 import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.LocalChromeScrollState
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlin.math.roundToInt
@@ -258,6 +260,7 @@ internal fun HomeCategoryBar(
     onSearchClick: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
+    val profile = LocalZenkaiDeviceProfile.current
 
     // On narrow screens the row scrolls; keep the chosen pill in view.
     LaunchedEffect(selected, categories) {
@@ -288,11 +291,16 @@ internal fun HomeCategoryBar(
                 .graphicsLayer { alpha = clamped }
         ) {
             Column(Modifier.fillMaxWidth()) {
-                // ── Brand Row: ZENKAI wordmark (left) + Search trigger (with clear spacing before 3x40dp top-right bubbles) ──
+                // ── Brand Row: ZENKAI wordmark (left) + Search trigger (clears top-right bubbles on phone only) ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 166.dp, top = 10.dp, bottom = 2.dp),
+                        .padding(
+                            start = profile.horizontalPadding,
+                            end = if (profile.usesRail) profile.horizontalPadding else 166.dp,
+                            top = 10.dp,
+                            bottom = 2.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -300,7 +308,7 @@ internal fun HomeCategoryBar(
                     Text(
                         text = "ZENKAI",
                         color = p.text,
-                        fontSize = 22.sp,
+                        fontSize = if (profile.usesRail) 24.sp else 22.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 2.sp,
                         maxLines = 1
@@ -313,8 +321,9 @@ internal fun HomeCategoryBar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .background(p.chipBg)
+                            .zenkaiFocus(shape = RoundedCornerShape(20.dp))
                             .clickable { onSearchClick() }
-                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                            .padding(horizontal = if (profile.isTv) 16.dp else 11.dp, vertical = if (profile.isTv) 9.dp else 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {

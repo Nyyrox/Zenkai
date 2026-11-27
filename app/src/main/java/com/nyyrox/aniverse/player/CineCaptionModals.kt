@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import kotlin.math.roundToInt
 
 // =========================================================================
@@ -407,7 +410,7 @@ fun SubtitlesModal(
 
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(28.dp).zenkaiFocus(CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -866,10 +869,7 @@ fun CaptionSettingsModal(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onDismiss() }
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
                 .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -882,10 +882,7 @@ fun CaptionSettingsModal(
                     .fillMaxHeight(if (isWide) 0.88f else 0.94f)
                     .heightIn(max = 580.dp)
                     .glassPanel(24.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { /* prevent dismiss on modal click */ }
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -905,7 +902,7 @@ fun CaptionSettingsModal(
                         )
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(28.dp).zenkaiFocus(CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,

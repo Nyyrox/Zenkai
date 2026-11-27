@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import coil3.request.ImageRequest
 import com.nyyrox.aniverse.data.manga.MangaBookmarkItem
 import com.nyyrox.aniverse.data.manga.MangaCard
@@ -542,7 +544,8 @@ private fun MangaContinueRow(
         itemsIndexed(items, key = { i, h -> "cont_${h.mangaId}_$i" }) { _, item ->
             Column(
                 modifier = Modifier
-                    .width(140.dp)
+                    .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+                    .zenkaiFocus(shape = RoundedCornerShape(16.dp))
                     .clickable { onReadClick(item.mangaId, item.chapterId) }
             ) {
                 Box(
@@ -645,6 +648,7 @@ private fun Top10MangaRow(
                     }
                     .width(if (idx >= 9) 196.dp else 164.dp)
                     .height(184.dp)
+                    .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                     .clickable { onMangaClick(manga.id, manga.title, manga.poster) }
             ) {
                 // Giant Outline / Number
@@ -744,7 +748,8 @@ private fun PosterTile(
 ) {
     Column(
         modifier = modifier
-            .width(140.dp)
+            .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -888,6 +893,7 @@ private fun MangaFeedError(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(p.chipBg)
+                    .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                     .clickable(onClick = onRetry)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically

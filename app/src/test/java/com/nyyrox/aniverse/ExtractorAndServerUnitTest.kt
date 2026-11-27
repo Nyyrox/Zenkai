@@ -1008,4 +1008,71 @@ class ExtractorAndServerUnitTest {
         assertTrue(html.contains("isAudioCodecSupported"))
         assertTrue(html.contains("6500"))
     }
+
+    @Test
+    fun `beta4 url normalization, catalog selection key, stremio diagnostics and device profile`() {
+        assertEquals(
+            "https://raw.githubusercontent.com/user/repo/main/plugins.json",
+            ZenkaiPluginManager.normalizeRemoteUrl("https://github.com/user/repo/blob/main/plugins.json")
+        )
+        assertEquals(
+            "https://example.com/repo.json",
+            ZenkaiPluginManager.normalizeRemoteUrl("  https://example.com/repo.json  ")
+        )
+
+        val metaOnlyManifest = """
+            {
+              "id": "com.linvo.cinemeta",
+              "name": "Cinemeta",
+              "version": "3.0.14",
+              "resources": ["catalog", "meta"],
+              "types": ["movie", "series"]
+            }
+        """.trimIndent()
+        val parsedCinemeta = StremioAddonAdapter.parseManifest(metaOnlyManifest, "https://v3-cinemeta.strem.io/manifest.json")
+        assertNotNull(parsedCinemeta)
+        assertTrue(parsedCinemeta!!.types.contains("no_stream"))
+        assertFalse(parsedCinemeta.enabled)
+
+        val pdmManifest = """
+            {
+              "id": "stremio.pdm",
+              "name": "Public Domain Movies",
+              "version": "1.0.0",
+              "resources": [
+                "catalog",
+                { "name": "stream", "types": ["movie"], "idPrefixes": ["pd_"] }
+              ],
+              "catalogs": [
+                { "type": "movie", "id": "top", "extra": [{ "name": "search", "isRequired": false }] }
+              ],
+              "types": ["movie"]
+            }
+        """.trimIndent()
+        val parsedPdm = StremioAddonAdapter.parseManifest(pdmManifest, "https://pdm.example.com/manifest.json")
+        assertNotNull(parsedPdm)
+        assertTrue(parsedPdm!!.types.contains("stream_supported"))
+        assertTrue("pd_" in parsedPdm.idPrefixes)
+        assertTrue(parsedPdm.types.any { it == "stremio_cat:movie:top:1" })
+        assertTrue(parsedPdm.enabled)
+
+        val torrentOutcome = StremioAddonAdapter.parseStreamsResponseDetailed(
+            """{"streams":[{"name":"Torrentio\n1080p","infoHash":"abcdef1234567890","title":"Movie 1080p"}]}""",
+            "Torrentio"
+        )
+        assertEquals(0, torrentOutcome.streams.size)
+        assertEquals(1, torrentOutcome.torrentInfoHashCount)
+
+        val tvProf = com.nyyrox.aniverse.ui.adaptive.ZenkaiDeviceProfile(
+            widthDp = 1280, heightDp = 720, isTv = true, isTablet = false, isLandscape = true
+        )
+        assertTrue(tvProf.usesRail)
+        assertTrue(tvProf.adaptiveColumns >= 5)
+
+        val phoneProf = com.nyyrox.aniverse.ui.adaptive.ZenkaiDeviceProfile(
+            widthDp = 390, heightDp = 844, isTv = false, isTablet = false, isLandscape = false
+        )
+        assertFalse(phoneProf.usesRail)
+        assertEquals(3, phoneProf.adaptiveColumns)
+    }
 }

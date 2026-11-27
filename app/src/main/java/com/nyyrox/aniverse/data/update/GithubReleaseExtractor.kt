@@ -43,15 +43,19 @@ object GithubReleaseExtractor {
     private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val BUILTIN_CURRENT_RELEASE_NOTES = """
-        ### Faster Downloads, Resume & External Downloader
-        - Added pause/resume across restarts, multi-thread accelerated direct downloads (`1` / `4` / `8` threads), and automatic mirror switching when a CDN drops mid-transfer.
-        - Fixed server selection persistence across Change Server, Pause/Resume, and Retry, and fixed subtitle exporting to `Movies/Zenkai` alongside downloaded videos.
-        - Upgraded Movie & Anime download sheets with real MKV/stream quality cards, empty-server recovery, sticky footer actions, and direct **1DM / ADM / Copy URL** handoff.
+        ### Tablet & Android TV Adaptive Layout & Full Remote Control
+        - Added a collapsible left navigation rail for Tablets and Android TV (`600dp+` & TV mode), native DPI scaling, centered max-width frames, and multi-column adaptive grids across Home, Discover, Browse, Airing, Manga, Novels, Watchlist, Profiles, and Downloads.
+        - Wired visible D-pad focus rings and remote click support across cards, tabs, chips, glass player buttons, modals, dialog scrims, and swipe sheets so no control is unreachable on Android TV or keyboard navigation.
+        - Added full Android TV remote (`D-pad` / `Enter` / `Back` / `Menu` / media keys) playback controls in CinePlayer and page-turn / continuous-scroll / HUD shortcuts in the Manga & Novel readers.
 
-        ### LAN Hub, Wi-Fi Proxy & CinePlayer
-        - Fixed Wi-Fi LAN URL visibility so active hub and local stream URLs always appear clearly with instant refresh when sharing on local Wi-Fi or Hotspot.
-        - Consolidated CinePlayer **Video Information** inside the monochrome Player Settings menu and removed the duplicate floating overlay.
-        - Polished Queue cards with **Cancel All**, **Retry All**, **Clear Failed**, and active server/quality/audio badges.
+        ### Community Repos, MegaRepo Sync & Selectable Catalogs
+        - Upgraded Plugin Repository syncing with recursive MegaRepo bundle parsing (`pluginLists`, nested repo descriptors, raw GitHub blob URLs, and bundled Stremio addon lists).
+        - Made every `REPO CATALOG` entry interactive with live search, filter chips (`All`, `Ready`, `Selected`), selection persistence, and automatic sync into CinePlayer & Movie Server switchers.
+
+        ### Stremio Addons Workflow, Search Fallback & In-App Guide
+        - Added automatic Stremio catalog search & title-matching fallback for non-IMDb addons (such as Public Domain Movies and custom-ID addons), plus series episode metadata lookup.
+        - Added metadata-only addon detection (clearly flagging catalog-only manifests like Cinemeta) and clear diagnostics when P2P torrent addons return `infoHash` without a direct HTTP stream or API key.
+        - Added a built-in **Extensions & Addons Guide** accessible from both the Extensions sheet and Movie Servers sheet explaining Stremio streaming vs metadata-only manifests, community repos, and discovery directories.
     """.trimIndent()
 
     private val apiClient = OkHttpClient.Builder()

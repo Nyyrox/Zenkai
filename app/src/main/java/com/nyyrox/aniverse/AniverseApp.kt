@@ -85,9 +85,16 @@ import androidx.compose.ui.unit.dp
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import com.styropyr0.prismal.LocalPrismalBackdrop
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.rememberZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.OttNavDrawer
 import com.nyyrox.aniverse.ui.components.OttTopBar
 import com.nyyrox.aniverse.ui.components.AniverseSidebarDrawer
+import com.nyyrox.aniverse.ui.components.ZenkaiAdaptiveRail
 import com.nyyrox.aniverse.ui.components.rememberChromeScrollState
 import com.nyyrox.aniverse.ui.screens.AiringScreen
 import com.nyyrox.aniverse.ui.screens.AvatarPickerScreen
@@ -180,6 +187,16 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
     var navStack by remember { mutableStateOf(listOf("home")) }
     val currentRoute = navStack.last()
+    val deviceProfile = rememberZenkaiDeviceProfile()
+    var isRailCollapsed by rememberSaveable(deviceProfile.isTv) {
+        mutableStateOf(!deviceProfile.isTv && deviceProfile.widthDp in 600..959)
+    }
+    val railFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(deviceProfile.isTv) {
+        if (deviceProfile.isTv) {
+            runCatching { railFocusRequester.requestFocus() }
+        }
+    }
     // Scroll direction of the visible screen drives the collapsing top bar and bottom dock.
     val chrome = rememberChromeScrollState()
     LaunchedEffect(currentRoute) { chrome.reset() }
@@ -190,6 +207,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val isDetailRoute = currentRoute.startsWith("detail:") || currentRoute.startsWith("manga_detail:") || currentRoute.startsWith("novel_detail:") || currentRoute.startsWith("movie_detail:")
     val isPlayerRoute = currentRoute.startsWith("player:") || currentRoute.startsWith("movie_player:") || currentRoute.startsWith("manga_reader:") || currentRoute.startsWith("novel_reader:")
     val isRootRoute = listOf("home", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
+    val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 
     val detailId = if (currentRoute.startsWith("detail:")) {
         currentRoute.removePrefix("detail:").toIntOrNull() ?: 0
@@ -627,14 +645,60 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             com.styropyr0.prismal.LocalPrismalBackdrop provides appBackdropLayer,
             LocalAppHazeState provides appHazeState,
             LocalChromeScrollState provides chrome,
-            LocalAnimeOnlyMode provides vm.isAnimeOnlyMode
+            LocalAnimeOnlyMode provides vm.isAnimeOnlyMode,
+            LocalZenkaiDeviceProfile provides deviceProfile
         ) {
             AniverseTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = currentThemeColors.bg
                 ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (deviceProfile.usesRail && !isFullscreenOverlayRoute) {
+                        val allTasksForBadge by vm.downloadManager.tasks.collectAsState()
+                        val activeDlCount = remember(allTasksForBadge) {
+                            allTasksForBadge.count {
+                                it.status == com.nyyrox.aniverse.data.download.DownloadStatus.DOWNLOADING ||
+                                    it.status == com.nyyrox.aniverse.data.download.DownloadStatus.QUEUED
+                            }
+                        }
+                        ZenkaiAdaptiveRail(
+                            currentRoute = currentRoute,
+                            collapsed = isRailCollapsed,
+                            onToggleCollapse = { isRailCollapsed = !isRailCollapsed },
+                            canGoBack = navStack.size > 1 || isDetailOverlayOpen,
+                            onBack = {
+                                when {
+                                    vm.activeDetailNovelSlug != null -> vm.closeNovelDetail()
+                                    vm.activeDetailMangaId != null -> vm.closeMangaDetail()
+                                    vm.activeDetailAnimeId != null -> vm.closeAnimeDetail()
+                                    navStack.size > 1 -> pop()
+                                }
+                            },
+                            onNavigate = { target ->
+                                if (target in listOf("home", "movies", "browse", "airing", "manga", "novel", "party", "profile")) {
+                                    switchTab(target)
+                                } else {
+                                    if (vm.activeDetailAnimeId != null) vm.closeAnimeDetail()
+                                    if (vm.activeDetailMangaId != null) vm.closeMangaDetail()
+                                    if (vm.activeDetailNovelSlug != null) vm.closeNovelDetail()
+                                    push(target)
+                                }
+                            },
+                            palette = rememberHomePalette(),
+                            isAnimeOnlyMode = vm.isAnimeOnlyMode,
+                            isTv = deviceProfile.isTv,
+                            activeDownloadCount = activeDlCount,
+                            unreadNotificationCount = vm.unreadNotificationsCount,
+                            userAvatarUrl = vm.userProfile.avatarUrl,
+                            avatarDecorationId = vm.userProfile.avatarDecorationId,
+                            avatarFrameId = vm.userProfile.avatarFrameId,
+                            username = vm.userProfile.username,
+                            initialFocusRequester = railFocusRequester
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     // Shared-Element Floating Poster Transition Overlay
                     SharedPosterOverlay(coordinator = sharedPosterCoordinator)
 
@@ -735,7 +799,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
-                                        bottomPadding = 100.dp,
+                                        bottomPadding = if (deviceProfile.usesRail) 28.dp else 100.dp,
                                     )
                                 }
 
@@ -758,7 +822,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
-                                        bottomPadding = 100.dp,
+                                        bottomPadding = if (deviceProfile.usesRail) 28.dp else 100.dp,
                                     )
                                 }
 
@@ -1101,7 +1165,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             currentRoute.startsWith("novel_reader:") ||
                             vm.activeDetailMangaId != null ||
                             vm.activeDetailNovelSlug != null
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = activeAnimeId != null,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(0))
@@ -1128,7 +1192,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                         // 2. Manga Detail Overlay
                         val activeMangaId = vm.activeDetailMangaId
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = activeMangaId != null,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(0))
@@ -1170,7 +1234,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                         // 3. Novel Detail Overlay
                         val activeNovelSlug = vm.activeDetailNovelSlug
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = activeNovelSlug != null,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(0))
@@ -1211,7 +1275,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         // ── FULLSCREEN MEDIA PLAYER & READERS (Topmost Layer - Rendered above Detail Overlays) ──
                         // 1. CinePlayer Screen
                         val isPlayerActive = currentRoute.startsWith("player:")
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isPlayerActive,
                             enter = fadeIn(tween(220)),
                             exit = androidx.compose.animation.ExitTransition.None
@@ -1236,7 +1300,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                         // 1b. Movie CinePlayer Screen
                         val isMoviePlayerActive = currentRoute.startsWith("movie_player:")
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isMoviePlayerActive,
                             enter = fadeIn(tween(220)),
                             exit = androidx.compose.animation.ExitTransition.None
@@ -1257,7 +1321,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                         // 2. Manga Reader Screen
                         val isMangaReaderActive = currentRoute.startsWith("manga_reader:")
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isMangaReaderActive,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(200))
@@ -1283,7 +1347,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                         // 3. Novel Reader Screen
                         val isNovelReaderActive = currentRoute.startsWith("novel_reader:")
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isNovelReaderActive,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(200))
@@ -1306,8 +1370,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
                     }
 
-                    // Fixed Glassmorphic Bottom Dock (4 primary tabs: Home, Browse, Schedule, Party + Community button)
-                    if (isRootRoute) {
+                    // Fixed Glassmorphic Bottom Dock on mobile only (Tablets & TVs use left ZenkaiAdaptiveRail)
+                    if (isRootRoute && !deviceProfile.usesRail) {
                         OttBottomDock(
                             currentRoute = currentRoute,
                             onNavigate = { switchTab(it) },
@@ -1323,14 +1387,14 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         )
                     }
 
-                    // Dedicated Circular Notification, Download and Profile Buttons pinned at top-right
+                    // Dedicated Circular Notification, Download and Profile Buttons pinned at top-right (mobile only)
                     val topChromeVisible = currentRoute != "home" || chrome.topExpanded
                     val topChromeProgress by animateFloatAsState(
                         targetValue = if (topChromeVisible) 1f else 0f,
                         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                         label = "topChromeVisible"
                     )
-                    if (isRootRoute && currentRoute != "profile" && currentRoute != "browse" && topChromeProgress > 0.01f) {
+                    if (!deviceProfile.usesRail && isRootRoute && currentRoute != "profile" && currentRoute != "browse" && topChromeProgress > 0.01f) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1500,7 +1564,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             }
                         )
                     }
-                }
+                    } // close workspace Box(weight(1f))
+                } // close outer Row
             }
         }
     }
@@ -1530,6 +1595,7 @@ private fun OttCommunityBubble(
     Box(
         modifier = modifier
             .size(size)
+            .zenkaiFocus(androidx.compose.foundation.shape.CircleShape, scaleOnFocus = 1.08f, interactionSource = source)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -1583,6 +1649,7 @@ private fun OttNotificationBubble(
     Box(
         modifier = modifier
             .size(size)
+            .zenkaiFocus(androidx.compose.foundation.shape.CircleShape, scaleOnFocus = 1.08f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
@@ -1690,6 +1757,7 @@ private fun OttDownloadBubble(
     Box(
         modifier = modifier
             .size(40.dp)
+            .zenkaiFocus(androidx.compose.foundation.shape.CircleShape, scaleOnFocus = 1.08f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(p.flatFill)

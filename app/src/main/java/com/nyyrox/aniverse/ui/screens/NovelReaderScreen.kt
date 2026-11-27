@@ -17,6 +17,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -536,27 +545,57 @@ fun NovelReaderScreen(
                 theme = settings.theme
             )
 
-            // Reader Content Area (Tap center to toggle HUD)
+            // Reader Content Area (Tap or TV Center key to toggle HUD, centered readable width on Tablet/TV)
+            val profile = LocalZenkaiDeviceProfile.current
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .focusable()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown || showChapterDrawer || showSettingsSheet) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionCenter, Key.Enter, Key.Menu -> {
+                                if (!hudVisible) {
+                                    hudVisible = true
+                                    true
+                                } else false
+                            }
+                            Key.DirectionLeft, Key.PageUp -> {
+                                if (!settings.isContinuousScroll && pagerState.currentPage > 0) {
+                                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                                    true
+                                } else false
+                            }
+                            Key.DirectionRight, Key.PageDown -> {
+                                if (!settings.isContinuousScroll && pagerState.currentPage < paragraphCount - 1) {
+                                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                                    true
+                                } else false
+                            }
+                            else -> false
+                        }
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
                         hudVisible = !hudVisible
-                    }
+                    },
+                contentAlignment = Alignment.TopCenter
             ) {
                 if (settings.isContinuousScroll) {
-                    val startPad = if (settings.pageStyle == NovelPageStyle.LINED) 54.dp else 22.dp
+                    val startPad = if (settings.pageStyle == NovelPageStyle.LINED) 54.dp else profile.horizontalPadding
 
                     // Continuous Scroll Mode
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .widthIn(max = if (profile.isCompactPhone) androidx.compose.ui.unit.Dp.Unspecified else 760.dp)
+                            .fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = startPad,
-                            end = 22.dp,
+                            end = profile.horizontalPadding,
                             top = 70.dp,
                             bottom = 90.dp
                         ),
@@ -729,7 +768,7 @@ fun NovelReaderScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = onBack, modifier = Modifier.zenkaiFocus(CircleShape)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
@@ -797,7 +836,7 @@ fun NovelReaderScreen(
                         }
 
                         // Chapter List Drawer Button
-                        IconButton(onClick = { showChapterDrawer = true }) {
+                        IconButton(onClick = { showChapterDrawer = true }, modifier = Modifier.zenkaiFocus(CircleShape)) {
                             Icon(
                                 Icons.Default.List,
                                 contentDescription = "Chapters",
@@ -806,7 +845,7 @@ fun NovelReaderScreen(
                         }
 
                         // Reader Settings Button
-                        IconButton(onClick = { showSettingsSheet = true }) {
+                        IconButton(onClick = { showSettingsSheet = true }, modifier = Modifier.zenkaiFocus(CircleShape)) {
                             Icon(
                                 Icons.Default.Settings,
                                 contentDescription = "Settings",
@@ -953,6 +992,7 @@ fun NovelReaderScreen(
                         modifier = Modifier
                             .clip(OttPillShape)
                             .background(if (content.prevChapterSlug != null) Color(0x28FFFFFF) else Color.Transparent)
+                            .zenkaiFocus(shape = OttPillShape)
                             .clickable(enabled = content.prevChapterSlug != null) {
                                 content.prevChapterSlug?.let { onSelectChapter(it) }
                             }
@@ -984,6 +1024,7 @@ fun NovelReaderScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(if (isAutoScrolling) OttPrimary else Color(0x28FFFFFF))
+                                .zenkaiFocus(shape = CircleShape)
                                 .clickable { isAutoScrolling = !isAutoScrolling }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
@@ -1028,6 +1069,7 @@ fun NovelReaderScreen(
                         modifier = Modifier
                             .clip(OttPillShape)
                             .background(if (content.nextChapterSlug != null) Color(0x28FFFFFF) else Color.Transparent)
+                            .zenkaiFocus(shape = OttPillShape)
                             .clickable(enabled = content.nextChapterSlug != null) {
                                 content.nextChapterSlug?.let { onSelectChapter(it) }
                             }

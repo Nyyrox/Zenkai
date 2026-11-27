@@ -730,13 +730,14 @@ object MovieRepository {
             val dynRes = runCatching {
                 dyn.resolve(id, type, season, episode, title, year, dubId, imdbId, onPartialResult)
             }.getOrNull()
-            return@withContext dynRes ?: MovieStreamResult(
+            if (dynRes != null) return@withContext dynRes
+            return@withContext MovieStreamResult(
                 success = false,
                 server = dyn.label,
                 title = title ?: "",
                 streamUrl = "",
                 quality = "Auto",
-                error = "${dyn.label} returned no playable streams for this title."
+                error = "${dyn.label} returned no playable streams for this title. If this is a Stremio addon, make sure it supports streaming (not just catalogs/metadata)."
             )
         }
 

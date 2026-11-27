@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1206,6 +1207,7 @@ fun DownloadMovieOptionsSheet(
                             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (hasStreamReady) 1f else 0.45f }
                             .clip(RoundedCornerShape(25.dp))
                             .background(Color.White)
+                            .zenkaiFocus(shape = RoundedCornerShape(25.dp), interactionSource = source)
                             .clickable(enabled = hasStreamReady, interactionSource = source, indication = null) {
                                 if (!isBatchRequest && extMode == ExternalDownloaderMode.ASK_EXTERNAL && resolvedDirectUrl != null) {
                                     storage.saveDownloadSettings(selectedDubLabel, selectedQuality, selectedServerId)

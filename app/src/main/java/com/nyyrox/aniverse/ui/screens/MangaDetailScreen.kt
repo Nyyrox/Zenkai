@@ -115,6 +115,8 @@ import com.nyyrox.aniverse.data.manga.MangaInfo
 import com.nyyrox.aniverse.data.manga.MangaRepository
 import com.nyyrox.aniverse.data.manga.MangaSource
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1650,6 +1652,7 @@ fun MangaDetailScreen(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(p.chipBg)
+                            .zenkaiFocus(shape = CircleShape)
                             .clickable { onBack() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1722,6 +1725,7 @@ private fun RelatedMediaTile(
     Column(
         modifier = Modifier
             .width(115.dp)
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -1948,10 +1952,10 @@ private fun MangaServerFinderView(
 
         Spacer(Modifier.height(20.dp))
 
-        // 2-Column Grid of Exact Shows Found
+        // Adaptive Grid of Exact Shows Found
         if (foundShows.isNotEmpty()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(LocalZenkaiDeviceProfile.current.adaptiveColumns.coerceAtLeast(2)),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 32.dp),
@@ -1961,6 +1965,7 @@ private fun MangaServerFinderView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                             .clickable { onSelectShow(show) }
                     ) {
                         // Poster Card (NO borders, clean glass shadow)
@@ -2072,7 +2077,7 @@ private fun MangaServerFinderView(
         } else if (serversChecking) {
             // Skeleton while servers are still checking
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(LocalZenkaiDeviceProfile.current.adaptiveColumns.coerceAtLeast(2)),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 32.dp),

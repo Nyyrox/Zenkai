@@ -162,7 +162,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.pointer.pointerInput
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.alpha
@@ -1446,6 +1448,7 @@ fun GlassIconButton(
         modifier = modifier
             .size(size + 12.dp)
             .alpha(if (enabled) 1f else 0.4f)
+            .zenkaiFocus(shape = CircleShape, interactionSource = src, scaleOnFocus = 1.08f)
             .clickable(
                 interactionSource = src,
                 indication = null,
@@ -1486,6 +1489,7 @@ fun GlassPillIcon(
             .size(if (compact) 27.dp else 32.dp)
             .onGloballyPositioned { bounds = it.boundsInWindow() }
             .scale(s)
+            .zenkaiFocus(shape = CircleShape, interactionSource = src, scaleOnFocus = 1.08f)
             .clickable(interactionSource = src, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick(bounds)
@@ -1550,7 +1554,10 @@ fun GlassPill(
             .scale(pressScale)
             .glassSurface(shape, pressed = isPressed)
             .then(
-                if (onClick != null) Modifier.clickable(interactionSource = interactionSource, indication = null, onClick = onClick) else Modifier
+                if (onClick != null) Modifier
+                    .zenkaiFocus(shape = shape, interactionSource = interactionSource)
+                    .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                else Modifier
             )
             .padding(horizontal = if (LocalGlassCompact.current) 5.dp else 8.dp, vertical = if (LocalGlassCompact.current) 2.dp else 3.dp),
         contentAlignment = Alignment.Center
@@ -1618,6 +1625,7 @@ fun GlassDialog(
             Box(
                 modifier = modifier
                     .align(align)
+                    .focusGroup()
                     .then(if (centered) Modifier else Modifier.padding(start = if (isLandscape) 14.dp else 20.dp, end = if (isLandscape) 14.dp else 20.dp, top = topPad, bottom = botPad))
                     .heightIn(max = if (centered) maxHeight else (maxHeight - topPad - botPad).coerceAtLeast(140.dp))
                     .onGloballyPositioned { lc ->

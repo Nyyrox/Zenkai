@@ -153,7 +153,9 @@ import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.RowScope
@@ -510,7 +512,7 @@ private fun CmImageViewer(url: String, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         ) {
             AsyncImage(
                 model = url,
@@ -618,7 +620,7 @@ private fun CmMessageMenu(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
                 .padding(12.dp)
                 .navigationBarsPadding(),
             contentAlignment = Alignment.BottomCenter
@@ -630,7 +632,7 @@ private fun CmMessageMenu(
                     .clip(shape)
                     .background(if (isDark) Color(0xFF14171E) else Color.White, shape)
                     .border(1.dp, colors.glass.border, shape)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .padding(8.dp)
             ) {
                 if (preview.isNotBlank()) {

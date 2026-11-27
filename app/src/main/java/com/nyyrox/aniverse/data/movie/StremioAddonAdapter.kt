@@ -73,16 +73,28 @@ object StremioAddonAdapter {
         if ((idRaw.isBlank() && nameRaw.isBlank()) || (!hasResources && !hasTypes)) return null
 
         val resources = mutableListOf<String>()
+        val resIdPrefixes = mutableListOf<String>()
         val resArr = obj.optJSONArray("resources")
         if (resArr != null) {
             for (i in 0 until resArr.length()) {
                 val el = resArr.opt(i)
                 when (el) {
                     is String -> resources += el.lowercase()
-                    is JSONObject -> el.optString("name").takeIf { it.isNotBlank() }?.let { resources += it.lowercase() }
+                    is JSONObject -> {
+                        val rName = el.optString("name").trim().lowercase()
+                        if (rName.isNotBlank()) resources += rName
+                        if (rName == "stream") {
+                            el.optJSONArray("idPrefixes")?.let { pArr ->
+                                for (j in 0 until pArr.length()) {
+                                    pArr.optString(j).takeIf { it.isNotBlank() }?.let { resIdPrefixes += it.lowercase() }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        val hasStreamResource = resources.isEmpty() || resources.any { it == "stream" }
         val types = mutableListOf<String>()
         val typesArr = obj.optJSONArray("types")
         if (typesArr != null) {
@@ -97,6 +109,42 @@ object StremioAddonAdapter {
                 prefArr.optString(i).takeIf { it.isNotBlank() }?.let { idPrefixes += it.lowercase() }
             }
         }
+        resIdPrefixes.forEach { if (it !in idPrefixes) idPrefixes += it }
+
+        val catalogMarkers = mutableListOf<String>()
+        val catArr = obj.optJSONArray("catalogs")
+        if (catArr != null) {
+            for (i in 0 until catArr.length()) {
+                val cObj = catArr.optJSONObject(i) ?: continue
+                val cType = cObj.optString("type").trim().lowercase()
+                val cId = cObj.optString("id").trim()
+                if (cType.isBlank() || cId.isBlank()) continue
+                var supportsSearch = false
+                cObj.optJSONArray("extraSupported")?.let { ex ->
+                    for (j in 0 until ex.length()) {
+                        if (ex.optString(j).equals("search", ignoreCase = true)) supportsSearch = true
+                    }
+                }
+                cObj.optJSONArray("extra")?.let { ex ->
+                    for (j in 0 until ex.length()) {
+                        val item = ex.opt(j)
+                        val eName = when (item) {
+                            is String -> item
+                            is JSONObject -> item.optString("name")
+                            else -> ""
+                        }
+                        if (eName.equals("search", ignoreCase = true)) supportsSearch = true
+                    }
+                }
+                catalogMarkers += "stremio_cat:$cType:$cId:${if (supportsSearch) "1" else "0"}"
+            }
+        }
+
+        // If the addon has resources listed but "stream" is not among them, it's metadata-only
+        // (e.g., Cinemeta, TMDB catalogs). Still install it but mark types so user knows.
+        val streamWarning = if (resources.isNotEmpty() && !hasStreamResource) {
+            " [Metadata-only: no stream support — resources: ${resources.joinToString(", ")}]"
+        } else ""
 
         val normId = (idRaw.ifBlank { nameRaw })
             .lowercase()
@@ -105,7 +153,22 @@ object StremioAddonAdapter {
             .ifBlank { "addon_${manifestUrl.hashCode().toUInt()}" }
         val baseUrl = addonBaseOriginUrl(manifestUrl)
         val hasSubtitlesResource = resources.any { it == "subtitles" }
-        val storedTypes = (types.ifEmpty { listOf("movie", "series") } + if (hasSubtitlesResource) listOf("subtitles_supported") else emptyList()).distinct()
+        val streamMarker = if (hasStreamResource) "stream_supported" else "no_stream"
+        val prioritizedCatalogs = catalogMarkers
+            .sortedByDescending { it.endsWith(":1") }
+            .distinct()
+            .take(6)
+        val storedTypes = (types.ifEmpty { listOf("movie", "series") } +
+            listOfNotNull(
+                if (hasSubtitlesResource) "subtitles_supported" else null,
+                streamMarker
+            ) +
+            prioritizedCatalogs).distinct()
+
+        val descRaw = obj.optString("description").trim()
+        val finalDesc = if (streamWarning.isNotBlank()) {
+            descRaw + streamWarning
+        } else descRaw
 
         return InstalledExtensionPlugin(
             id = normId,
@@ -116,10 +179,10 @@ object StremioAddonAdapter {
             sourceUrl = baseUrl,
             iconUrl = obj.optString("logo").ifBlank { obj.optString("icon") }.trim(),
             author = obj.optString("contactEmail").ifBlank { obj.optString("author") }.trim(),
-            description = obj.optString("description").trim(),
+            description = finalDesc,
             types = storedTypes,
             idPrefixes = idPrefixes.ifEmpty { listOf("tt", "tmdb") },
-            enabled = true
+            enabled = hasStreamResource  // Auto-disable metadata-only addons
         )
     }
 
@@ -163,20 +226,38 @@ object StremioAddonAdapter {
         return out.distinct()
     }
 
+    internal data class ParsedStreamsOutcome(
+        val streams: List<ParsedStremioStream>,
+        val torrentInfoHashCount: Int = 0,
+        val youtubeIdCount: Int = 0
+    )
+
     internal fun parseStreamsResponse(
         rawJson: String,
         addonName: String,
         titleHint: String = ""
-    ): List<ParsedStremioStream> {
-        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
-        val arr = root.optJSONArray("streams") ?: return emptyList()
+    ): List<ParsedStremioStream> = parseStreamsResponseDetailed(rawJson, addonName, titleHint).streams
+
+    internal fun parseStreamsResponseDetailed(
+        rawJson: String,
+        addonName: String,
+        titleHint: String = ""
+    ): ParsedStreamsOutcome {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return ParsedStreamsOutcome(emptyList())
+        val arr = root.optJSONArray("streams") ?: return ParsedStreamsOutcome(emptyList())
         val out = mutableListOf<ParsedStremioStream>()
+        var torrentCount = 0
+        var ytCount = 0
 
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val directUrl = obj.optString("url").trim()
                 .ifBlank { obj.optString("externalUrl").trim() }
-            if (!directUrl.startsWith("http")) continue
+            if (!directUrl.startsWith("http")) {
+                if (obj.optString("infoHash").isNotBlank()) torrentCount++
+                if (obj.optString("ytId").isNotBlank()) ytCount++
+                continue
+            }
 
             val nameStr = obj.optString("name").trim()
             val descStr = obj.optString("description").trim()
@@ -237,7 +318,140 @@ object StremioAddonAdapter {
                 isHostPage = isKnownHost
             )
         }
-        return out.distinctBy { it.url }
+        return ParsedStreamsOutcome(
+            streams = out.distinctBy { it.url },
+            torrentInfoHashCount = torrentCount,
+            youtubeIdCount = ytCount
+        )
+    }
+
+    private fun normalizeCatalogTitle(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace("&", " and ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+
+    private fun scoreTitleMatch(candidate: String, target: String): Int {
+        val cNorm = normalizeCatalogTitle(candidate)
+        val tNorm = normalizeCatalogTitle(target)
+        if (cNorm.isBlank() || tNorm.isBlank()) return 0
+        if (cNorm == tNorm) return 100
+        if (cNorm.startsWith(tNorm) || tNorm.startsWith(cNorm)) return 85
+        val tWords = tNorm.split(" ").filter { it.length >= 2 }.toSet()
+        val cWords = cNorm.split(" ").filter { it.length >= 2 }.toSet()
+        if (tWords.isEmpty() || cWords.isEmpty()) return 0
+        val overlap = tWords.intersect(cWords).size
+        return if (overlap == tWords.size) 80
+        else ((overlap * 70) / maxOf(tWords.size, cWords.size))
+    }
+
+    private suspend fun searchCatalogForCandidateIds(
+        baseUrl: String,
+        queryTail: String,
+        addon: InstalledExtensionPlugin,
+        stremioType: String,
+        title: String,
+        season: Int,
+        episode: Int
+    ): List<String> = withContext(Dispatchers.IO) {
+        val cleanTitle = title.replace(Regex("""\s*\(\d{4}\)\s*$"""), "").trim()
+        if (cleanTitle.length < 2) return@withContext emptyList()
+
+        // Recover catalog definitions from stored types OR lazily from manifestUrl for older installs
+        val storedCats = addon.types.filter { it.startsWith("stremio_cat:") }
+        val catalogMarkers = if (storedCats.isNotEmpty()) {
+            storedCats
+        } else {
+            val refreshed = addon.manifestUrl.takeIf { it.startsWith("http") }?.let { fetchManifest(it) }
+            refreshed?.types?.filter { it.startsWith("stremio_cat:") }.orEmpty()
+        }
+
+        val matchingCats = catalogMarkers.mapNotNull { marker ->
+            val parts = marker.split(":")
+            if (parts.size < 4) return@mapNotNull null
+            val catType = parts[1]
+            val catId = parts.subList(2, parts.size - 1).joinToString(":")
+            val hasSearch = parts.last() == "1"
+            if (catType.equals(stremioType, ignoreCase = true) || catType == "movie" && stremioType == "movie") {
+                Triple(catType, catId, hasSearch)
+            } else null
+        }.sortedByDescending { it.third }
+
+        val encodedQ = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20")
+        val scoredCandidates = mutableListOf<Pair<Int, String>>()
+
+        // First query searchable catalogs; then up to 2 curated list catalogs (like Public Domain Movies)
+        var nonSearchTried = 0
+        for ((catType, catId, hasSearch) in matchingCats.take(4)) {
+            if (!hasSearch && nonSearchTried >= 2) continue
+            if (!hasSearch) nonSearchTried++
+            val encodedCatId = URLEncoder.encode(catId, "UTF-8").replace("+", "%20")
+            val endpoint = if (hasSearch) {
+                "$baseUrl/catalog/$catType/$encodedCatId/search=$encodedQ.json$queryTail"
+            } else {
+                "$baseUrl/catalog/$catType/$encodedCatId.json$queryTail"
+            }
+            val raw = withTimeoutOrNull(8_000L) {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            } ?: continue
+
+            val metas = runCatching { JSONObject(raw).optJSONArray("metas") }.getOrNull() ?: continue
+            for (i in 0 until metas.length()) {
+                val m = metas.optJSONObject(i) ?: continue
+                val mId = m.optString("id").trim()
+                val mName = m.optString("name").trim()
+                if (mId.isBlank() || mName.isBlank()) continue
+                val score = scoreTitleMatch(mName, cleanTitle)
+                if (score >= 70) {
+                    scoredCandidates += score to mId
+                }
+            }
+            if (scoredCandidates.any { it.first >= 95 }) break
+        }
+
+        val topIds = scoredCandidates.sortedByDescending { it.first }
+            .map { it.second }
+            .distinct()
+            .take(3)
+
+        if (stremioType != "series" || topIds.isEmpty()) return@withContext topIds
+
+        // For series, check /meta/{type}/{id}.json for matching season+episode video id before fallback
+        val seriesOut = mutableListOf<String>()
+        for (metaId in topIds) {
+            val encMetaId = URLEncoder.encode(metaId, "UTF-8").replace("+", "%20")
+            val metaRaw = withTimeoutOrNull(6_000L) {
+                val req = Request.Builder()
+                    .url("$baseUrl/meta/$stremioType/$encMetaId.json$queryTail")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }
+            val matchedVideoId = runCatching {
+                val videos = JSONObject(metaRaw ?: return@runCatching null)
+                    .optJSONObject("meta")?.optJSONArray("videos") ?: return@runCatching null
+                (0 until videos.length()).firstNotNullOfOrNull { idx ->
+                    val v = videos.optJSONObject(idx) ?: return@firstNotNullOfOrNull null
+                    val vS = v.optInt("season", -1)
+                    val vE = v.optInt("episode", -1)
+                    if (vS == season && vE == episode) v.optString("id").takeIf { it.isNotBlank() } else null
+                }
+            }.getOrNull()
+            if (matchedVideoId != null) seriesOut += matchedVideoId
+            seriesOut += "$metaId:$season:$episode"
+        }
+        seriesOut.distinct()
     }
 
     internal fun parseSubtitlesResponse(rawJson: String, addonName: String): List<MovieSubtitle> {
@@ -271,6 +485,21 @@ object StremioAddonAdapter {
         imdbId: String? = null,
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
+        // Check if this addon actually supports streaming
+        val hasStreamSupport = addon.types.contains("stream_supported") ||
+            !addon.types.contains("no_stream")  // Legacy addons without marker are assumed to support streams
+        if (!hasStreamSupport) {
+            // Metadata-only addon (e.g., Cinemeta, TMDB catalog) — cannot provide streams
+            return@withContext MovieStreamResult(
+                success = false,
+                server = addon.name,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "N/A",
+                error = "${addon.name} is a metadata/catalog addon and does not provide streams. Only addons with 'stream' resource can play content. Try Torrentio, MediaFusion, or other streaming addons instead."
+            )
+        }
+
         val stremioType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) {
             "series"
         } else {
@@ -282,54 +511,103 @@ object StremioAddonAdapter {
         val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") }
             ?: CloudStreamMovieProviders.lookupImdbId(tmdbId, if (stremioType == "series") "tv" else "movie")
         val mediaIds = buildCandidateMediaIds(addon, tmdbId, type, season, episode, resolvedImdb)
-        if (mediaIds.isEmpty()) return@withContext null
+        if (mediaIds.isEmpty() && title.isNullOrBlank()) return@withContext null
 
         val queryTail = addon.manifestUrl.substringAfter("?", "").takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
         var parsedStreams: List<ParsedStremioStream> = emptyList()
         val extraSubs = mutableListOf<MovieSubtitle>()
+        var totalTorrentCount = 0
+        var totalYtCount = 0
+        val triedIds = mutableListOf<String>()
 
-        for (mediaId in mediaIds) {
-            val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
-            val streamEndpoint = "$baseUrl/stream/$stremioType/$encodedId.json$queryTail"
-            val subEndpoint = if (addon.types.contains("subtitles_supported")) {
-                "$baseUrl/subtitles/$stremioType/$encodedId.json$queryTail"
-            } else null
+        suspend fun queryMediaIds(candidateIds: List<String>) {
+            for (mediaId in candidateIds) {
+                if (mediaId in triedIds) continue
+                triedIds += mediaId
+                val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+                val streamEndpoint = "$baseUrl/stream/$stremioType/$encodedId.json$queryTail"
+                val subEndpoint = if (addon.types.contains("subtitles_supported")) {
+                    "$baseUrl/subtitles/$stremioType/$encodedId.json$queryTail"
+                } else null
 
-            coroutineScope {
-                val streamsJob = async {
-                    withTimeoutOrNull(14_000L) {
-                        val req = Request.Builder()
-                            .url(streamEndpoint)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
-                            .build()
-                        httpClient.newCall(req).execute().use { resp ->
-                            if (resp.isSuccessful) parseStreamsResponse(resp.body.string(), addon.name, title.orEmpty())
-                            else emptyList()
-                        }
-                    }.orEmpty()
+                var outcome = ParsedStreamsOutcome(emptyList())
+                coroutineScope {
+                    val streamsJob = async {
+                        withTimeoutOrNull(14_000L) {
+                            val req = Request.Builder()
+                                .url(streamEndpoint)
+                                .header("Accept", "application/json")
+                                .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
+                                .build()
+                            httpClient.newCall(req).execute().use { resp ->
+                                if (resp.isSuccessful) parseStreamsResponseDetailed(resp.body.string(), addon.name, title.orEmpty())
+                                else ParsedStreamsOutcome(emptyList())
+                            }
+                        } ?: ParsedStreamsOutcome(emptyList())
+                    }
+                    val subsJob = async {
+                        if (subEndpoint == null) return@async emptyList()
+                        withTimeoutOrNull(6_000L) {
+                            val req = Request.Builder()
+                                .url(subEndpoint)
+                                .header("Accept", "application/json")
+                                .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
+                                .build()
+                            httpClient.newCall(req).execute().use { resp ->
+                                if (resp.isSuccessful) parseSubtitlesResponse(resp.body.string(), addon.name)
+                                else emptyList()
+                            }
+                        }.orEmpty()
+                    }
+                    outcome = streamsJob.await()
+                    extraSubs += subsJob.await()
                 }
-                val subsJob = async {
-                    if (subEndpoint == null) return@async emptyList()
-                    withTimeoutOrNull(6_000L) {
-                        val req = Request.Builder()
-                            .url(subEndpoint)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", "Mozilla/5.0 ZenkaiStremio/1.0")
-                            .build()
-                        httpClient.newCall(req).execute().use { resp ->
-                            if (resp.isSuccessful) parseSubtitlesResponse(resp.body.string(), addon.name)
-                            else emptyList()
-                        }
-                    }.orEmpty()
+                totalTorrentCount += outcome.torrentInfoHashCount
+                totalYtCount += outcome.youtubeIdCount
+                if (outcome.streams.isNotEmpty()) {
+                    parsedStreams = outcome.streams
+                    break
                 }
-                parsedStreams = streamsJob.await()
-                extraSubs += subsJob.await()
             }
-            if (parsedStreams.isNotEmpty()) break
         }
 
-        if (parsedStreams.isEmpty()) return@withContext null
+        queryMediaIds(mediaIds)
+
+        // Automatic Catalog Search Fallback (handles Public Domain Movies & custom-ID Stremio addons)
+        if (parsedStreams.isEmpty() && !title.isNullOrBlank()) {
+            val catalogCandidateIds = searchCatalogForCandidateIds(
+                baseUrl = baseUrl,
+                queryTail = queryTail,
+                addon = addon,
+                stremioType = stremioType,
+                title = title,
+                season = season,
+                episode = episode
+            )
+            if (catalogCandidateIds.isNotEmpty()) {
+                queryMediaIds(catalogCandidateIds)
+            }
+        }
+
+        if (parsedStreams.isEmpty()) {
+            val triedText = triedIds.joinToString(", ")
+            val errMsg = when {
+                totalTorrentCount > 0 ->
+                    "${addon.name} returned $totalTorrentCount P2P torrent stream(s) (infoHash) without HTTP URLs. Configure Real-Debrid, AllDebrid, or TorBox in your addon URL for direct streaming."
+                totalYtCount > 0 ->
+                    "${addon.name} only returned YouTube trailer IDs (ytId) for this title."
+                else ->
+                    "${addon.name} returned no streams for this title (tried: $triedText). The addon may not have this title or requires catalog search/configuration."
+            }
+            return@withContext MovieStreamResult(
+                success = false,
+                server = addon.name,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "N/A",
+                error = errMsg
+            )
+        }
 
         val directLinks = parsedStreams.filterNot { it.isHostPage }.map { st ->
             ExtractedVideoLink(

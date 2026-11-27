@@ -106,6 +106,8 @@ import com.nyyrox.aniverse.data.decorations.PRESET_FRAMES
 import com.nyyrox.aniverse.data.getAllTimeStats
 import com.nyyrox.aniverse.data.getDailyStats
 import com.nyyrox.aniverse.data.getWeeklyStats
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -442,6 +444,7 @@ fun ProfileScreen(
     val effectiveLevel = progress.level
     val rank = remember(effectiveLevel) { getHunterRank(effectiveLevel) }
 
+    val profile = LocalZenkaiDeviceProfile.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -449,7 +452,7 @@ fun ProfileScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 110.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (profile.usesRail) 28.dp else 110.dp)
         ) {
             // Full-Bleed Profile Hero Header Banner with Cinematic Blend (matching Web ProfileHero)
             item(key = "profile_hero_header") {
@@ -1552,6 +1555,7 @@ fun ProfileScreen(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (selected) textPrimary else Color.Transparent)
+                                            .zenkaiFocus(CircleShape)
                                             .clickable {
                                                 val updated = userProfile.copy(isWatchlistPrivate = priv)
                                                 vm.saveProfileCustomization(updated)
@@ -1587,6 +1591,7 @@ fun ProfileScreen(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (selected) textPrimary else Color.Transparent)
+                                            .zenkaiFocus(CircleShape)
                                             .clickable {
                                                 currentAudio = opt
                                                 prefs.edit().putString("pref_audio", opt).apply()
@@ -1619,6 +1624,7 @@ fun ProfileScreen(
                                         .clip(CircleShape)
                                         .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0))
                                         .border(1.dp, borderColor, CircleShape)
+                                        .zenkaiFocus(CircleShape)
                                         .clickable { expanded = !expanded }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1665,6 +1671,7 @@ fun ProfileScreen(
                                         .clip(CircleShape)
                                         .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0))
                                         .border(1.dp, borderColor, CircleShape)
+                                        .zenkaiFocus(CircleShape)
                                         .clickable { expandedQ = !expandedQ }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1790,6 +1797,7 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                 .clickable { showDownloadSheet = true }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1820,6 +1828,7 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                 .clickable { showDiscordSheet = true }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2094,6 +2103,7 @@ fun ProfileScreen(
                                             .clip(CircleShape)
                                             .background(cardElevated)
                                             .border(1.dp, borderColor, CircleShape)
+                                            .zenkaiFocus(CircleShape)
                                             .clickable {
                                                 vm.syncTrackers { res ->
                                                     Toast.makeText(context, "AniList synced (${res.totalPulled} items)", Toast.LENGTH_SHORT).show()
@@ -2122,6 +2132,7 @@ fun ProfileScreen(
                                             .clip(CircleShape)
                                             .background(cardElevated)
                                             .border(1.dp, borderColor, CircleShape)
+                                            .zenkaiFocus(CircleShape)
                                             .clickable { showAniListSheet = true }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -2140,6 +2151,7 @@ fun ProfileScreen(
                                         showAniListSheet = true
                                     },
                                     shape = CircleShape,
+                                    modifier = Modifier.zenkaiFocus(CircleShape),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = textPrimary,
                                         contentColor = pageBg
@@ -2159,6 +2171,7 @@ fun ProfileScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(cardElevated)
                                     .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                     .clickable { showAniListSheet = true }
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -2278,6 +2291,7 @@ fun ProfileScreen(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(cardElevated)
                                         .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                         .clickable { showChangelogsOverlay = true }
                                         .padding(vertical = 9.dp),
                                     contentAlignment = Alignment.Center
@@ -2295,6 +2309,7 @@ fun ProfileScreen(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(colors.accent.copy(alpha = 0.14f))
                                         .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                         .clickable(enabled = !isCheckingAppUpdate) {
                                             isCheckingAppUpdate = true
                                             updateScope.launch {
@@ -2336,6 +2351,7 @@ fun ProfileScreen(
                                 .clip(CircleShape)
                                 .background(cardElevated)
                                 .border(1.dp, borderColor, CircleShape)
+                                .zenkaiFocus(CircleShape)
                                 .clickable {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/ndKGCks6v"))
                                     context.startActivity(intent)
@@ -2376,6 +2392,8 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                             .clickable {
                                 try {
                                     context.startActivity(
@@ -2430,6 +2448,8 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                             .clickable {
                                 try {
                                     context.startActivity(
@@ -3029,7 +3049,7 @@ fun ProfileScreen(
                                 )
 
                                 LazyVerticalGrid(
-                                    columns = GridCells.Fixed(5),
+                                    columns = GridCells.Adaptive(minSize = 58.dp),
                                     state = avatarGridState,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3050,6 +3070,7 @@ fun ProfileScreen(
                                                     if (isSelected) colors.accent else borderColor,
                                                     CircleShape
                                                 )
+                                                .zenkaiFocus(CircleShape)
                                                 .clickable { editAvatarUrl = url },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -3102,7 +3123,7 @@ fun ProfileScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 LazyVerticalGrid(
-                                    columns = GridCells.Fixed(4),
+                                    columns = GridCells.Adaptive(minSize = 72.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(340.dp),
@@ -3117,6 +3138,7 @@ fun ProfileScreen(
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(if (isNone) Color(0xFF24242A) else Color.Transparent)
                                                 .border(1.dp, if (isNone) colors.accent else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
+                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                                 .clickable { editFrameId = "none" }
                                                 .padding(6.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
@@ -3291,7 +3313,7 @@ fun ProfileScreen(
                                 )
 
                                 LazyVerticalGrid(
-                                    columns = GridCells.Fixed(2),
+                                    columns = GridCells.Adaptive(minSize = 148.dp),
                                     state = bannerGridState,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3313,6 +3335,7 @@ fun ProfileScreen(
                                                     if (isSelected) colors.accent else borderColor,
                                                     RoundedCornerShape(8.dp)
                                                 )
+                                                .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                                                 .clickable { editBannerUrl = url }
                                         ) {
                                             SubcomposeAsyncImage(
@@ -3443,7 +3466,7 @@ fun ProfileScreen(
                                     // Sub-tab 0: Name Colors & Gradients
                                     0 -> {
                                         LazyVerticalGrid(
-                                            columns = GridCells.Fixed(2),
+                                            columns = GridCells.Adaptive(minSize = 148.dp),
                                             modifier = Modifier.fillMaxSize(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3461,6 +3484,7 @@ fun ProfileScreen(
                                                             if (isEquipped) colors.accent else Color(0x24FFFFFF),
                                                             RoundedCornerShape(12.dp)
                                                         )
+                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                                         .clickable {
                                                             if (!unlocked) {
                                                                 Toast.makeText(context, "🔒 Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
@@ -3582,7 +3606,7 @@ fun ProfileScreen(
                                     // Sub-tab 2: Name Text Effects
                                     2 -> {
                                         LazyVerticalGrid(
-                                            columns = GridCells.Fixed(2),
+                                            columns = GridCells.Adaptive(minSize = 148.dp),
                                             modifier = Modifier.fillMaxSize(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3596,6 +3620,7 @@ fun ProfileScreen(
                                                         .clip(RoundedCornerShape(12.dp))
                                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
                                                         .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                                         .clickable {
                                                             if (!unlocked) {
                                                                 Toast.makeText(context, "🔒 Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
@@ -3649,7 +3674,7 @@ fun ProfileScreen(
                                     // Sub-tab 3: Hunter Titles
                                     3 -> {
                                         LazyVerticalGrid(
-                                            columns = GridCells.Fixed(2),
+                                            columns = GridCells.Adaptive(minSize = 148.dp),
                                             modifier = Modifier.fillMaxSize(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3663,6 +3688,7 @@ fun ProfileScreen(
                                                         .clip(RoundedCornerShape(12.dp))
                                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
                                                         .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                                         .clickable {
                                                             if (!unlocked) {
                                                                 Toast.makeText(context, "🔒 Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()

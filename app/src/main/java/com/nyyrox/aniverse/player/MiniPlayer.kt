@@ -70,6 +70,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nyyrox.aniverse.MainActivity
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -424,6 +425,7 @@ private fun MiniPlayerContent(
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 8.dp)
+                        .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                         .clickable { onExpand() }
                 ) {
                     Text(
@@ -455,6 +457,7 @@ private fun MiniPlayerContent(
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.65f))
                             .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                            .zenkaiFocus(shape = CircleShape)
                             .clickable {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 PlayerPlaybackPlugin.togglePlayPause(player, context)
@@ -476,6 +479,7 @@ private fun MiniPlayerContent(
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.65f))
                             .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                            .zenkaiFocus(shape = CircleShape)
                             .clickable {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 MiniPlayerManager.release(context)

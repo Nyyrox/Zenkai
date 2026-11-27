@@ -11,7 +11,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -301,9 +307,10 @@ fun DownloadsScreen(
             }
 
             // One scrolling list so banners never squeeze the library on small screens; tabs stay pinned.
+            val dp = LocalZenkaiDeviceProfile.current
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = if (dp.usesRail) 28.dp else 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "storage") {
@@ -354,6 +361,7 @@ fun DownloadsScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0x22FFFFFF))
+                                        .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                                         .clickable {
                                             if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
                                         }
@@ -384,6 +392,7 @@ fun DownloadsScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0x22FFFFFF))
+                                            .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                                             .clickable {
                                                 if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
                                             }
@@ -400,6 +409,7 @@ fun DownloadsScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
                                             .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                                            .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                                             .clickable { vm.cancelAllDownloads() }
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
@@ -445,6 +455,7 @@ fun DownloadsScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0x22FFFFFF))
+                                        .zenkaiFocus(shape = RoundedCornerShape(8.dp))
                                         .clickable { vm.retryAllFailedDownloads() }
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
@@ -1506,6 +1517,10 @@ fun IosDeleteConfirmationDialog(
     target: DeleteConfirmationTarget,
     onDismiss: () -> Unit
 ) {
+    val dialogFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { dialogFocus.requestFocus() }
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -1518,27 +1533,24 @@ fun IosDeleteConfirmationDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x75000000))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
+                .pointerInput(onDismiss) {
+                    detectTapGestures { onDismiss() }
+                },
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 320.dp)
+                    .widthIn(max = 340.dp)
                     .fillMaxWidth(0.86f)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures { }
+                    }
                     .iosGlass(
                         shape = RoundedCornerShape(22.dp),
                         backgroundColor = Color(0xF0111114),
                         borderWidth = 1.dp
-                    ),
+                    )
+                    .focusRequester(dialogFocus),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(20.dp))

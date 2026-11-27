@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -455,12 +456,6 @@ fun TrailerPlayerOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = if (isFullscreen) 1f else 0.94f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (!isFullscreen) onDismiss()
-            }
     ) {
         if (!isFullscreen) {
             Row(
@@ -492,6 +487,7 @@ fun TrailerPlayerOverlay(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
+                        .zenkaiFocus(CircleShape, scaleOnFocus = 1.1f)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
@@ -520,10 +516,6 @@ fun TrailerPlayerOverlay(
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {}
         }
 
         Box(

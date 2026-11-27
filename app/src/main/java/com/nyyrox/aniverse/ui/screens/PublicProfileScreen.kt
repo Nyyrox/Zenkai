@@ -87,6 +87,8 @@ import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import java.text.NumberFormat
 import java.util.Locale
@@ -294,15 +296,16 @@ fun PublicProfileScreen(
                 CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
             }
         } else {
+            val deviceProfile = LocalZenkaiDeviceProfile.current
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(deviceProfile.adaptiveColumns),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 90.dp),
+                contentPadding = PaddingValues(bottom = if (deviceProfile.usesRail) 28.dp else 90.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // ── 1. HERO BANNER + CINEMATIC FADE ──
-                item(span = { GridItemSpan(3) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -394,7 +397,7 @@ fun PublicProfileScreen(
                 }
 
                 // ── 2. AVATAR + IDENTITY + LEVEL PROGRESS (Web Layout) ──
-                item(span = { GridItemSpan(3) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -730,7 +733,7 @@ fun PublicProfileScreen(
                 }
 
                 // ── 4. WATCHLIST SECTION (Matching Web Public Profile Watchlist Panel) ──
-                item(span = { GridItemSpan(3) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -821,6 +824,7 @@ fun PublicProfileScreen(
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(bg)
                                             .border(1.dp, if (isSelected) accent else borderColor, RoundedCornerShape(999.dp))
+                                            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                                             .clickable { selectedTab = index }
                                             .padding(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
@@ -874,6 +878,7 @@ fun PublicProfileScreen(
                                 .padding(horizontal = 4.dp)
                                 .offset(y = (-36).dp)
                                 .clip(RoundedCornerShape(12.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                 .clickable {
                                     onAnimeClick?.invoke(item.animeId)
                                 }

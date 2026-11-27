@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -1132,6 +1133,7 @@ fun DownloadAnimeOptionsSheet(
                         .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (canDownloadAnime) 1f else 0.45f }
                         .clip(RoundedCornerShape(25.dp))
                         .background(Color.White)
+                        .zenkaiFocus(shape = RoundedCornerShape(25.dp), interactionSource = source)
                         .clickable(enabled = canDownloadAnime, interactionSource = source, indication = null) {
                             if (episodesRange == null && extMode == ExternalDownloaderMode.ASK_EXTERNAL && directUrlForExternal != null) {
                                 storage.saveDownloadSettings(effectiveAudio, selectedQuality, selectedProvider.id)
@@ -1366,6 +1368,7 @@ private fun GlassOption(
             .clip(shape)
             .background(fill)
             .border(edgeWidth, edge, shape)
+            .zenkaiFocus(shape = shape, interactionSource = source)
             .clickable(interactionSource = source, indication = null, onClick = onClick)
             .padding(contentPadding),
         contentAlignment = contentAlignment,

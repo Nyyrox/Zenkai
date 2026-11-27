@@ -160,6 +160,8 @@ object ZenkaiPluginManager {
     private const val KEY_MULTI_DECRYPT_API = "multi_decrypt_api"
     private const val KEY_SHOWBOX_TOKEN = "showbox_token"
     private const val KEY_WYZIE_SUBS_KEY = "wyzie_subs_key"
+    private const val KEY_EXTERNAL_ENTRIES = "external_entries_json"
+    private const val KEY_SELECTED_CATALOG_KEYS = "selected_catalog_keys_json"
 
     const val CSX_URLS_MANIFEST = "https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json"
     const val CSX_REPO_MANIFEST = "https://raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/plugins.json"
@@ -425,6 +427,105 @@ object ZenkaiPluginManager {
     private val _wyzieSubsKey = MutableStateFlow("")
     val wyzieSubsKey: StateFlow<String> = _wyzieSubsKey.asStateFlow()
 
+    private val _selectedCatalogKeys = MutableStateFlow<Set<String>>(emptySet())
+    val selectedCatalogKeys: StateFlow<Set<String>> = _selectedCatalogKeys.asStateFlow()
+
+    fun catalogEntryKey(entry: ExternalRepoPluginEntry): String =
+        "${entry.repoUrl}|${entry.internalName}|${entry.name}".lowercase()
+
+    fun isCatalogEntrySelected(entry: ExternalRepoPluginEntry): Boolean =
+        _selectedCatalogKeys.value.contains(catalogEntryKey(entry))
+
+    fun toggleCatalogEntrySelected(entry: ExternalRepoPluginEntry) {
+        val key = catalogEntryKey(entry)
+        val current = _selectedCatalogKeys.value.toMutableSet()
+        if (current.contains(key)) current.remove(key) else current.add(key)
+        _selectedCatalogKeys.value = current
+        persistSelectedCatalogKeys()
+    }
+
+    private fun loadSelectedCatalogKeysFromPrefs(p: SharedPreferences) {
+        val raw = p.getString(KEY_SELECTED_CATALOG_KEYS, null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            val set = mutableSetOf<String>()
+            for (i in 0 until arr.length()) set.add(arr.optString(i))
+            _selectedCatalogKeys.value = set
+        }
+    }
+
+    private fun persistSelectedCatalogKeys() {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        _selectedCatalogKeys.value.forEach { arr.put(it) }
+        p.edit().putString(KEY_SELECTED_CATALOG_KEYS, arr.toString()).apply()
+    }
+
+    private fun loadExternalEntriesFromPrefs(p: SharedPreferences) {
+        val raw = p.getString(KEY_EXTERNAL_ENTRIES, null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<ExternalRepoPluginEntry>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                if (name.isBlank()) continue
+                val kindName = o.optString("pluginKind")
+                val kind = ExtensionKind.entries.firstOrNull { it.name == kindName }
+                list += ExternalRepoPluginEntry(
+                    name = name,
+                    internalName = o.optString("internalName", name),
+                    version = o.optInt("version", 1),
+                    description = o.optString("description"),
+                    downloadUrl = o.optString("downloadUrl"),
+                    iconUrl = o.optString("iconUrl"),
+                    repoName = o.optString("repoName"),
+                    mappedBuiltinId = o.optString("mappedBuiltinId").takeIf { it.isNotBlank() },
+                    pluginKind = kind,
+                    scriptUrl = o.optString("scriptUrl").takeIf { it.isNotBlank() },
+                    versionText = o.optString("versionText", "1"),
+                    lang = o.optString("lang"),
+                    repoUrl = o.optString("repoUrl")
+                )
+            }
+            if (list.isNotEmpty()) _externalEntries.value = list
+        }
+    }
+
+    private fun persistExternalEntries() {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        _externalEntries.value.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("name", e.name)
+                put("internalName", e.internalName)
+                put("version", e.version)
+                put("description", e.description)
+                put("downloadUrl", e.downloadUrl)
+                put("iconUrl", e.iconUrl)
+                put("repoName", e.repoName)
+                put("mappedBuiltinId", e.mappedBuiltinId.orEmpty())
+                put("pluginKind", e.pluginKind?.name.orEmpty())
+                put("scriptUrl", e.scriptUrl.orEmpty())
+                put("versionText", e.versionText)
+                put("lang", e.lang)
+                put("repoUrl", e.repoUrl)
+            })
+        }
+        p.edit().putString(KEY_EXTERNAL_ENTRIES, arr.toString()).apply()
+    }
+
+    /** Normalize GitHub blob URLs to raw.githubusercontent.com */
+    fun normalizeRemoteUrl(url: String): String {
+        val trimmed = url.trim()
+        // github.com/<user>/<repo>/blob/<branch>/<path> -> raw.githubusercontent.com/<user>/<repo>/<branch>/<path>
+        val ghBlobRegex = Regex("""https?://github\.com/([^/]+)/([^/]+)/blob/(.+)""", RegexOption.IGNORE_CASE)
+        ghBlobRegex.matchEntire(trimmed)?.let { m ->
+            return "https://raw.githubusercontent.com/${m.groupValues[1]}/${m.groupValues[2]}/${m.groupValues[3]}"
+        }
+        return trimmed
+    }
+
     fun init(context: Context) {
         if (prefs != null) return
         synchronized(this) {
@@ -441,6 +542,8 @@ object ZenkaiPluginManager {
             _wyzieSubsKey.value = p.getString(KEY_WYZIE_SUBS_KEY, "").orEmpty().trim()
             loadReposFromPrefs(p)
             loadInstalledExtensionsFromPrefs(p)
+            loadExternalEntriesFromPrefs(p)
+            loadSelectedCatalogKeysFromPrefs(p)
             rebuildPluginStates()
         }
     }
@@ -786,7 +889,7 @@ object ZenkaiPluginManager {
 
     fun addCustomRepo(context: Context, url: String, name: String? = null): Boolean {
         init(context)
-        val clean = url.trim()
+        val clean = normalizeRemoteUrl(url)
         if (!clean.startsWith("http")) return false
         if (_repos.value.any { it.url.equals(clean, ignoreCase = true) }) return false
         val guessedName = name?.trim()?.takeIf { it.isNotBlank() }
@@ -815,7 +918,7 @@ object ZenkaiPluginManager {
         customName: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (context != null) init(context)
-        val clean = rawUrl.trim()
+        val clean = normalizeRemoteUrl(rawUrl)
         if (!clean.startsWith("http", ignoreCase = true) && !clean.startsWith("stremio://", ignoreCase = true)) {
             return@withContext Result.failure(IllegalArgumentException("Enter a valid http(s) or stremio:// URL"))
         }
@@ -865,11 +968,16 @@ object ZenkaiPluginManager {
             }
         }
 
-        // 3. Repository JSON (CSX urls.json / CloudStream plugins.json / Nuvio providers.json / LNReader plugins.json)
+        // 3. Repository JSON (CSX urls.json / CloudStream plugins.json / MegaRepo / Nuvio / LNReader)
         if (looksLikeJson && context != null) {
             val added = addCustomRepo(context, httpUrl, customName)
             val synced = syncAllRepos(context)
-            val msg = if (added) "Added repository & synced ($synced rule(s))" else "Synced existing repository ($synced rule(s))"
+            val entryCount = _repos.value.firstOrNull { it.url.equals(httpUrl, ignoreCase = true) }?.discoveredCount ?: 0
+            val msg = if (added) {
+                "Added repo & synced ($entryCount entries, $synced rule(s))"
+            } else {
+                "Synced existing repo ($entryCount entries, $synced rule(s))"
+            }
             return@withContext Result.success(msg)
         }
 
@@ -1021,12 +1129,137 @@ object ZenkaiPluginManager {
         val updatedRepos = mutableListOf<PluginRepoSource>()
         try {
             val p = prefs
+            // --- Recursive sub-fetch helper for MegaRepo JSONs ---
+            val visited = mutableSetOf<String>()
+            val maxSubFetches = 55
+
+            fun processJsonPayload(raw: String, repoName: String, repoUrl: String, depth: Int = 0) {
+                if (depth > 3) return
+                val trimmed = raw.trimStart()
+                fun followUrlIfNeeded(candidateUrl: String, labelHint: String = "") {
+                    val normalized = normalizeRemoteUrl(candidateUrl)
+                    val lower = normalized.lowercase()
+                    if (!lower.startsWith("http") || visited.contains(lower) || visited.size >= maxSubFetches) return
+                    visited.add(lower)
+                    val body = fetchTextUrl(normalized) ?: return
+                    val subLabel = labelHint.ifBlank { normalized.substringAfterLast("/").substringBefore("?").take(30) }
+                    val subName = "$repoName > $subLabel"
+                    processJsonPayload(body, subName, normalized, depth + 1)
+                }
+
+                if (trimmed.startsWith("[")) {
+                    val arr = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull()
+                    if (arr != null) {
+                        for (el in arr) {
+                            if (el is JsonPrimitive && el !is JsonNull) {
+                                val u = el.content.trim()
+                                if (u.startsWith("http")) followUrlIfNeeded(u)
+                            } else if (el is JsonObject) {
+                                // MegaRepo arrays of repo descriptors: { "name": "...", "url": "https://.../repo.json" }
+                                val nestedUrl = listOf("url", "repoUrl", "manifestUrl", "listUrl")
+                                    .firstNotNullOfOrNull { k -> (el[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.startsWith("http") } }
+                                val hasPluginFile = listOf("scriptUrl", "filename", "internalName")
+                                    .any { k -> (el[k] as? JsonPrimitive)?.content?.isNotBlank() == true }
+                                val subLabel = (el["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+                                if (nestedUrl != null && !hasPluginFile && nestedUrl.substringBefore("?").lowercase().let { it.endsWith(".json") && !it.endsWith("/manifest.json") }) {
+                                    followUrlIfNeeded(nestedUrl, subLabel)
+                                }
+                            }
+                        }
+                    }
+                    collectedEntries += parseCloudStreamPluginsRepoJson(raw, repoName, repoUrl)
+                } else if (trimmed.startsWith("{")) {
+                    val (rules, multiDec, extList) = parseHotSwappableManifestJson(raw, repoName, repoUrl)
+                    if (!multiDec.isNullOrBlank()) {
+                        _multiDecryptApiBase.value = multiDec
+                        p?.edit()?.putString(KEY_MULTI_DECRYPT_API, multiDec)?.apply()
+                    }
+                    if (p != null) {
+                        rules.forEach { (id, ov) ->
+                            writeOverride(p, KEY_REMOTE_PREFIX + id, ov)
+                            ServerExtensionManager.init(context)
+                            appliedOverrides++
+                        }
+                    }
+                    collectedEntries += extList
+
+                    // --- MegaRepo: recursively follow nested repo URL lists ---
+                    val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    if (obj != null) {
+                        fun collectNestedUrls(node: JsonObject, objDepth: Int) {
+                            if (objDepth > 3 || visited.size >= maxSubFetches) return
+                            val listKeys = listOf("pluginLists", "repositories", "repos", "lists", "repoUrls", "manifestUrls", "addons", "extensions", "data", "items")
+                            for (key in listKeys) {
+                                val arr = node[key] as? JsonArray ?: continue
+                                for (el in arr) {
+                                    if (visited.size >= maxSubFetches) break
+                                    when (el) {
+                                        is JsonPrimitive -> {
+                                            followUrlIfNeeded(el.content.trim())
+                                        }
+                                        is JsonObject -> {
+                                            // Could be Stremio addon object: { "transportUrl": "...", "manifest": { ... } }
+                                            val transportUrl = (el["transportUrl"] as? JsonPrimitive)?.content?.trim()
+                                            val manifestObj = el["manifest"] as? JsonObject
+                                            if (transportUrl != null && manifestObj != null) {
+                                                val mName = (manifestObj["name"] as? JsonPrimitive)?.content ?: (manifestObj["id"] as? JsonPrimitive)?.content ?: "Stremio Addon"
+                                                val mId = (manifestObj["id"] as? JsonPrimitive)?.content ?: mName.lowercase().replace(Regex("[^a-z0-9]+"), "_")
+                                                val mVer = (manifestObj["version"] as? JsonPrimitive)?.content ?: "1.0.0"
+                                                val mDesc = (manifestObj["description"] as? JsonPrimitive)?.content ?: ""
+                                                collectedEntries += ExternalRepoPluginEntry(
+                                                    name = mName,
+                                                    internalName = mId,
+                                                    version = 1,
+                                                    description = mDesc,
+                                                    downloadUrl = transportUrl.removeSuffix("/manifest.json").let { "$it/manifest.json" },
+                                                    repoName = repoName,
+                                                    pluginKind = ExtensionKind.STREMIO_ADDON,
+                                                    scriptUrl = transportUrl.removeSuffix("/manifest.json").let { "$it/manifest.json" },
+                                                    versionText = mVer,
+                                                    repoUrl = repoUrl
+                                                )
+                                            } else {
+                                                // Sub-repo object: { "name": "...", "url": "https://.../plugins.json" }
+                                                val objUrl = listOf("url", "repoUrl", "manifestUrl", "listUrl")
+                                                    .firstNotNullOfOrNull { k -> (el[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.startsWith("http") } }
+                                                val subNameHint = (el["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+                                                if (objUrl != null && !objUrl.substringBefore("?").lowercase().endsWith("/manifest.json")) {
+                                                    followUrlIfNeeded(objUrl, subNameHint)
+                                                } else if (objUrl != null && objUrl.substringBefore("?").lowercase().endsWith("/manifest.json")) {
+                                                    val sName = subNameHint.ifBlank { objUrl.substringAfter("//").substringBefore("/") }
+                                                    collectedEntries += ExternalRepoPluginEntry(
+                                                        name = sName,
+                                                        internalName = sName.lowercase().replace(Regex("[^a-z0-9]+"), "_"),
+                                                        version = 1,
+                                                        description = "Stremio Addon",
+                                                        downloadUrl = objUrl,
+                                                        repoName = repoName,
+                                                        pluginKind = ExtensionKind.STREMIO_ADDON,
+                                                        scriptUrl = objUrl,
+                                                        versionText = "1.0.0",
+                                                        repoUrl = repoUrl
+                                                    )
+                                                }
+                                                collectNestedUrls(el, objDepth + 1)
+                                            }
+                                        }
+                                        else -> {}
+                                    }
+                                }
+                            }
+                        }
+                        collectNestedUrls(obj, depth)
+                    }
+                }
+            }
+
             for (repo in _repos.value) {
                 var errMsg: String? = null
                 var count = repo.discoveredCount
+                val normalizedUrl = normalizeRemoteUrl(repo.url)
                 val raw = runCatching {
                     val req = Request.Builder()
-                        .url(repo.url)
+                        .url(normalizedUrl)
                         .header("User-Agent", "Mozilla/5.0 ZenkaiPluginSync/1.0")
                         .build()
                     ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
@@ -1040,28 +1273,12 @@ object ZenkaiPluginManager {
                 }.onFailure { errMsg = it.message ?: "Network error" }.getOrNull()
 
                 if (!raw.isNullOrBlank()) {
-                    val trimmed = raw.trimStart()
-                    if (trimmed.startsWith("[")) {
-                        val parsed = parseCloudStreamPluginsRepoJson(raw, repo.name, repo.url)
-                        count = parsed.size
-                        collectedEntries += parsed
-                    } else if (trimmed.startsWith("{")) {
-                        val (rules, multiDec, extList) = parseHotSwappableManifestJson(raw, repo.name, repo.url)
-                        if (!multiDec.isNullOrBlank()) {
-                            _multiDecryptApiBase.value = multiDec
-                            p?.edit()?.putString(KEY_MULTI_DECRYPT_API, multiDec)?.apply()
-                        }
-                        if (p != null) {
-                            rules.forEach { (id, ov) ->
-                                writeOverride(p, KEY_REMOTE_PREFIX + id, ov)
-                                ServerExtensionManager.init(context)
-                                appliedOverrides++
-                            }
-                        }
-                        collectedEntries += extList
-                        count = maxOf(rules.size, extList.size)
-                    } else {
-                        errMsg = "Unsupported JSON format"
+                    val entriesBefore = collectedEntries.size
+                    processJsonPayload(raw, repo.name, normalizedUrl)
+                    count = collectedEntries.size - entriesBefore
+                    if (count == 0 && errMsg == null) {
+                        // Might still have applied rule overrides without entries
+                        count = repo.discoveredCount
                     }
                 }
                 updatedRepos += repo.copy(
@@ -1074,6 +1291,7 @@ object ZenkaiPluginManager {
             persistRepos()
             if (collectedEntries.isNotEmpty()) {
                 _externalEntries.value = collectedEntries.distinctBy { "${it.repoName}:${it.internalName}:${it.name}" }
+                persistExternalEntries()
                 // Flag updates on installed extensions when remote catalog advertises a newer version
                 val byUrlOrId = collectedEntries.associateBy { (it.scriptUrl ?: it.downloadUrl).trim().lowercase() }
                 val updatedExt = _installedExtensions.value.map { ext ->
@@ -1231,6 +1449,16 @@ object ZenkaiPluginManager {
                 norm.contains("showbox") || norm.contains("febbox") -> "showbox"
                 norm.contains("moviebox") -> "moviebox"
                 norm.contains("cinestream") -> "streamplay"
+                norm.contains("sorastream") || norm.contains("sora") -> "streamplay"
+                norm.contains("superstream") -> "moviebox"
+                norm.contains("cinevez") || norm.contains("cineflex") -> "streamplay"
+                norm.contains("vegamovies") || norm.contains("vegaflix") -> "uhdmovies"
+                norm.contains("filmyfly") -> "bollyflix"
+                norm.contains("multimovies") -> "moviesdrive"
+                norm.contains("hdmovie2") -> "hdhub4u"
+                norm.contains("katmovie") -> "moviesmod"
+                norm.contains("desiremovies") -> "moviesmod"
+                norm.contains("netmirror") -> "streamplay"
                 else -> null
             }
             out += ExternalRepoPluginEntry(

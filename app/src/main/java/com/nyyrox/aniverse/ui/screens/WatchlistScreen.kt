@@ -158,6 +158,9 @@ import com.nyyrox.aniverse.data.WatchHistoryItem
 import com.nyyrox.aniverse.data.WatchlistItem
 
 import com.nyyrox.aniverse.data.WatchlistStatus
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
+import com.nyyrox.aniverse.ui.theme.LocalThemeColors
 
 import com.nyyrox.aniverse.data.manga.MangaBookmarkItem
 
@@ -326,19 +329,13 @@ fun WatchlistScreen(
                             if (onBack != null) {
 
                                 IconButton(
-
                                     onClick = onBack,
-
                                     modifier = Modifier
-
                                         .size(40.dp)
-
                                         .clip(CircleShape)
-
                                         .background(colors.surface)
-
                                         .border(1.dp, colors.glass.border, CircleShape)
-
+                                        .zenkaiFocus(shape = CircleShape)
                                 ) {
 
                                     Icon(
@@ -392,15 +389,11 @@ fun WatchlistScreen(
                         // Quick Sync button
 
                         Row(
-
                             modifier = Modifier
-
                                 .clip(CircleShape)
-
                                 .background(colors.surface)
-
                                 .border(1.dp, colors.glass.border, CircleShape)
-
+                                .zenkaiFocus(shape = CircleShape)
                                 .clickable(enabled = !isSyncing) {
 
                                     if (aniListAccount != null) {
@@ -696,19 +689,13 @@ fun WatchlistScreen(
                         val isSelected = selectedMediaTab == tab
 
                         Box(
-
                             modifier = Modifier
-
                                 .weight(1f)
-
                                 .clip(RoundedCornerShape(12.dp))
-
                                 .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
-
                                 .border(1.dp, if (isSelected) colors.textPrimary else Color.Transparent, RoundedCornerShape(12.dp))
-
+                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                 .clickable { selectedMediaTab = tab }
-
                                 .padding(vertical = 8.dp),
 
                             contentAlignment = Alignment.Center
@@ -796,19 +783,13 @@ fun WatchlistScreen(
                                 val isSelected = selectedStatusFilter == status
 
                                 Box(
-
                                     modifier = Modifier
-
                                         .clip(CircleShape)
-
                                         .background(if (isSelected) colors.textPrimary else colors.surface)
-
                                         .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, CircleShape)
-
+                                        .zenkaiFocus(shape = CircleShape)
                                         .clickable { selectedStatusFilter = status }
-
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
-
                                 ) {
 
                                     Text(
@@ -1283,13 +1264,10 @@ fun ContinueWatchingCard(
     } else 0
 
     Column(
-
         modifier = Modifier
-
-            .width(135.dp)
-
+            .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
             .clickable { onPlay() }
-
     ) {
 
         Box(
@@ -1487,13 +1465,10 @@ fun ContinueMangaCard(
     val colors = LocalAppColors.current
 
     Column(
-
         modifier = Modifier
-
-            .width(135.dp)
-
+            .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
             .clickable { onRead() }
-
     ) {
 
         Box(
@@ -1639,13 +1614,10 @@ fun ContinueNovelCard(
     val colors = LocalAppColors.current
 
     Column(
-
         modifier = Modifier
-
-            .width(135.dp)
-
+            .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
             .clickable { onRead() }
-
     ) {
 
         Box(
@@ -1813,17 +1785,12 @@ fun CleanAnimeGridCard(
         // Poster with chips
 
         Box(
-
             modifier = Modifier
-
                 .fillMaxWidth()
-
                 .aspectRatio(2f / 3f)
-
                 .clip(RoundedCornerShape(12.dp))
-
+                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                 .clickable { onClick() }
-
         ) {
 
             AsyncImage(
@@ -1981,61 +1948,37 @@ fun CleanAnimeGridCard(
             // Status Chip
 
             Box(
-
                 modifier = Modifier
-
                     .weight(1f)
-
                     .clip(CircleShape)
-
                     .background(colors.surfaceElevated)
-
                     .border(1.dp, colors.glass.border, CircleShape)
-
+                    .zenkaiFocus(shape = CircleShape)
                     .clickable { onChangeStatus() }
-
                     .padding(horizontal = 8.dp, vertical = 5.dp),
-
                 contentAlignment = Alignment.Center
-
             ) {
-
                 Text(
-
                     text = item.watchlistStatus.name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() },
-
                     fontSize = 10.sp,
-
                     fontWeight = FontWeight.SemiBold,
-
                     color = colors.textPrimary,
-
                     maxLines = 1,
-
                     overflow = TextOverflow.Ellipsis
-
                 )
-
             }
 
             Spacer(Modifier.width(6.dp))
 
             // +1 Quick Increment button
-
             Box(
-
                 modifier = Modifier
-
                     .size(28.dp)
-
                     .clip(CircleShape)
-
                     .background(colors.textPrimary)
-
+                    .zenkaiFocus(shape = CircleShape)
                     .clickable { onIncrementProgress() },
-
                 contentAlignment = Alignment.Center
-
             ) {
 
                 Text(
@@ -2089,17 +2032,12 @@ fun CleanMangaBookmarkCard(
     ) {
 
         Box(
-
             modifier = Modifier
-
                 .fillMaxWidth()
-
                 .aspectRatio(2f / 3f)
-
                 .clip(RoundedCornerShape(12.dp))
-
+                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                 .clickable { onClick() }
-
         ) {
 
             AsyncImage(
@@ -2235,17 +2173,12 @@ fun CleanNovelCard(
     ) {
 
         Box(
-
             modifier = Modifier
-
                 .fillMaxWidth()
-
                 .aspectRatio(2f / 3f)
-
                 .clip(RoundedCornerShape(12.dp))
-
+                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                 .clickable { onClick() }
-
         ) {
 
             AsyncImage(

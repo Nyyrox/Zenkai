@@ -33,6 +33,7 @@ import com.nyyrox.aniverse.data.ascension.*
 import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import com.nyyrox.aniverse.ui.components.decorations.resolveAvatarOverlayUrl
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 
 // ============================================================================
@@ -703,7 +704,7 @@ fun AscensionScreen(
                     0 -> {
                         item {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
+                                columns = GridCells.Adaptive(minSize = 152.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(480.dp)
@@ -724,6 +725,7 @@ fun AscensionScreen(
                                                 if (isEquipped) BrandRed else MonoBorder,
                                                 RoundedCornerShape(10.dp)
                                             )
+                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                             .clickable {
                                                 if (!unlocked) {
                                                     Toast.makeText(context, "🔒 Unlocks at Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
@@ -854,7 +856,7 @@ fun AscensionScreen(
                     2 -> {
                         item {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
+                                columns = GridCells.Adaptive(minSize = 152.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(480.dp)
@@ -875,6 +877,7 @@ fun AscensionScreen(
                                                 if (isEquipped) BrandRed else MonoBorder,
                                                 RoundedCornerShape(10.dp)
                                             )
+                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                             .clickable {
                                                 if (!unlocked) {
                                                     Toast.makeText(context, "🔒 Unlocks at Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
@@ -930,7 +933,7 @@ fun AscensionScreen(
                     3 -> {
                         item {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
+                                columns = GridCells.Adaptive(minSize = 152.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(480.dp)
@@ -951,6 +954,7 @@ fun AscensionScreen(
                                                 if (isEquipped) BrandRed else MonoBorder,
                                                 RoundedCornerShape(10.dp)
                                             )
+                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                             .clickable {
                                                 if (!unlocked) {
                                                     Toast.makeText(context, "🔒 Unlocks at Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()

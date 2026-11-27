@@ -85,6 +85,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.MainActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -2926,10 +2935,80 @@ fun CinePlayerView(
     }
 
     run {
+    val hasAnyPlayerModal = showPlayerSettingsModal || showCaptionModal || showCaptionSettingsModal ||
+        showCastSheet || isLiveChatOpen
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.Spacebar -> {
+                        showControls = true
+                        isAutoHideTransition = false
+                        controlsTimeoutKey++
+                        PlayerPlaybackPlugin.togglePlayPause(exoPlayer, context)
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        showControls = true
+                        controlsTimeoutKey++
+                        PlayerPlaybackPlugin.seekBy(exoPlayer, -10_000L)
+                        true
+                    }
+                    Key.MediaFastForward -> {
+                        showControls = true
+                        controlsTimeoutKey++
+                        PlayerPlaybackPlugin.seekBy(exoPlayer, 10_000L)
+                        true
+                    }
+                    Key.Menu, Key.Info -> {
+                        showControls = !showControls
+                        isAutoHideTransition = false
+                        controlsTimeoutKey++
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (!showControls && !isScreenLocked && !hasAnyPlayerModal) {
+                            showControls = true
+                            isAutoHideTransition = false
+                            controlsTimeoutKey++
+                            true
+                        } else false
+                    }
+                    Key.DirectionLeft -> {
+                        if (!showControls && !isScreenLocked && !hasAnyPlayerModal && !isPartyGuest) {
+                            PlayerPlaybackPlugin.seekBy(exoPlayer, -10_000L)
+                            accumulatedSeekSeconds = if (doubleTapSide == "LEFT") accumulatedSeekSeconds + 10 else 10
+                            doubleTapSide = "LEFT"
+                            doubleTapTriggerKey++
+                            controlsTimeoutKey++
+                            true
+                        } else false
+                    }
+                    Key.DirectionRight -> {
+                        if (!showControls && !isScreenLocked && !hasAnyPlayerModal && !isPartyGuest) {
+                            PlayerPlaybackPlugin.seekBy(exoPlayer, 10_000L)
+                            accumulatedSeekSeconds = if (doubleTapSide == "RIGHT") accumulatedSeekSeconds + 10 else 10
+                            doubleTapSide = "RIGHT"
+                            doubleTapTriggerKey++
+                            controlsTimeoutKey++
+                            true
+                        } else false
+                    }
+                    Key.DirectionUp -> {
+                        if (!showControls && !hasAnyPlayerModal) {
+                            showControls = true
+                            isAutoHideTransition = false
+                            controlsTimeoutKey++
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
     ) {
         when (engineMode) {
             PlayerEngineMode.SNIFFING -> {
@@ -4059,6 +4138,7 @@ fun CinePlayerView(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(themePalette.primary)
+                                                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                                 .clickable {
                                                     playbackErrorCode = null
                                                     playbackErrorInfo = null
@@ -4080,6 +4160,7 @@ fun CinePlayerView(
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(Color(0x2210B981))
                                                     .border(1.dp, Color(0xFF10B981), RoundedCornerShape(10.dp))
+                                                    .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                                     .clickable {
                                                         playbackErrorCode = null
                                                         playbackErrorInfo = null
@@ -4099,6 +4180,7 @@ fun CinePlayerView(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
+                                                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                                 .clickable {
                                                     playbackErrorCode = null
                                                     playbackErrorInfo = null
@@ -5968,6 +6050,7 @@ private fun DialoguePanelModal(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(Color(0x22FFFFFF))
+                                    .zenkaiFocus(shape = RoundedCornerShape(4.dp))
                                     .clickable { onSubSyncChange(subSyncMs - 500L) }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
@@ -5977,6 +6060,7 @@ private fun DialoguePanelModal(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(Color(0x22FFFFFF))
+                                    .zenkaiFocus(shape = RoundedCornerShape(4.dp))
                                     .clickable { onSubSyncChange(subSyncMs + 500L) }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
@@ -5987,6 +6071,7 @@ private fun DialoguePanelModal(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(Color(0x22E50914))
+                                        .zenkaiFocus(shape = RoundedCornerShape(4.dp))
                                         .clickable { onSubSyncChange(0L) }
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
@@ -8542,6 +8627,7 @@ private fun PlayerPanel(onDismiss: () -> Unit, content: @Composable () -> Unit) 
                     modifier = (if (wide) Modifier.width(320.dp) else Modifier.fillMaxWidth())
                         .heightIn(max = (cfg.screenHeightDp * (if (wide) 0.82f else 0.68f)).dp)
                         .cineFrostedSurface(shape = shape, isBlurBehindActive = blurActive)
+                        .focusGroup()
                         .pointerInput(Unit) { detectTapGestures { } },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -8572,6 +8658,7 @@ private fun SettingsItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -8629,7 +8716,7 @@ private fun SubHeader(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(28.dp).zenkaiFocus(CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.Default.ArrowBack,
@@ -8647,7 +8734,7 @@ private fun SubHeader(
         }
         IconButton(
             onClick = onClose,
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(28.dp).zenkaiFocus(CircleShape)
         ) {
             Icon(
                 imageVector = Icons.Default.Close,

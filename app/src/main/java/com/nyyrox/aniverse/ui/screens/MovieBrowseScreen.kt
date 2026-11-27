@@ -77,6 +77,8 @@ import com.nyyrox.aniverse.data.movie.MovieDetails
 import com.nyyrox.aniverse.data.movie.MovieGenre
 import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.animation.staggeredEntrance
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -88,6 +90,7 @@ fun MovieBrowseScreen(
     onPlayMovie: (id: Int, type: String) -> Unit
 ) {
     val p = rememberHomePalette()
+    val profile = LocalZenkaiDeviceProfile.current
     val scope = rememberCoroutineScope()
 
     var mediaType by remember { mutableStateOf("all") } // "all", "movie", "tv"
@@ -222,6 +225,7 @@ fun MovieBrowseScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(if (isSel) p.rating else Color.Transparent)
+                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
                                 .clickable {
                                     if (mediaType != typeKey) {
                                         mediaType = typeKey
@@ -332,6 +336,7 @@ fun MovieBrowseScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isAllSel) p.rating else p.chipBg)
+                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                         .clickable { doSelectGenre(null) }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
@@ -349,6 +354,7 @@ fun MovieBrowseScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (isSel) p.rating else p.chipBg)
+                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                             .clickable { doSelectGenre(if (isSel) null else genre.id) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -363,6 +369,7 @@ fun MovieBrowseScreen(
             }
 
             // ── MAIN CONTENT ──
+            val listBottomPad = if (profile.usesRail) 28.dp else 100.dp
             if (searchQuery.isNotBlank()) {
                 // SEARCH RESULTS VIEW
                 if (isSearching) {
@@ -379,10 +386,10 @@ fun MovieBrowseScreen(
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 100.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        columns = GridCells.Fixed(profile.adaptiveColumns),
+                        contentPadding = PaddingValues(start = profile.horizontalPadding, end = profile.horizontalPadding, top = 8.dp, bottom = listBottomPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 10.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 12.dp else 16.dp)
                     ) {
                         items(searchResults) { item ->
                             MovieGridCard(item = item, p = p, onClick = { openDetail(item) })
@@ -397,10 +404,10 @@ fun MovieBrowseScreen(
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 100.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        columns = GridCells.Fixed(profile.adaptiveColumns),
+                        contentPadding = PaddingValues(start = profile.horizontalPadding, end = profile.horizontalPadding, top = 8.dp, bottom = listBottomPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 10.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 12.dp else 16.dp)
                     ) {
                         items(genreDiscoverItems) { item ->
                             MovieGridCard(item = item, p = p, onClick = { openDetail(item) })
@@ -416,7 +423,7 @@ fun MovieBrowseScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 100.dp)
+                        contentPadding = PaddingValues(bottom = listBottomPad)
                     ) {
                         // 1. Featured Hero Carousel (Top 5 Trending)
                         if (trendingItems.isNotEmpty()) {
@@ -428,14 +435,15 @@ fun MovieBrowseScreen(
                                         state = pagerState,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(230.dp)
+                                            .height(if (profile.isTv) 340.dp else if (profile.isTablet) 300.dp else 230.dp)
                                     ) { page ->
                                         val hero = heroItems[page]
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 14.dp)
+                                                .padding(horizontal = profile.horizontalPadding)
                                                 .clip(RoundedCornerShape(18.dp))
+                                                .zenkaiFocus(shape = RoundedCornerShape(18.dp))
                                                 .clickable { openDetail(hero) }
                                         ) {
                                             if (hero.backdropUrl != null) {
@@ -550,6 +558,7 @@ fun MovieBrowseScreen(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(20.dp))
                                                         .background(Color.White)
+                                                        .zenkaiFocus(shape = RoundedCornerShape(20.dp))
                                                         .clickable { onPlayMovie(hero.id, hero.type) }
                                                         .padding(horizontal = 14.dp, vertical = 5.dp)
                                                 ) {
@@ -754,6 +763,7 @@ fun MovieBrowseScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(p.rating)
+                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                     .clickable {
                                         val targetId = item.id
                                         val targetType = item.type
@@ -916,7 +926,8 @@ private fun MoviePosterCard(
 ) {
     Column(
         modifier = Modifier
-            .width(115.dp)
+            .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -1010,6 +1021,7 @@ private fun MovieGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Box(

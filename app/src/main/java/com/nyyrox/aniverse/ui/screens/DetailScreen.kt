@@ -211,6 +211,8 @@ import com.nyyrox.aniverse.ui.theme.OttTextMuted
 import com.nyyrox.aniverse.ui.theme.OttTextPrimary
 import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
 import com.nyyrox.aniverse.ui.theme.OttTextSecondary
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import java.util.Locale
 import androidx.compose.foundation.layout.BoxScope
@@ -2381,6 +2383,7 @@ internal fun RichEpisodeCard(
                 translationY = ty
                 cameraDistance = 12f * density
             }
+            .zenkaiFocus(shape = RoundedCornerShape(16.dp), interactionSource = source)
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -3225,6 +3228,7 @@ internal fun SlidingPillTabs(
                             .background(if (isSel) Color.Transparent else p.text.copy(alpha = 0.06f))
                             .border(0.8.dp, if (isSel) Color.Transparent else p.glassBorder, CircleShape)
                             .semantics { selected = isSel }
+                            .zenkaiFocus(shape = CircleShape, interactionSource = pillSource)
                             .clickable(interactionSource = pillSource, indication = null, role = Role.Tab) { onSelect(i) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -3266,6 +3270,7 @@ internal fun Modifier.pressable(
             scaleX = s
             scaleY = s
         }
+        .zenkaiFocus(shape = RoundedCornerShape(14.dp), interactionSource = source)
         .clickable(interactionSource = source, indication = null) {
             if (haptic) com.nyyrox.aniverse.util.AppHaptics.tick(context)
             onClick()

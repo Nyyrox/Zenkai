@@ -99,6 +99,8 @@ import com.nyyrox.aniverse.data.manga.MangaHistoryItem
 import com.nyyrox.aniverse.data.novel.NovelHistoryItem
 import com.nyyrox.aniverse.ui.theme.LocalThemeColors
 import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.decorations.AvatarDecorationRenderer
 import com.styropyr0.prismal.components.PrismalGlassBottomTabs
 import com.styropyr0.prismal.components.PrismalGlassBottomTab
@@ -351,6 +353,7 @@ internal fun GlassCircleButton(
         modifier = modifier
             .size(size)
             .then(surface)
+            .zenkaiFocus(shape = CircleShape, interactionSource = source)
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -380,6 +383,7 @@ private fun OttGlassCircle(
             .size(size)
             .graphicsLayer { scaleX = s; scaleY = s }
             .ottGlass(p, CircleShape)
+            .zenkaiFocus(shape = CircleShape, interactionSource = source)
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -500,6 +504,7 @@ internal fun MenuLinesButton(
         modifier = modifier
             .size(size)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .zenkaiFocus(shape = CircleShape, interactionSource = source)
             .clickable(interactionSource = source, indication = null, enabled = enabled) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -533,6 +538,7 @@ internal fun OttProfileBubble(
         modifier = modifier
             .size(size)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .zenkaiFocus(shape = CircleShape, interactionSource = source)
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -648,6 +654,7 @@ fun OttGlassIconButton(
                 if (isPressed) Color(0x60FFFFFF) else Color(0x38FFFFFF),
                 CircleShape
             )
+            .zenkaiFocus(shape = CircleShape, interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -724,6 +731,7 @@ fun LiquidGlassSwitch(
                 if (checked) Color(0x60FFFFFF) else Color(0x28FFFFFF),
                 RoundedCornerShape(999.dp)
             )
+            .zenkaiFocus(shape = RoundedCornerShape(999.dp), interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1082,6 +1090,7 @@ fun OttPosterCard(
     Column(
         modifier = modifier
             .mediaCardPhysics(interactionSource = interactionSource, pressScale = 0.95f, enableTilt = true)
+            .zenkaiFocus(shape = OttCardShape, interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1288,11 +1297,12 @@ fun OttContinueWatchingRow(
 
                 Column(
                     modifier = Modifier
-                        .width(220.dp)
+                        .width(if (LocalZenkaiDeviceProfile.current.isTv) 260.dp else 220.dp)
                         .mediaCardPhysics(interactionSource = interactionSource, pressScale = 0.95f, enableTilt = true)
                         .clip(OttCardShape)
                         .background(Color(0x12FFFFFF))
                         .border(1.dp, Color(0x22FFFFFF), OttCardShape)
+                        .zenkaiFocus(shape = OttCardShape, interactionSource = interactionSource)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null
@@ -1476,11 +1486,12 @@ fun OttUnifiedContinueWatchingRow(
 
                 Column(
                     modifier = Modifier
-                        .width(196.dp)
+                        .width(if (LocalZenkaiDeviceProfile.current.isTv) 240.dp else 196.dp)
                         .mediaCardPhysics(interactionSource = interactionSource, pressScale = 0.95f, enableTilt = true)
                         .clip(OttCardShape)
                         .background(Color(0x12FFFFFF))
                         .border(1.dp, Color(0x22FFFFFF), OttCardShape)
+                        .zenkaiFocus(shape = OttCardShape, interactionSource = interactionSource)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null
@@ -1692,6 +1703,7 @@ fun OttGenrePill(
         modifier = Modifier
             .clip(OttPillShape)
             .background(if (isSelected) Color.White else Color(0x18FFFFFF))
+            .zenkaiFocus(shape = OttPillShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
@@ -1840,6 +1852,7 @@ fun OttEpisodeCardItem(
                 if (isSelected) Color(0x55FFFFFF) else Color(0x18FFFFFF),
                 RoundedCornerShape(18.dp)
             )
+            .zenkaiFocus(shape = RoundedCornerShape(18.dp), interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1976,6 +1989,7 @@ fun OttEpisodeCardItem(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
+                        .zenkaiFocus(shape = RoundedCornerShape(6.dp))
                         .clickable(onClick = onDownload)
                         .padding(vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2004,6 +2018,7 @@ fun OttEpisodeCardItem(
                 .size(34.dp)
                 .clip(CircleShape)
                 .background(if (isSelected) OttPrimary else Color.White)
+                .zenkaiFocus(shape = CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {

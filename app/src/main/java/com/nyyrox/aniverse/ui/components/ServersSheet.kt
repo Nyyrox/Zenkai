@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +82,11 @@ fun ServersSheet(
 
     var addonUrlInput by remember { mutableStateOf("") }
     var isInstallingAddon by remember { mutableStateOf(false) }
+    var showExtensionsGuide by remember { mutableStateOf(false) }
+
+    if (showExtensionsGuide) {
+        ExtensionsGuideSheet(onDismiss = { showExtensionsGuide = false })
+    }
 
     val monoSwitchColors = SwitchDefaults.colors(
         checkedThumbColor = SrvMonoObsidian,
@@ -128,6 +134,17 @@ fun ServersSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IconButton(
+                        onClick = { showExtensionsGuide = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "How to use Addons",
+                            tint = SrvMonoMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     if (showUpdatesOption && hasAnyUpdate) {
                         Box(
                             modifier = Modifier

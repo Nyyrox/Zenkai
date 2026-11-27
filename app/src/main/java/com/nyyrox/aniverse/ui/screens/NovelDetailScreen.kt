@@ -105,6 +105,8 @@ import com.nyyrox.aniverse.ui.animation.LocalSharedPosterCoordinator
 import com.nyyrox.aniverse.ui.animation.SharedTransitionPhase
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.ui.theme.ZenkaiFontFamily
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -413,6 +415,7 @@ fun NovelDetailScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(p.accentBrush)
+                                        .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                                         .clickable(enabled = targetChapterSlug != null) {
                                             targetChapterSlug?.let { onReadChapter(novelSlug, it) }
                                         }
@@ -443,6 +446,7 @@ fun NovelDetailScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(p.chipBg)
+                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                             .clickable {
                                                 onAnimeClick(relAnime.id)
                                             }
@@ -474,6 +478,7 @@ fun NovelDetailScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(p.chipBg)
+                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
                                             .clickable {
                                                 onMangaClick(relManga.id.toString(), relManga.title, relManga.cover)
                                             }

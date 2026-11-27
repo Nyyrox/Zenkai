@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.AvatarBannerRepository
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -153,12 +155,13 @@ fun AvatarPickerScreen(
         }
 
         // Avatar Grid
+        val profile = LocalZenkaiDeviceProfile.current
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
+            columns = GridCells.Fixed(profile.adaptiveColumns.coerceAtLeast(3)),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = profile.horizontalPadding, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -173,6 +176,7 @@ fun AvatarPickerScreen(
                             color = if (isSelected) OttPrimary else OttSurfaceBorder,
                             shape = OttCardShape
                         )
+                        .zenkaiFocus(shape = OttCardShape)
                         .clickable { 
                             selectedUrl = avatar.url
                             customUrl = ""

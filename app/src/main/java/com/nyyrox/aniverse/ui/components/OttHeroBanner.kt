@@ -89,6 +89,7 @@ import com.nyyrox.aniverse.data.Anime
 import kotlin.math.cos
 import kotlin.math.sin
 import com.nyyrox.aniverse.data.tmdb.TmdbArtwork
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.theme.OttAccentGold
 import com.nyyrox.aniverse.ui.theme.OttBg
 import com.nyyrox.aniverse.ui.theme.OttPillShape
@@ -352,6 +353,7 @@ fun OttHeroBanner(
                                     },
                                     shape = RoundedCornerShape(18.dp)
                                 )
+                                .zenkaiFocus(shape = RoundedCornerShape(18.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -588,6 +590,7 @@ fun OttHeroBanner(
                     contentPadding = PaddingValues(horizontal = 28.dp, vertical = 0.dp),
                     modifier = Modifier
                         .height(40.dp)
+                        .zenkaiFocus(shape = OttPillShape)
                         .shadow(
                             elevation = 12.dp,
                             shape = OttPillShape,
@@ -644,6 +647,7 @@ fun OttHeroBanner(
                                 .width(dotWidth)
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(dotColor)
+                                .zenkaiFocus(shape = RoundedCornerShape(3.dp))
                                 .clickable {
                                     val currentVirtual = pagerState.currentPage
                                     val currentVirtualBase = currentVirtual - (currentVirtual % featuredList.size)

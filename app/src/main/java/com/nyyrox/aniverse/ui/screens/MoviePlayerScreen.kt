@@ -166,7 +166,9 @@ fun MoviePlayerScreen(
     var downloadTargetRange by remember { mutableStateOf<IntRange?>(null) }
 
     val installedExtensions by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.installedExtensions.collectAsState()
-    val allServers = remember(id, type, currentSeason, currentEpisode, installedExtensions) {
+    val pluginStates by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.plugins.collectAsState()
+    val selectedCatalogKeys by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.selectedCatalogKeys.collectAsState()
+    val allServers = remember(id, type, currentSeason, currentEpisode, installedExtensions, pluginStates, selectedCatalogKeys) {
         MovieRepository.getMovieServers(id, type, currentSeason, currentEpisode)
     }
     var selectedServerId by remember(id, type) {

@@ -25,11 +25,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -377,6 +383,7 @@ private fun AiringContent(
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(if (p.dark) Color(0x1FFFFFFF) else Color(0x10000000))
+                    .zenkaiFocus(shape = CircleShape)
                     .clickable { vm.loadAiring() },
                 contentAlignment = Alignment.Center
             ) {
@@ -414,6 +421,7 @@ private fun AiringContent(
                         .clip(RoundedCornerShape(16.dp))
                         .background(pillBg)
                         .border(1.dp, pillBorder, RoundedCornerShape(16.dp))
+                        .zenkaiFocus(shape = RoundedCornerShape(16.dp))
                         .clickable { selectedDayIndex = index }
                         .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center
@@ -510,13 +518,22 @@ private fun AiringContent(
                 }
             }
         } else {
-            LazyColumn(
+            val profile = LocalZenkaiDeviceProfile.current
+            val gridCols = if (profile.isCompactPhone) 1 else if (profile.isTv) 3 else 2
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(gridCols),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(
+                    start = profile.horizontalPadding,
+                    end = profile.horizontalPadding,
+                    top = 4.dp,
+                    bottom = if (profile.usesRail) 28.dp else 110.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 groupedByHour.forEach { (hourKey, itemsForHour) ->
-                    item(key = "hour_header_$hourKey") {
+                    item(key = "hour_header_$hourKey", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -596,6 +613,7 @@ private fun AiringCard(
                 color = if (isAiringNow) Color(0x55DC143C) else if (p.dark) Color(0x1AFFFFFF) else Color(0x12000000),
                 shape = cardShape
             )
+            .zenkaiFocus(shape = cardShape)
             .clickable(onClick = onClick)
             .padding(12.dp)
     ) {

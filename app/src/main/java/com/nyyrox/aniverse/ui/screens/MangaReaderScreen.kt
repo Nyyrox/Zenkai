@@ -12,9 +12,16 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -641,6 +648,57 @@ fun MangaReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(readerBgColor)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown || showChapterSheet || showSettingsSheet) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionCenter, Key.Enter, Key.Menu -> {
+                        if (!showHud) {
+                            showHud = true
+                            true
+                        } else false
+                    }
+                    Key.DirectionLeft, Key.PageUp -> {
+                        if (readMode == MangaReaderMode.VERTICAL_WEBTOON) {
+                            scope.launch { verticalListState.animateScrollBy(-800f) }
+                        } else {
+                            val target = if (readMode.isRtl) {
+                                (pagerState.currentPage + 1).coerceAtMost((pages.size - 1).coerceAtLeast(0))
+                            } else {
+                                (pagerState.currentPage - 1).coerceAtLeast(0)
+                            }
+                            scope.launch { pagerState.animateScrollToPage(target) }
+                        }
+                        true
+                    }
+                    Key.DirectionRight, Key.PageDown -> {
+                        if (readMode == MangaReaderMode.VERTICAL_WEBTOON) {
+                            scope.launch { verticalListState.animateScrollBy(800f) }
+                        } else {
+                            val target = if (readMode.isRtl) {
+                                (pagerState.currentPage - 1).coerceAtLeast(0)
+                            } else {
+                                (pagerState.currentPage + 1).coerceAtMost((pages.size - 1).coerceAtLeast(0))
+                            }
+                            scope.launch { pagerState.animateScrollToPage(target) }
+                        }
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        if (!showHud && readMode == MangaReaderMode.VERTICAL_WEBTOON) {
+                            scope.launch { verticalListState.animateScrollBy(-550f) }
+                            true
+                        } else false
+                    }
+                    Key.DirectionDown -> {
+                        if (!showHud && readMode == MangaReaderMode.VERTICAL_WEBTOON) {
+                            scope.launch { verticalListState.animateScrollBy(550f) }
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
             .pointerInput(readMode, pages.size) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -726,6 +784,7 @@ fun MangaReaderScreen(
                             modifier = Modifier
                                 .clip(OttPillShape)
                                 .background(Color(0x33FFFFFF))
+                                .zenkaiFocus(shape = OttPillShape)
                                 .clickable {
                                     saveCurrentProgress()
                                     onBack()
@@ -738,6 +797,7 @@ fun MangaReaderScreen(
                             modifier = Modifier
                                 .clip(OttPillShape)
                                 .background(OttPrimary)
+                                .zenkaiFocus(shape = OttPillShape)
                                 .clickable { retryKey++ }
                                 .padding(horizontal = 20.dp, vertical = 10.dp)
                         ) {
@@ -969,10 +1029,13 @@ fun MangaReaderScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            IconButton(onClick = {
-                                saveCurrentProgress()
-                                onBack()
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    saveCurrentProgress()
+                                    onBack()
+                                },
+                                modifier = Modifier.zenkaiFocus(CircleShape)
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = "Back",
@@ -1291,7 +1354,7 @@ fun MangaReaderScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0x2EFFFFFF))
-                                    
+                                    .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                     .clickable { showChapterSheet = true }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
@@ -1315,7 +1378,10 @@ fun MangaReaderScreen(
                             }
 
                             // 4. Reader Settings Button
-                            IconButton(onClick = { showSettingsSheet = true }) {
+                            IconButton(
+                                onClick = { showSettingsSheet = true },
+                                modifier = Modifier.zenkaiFocus(CircleShape)
+                            ) {
                                 Icon(
                                     Icons.Default.Settings,
                                     contentDescription = "Settings",
@@ -1495,6 +1561,7 @@ fun MangaReaderScreen(
                                 modifier = Modifier
                                     .clip(OttPillShape)
                                     .background(if (hasPreviousChapter) OttSurfaceElevated else Color.Transparent)
+                                    .zenkaiFocus(shape = OttPillShape)
                                     .clickable(enabled = hasPreviousChapter) {
                                         val prev = chapters.getOrNull(currentChapterIndex - 1)
                                         if (prev != null) {
@@ -1527,6 +1594,7 @@ fun MangaReaderScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (isAutoScrolling) OttPrimary else Color(0x28FFFFFF))
+                                    .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                                     .clickable { isAutoScrolling = !isAutoScrolling }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
@@ -1550,6 +1618,7 @@ fun MangaReaderScreen(
                                 modifier = Modifier
                                     .clip(OttPillShape)
                                     .background(if (hasNextChapter) OttSurfaceElevated else Color.Transparent)
+                                    .zenkaiFocus(shape = OttPillShape)
                                     .clickable(enabled = hasNextChapter) {
                                         val next = chapters.getOrNull(currentChapterIndex + 1)
                                         if (next != null) {

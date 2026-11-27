@@ -102,6 +102,8 @@ import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.novel.NovelItem
 import com.nyyrox.aniverse.data.novel.NovelSource
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -548,6 +550,7 @@ fun DiscoverScreen(
     }
 
     val showFilterUi = tab != DiscoverTab.NOVEL
+    val profile = LocalZenkaiDeviceProfile.current
 
     Box(modifier = Modifier.fillMaxSize().background(p.pageBrush)) {
         Column(
@@ -561,11 +564,11 @@ fun DiscoverScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .padding(start = if (onBack != null) 8.dp else 20.dp, end = 8.dp),
+                    .padding(start = if (onBack != null) 8.dp else profile.horizontalPadding, end = profile.horizontalPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(44.dp).zenkaiFocus(CircleShape)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = c.text, modifier = Modifier.size(22.dp))
                     }
                     Spacer(Modifier.width(4.dp))
@@ -585,12 +588,12 @@ fun DiscoverScreen(
                             runCatching { focusRequester.requestFocus() }
                         }
                     },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(44.dp).zenkaiFocus(CircleShape)
                 ) {
                     Icon(Icons.Default.Search, "Search", tint = c.text, modifier = Modifier.size(22.dp))
                 }
                 if (showFilterUi) {
-                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).clickable { showSheet = true }) {
+                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).zenkaiFocus(CircleShape).clickable { showSheet = true }) {
                         Icon(
                             Icons.Default.Tune, "Filters", tint = c.text,
                             modifier = Modifier.align(Alignment.Center).size(22.dp)
@@ -635,14 +638,16 @@ fun DiscoverScreen(
             // ── Content ───────────────────────────────────────────────────
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(profile.adaptiveColumns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 20.dp, end = 20.dp, top = 12.dp,
-                    bottom = bottomPadding + navBarInset
+                    start = profile.horizontalPadding,
+                    end = profile.horizontalPadding,
+                    top = 12.dp,
+                    bottom = (if (profile.usesRail) 28.dp else bottomPadding) + navBarInset
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (profile.isCompactPhone) 16.dp else 20.dp)
             ) {
                 // Search field
                 item(key = "hdr_search", span = { GridItemSpan(maxLineSpan) }) {
@@ -836,6 +841,7 @@ private fun DiscoverTabPill(label: String, selected: Boolean, c: DiscoverColors,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
+            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
@@ -890,7 +896,7 @@ private fun DiscoverSearchField(
         )
         if (query.isNotEmpty()) {
             Box(
-                modifier = Modifier.size(28.dp).clip(CircleShape).clickable { onChange("") },
+                modifier = Modifier.size(28.dp).clip(CircleShape).zenkaiFocus(CircleShape).clickable { onChange("") },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Clear, "Clear", tint = c.sub, modifier = Modifier.size(18.dp))
@@ -909,6 +915,7 @@ private fun DiscoverChip(label: String, selected: Boolean, c: DiscoverColors, on
                 if (selected) Modifier.background(c.text)
                 else Modifier.border(1.dp, c.outline, shape)
             )
+            .zenkaiFocus(shape = shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
@@ -930,6 +937,7 @@ private fun DiscoverSortMenu(current: String, options: List<String>, c: Discover
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
+                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                 .clickable { open = true }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -966,7 +974,7 @@ private fun DiscoverSortMenu(current: String, options: List<String>, c: Discover
 @Composable
 private fun DiscoverPoster(item: DiscoverItem, c: DiscoverColors, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    Column(modifier = Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)) {
+    Column(modifier = Modifier.fillMaxWidth().clip(shape).zenkaiFocus(shape = shape).clickable(onClick = onClick)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

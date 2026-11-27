@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,6 +92,8 @@ import com.nyyrox.aniverse.data.novel.NovelSource
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
 import com.nyyrox.aniverse.ui.theme.ZenkaiFontFamily
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.pager.HorizontalPager
@@ -338,6 +341,7 @@ private fun NovelSourceSwitcher(
                                 if (isSelected) Modifier.background(p.accentBrush)
                                 else Modifier
                             )
+                            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                             .clickable { onSourceSelect(src) }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
@@ -757,6 +761,7 @@ private fun NovelRankTile(
 ) {
     Row(
         modifier = Modifier
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Bottom
@@ -828,15 +833,17 @@ private fun NovelPosterTile(
     p: HomePalette,
     onClick: () -> Unit
 ) {
+    val tileWidth = LocalZenkaiDeviceProfile.current.posterCardWidth
     Column(
         modifier = Modifier
-            .width(120.dp)
+            .width(tileWidth)
+            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
-                .width(120.dp)
-                .height(175.dp)
+                .width(tileWidth)
+                .aspectRatio(0.68f)
                 .clip(RoundedCornerShape(12.dp))
                 .shimmer(p)
         ) {

@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.screens.HomePalette
 import com.nyyrox.aniverse.ui.screens.rememberHomePalette
 import com.styropyr0.prismal.LocalPrismalBackdrop
@@ -113,6 +114,7 @@ fun SidebarButton(
     Box(
         modifier = modifier
             .size(size)
+            .zenkaiFocus(CircleShape, scaleOnFocus = 1.08f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
             .clickable(interactionSource = source, indication = null, enabled = enabled) {
@@ -382,6 +384,7 @@ private fun DrawerRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp)
+                .zenkaiFocus(RoundedCornerShape(18.dp), scaleOnFocus = 1.03f, interactionSource = source)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .clip(RoundedCornerShape(18.dp))
                 .background(rowBg)
@@ -457,6 +460,7 @@ private fun CommunityButton(
     Row(
         modifier = modifier
             .height(50.dp)
+            .zenkaiFocus(CircleShape, scaleOnFocus = 1.04f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
             .background(p.text.copy(alpha = if (pressed) 0.16f else 0.09f))
@@ -701,6 +705,7 @@ private fun SidebarNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zenkaiFocus(RoundedCornerShape(14.dp), scaleOnFocus = 1.03f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(14.dp))
             .background(if (pressed) p.text.copy(alpha = 0.10f) else Color.Transparent)

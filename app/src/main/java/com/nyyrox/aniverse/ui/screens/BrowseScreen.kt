@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.Anime
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.animation.staggeredEntrance
 import com.nyyrox.aniverse.ui.components.BrowseGridSkeleton
 import com.nyyrox.aniverse.ui.components.BrowseListSkeleton
@@ -227,6 +228,7 @@ fun BrowseScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(if (isAniList) p.rating else Color.Transparent)
+                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
                                 .clickable {
                                     if (!isAniList) {
                                         selectedSource = "AniList"
@@ -248,6 +250,7 @@ fun BrowseScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(if (!isAniList) p.rating else Color.Transparent)
+                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
                                 .clickable {
                                     if (isAniList) {
                                         selectedSource = "TMDB"
@@ -273,6 +276,7 @@ fun BrowseScreen(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(p.chipBg)
+                            .zenkaiFocus(CircleShape)
                     ) {
                         Icon(
                             imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
@@ -757,6 +761,7 @@ internal fun BrowseModernPosterTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -902,6 +907,7 @@ internal fun BrowseModernListItem(
             .clip(RoundedCornerShape(14.dp))
             .background(p.chipBg)
             .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically

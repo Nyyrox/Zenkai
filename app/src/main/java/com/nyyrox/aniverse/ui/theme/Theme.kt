@@ -94,9 +94,13 @@ fun AniverseTheme(
     val configuration = LocalConfiguration.current
     val currentDensity = LocalDensity.current
 
-    // Baseline 390dp: scale text/icons/components identically across DPI and screen sizes.
+    // Baseline 390dp on compact phones; keep 1:1 native density on Tablets & Android TV so grids fit more columns cleanly.
     val screenWidth = configuration.screenWidthDp.toFloat()
-    val densityMultiplier = if (screenWidth > 0f) (screenWidth / 390f).coerceIn(0.85f, 1.15f) else 1.0f
+    val densityMultiplier = when {
+        screenWidth <= 0f -> 1.0f
+        screenWidth >= 600f -> 1.0f
+        else -> (screenWidth / 390f).coerceIn(0.85f, 1.08f)
+    }
     val normalizedDensity = Density(density = currentDensity.density * densityMultiplier, fontScale = 1.0f)
 
     CompositionLocalProvider(LocalDensity provides normalizedDensity) {

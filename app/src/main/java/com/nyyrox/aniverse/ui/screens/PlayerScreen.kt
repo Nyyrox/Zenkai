@@ -45,6 +45,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1749,6 +1751,9 @@ fun PlayerScreen(
                                 }
                             )
                     }
+                    val installedExtensions by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.installedExtensions.collectAsState()
+                    val pluginStates by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.plugins.collectAsState()
+                    val selectedCatalogKeys by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.selectedCatalogKeys.collectAsState()
                     com.nyyrox.aniverse.player.CinePlayerView(
                         props = com.nyyrox.aniverse.player.CinePlayerProps(
                             title = anime.title,
@@ -1904,8 +1909,21 @@ fun PlayerScreen(
                                 }
                             }
                         },
-                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn, animeTmdbTarget) {
+                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn, animeTmdbTarget, installedExtensions, pluginStates, selectedCatalogKeys) {
                             val list = mutableListOf<com.nyyrox.aniverse.data.extractor.StreamServerOption>()
+                            com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders().forEach { ext ->
+                                val curUrl = if (currentProvider.id.equals(ext.serverId, ignoreCase = true)) {
+                                    directStreamResult?.streamUrl.orEmpty()
+                                } else ""
+                                list.add(
+                                    com.nyyrox.aniverse.data.extractor.StreamServerOption(
+                                        serverId = ext.serverId,
+                                        serverName = ext.name,
+                                        streamUrl = curUrl,
+                                        isHls = true
+                                    )
+                                )
+                            }
                             val hasAcdnStream = isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)
                             if (hasAcdnStream) {
                                 val acdnUrl = if (directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) {
@@ -2966,6 +2984,7 @@ fun PlayerGlassButton(
     Row(
         modifier = sized
             .height(height)
+            .zenkaiFocus(CircleShape, scaleOnFocus = 1.06f, interactionSource = source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
             .background(if (active) activeBg else inactiveBg)
@@ -3010,6 +3029,7 @@ private fun PlayerMonochromeAction(
         Box(
             modifier = Modifier
                 .size(46.dp)
+                .zenkaiFocus(CircleShape, scaleOnFocus = 1.08f, interactionSource = interactionSource)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale

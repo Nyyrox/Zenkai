@@ -132,6 +132,8 @@ import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
 import com.nyyrox.aniverse.ui.theme.aniGlass
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import com.styropyr0.prismal.PrismalGlass
 import kotlinx.coroutines.delay
@@ -250,8 +252,12 @@ private fun GlyphIcon(icon: ImageVector, desc: String?, size: Dp, modifier: Modi
 }
 
 @Composable
-internal fun Modifier.tap(onClick: () -> Unit): Modifier =
-    this.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+internal fun Modifier.tap(onClick: () -> Unit): Modifier {
+    val src = remember { MutableInteractionSource() }
+    return this
+        .zenkaiFocus(shape = RoundedCornerShape(10.dp), interactionSource = src)
+        .clickable(interactionSource = src, indication = null, onClick = onClick)
+}
 
 @Composable
 internal fun Modifier.pressable(onClick: () -> Unit): Modifier {
@@ -264,6 +270,7 @@ internal fun Modifier.pressable(onClick: () -> Unit): Modifier {
     )
     return this
         .graphicsLayer { scaleX = s; scaleY = s }
+        .zenkaiFocus(shape = RoundedCornerShape(14.dp), interactionSource = src)
         .clickable(interactionSource = src, indication = null, onClick = onClick)
 }
 

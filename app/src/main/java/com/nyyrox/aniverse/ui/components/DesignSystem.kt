@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import androidx.compose.ui.platform.LocalContext
 import com.nyyrox.aniverse.ui.theme.OttBloodPrimary
 import com.nyyrox.aniverse.ui.theme.OttTextSecondary
@@ -75,6 +76,7 @@ fun GlassIconButton(
 
     Box(
         modifier = modifier
+            .zenkaiFocus(shape = CircleShape, scaleOnFocus = 1.07f, interactionSource = interactionSource)
             .size(40.dp)
             .graphicsLayer {
                 scaleX = scale

@@ -49,6 +49,8 @@ import com.nyyrox.aniverse.data.movie.MovieGenre
 import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.toAnime
+import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.CancellationException
@@ -253,6 +255,7 @@ fun MovieHomeScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(p.accentBrush)
+                            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                             .clickable { loadData() }
                             .padding(horizontal = 20.dp, vertical = 9.dp)
                     ) {
@@ -262,10 +265,11 @@ fun MovieHomeScreen(
                 return@Box
             }
 
+            val profile = LocalZenkaiDeviceProfile.current
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 110.dp),
+                contentPadding = PaddingValues(bottom = if (profile.usesRail) 28.dp else 110.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
@@ -441,6 +445,7 @@ fun MovieHomeScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
                                             .then(if (isSel) Modifier.background(p.accentBrush) else Modifier.background(p.chipBg))
+                                            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
                                             .clickable {
                                                 if (isSel) selectGenre(null) else selectGenre(genre)
                                             }
