@@ -69,10 +69,12 @@ object DirectStreamResolver {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        com.nyyrox.aniverse.player.ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val directStreamCache = ConcurrentHashMap<String, DirectStreamResult>()
     private val availableProvidersCache = ConcurrentHashMap<String, List<Provider>>()
@@ -461,6 +463,11 @@ object DirectStreamResolver {
         preferredServer: ServerType? = null
     ): PriorityStreamResult? = withContext(Dispatchers.IO) {
         val targetAudio = if (isDub) "dub" else "sub"
+        if (anilistId > 0 && !AnimeMappingRepository.isMapped(anilistId) &&
+            (preferredServer == null || preferredServer == ServerType.ACDN)
+        ) {
+            runCatching { AnimeMappingRepository.ensureMapped(anilistId) }
+        }
         val isMapped = anilistId > 0 && AnimeMappingRepository.isMapped(anilistId)
 
         // When a specific server is targeted (e.g. manual server selection or switching audio)
@@ -547,18 +554,26 @@ object DirectStreamResolver {
             return@withContext null
         }
 
-        // Fast-path: query available servers from web backend first to select only verified working servers
+        // 1st: ACDN direct on-device (when mapped in anime-mapping.json) — zero proxy / no worker dependency
+        if (isMapped) {
+            try {
+                val acdn = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    resolveAnimeSaltDirect(anilistId, episode, animeTitle)
+                }
+                if (acdn != null && acdn.streamUrl.isNotBlank()) {
+                    val prov = Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
+                    return@withContext PriorityStreamResult(ServerType.ACDN, prov, acdn)
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Fast-path: query available servers from web backend with tight timeout so slow workers never stall cascade
         try {
-            val avail = ZenkaiBackendResolver.getAvailableServers(anilistId, episode, animeTitle)
+            val avail = kotlinx.coroutines.withTimeoutOrNull(3_500L) {
+                ZenkaiBackendResolver.getAvailableServers(anilistId, episode, animeTitle)
+            }.orEmpty()
             if (avail.isNotEmpty()) {
                 val candidateServers = mutableListOf<Pair<ServerType, String>>()
-                if (isMapped && avail["acdn"]?.let { it.sub || it.dub || it.multi } == true) {
-                    val acdn = resolveAnimeSaltDirect(anilistId, episode, animeTitle)
-                    if (acdn != null && acdn.streamUrl.isNotBlank()) {
-                        val prov = Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
-                        return@withContext PriorityStreamResult(ServerType.ACDN, prov, acdn)
-                    }
-                }
                 if (avail["flixcloud"]?.let { if (isDub) it.dub else it.sub } == true) {
                     candidateServers.add(ServerType.FLIXCLOUD to "flixcloud")
                 }
@@ -587,17 +602,6 @@ object DirectStreamResolver {
                 }
             }
         } catch (_: Exception) {}
-
-        // 1st: ACDN (if anime mapping json has the anime mapped, then try that; else fallback to FlixCloud)
-        if (isMapped) {
-            try {
-                val acdn = resolveAnimeSaltDirect(anilistId, episode, animeTitle)
-                if (acdn != null && acdn.streamUrl.isNotBlank()) {
-                    val prov = Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
-                    return@withContext PriorityStreamResult(ServerType.ACDN, prov, acdn)
-                }
-            } catch (_: Exception) {}
-        }
 
         // 2nd: FlixCloud (if not available on acdn / not in mapping json, switch to FlixCloud)
         try {
@@ -661,45 +665,43 @@ object DirectStreamResolver {
             val serverTag = "ACDN"
             val serverId = "animesalt-direct-dub"
 
-            // 1. Extract servers via AnimeSaltResolver (options-0 / options-1)
-            val extractedServers = com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.extractServers(slug, isMovie)
+            // 1. Extract servers via AnimeSaltResolver across primary and candidate slugs
+            val candidateSlugsToTry = buildList {
+                add(slug)
+                if (!isMovie) {
+                    candidate.candidateSlugs.forEach { cs ->
+                        add(com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.generateAnimeSaltSlug(cs, season, finalEp))
+                        if (season > 1) {
+                            add(com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.generateAnimeSaltSlug(cs, 1, finalEp))
+                        }
+                    }
+                } else {
+                    addAll(candidate.candidateSlugs)
+                }
+            }.distinct().take(4)
 
             val acdnSubs = kotlinx.coroutines.withTimeoutOrNull(4000L) {
                 com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchAcdnSubtitles(anilistId, episode, animeTitle)
             } ?: emptyList()
 
-            // Primary: options-0 (myStreamUrl on ravok.buzz / as-cdn) which contains native multi-audio master HLS (including English Dub)
-            val myStreamIframe = extractedServers.myStreamUrl
-            if (!myStreamIframe.isNullOrBlank()) {
-                val direct = MultiAudioExtractor.resolveIframeToServer(
-                    myStreamIframe,
-                    "https://animesalt.cx/",
-                    serverId,
-                    serverTag
-                )
-                if (direct != null && direct.isDirectStream && direct.streamUrl.isNotBlank()) {
-                    return DirectStreamResult(
-                        serverId = serverId,
-                        serverName = serverTag,
-                        streamUrl = direct.streamUrl,
-                        isHls = direct.streamUrl.contains(".m3u8", ignoreCase = true),
-                        audio = "dub",
-                        headers = direct.headers,
-                        subtitles = acdnSubs,
-                        isDirect = true
-                    )
+            val orderedIframes = linkedMapOf<String, String>()
+            for (candSlug in candidateSlugsToTry) {
+                val extractedServers = com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.extractServers(candSlug, isMovie)
+                extractedServers.myStreamUrl?.takeIf { it.isNotBlank() }?.let { orderedIframes[it] = "" }
+                extractedServers.abyssUrl?.takeIf { it.isNotBlank() }?.let { orderedIframes.putIfAbsent(it, "English") }
+                extractedServers.allServers.forEach { srv ->
+                    if (srv.url.isNotBlank()) orderedIframes.putIfAbsent(srv.url, "")
                 }
+                if (orderedIframes.isNotEmpty()) break
             }
 
-            // Fallback: options-1 (abyssUrl) with English preferred language
-            val abyssIframe = extractedServers.abyssUrl
-            if (!abyssIframe.isNullOrBlank()) {
+            for ((iframeUrl, prefLang) in orderedIframes) {
                 val direct = MultiAudioExtractor.resolveIframeToServer(
-                    abyssIframe,
-                    "https://animesalt.cx/",
-                    serverId,
-                    serverTag,
-                    preferredLanguage = "English"
+                    iframeUrl = iframeUrl,
+                    referer = "https://animesalt.cx/",
+                    tempId = serverId,
+                    tempName = serverTag,
+                    preferredLanguage = prefLang
                 )
                 if (direct != null && direct.isDirectStream && direct.streamUrl.isNotBlank()) {
                     return DirectStreamResult(
@@ -941,18 +943,11 @@ object DirectStreamResolver {
                         headers["Referer"] = resolvedReferer
                         headers["Origin"] = resolvedReferer.removeSuffix("/")
 
-                        // Proxy through Cloudflare Worker proxy matching test_shaka_player.html (super fast playback & edge caching)
-                        val finalPlayableUrl = if (!streamUrl.contains("/proxy?url=")) {
-                            buildProxiedStreamUrl(streamUrl, resolvedReferer)
-                        } else {
-                            streamUrl
-                        }
-
                         return DirectStreamResult(
                             serverId = "$provider-$audio",
                             serverName = "$serverName (Direct HD)",
-                            streamUrl = finalPlayableUrl,
-                            isHls = streamUrl.contains(".m3u8", ignoreCase = true) || finalPlayableUrl.contains(".m3u8", ignoreCase = true),
+                            streamUrl = streamUrl,
+                            isHls = streamUrl.contains(".m3u8", ignoreCase = true),
                             audio = audio,
                             headers = headers,
                             subtitles = subtitles,

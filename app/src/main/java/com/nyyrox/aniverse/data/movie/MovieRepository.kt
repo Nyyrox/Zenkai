@@ -438,12 +438,17 @@ object MovieRepository {
             year: String?,
             dubId: String?,
             imdbId: String?,
-            onPartialResult: ((MovieStreamResult) -> Unit)? = null
+            onPartialResult: ((MovieStreamResult) -> Unit)? = null,
+            anilistId: Int? = null,
+            malId: Int? = null,
+            kitsuId: Int? = null,
+            audio: String? = null,
+            animeEpisode: Int? = null
         ): MovieStreamResult?
     }
 
-    private fun registeredDynamicProviders(): List<MovieStreamProvider> {
-        val installed = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders()
+    private fun registeredDynamicProviders(mediaType: String? = null): List<MovieStreamProvider> {
+        val installed = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType)
         return installed.map { ext ->
             object : MovieStreamProvider {
                 override val id: String = ext.serverId
@@ -462,13 +467,61 @@ object MovieRepository {
                     year: String?,
                     dubId: String?,
                     imdbId: String?,
-                    onPartialResult: ((MovieStreamResult) -> Unit)?
+                    onPartialResult: ((MovieStreamResult) -> Unit)?,
+                    anilistId: Int?,
+                    malId: Int?,
+                    kitsuId: Int?,
+                    audio: String?,
+                    animeEpisode: Int?
                 ): MovieStreamResult? {
                     return when (ext.kind) {
                         com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON ->
-                            StremioAddonAdapter.resolveStreams(ext, id, type, season, episode, title, imdbId, onPartialResult)
+                            StremioAddonAdapter.resolveStreams(
+                                addon = ext,
+                                tmdbId = id,
+                                type = type,
+                                season = season,
+                                episode = episode,
+                                title = title,
+                                imdbId = imdbId,
+                                onPartialResult = onPartialResult,
+                                anilistId = anilistId,
+                                malId = malId,
+                                kitsuId = kitsuId,
+                                animeEpisode = animeEpisode
+                            )
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_MOVIE_PROVIDER ->
-                            com.nyyrox.aniverse.data.config.ZenkaiJsEngine.resolveMovieStreams(ext, id, type, season, episode, title, imdbId, onPartialResult)
+                            com.nyyrox.aniverse.data.config.ZenkaiJsEngine.resolveMovieStreams(
+                                plugin = ext,
+                                tmdbId = id,
+                                type = type,
+                                season = season,
+                                episode = episode,
+                                title = title,
+                                imdbId = imdbId,
+                                onPartialResult = onPartialResult,
+                                anilistId = anilistId,
+                                malId = malId,
+                                kitsuId = kitsuId,
+                                audio = audio
+                            )
+                        com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN ->
+                            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.resolveStreams(
+                                plugin = ext,
+                                tmdbId = id,
+                                type = type,
+                                season = season,
+                                episode = episode,
+                                title = title,
+                                year = year,
+                                imdbId = imdbId,
+                                onPartialResult = onPartialResult,
+                                anilistId = anilistId,
+                                malId = malId,
+                                kitsuId = kitsuId,
+                                audio = audio,
+                                animeEpisode = animeEpisode
+                            )
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN -> null
                     }
                 }
@@ -497,25 +550,78 @@ object MovieRepository {
         return AnimeTmdbTarget(res.tmdbId, res.tmdbType, res.season, res.episode, res.imdbId)
     }
 
-    fun getMovieServers(id: Int, type: String, season: Int = 1, episode: Int = 1): List<MovieServerOption> {
+    fun getMovieServers(
+        id: Int,
+        type: String,
+        season: Int = 1,
+        episode: Int = 1,
+        includeExtensions: Boolean = true,
+    ): List<MovieServerOption> {
         val isTv = type.equals("tv", ignoreCase = true)
         val pluginMgr = com.nyyrox.aniverse.data.config.ZenkaiPluginManager
         val directDecryptOn = pluginMgr.isDirectDecryptFirstEnabled()
-        val hasShowboxToken = pluginMgr.getShowboxToken().isNotBlank()
+        val hasShowboxToken = includeExtensions && pluginMgr.getShowboxToken().isNotBlank()
+        val mappedAnilistId = com.nyyrox.aniverse.data.mapping.AniBridgeResolver.findAnilistIdForTmdb(id, season, type)
+        val isAnimeMapped = mappedAnilistId != null && mappedAnilistId > 0
+        val effectiveType = if (isAnimeMapped) "anime" else if (isTv) "series" else "movie"
 
         val vidzeeBase = pluginMgr.getEffectiveBaseUrl("vidzee") ?: "https://player.vidzee.wtf"
         val vidlinkBase = pluginMgr.getEffectiveBaseUrl("vidlink") ?: "https://vidlink.pro"
         val vidcoreBase = pluginMgr.getEffectiveBaseUrl("vidcore") ?: "https://vidcore.io"
         val vidfastBase = pluginMgr.getEffectiveBaseUrl("vidfast") ?: "https://vidfast.vc"
 
-        val dynamicServers = registeredDynamicProviders().map { prov ->
-            MovieServerOption(
-                id = prov.id,
-                label = prov.label,
-                tags = prov.tags,
-                isDirect = prov.isDirect,
-                embedUrl = prov.buildEmbedUrl(id, type, season, episode)
-            )
+        val dynamicServers = if (includeExtensions) {
+            registeredDynamicProviders(effectiveType).map { prov ->
+                MovieServerOption(
+                    id = prov.id,
+                    label = prov.label,
+                    tags = prov.tags,
+                    isDirect = prov.isDirect,
+                    embedUrl = prov.buildEmbedUrl(id, type, season, episode)
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        if (isAnimeMapped) {
+            val animeBuiltins = buildList {
+                if (com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.isMapped(mappedAnilistId!!)) {
+                    add(
+                        MovieServerOption(
+                            id = "acdn",
+                            label = "ACDN",
+                            tags = listOf("Anime", "Multi-Audio", "Direct"),
+                            isDirect = true
+                        )
+                    )
+                }
+                add(
+                    MovieServerOption(
+                        id = "flixcloud",
+                        label = "FlixCloud",
+                        tags = listOf("Anime", "HLS", "Fast"),
+                        isDirect = true
+                    )
+                )
+                add(
+                    MovieServerOption(
+                        id = "vidstream",
+                        label = "Vidstream",
+                        tags = listOf("Anime", "Sub / Dub"),
+                        isDirect = true
+                    )
+                )
+                add(
+                    MovieServerOption(
+                        id = "megaplay",
+                        label = "MegaPlay",
+                        tags = listOf("Anime", "Sub / Dub"),
+                        isDirect = true
+                    )
+                )
+            }
+            return dynamicServers + animeBuiltins
         }
 
         val all = buildList {
@@ -639,29 +745,11 @@ object MovieRepository {
             )
             add(
                 MovieServerOption(
-                    id = "vidup",
-                    label = "Thor",
-                    tags = listOf("1080p"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "https://vidup.to/tv/$id/$season/$episode?server=zenith" else "https://vidup.to/movie/$id?server=zenith"
-                )
-            )
-            add(
-                MovieServerOption(
                     id = "vidcore",
                     label = "Hulk",
                     tags = if (directDecryptOn) listOf("Direct Decrypt", "HD") else listOf("HD"),
                     isDirect = false,
                     embedUrl = if (isTv) "$vidcoreBase/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "$vidcoreBase/movie/$id?server=Crystal&autoPlay=true"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "vidsrc-ru",
-                    label = "Black Widow",
-                    tags = listOf("Multi"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "https://vidsrcme.ru/embed/tv/$id/$season/$episode" else "https://vidsrcme.ru/embed/movie/$id"
                 )
             )
             add(
@@ -673,36 +761,9 @@ object MovieRepository {
                     embedUrl = if (isTv) "$vidfastBase/tv/$id/$season/$episode" else "$vidfastBase/movie/$id"
                 )
             )
-            add(
-                MovieServerOption(
-                    id = "vidsrc-su",
-                    label = "Spider-Man",
-                    tags = listOf("HD"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "https://vidsrc.su/embed/tv/$id/$season/$episode" else "https://vidsrc.su/embed/movie/$id"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "cinesrc",
-                    label = "Doctor Strange",
-                    tags = listOf("HD"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "https://cinesrc.st/embed/tv/$id/$season/$episode" else "https://cinesrc.st/embed/movie/$id"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "primesrc",
-                    label = "Black Panther",
-                    tags = listOf("HD"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "https://primesrc.me/embed/tv?tmdb=$id&season=$season&episode=$episode&fallback=false&serverOrder=PrimeVid,Voe,Dood" else "https://primesrc.me/embed/movie?tmdb=$id"
-                )
-            )
         }
         val filtered = all.filter { opt ->
-            pluginMgr.isPluginEnabled(opt.id)
+            pluginMgr.isPluginEnabledForType(opt.id, if (isTv) "series" else "movie")
         }
         return filtered.ifEmpty { all.take(1) }
     }
@@ -713,7 +774,7 @@ object MovieRepository {
      */
     suspend fun fetchMovieStream(
         id: Int,
-        type: String, // "movie" or "tv"
+        type: String, // "movie", "tv", or "anime"
         season: Int = 1,
         episode: Int = 1,
         title: String? = null,
@@ -721,14 +782,97 @@ object MovieRepository {
         dubId: String? = null,
         imdbId: String? = null,
         serverId: String = "moviebox",
-        onPartialResult: ((MovieStreamResult) -> Unit)? = null
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null,
+        anilistId: Int? = null,
+        malId: Int? = null,
+        kitsuId: Int? = null,
+        audio: String? = null,
+        animeEpisode: Int? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val targetServer = serverId.lowercase()
+        val aniBridgePair = if (anilistId == null || anilistId <= 0) {
+            com.nyyrox.aniverse.data.mapping.AniBridgeResolver.findAnilistEpisodeForTmdb(id, season, episode, type)
+        } else null
+        val effAnilistId = anilistId?.takeIf { it > 0 } ?: aniBridgePair?.first
+        val effAnimeEpisode = animeEpisode ?: aniBridgePair?.second
 
-        // 0. Dynamic Layer 2 (QuickJS) & Layer 3 (Stremio HTTP) providers
+        // Dedicated Anime Servers via AniBridge mapping (ACDN, FlixCloud, Vidstream, MegaPlay)
+        val animeServerType = when (targetServer) {
+            "acdn", "animesalt-direct-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+            "flixcloud", "flixcloud-sub", "flixcloud-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
+            "vidstream", "vidstream-sub", "vidstream-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+            "megaplay", "megaplay-sub", "megaplay-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+            else -> null
+        }
+        if (animeServerType != null) {
+            val aniId = effAnilistId ?: 0
+            val aniEp = effAnimeEpisode ?: episode
+            if (aniId > 0) {
+                val wantDub = dubId.equals("dub", ignoreCase = true) || audio.equals("dub", ignoreCase = true)
+                val res = runCatching {
+                    com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                        anilistId = aniId,
+                        episode = aniEp,
+                        isDub = wantDub,
+                        animeTitle = title ?: "",
+                        preferredServer = animeServerType
+                    )
+                }.getOrNull()
+                if (res != null && res.result.streamUrl.isNotBlank()) {
+                    val dr = res.result
+                    val fmt = if (dr.isHls) "hls" else "mp4"
+                    val dubList = if (animeServerType == com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM ||
+                        animeServerType == com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
+                    ) {
+                        listOf(
+                            MovieDub("sub", "Japanese (Sub)", !wantDub),
+                            MovieDub("dub", "English (Dub)", wantDub)
+                        )
+                    } else emptyList()
+                    return@withContext MovieStreamResult(
+                        success = true,
+                        server = dr.serverName.ifBlank { res.provider.name },
+                        title = title ?: "",
+                        streamUrl = dr.streamUrl,
+                        quality = "Auto",
+                        format = fmt,
+                        headers = dr.headers,
+                        dubs = dubList,
+                        streams = listOf(
+                            MovieStream(
+                                quality = "Auto",
+                                format = fmt,
+                                streamUrl = dr.streamUrl,
+                                downloadUrl = dr.streamUrl,
+                                headers = dr.headers
+                            )
+                        ),
+                        subtitles = dr.subtitles.map { st ->
+                            MovieSubtitle(
+                                id = st.id,
+                                label = st.label,
+                                language = st.language,
+                                url = st.url,
+                                source = st.source
+                            )
+                        }
+                    )
+                }
+            }
+            return@withContext MovieStreamResult(
+                success = false,
+                server = targetServer,
+                title = title ?: "",
+                streamUrl = "",
+                quality = "Auto",
+                error = "$targetServer anime stream unavailable for this episode. Try another anime server."
+            )
+        }
+
+        // 0. Dynamic Layer 2 (QuickJS), Layer 3 (Stremio HTTP) & CloudStream .cs3 DEX providers
         registeredDynamicProviders().firstOrNull { it.id.equals(targetServer, ignoreCase = true) }?.let { dyn ->
             val dynRes = runCatching {
-                dyn.resolve(id, type, season, episode, title, year, dubId, imdbId, onPartialResult)
+                dyn.resolve(id, type, season, episode, title, year, dubId, imdbId, onPartialResult, effAnilistId, malId, kitsuId, audio, effAnimeEpisode)
             }.getOrNull()
             if (dynRes != null) return@withContext dynRes
             return@withContext MovieStreamResult(
@@ -737,7 +881,7 @@ object MovieRepository {
                 title = title ?: "",
                 streamUrl = "",
                 quality = "Auto",
-                error = "${dyn.label} returned no playable streams for this title. If this is a Stremio addon, make sure it supports streaming (not just catalogs/metadata)."
+                error = "${dyn.label} returned no playable streams for this title. Check extension types/configuration or try another source."
             )
         }
 
@@ -984,6 +1128,156 @@ object MovieRepository {
                     streams = streams,
                     subtitles = subtitles
                 )
+    }
+
+    suspend fun searchManualCandidates(
+        serverId: String,
+        query: String,
+        type: String
+    ): List<MovieManualCandidate> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val norm = serverId.trim().lowercase()
+        val cs3Ext = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
+            ?.takeIf { it.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN }
+        if (cs3Ext != null) {
+            val cs3Hits = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.searchMatches(cs3Ext, clean, type)
+            if (cs3Hits.isNotEmpty()) {
+                return@withContext cs3Hits.map { m ->
+                    MovieManualCandidate(
+                        id = m.url,
+                        title = m.title,
+                        url = m.url,
+                        year = m.year,
+                        type = m.type,
+                        posterUrl = m.posterUrl,
+                        sourceServerId = norm
+                    )
+                }
+            }
+            return@withContext emptyList()
+        }
+        if (norm == "moviebox") {
+            val mbHits = MovieBoxResolver.searchManualCandidates(clean, type)
+            if (mbHits.isNotEmpty()) return@withContext mbHits
+        }
+        if (norm in setOf("bollyflix", "uhdmovies", "4khdhub", "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "rogmovies")) {
+            val siteHits = CloudStreamMovieProviders.searchManualCandidates(norm, clean, type)
+            if (siteHits.isNotEmpty()) return@withContext siteHits
+        }
+
+        // Universal TMDB multi-search fallback for ID-driven extensions (Stremio / Nuvio JS / StreamPlay / VaPlayer / Hybrid)
+        val raw = TmdbRepository.executeTmdbGet("/search/multi", "query=${URLEncoder.encode(clean, "UTF-8")}&include_adult=false")
+            ?: return@withContext emptyList()
+        val results = runCatching { JSONObject(raw).optJSONArray("results") }.getOrNull() ?: return@withContext emptyList()
+        val out = mutableListOf<MovieManualCandidate>()
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val mediaType = obj.optString("media_type").lowercase()
+            if (mediaType !in listOf("movie", "tv")) continue
+            val tId = obj.optInt("id", 0)
+            if (tId <= 0) continue
+            val tName = obj.optString("title").ifBlank { obj.optString("name") }.trim()
+            if (tName.isBlank()) continue
+            val yr = obj.optString("release_date").ifBlank { obj.optString("first_air_date") }.take(4).toIntOrNull()
+            val poster = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }?.let { "https://image.tmdb.org/t/p/w342$it" }.orEmpty()
+            out += MovieManualCandidate(
+                id = "tmdb:$mediaType:$tId",
+                title = tName,
+                url = "",
+                year = yr,
+                type = mediaType,
+                posterUrl = poster,
+                sourceServerId = norm,
+                tmdbId = tId
+            )
+            if (out.size >= 15) break
+        }
+        out
+    }
+
+    suspend fun resolveManualCandidate(
+        candidate: MovieManualCandidate,
+        fallbackTmdbId: Int,
+        fallbackType: String,
+        season: Int = 1,
+        episode: Int = 1,
+        dubId: String? = null,
+        fallbackImdbId: String? = null,
+        serverId: String,
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null
+    ): MovieStreamResult = withContext(Dispatchers.IO) {
+        val norm = serverId.trim().lowercase()
+        val ext = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
+        if (ext != null && ext.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN && candidate.url.startsWith("http", ignoreCase = true)) {
+            return@withContext com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.resolveFromCandidateUrl(
+                plugin = ext,
+                candidateUrl = candidate.url,
+                candidateTitle = candidate.title,
+                type = candidate.type.ifBlank { fallbackType },
+                season = season,
+                episode = episode,
+                onPartialResult = onPartialResult
+            )
+        }
+        if (norm == "moviebox" && candidate.id.isNotBlank() && candidate.tmdbId == null) {
+            return@withContext MovieBoxResolver.resolveStream(
+                tmdbId = fallbackTmdbId,
+                type = candidate.type.ifBlank { fallbackType },
+                season = season,
+                episode = episode,
+                title = candidate.title,
+                year = candidate.year?.toString(),
+                dubId = dubId,
+                overrideSubjectId = candidate.id,
+                overrideDetailPath = candidate.url.takeIf { it.isNotBlank() }
+            )
+        }
+        if (norm in setOf("bollyflix", "uhdmovies", "4khdhub", "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "rogmovies") &&
+            candidate.url.startsWith("http", ignoreCase = true)
+        ) {
+            val resolved = CloudStreamMovieProviders.resolveByServer(
+                serverId = norm,
+                tmdbId = candidate.tmdbId ?: fallbackTmdbId,
+                type = candidate.type.ifBlank { fallbackType },
+                season = season,
+                episode = episode,
+                title = candidate.title,
+                imdbId = candidate.imdbId ?: fallbackImdbId,
+                year = candidate.year?.toString(),
+                onPartialResult = onPartialResult,
+                overridePostUrl = candidate.url
+            )
+            return@withContext resolved ?: MovieStreamResult(
+                success = false,
+                server = serverId,
+                title = candidate.title,
+                streamUrl = "",
+                quality = "Auto",
+                error = "$serverId found no playable links for \"${candidate.title}\"."
+            )
+        }
+
+        // Re-target ID-driven providers (TMDB/IMDb/Stremio/JS) with chosen TMDB candidate
+        val targetTmdbId = candidate.tmdbId ?: fallbackTmdbId
+        val targetType = candidate.type.ifBlank { fallbackType }
+        var resolvedImdb = candidate.imdbId
+        if (resolvedImdb.isNullOrBlank() && targetTmdbId > 0) {
+            val extIds = TmdbRepository.executeTmdbGet("/$targetType/$targetTmdbId/external_ids")
+            resolvedImdb = extIds?.let { runCatching { JSONObject(it).optString("imdb_id").takeIf { idStr -> idStr.startsWith("tt") } }.getOrNull() }
+        }
+        fetchMovieStream(
+            id = targetTmdbId,
+            type = targetType,
+            season = season,
+            episode = episode,
+            title = candidate.title,
+            year = candidate.year?.toString(),
+            dubId = dubId,
+            imdbId = resolvedImdb ?: fallbackImdbId,
+            serverId = serverId,
+            onPartialResult = onPartialResult
+        )
     }
 
     private fun parseWorkerStreamJsonOutcome(

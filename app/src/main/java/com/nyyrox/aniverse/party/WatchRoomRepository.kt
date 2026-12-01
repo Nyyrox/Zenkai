@@ -196,8 +196,28 @@ object WatchRoomRepository {
         extraHeaders: Map<String, String> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
         val cfg = config ?: return@withContext null
+        val userToken = cfg.accessToken()?.takeIf { it.isNotBlank() }
+        val first = executeHttp(cfg, method, query, body, extraHeaders, bearer = userToken ?: cfg.anonKey)
+        if (first.first in 200..299) return@withContext first.second
+        // Logged-in users whose cached Supabase JWT expired get HTTP 401/403 from PostgREST;
+        // watch_rooms permits anon access, so fall back cleanly to anonKey.
+        if (userToken != null && (first.first == 401 || first.first == 403)) {
+            val retry = executeHttp(cfg, method, query, body, extraHeaders, bearer = cfg.anonKey)
+            if (retry.first in 200..299) return@withContext retry.second
+        }
+        null
+    }
+
+    private fun executeHttp(
+        cfg: SupabaseConfig,
+        method: String,
+        query: String,
+        body: String?,
+        extraHeaders: Map<String, String>,
+        bearer: String,
+    ): Pair<Int, String?> {
         var conn: HttpURLConnection? = null
-        try {
+        return try {
             val base = cfg.url.trimEnd('/')
             val full = if (query.isEmpty()) "$base/rest/v1/$TABLE" else "$base/rest/v1/$TABLE?$query"
             conn = (URL(full).openConnection() as HttpURLConnection).apply {
@@ -205,7 +225,7 @@ object WatchRoomRepository {
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("apikey", cfg.anonKey)
-                setRequestProperty("Authorization", "Bearer ${cfg.accessToken() ?: cfg.anonKey}")
+                setRequestProperty("Authorization", "Bearer $bearer")
                 setRequestProperty("Accept", "application/json")
                 extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (body != null) {
@@ -217,10 +237,12 @@ object WatchRoomRepository {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             }
             val code = conn.responseCode
-            if (code !in 200..299) return@withContext null
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val text = if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else null
+            code to text
         } catch (_: Exception) {
-            null
+            -1 to null
         } finally {
             conn?.disconnect()
         }
