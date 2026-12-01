@@ -469,23 +469,34 @@ object DownloadExporter {
         try {
             val tracks = mutableListOf<MuxTrack>()
 
-            fun addFirst(f: File, prefix: String) {
+            fun addFirst(f: File, prefix: String, required: Boolean = true) {
                 val ex = MediaExtractor()
-                extractors += ex
-                ex.setDataSource(f.absolutePath)
-                for (i in 0 until ex.trackCount) {
-                    val fmt = ex.getTrackFormat(i)
-                    if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) {
-                        ex.selectTrack(i)
-                        tracks += MuxTrack(ex, muxer.addTrack(fmt))
-                        return
+                try {
+                    ex.setDataSource(f.absolutePath)
+                    for (i in 0 until ex.trackCount) {
+                        val fmt = ex.getTrackFormat(i)
+                        if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) {
+                            ex.selectTrack(i)
+                            val dstIdx = muxer.addTrack(fmt)
+                            extractors += ex
+                            tracks += MuxTrack(ex, dstIdx)
+                            return
+                        }
                     }
+                    if (required) error("No $prefix track in ${f.name}")
+                } catch (e: Exception) {
+                    runCatching { ex.release() }
+                    if (required) throw e
+                    Log.w(TAG, "Skipping incompatible $prefix track from ${f.name}: ${e.message}")
                 }
-                error("No $prefix track in ${f.name}")
             }
 
-            addFirst(video, "video/")
-            audioFiles.forEach { addFirst(it, "audio/") }
+            addFirst(video, "video/", required = true)
+            audioFiles.forEach { addFirst(it, "audio/", required = false) }
+            if (tracks.count { it.dst >= 0 } < 2) {
+                // If external tracks couldn't be added, try preserving embedded audio from video file
+                addFirst(video, "audio/", required = false)
+            }
 
             // Keep the relative offset between tracks, just shift everything so the earliest starts at 0.
             val base = tracks.minOf { maxOf(it.ex.sampleTime, 0L) }

@@ -1485,7 +1485,7 @@ fun PlayerScreen(
     }
 
     val deviceProfile = LocalZenkaiDeviceProfile.current
-    val useTabletSplitLayout = !isFullscreen && deviceProfile.isLandscape && (deviceProfile.isTablet || deviceProfile.widthDp >= 720)
+    val useTabletSplitLayout = !isFullscreen && deviceProfile.isTablet && deviceProfile.isLandscape
     val isPortraitTablet = !isFullscreen && deviceProfile.isTablet && !deviceProfile.isLandscape
     val defaultNonFullscreenOrientation = if (deviceProfile.isTablet) {
         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -1493,21 +1493,27 @@ fun PlayerScreen(
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
 
-    fun toggleFullscreen() {
-        val target = !isFullscreen
-        isFullscreen = target
-        activity?.let { act ->
-            val insetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
-            if (target) {
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                insetsController.hide(WindowInsetsCompat.Type.systemBars())
-                insetsController.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            } else {
-                act.requestedOrientation = defaultNonFullscreenOrientation
-                insetsController.show(WindowInsetsCompat.Type.systemBars())
+    var pendingPortraitExit by remember { mutableStateOf(false) }
+    val currentOrientation = LocalConfiguration.current.orientation
+    LaunchedEffect(currentOrientation, deviceProfile.isTablet, deviceProfile.isTv) {
+        if (!deviceProfile.isTablet && !deviceProfile.isTv) {
+            if (currentOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !isFullscreen && !pendingPortraitExit) {
+                isFullscreen = true
+            } else if (currentOrientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
+                pendingPortraitExit = false
             }
         }
+    }
+
+    com.nyyrox.aniverse.player.PlayerFullscreenWindowEffect(
+        isFullscreen = isFullscreen,
+        defaultOrientation = defaultNonFullscreenOrientation
+    )
+
+    fun toggleFullscreen() {
+        val target = !isFullscreen
+        pendingPortraitExit = !target
+        isFullscreen = target
     }
 
     // Episode selection & pagination states

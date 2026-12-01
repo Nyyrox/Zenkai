@@ -1,6 +1,8 @@
 package com.nyyrox.aniverse
 
 import androidx.media3.common.MimeTypes
+import com.lagradost.cloudstream3.amapIndexed
+import com.lagradost.cloudstream3.utils.fixUrl
 import com.nyyrox.aniverse.data.config.ExtensionKind
 import com.nyyrox.aniverse.data.config.ZenkaiJsEngine
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
@@ -27,6 +29,8 @@ import com.nyyrox.aniverse.player.shouldAutoSwitchQuality
 import com.nyyrox.aniverse.player.shouldShowAnimeSubDubToggle
 import com.nyyrox.aniverse.ui.components.buildMovieQualityOptions
 import com.nyyrox.aniverse.ui.screens.isNewerVersion
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1075,4 +1079,934 @@ class ExtractorAndServerUnitTest {
         assertFalse(phoneProf.usesRail)
         assertEquals(3, phoneProf.adaptiveColumns)
     }
+
+    @Test
+    fun `embed cleanup keeps hybrids, urls config cascades, stremio colons, js types, and cs3 shim work`() {
+        // 1. Pure iframe embeds removed; direct anime servers & hybrid decryptors kept
+        assertTrue(com.nyyrox.aniverse.data.DEFAULT_STATIC_PROVIDERS.none { it.isEmbedOnly })
+        val movieServerIds = MovieRepository.getMovieServers(id = 550, type = "movie").map { it.id }
+        listOf("vidup", "vidsrc-ru", "vidsrc-su", "cinesrc", "primesrc").forEach { removed ->
+            assertFalse("Pure embed $removed should be removed", removed in movieServerIds)
+        }
+        listOf("vidlink", "vidzee", "vidcore", "vidfast").forEach { hybrid ->
+            assertTrue("Hybrid decryptor $hybrid should stay enabled", hybrid in movieServerIds)
+        }
+
+        // 2. Worker /api/config/urls.json -> jsDelivr -> raw GitHub cascade
+        val urlsEndpoints = CloudStreamLinkExtractor.urlsConfigEndpoints()
+        assertTrue(urlsEndpoints.first().endsWith("/api/config/urls.json"))
+        assertTrue(urlsEndpoints.any { it.contains("cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils") })
+        assertTrue(urlsEndpoints.any { it.contains("raw.githubusercontent.com/SaurabhKaperwan/Utils") })
+
+        // 3. Stremio literal colon path preservation + anime ID candidates
+        assertEquals("tt0137523%3A1%3A2".replace("%3A", ":"), StremioAddonAdapter.encodeStremioPathId("tt0137523:1:2"))
+        assertEquals("kitsu:12345:1", StremioAddonAdapter.encodeStremioPathId("kitsu:12345:1"))
+        val animeAddon = com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+            id = "anime_kitsu",
+            name = "Kitsu Stream",
+            kind = ExtensionKind.STREMIO_ADDON,
+            types = listOf("anime", "stream_supported"),
+            idPrefixes = listOf("kitsu:", "mal:")
+        )
+        val animeIds = StremioAddonAdapter.buildCandidateMediaIds(
+            addon = animeAddon,
+            tmdbId = 0,
+            type = "anime",
+            season = 1,
+            episode = 3,
+            imdbId = null,
+            anilistId = 21,
+            malId = 21,
+            kitsuId = 12
+        )
+        assertTrue("kitsu:12:3" in animeIds)
+        assertTrue("mal:21:3" in animeIds)
+        assertTrue(animeAddon.supportsMediaType("anime"))
+        assertFalse(animeAddon.supportsMediaType("movie"))
+
+        // 4. JS @types & @tvTypes parsing + media-type isolation
+        val jsAnimeMeta = ZenkaiJsEngine.inferJsPluginMetadata(
+            scriptCode = "// @name HiAnime JS\n// @version 1.2.0\n// @tvTypes anime\nfunction getStreams(){return [];}",
+            sourceUrl = "https://example.com/hianime.js"
+        )
+        assertEquals(listOf("anime"), jsAnimeMeta.supportedTypes)
+        assertEquals(ExtensionKind.JS_MOVIE_PROVIDER, jsAnimeMeta.kind)
+
+        // 5. CS3 plugin ZIP archive validation + TvType mapping + NiceHttp/MainAPI shim sanity
+        val cs3Types = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.mapTvTypesToZenkaiTypes(
+            listOf("Movie", "TvSeries", "Anime")
+        )
+        assertEquals(listOf("movie", "series", "anime"), cs3Types)
+
+        val tmpValidCs3 = java.io.File.createTempFile("valid_test_", ".cs3")
+        val tmpBadCs3 = java.io.File.createTempFile("bad_test_", ".cs3")
+        try {
+            java.util.zip.ZipOutputStream(tmpValidCs3.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("classes.dex"))
+                zos.write(ByteArray(128) { 1 })
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zos.write(
+                    """{"name":"SampleCS3","internalName":"sample_cs3","version":3,"pluginClassName":"com.example.SamplePlugin","tvTypes":["Movie","Anime"]}"""
+                        .toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+            }
+            val parsedCs3 = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.inspectCs3Archive(tmpValidCs3).getOrNull()
+            assertNotNull(parsedCs3)
+            assertEquals("sample_cs3", parsedCs3!!.id)
+            assertEquals("com.example.SamplePlugin", parsedCs3.entryClassName)
+            assertEquals(listOf("movie", "anime"), parsedCs3.types)
+
+            java.util.zip.ZipOutputStream(tmpBadCs3.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zos.write("""{"name":"Broken","pluginClassName":"com.example.Broken"}""".toByteArray())
+                zos.closeEntry()
+            }
+            assertTrue(com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.inspectCs3Archive(tmpBadCs3).isFailure)
+        } finally {
+            tmpValidCs3.delete()
+            tmpBadCs3.delete()
+        }
+
+        // Verify CloudStream DEX compatibility shim types & helpers
+        val score = com.lagradost.cloudstream3.Score.from10("8.5")
+        assertNotNull(score)
+        assertEquals(8.5f, score!!.toFloat(10), 0.1f)
+        val searchList = com.lagradost.cloudstream3.newSearchResponseList(
+            listOf(
+                com.lagradost.cloudstream3.MovieSearchResponse(
+                    name = "Fight Club",
+                    url = "https://example.com/fc",
+                    apiName = "Sample"
+                )
+            ),
+            hasNext = false
+        )
+        assertEquals(1, searchList.size)
+        assertNotNull(com.lagradost.cloudstream3.utils.INFER_TYPE)
+        assertNotNull(com.lagradost.cloudstream3.app.responseParser)
+
+        // 6. Strict CS3 title matching rejects unrelated stop-word overlaps ("The Court" != "The Odyssey")
+        val unrelatedOnly = listOf(
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "The Court",
+                url = "https://example.com/the-court",
+                apiName = "VegaMovies",
+                year = 2026
+            ),
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "The Secret Odyssey of Nowhere",
+                url = "https://example.com/secret",
+                apiName = "VegaMovies",
+                year = 2019
+            )
+        )
+        assertNull(
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectBestSearchResponse(
+                results = unrelatedOnly,
+                targetTitle = "The Odyssey",
+                targetType = "movie",
+                targetYear = "2026"
+            )
+        )
+        val withExact = unrelatedOnly + com.lagradost.cloudstream3.MovieSearchResponse(
+            name = "The Odyssey",
+            url = "https://example.com/the-odyssey-2026",
+            apiName = "VegaMovies",
+            year = 2026
+        )
+        val pickedExact = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectBestSearchResponse(
+            results = withExact,
+            targetTitle = "The Odyssey",
+            targetType = "movie",
+            targetYear = "2026"
+        )
+        assertNotNull(pickedExact)
+        assertEquals("https://example.com/the-odyssey-2026", pickedExact!!.url)
+
+        // 7. Embedded .cs3 manifest without tvTypes returns empty types so Anime repo tvTypes isn't masked
+        val tmpNoTvCs3 = java.io.File.createTempFile("notv_test_", ".cs3")
+        try {
+            java.util.zip.ZipOutputStream(tmpNoTvCs3.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("classes.dex"))
+                zos.write(ByteArray(128) { 2 })
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zos.write("""{"name":"Anichi","internalName":"Anichi","pluginClassName":"com.phisher98.AnichiPlugin"}""".toByteArray())
+                zos.closeEntry()
+            }
+            val noTvMeta = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.inspectCs3Archive(tmpNoTvCs3).getOrNull()
+            assertNotNull(noTvMeta)
+            assertTrue(noTvMeta!!.types.isEmpty())
+        } finally {
+            tmpNoTvCs3.delete()
+        }
+
+        // 8. Nuvio "scrapers" + "tv"/"anime" type mapping + pre-installed vs distinct .cs3 mapping
+        assertEquals(
+            listOf("movie", "series", "anime"),
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.mapTvTypesToZenkaiTypes(listOf("movie", "tv", "anime"))
+        )
+        val nuvioManifestJson = """
+            {
+              "name": "Test Nuvio",
+              "scrapers": [
+                {
+                  "id": "yoru_hdhub",
+                  "name": "HDRezka JS",
+                  "filename": "providers/hdrezka.js",
+                  "supportedTypes": ["movie", "tv", "anime"],
+                  "logo": "icon.png",
+                  "version": "1.2.0"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedNuvio = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.parseHotSwappableManifestJson(
+            rawJson = nuvioManifestJson,
+            repoName = "Yoru Nuvio",
+            repoUrl = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json"
+        )
+        assertEquals(1, parsedNuvio.repoPlugins.size)
+        assertEquals(listOf("movie", "tv", "anime"), parsedNuvio.repoPlugins.first().tvTypes)
+        assertEquals(ExtensionKind.JS_MOVIE_PROVIDER, parsedNuvio.repoPlugins.first().pluginKind)
+
+        val csxRepoJson = """
+            [
+              {"name":"Bollyflix","internalName":"Bollyflix","url":"https://example.com/Bollyflix.cs3"},
+              {"name":"VegaMovies","internalName":"VegaMovies","url":"https://example.com/VegaMovies.cs3"},
+              {"name":"CineStream","internalName":"CineStream","url":"https://example.com/CineStream.cs3"}
+            ]
+        """.trimIndent()
+        val csxEntries = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.parseCloudStreamPluginsRepoJson(csxRepoJson, "CSX")
+        assertEquals("bollyflix", csxEntries[0].mappedBuiltinId)
+        assertNull(csxEntries[1].mappedBuiltinId)
+        assertNull(csxEntries[2].mappedBuiltinId)
+
+        // 9. Extended hoster recognition + JS ESM/CommonJS normalization
+        assertTrue(com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl("https://filemoon.sx/e/abc123"))
+        assertTrue(com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl("https://vidmoly.to/embed-abc.html"))
+        assertTrue(com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl("https://voe.sx/e/xyz"))
+        assertTrue(com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl("https://new10.gdflix.io/file/123"))
+        assertTrue(com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl("https://mixdrop.ag/f/456"))
+        val normJs = com.nyyrox.aniverse.data.config.ZenkaiJsEngine.normalizeEsModuleSyntax(
+            "import axios from \"axios\";\nimport cheerio from 'cheerio';\nexport default { getStreams };"
+        )
+        assertTrue(normJs.contains("var axios = require(\"axios\");"))
+        assertTrue(normJs.contains("var cheerio = require(\"cheerio\");"))
+        assertTrue(normJs.contains("module.exports = { getStreams };"))
+    }
+
+    @Test
+    fun `cloudStreamCs3 pickBestEpisode never falls back across seasons or episodes`() {
+        val s1OnlyEpisodes = listOf(
+            com.lagradost.cloudstream3.Episode(data = "https://ep/s1e1", season = 1, episode = 1),
+            com.lagradost.cloudstream3.Episode(data = "https://ep/s1e2", season = 1, episode = 2)
+        )
+        assertNull(com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(s1OnlyEpisodes, season = 2, episode = 1))
+        assertNull(com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(s1OnlyEpisodes, season = 1, episode = 3))
+        assertEquals(
+            "https://ep/s1e2",
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(s1OnlyEpisodes, season = 1, episode = 2)?.data
+        )
+
+        val untaggedAnime = listOf(
+            com.lagradost.cloudstream3.Episode(data = "https://anime/e5", season = null, episode = 5)
+        )
+        assertEquals(
+            "https://anime/e5",
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(untaggedAnime, season = 2, episode = 5)?.data
+        )
+
+        val positionalEpisodes = listOf(
+            com.lagradost.cloudstream3.Episode(data = "https://pos/1"),
+            com.lagradost.cloudstream3.Episode(data = "https://pos/2")
+        )
+        assertEquals(
+            "https://pos/2",
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(positionalEpisodes, season = 1, episode = 2)?.data
+        )
+        assertNull(com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickBestEpisode(positionalEpisodes, season = 2, episode = 1))
+    }
+
+    @Test
+    fun `catalog installed check distinguishes kinds and mappedBuiltinId avoids substring collisions`() {
+        val installed = listOf(
+            com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+                id = "super_plugin",
+                name = "Super Plugin",
+                kind = ExtensionKind.CS3_PLUGIN,
+                sourceUrl = "https://example.com/super.cs3"
+            )
+        )
+        val sameIdDifferentKind = com.nyyrox.aniverse.data.config.ExternalRepoPluginEntry(
+            name = "Super Stremio",
+            internalName = "super_plugin",
+            version = 1,
+            description = "",
+            downloadUrl = "https://addon.example.com/manifest.json",
+            repoName = "Repo",
+            pluginKind = ExtensionKind.STREMIO_ADDON
+        )
+        val sameKindAndId = com.nyyrox.aniverse.data.config.ExternalRepoPluginEntry(
+            name = "Super Plugin",
+            internalName = "super_plugin",
+            version = 1,
+            description = "",
+            downloadUrl = "https://mirror.example.com/super.cs3",
+            repoName = "Repo",
+            pluginKind = ExtensionKind.CS3_PLUGIN
+        )
+        val sameKindAndUrl = com.nyyrox.aniverse.data.config.ExternalRepoPluginEntry(
+            name = "Renamed Super",
+            internalName = "other_internal",
+            version = 1,
+            description = "",
+            downloadUrl = "https://example.com/super.cs3",
+            repoName = "Repo",
+            pluginKind = ExtensionKind.CS3_PLUGIN
+        )
+
+        assertFalse(com.nyyrox.aniverse.ui.components.isCatalogEntryInstalled(sameIdDifferentKind, installed))
+        assertTrue(com.nyyrox.aniverse.ui.components.isCatalogEntryInstalled(sameKindAndId, installed))
+        assertTrue(com.nyyrox.aniverse.ui.components.isCatalogEntryInstalled(sameKindAndUrl, installed))
+
+        val repoJson = """
+            [
+              {"name":"StreamPlay Ultra","internalName":"StreamPlayUltra","url":"https://example.com/StreamPlayUltra.cs3"},
+              {"name":"Super MovieBox","internalName":"SuperMovieBox","url":"https://example.com/SuperMovieBox.cs3"},
+              {"name":"Bollyflix Provider","internalName":"BollyflixProvider","url":"https://example.com/Bollyflix.cs3"}
+            ]
+        """.trimIndent()
+        val parsed = ZenkaiPluginManager.parseCloudStreamPluginsRepoJson(repoJson, "TestRepo")
+        assertEquals(3, parsed.size)
+        assertNull(parsed[0].mappedBuiltinId)
+        assertNull(parsed[1].mappedBuiltinId)
+        assertEquals("bollyflix", parsed[2].mappedBuiltinId)
+    }
+
+    @Test
+    fun `stremioAddonAdapter formats season and episode for episodic anime while keeping anime movies unsplit`() {
+        val addon = com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+            id = "multi_stremio",
+            name = "Multi Stremio",
+            kind = ExtensionKind.STREMIO_ADDON,
+            idPrefixes = listOf("tt", "tmdb", "kitsu")
+        )
+        val courIds = StremioAddonAdapter.buildCandidateMediaIds(
+            addon = addon,
+            tmdbId = 12971,
+            type = "anime",
+            season = 1,
+            episode = 13,
+            imdbId = "tt13706018",
+            anilistId = 142838,
+            kitsuId = 46200,
+            animeEpisode = 1
+        )
+        assertTrue("kitsu:46200:1" in courIds)
+        assertTrue("tt13706018:1:13" in courIds)
+        assertTrue("tmdb:12971:1:13" in courIds)
+        assertFalse("tt13706018" in courIds)
+
+        val movieIds = StremioAddonAdapter.buildCandidateMediaIds(
+            addon = addon,
+            tmdbId = 372058,
+            type = "movie",
+            season = 1,
+            episode = 1,
+            imdbId = "tt5311514"
+        )
+        assertTrue("tt5311514" in movieIds)
+        assertTrue("tmdb:372058" in movieIds)
+        assertFalse(movieIds.any { it.contains(":1:1") })
+    }
+
+    @Test
+    fun `zenkaiJsEngine cheerio DOM traversal supports parent next prev siblings children and find`() {
+        val html = """
+            <html><body>
+              <div class="wrap" data-id="root">
+                <span class="first">PrevLabel</span>
+                <h2 class="cur">Target <b class="inner">BoldText</b></h2>
+                <p class="after">NextLabel</p>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val selectedArr = org.json.JSONArray(ZenkaiJsEngine.jsoupSelectJson(html, "h2.cur"))
+        assertEquals(1, selectedArr.length())
+        val path = selectedArr.getJSONObject(0).getString("path")
+        assertTrue(path.isNotBlank())
+        val pathsArg = org.json.JSONArray().put(path).toString()
+
+        val parentArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "parent", ""))
+        assertEquals("root", parentArr.getJSONObject(0).getJSONObject("attrs").getString("data-id"))
+
+        val nextArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "next", ""))
+        assertEquals("NextLabel", nextArr.getJSONObject(0).getString("text"))
+
+        val prevArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "prev", ""))
+        assertEquals("PrevLabel", prevArr.getJSONObject(0).getString("text"))
+
+        val sibArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "siblings", ""))
+        assertEquals(2, sibArr.length())
+
+        val findArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "find", ".inner"))
+        assertEquals("BoldText", findArr.getJSONObject(0).getString("text"))
+
+        val childArr = org.json.JSONArray(ZenkaiJsEngine.jsoupTraverseJson(html, pathsArg, "children", "b"))
+        assertEquals("BoldText", childArr.getJSONObject(0).getString("text"))
+    }
+
+    @Test
+    fun `cs3 BasePlugin subclasses initialize and register MainAPI and ExtractorApi`() {
+        val owner = "AllMovieLandProvider"
+        val apiName = "AllMovieLandTestApi"
+        val extName = "AllMovieLandTestExtractor"
+
+        val basePlugin = object : com.lagradost.cloudstream3.plugins.BasePlugin() {
+            override fun load() {
+                registerMainAPI(object : com.lagradost.cloudstream3.MainAPI() {
+                    override var name = apiName
+                    override var mainUrl = "https://allmovieland.example"
+                })
+                registerExtractorAPI(object : com.lagradost.cloudstream3.utils.ExtractorApi() {
+                    override val name = extName
+                    override val mainUrl = "https://cdn.example"
+                })
+            }
+        }
+        val legacyPlugin = object : com.lagradost.cloudstream3.plugins.Plugin() {
+            override fun load(context: android.content.Context) {
+                registerMainAPI(object : com.lagradost.cloudstream3.MainAPI() {
+                    override var name = "${apiName}_legacy"
+                })
+            }
+        }
+
+        assertTrue(legacyPlugin is com.lagradost.cloudstream3.plugins.BasePlugin)
+
+        com.lagradost.cloudstream3.plugins.PluginRegistrationBridge.beginLoad(owner)
+        val (mains, exts) = try {
+            basePlugin.load()
+            com.lagradost.cloudstream3.plugins.PluginRegistrationBridge.endLoad(owner)
+        } finally {
+            com.lagradost.cloudstream3.plugins.PluginRegistrationBridge.unregisterOwner(owner)
+        }
+
+        assertEquals(1, mains.size)
+        assertEquals(apiName, mains[0].name)
+        assertEquals(1, exts.size)
+        assertEquals(extName, exts[0].name)
+    }
+
+    @Test
+    fun `storageManager clearContinueWatching clears anime and movie CW while cloud merges restore movies manga and novels`() {
+        val store = mutableMapOf<String, Any?>()
+        val mockPrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = store.toMutableMap()
+            override fun getString(key: String?, defValue: String?): String? = (store[key] as? String) ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+                @Suppress("UNCHECKED_CAST") ((store[key] as? Set<String>)?.toMutableSet() ?: defValues)
+            override fun getInt(key: String?, defValue: Int): Int = (store[key] as? Int) ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = (store[key] as? Long) ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = (store[key] as? Float) ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = (store[key] as? Boolean) ?: defValue
+            override fun contains(key: String?): Boolean = store.containsKey(key)
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+                private val pending = mutableMapOf<String, Any?>()
+                private val removals = mutableSetOf<String>()
+                private var clearAll = false
+
+                override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+                override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values?.toSet() }
+                override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+                override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+                override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+                override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+                override fun remove(key: String?) = apply { if (key != null) removals.add(key) }
+                override fun clear() = apply { clearAll = true }
+                override fun commit(): Boolean {
+                    apply()
+                    return true
+                }
+                override fun apply() {
+                    if (clearAll) store.clear()
+                    removals.forEach { store.remove(it) }
+                    pending.forEach { (k, v) -> if (v == null) store.remove(k) else store[k] = v }
+                }
+            }
+        }
+        val mockCtx = object : android.content.ContextWrapper(null) {
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = mockPrefs
+        }
+
+        val storage = com.nyyrox.aniverse.data.StorageManager(mockCtx)
+        storage.recordProgress(
+            anime = com.nyyrox.aniverse.data.Anime(id = 20996, title = "Gintama", cover = "c", episodes = 51),
+            episode = 24,
+            positionMs = 339_000L,
+            durationMs = 1_451_000L
+        )
+        storage.saveMovieProgress(
+            id = 550,
+            type = "movie",
+            title = "Fight Club",
+            poster = "/p.jpg",
+            backdrop = "/b.jpg",
+            season = 1,
+            episode = 1,
+            positionMs = 120_000L,
+            durationMs = 5_000_000L
+        )
+        assertEquals(1, storage.getHistory().size)
+        assertEquals(1, storage.getMovieHistory().size)
+
+        // Logout cleanup wipes all CW + position keys
+        storage.clearContinueWatching()
+        assertTrue(storage.getHistory().isEmpty())
+        assertTrue(storage.getMovieHistory().isEmpty())
+        assertEquals(0L, storage.getEpisodePosition(20996, 24))
+        assertEquals(0L, storage.getMoviePosition(550, 1, 1))
+
+        // Login restores movies, manga history, manga bookmarks, and novel history
+        storage.mergeMovieHistoryFromCloud(
+            listOf(
+                com.nyyrox.aniverse.data.movie.MovieHistoryItem(
+                    id = 603,
+                    type = "movie",
+                    title = "The Matrix",
+                    positionMs = 450_000L,
+                    durationMs = 8_000_000L,
+                    timestamp = 1_700_000_000_000L
+                )
+            )
+        )
+        assertEquals(1, storage.getMovieHistory().size)
+        assertEquals(450_000L, storage.getMoviePosition(603, 1, 1))
+
+        storage.mergeMangaHistoryFromCloud(
+            listOf(
+                com.nyyrox.aniverse.data.manga.MangaHistoryItem(
+                    mangaId = "manga-123",
+                    title = "Sakamoto Days",
+                    chapterId = "ch-42",
+                    chapterNumber = "42",
+                    pageIndex = 7,
+                    updatedAt = 1_700_000_000_000L
+                )
+            )
+        )
+        assertEquals(1, storage.getMangaHistory().size)
+        assertEquals(7, storage.getMangaChapterPageProgress("manga-123", "ch-42"))
+
+        storage.mergeMangaBookmarksFromCloud(
+            listOf(
+                com.nyyrox.aniverse.data.manga.MangaBookmarkItem(
+                    mangaId = "manga-123",
+                    title = "Sakamoto Days"
+                )
+            )
+        )
+        assertEquals(1, storage.getMangaBookmarks().size)
+
+        storage.mergeNovelHistoryFromCloud(
+            listOf(
+                com.nyyrox.aniverse.data.novel.NovelHistoryItem(
+                    slug = "shadow-slave",
+                    title = "Shadow Slave",
+                    cover = "",
+                    lastChapterSlug = "chapter-10",
+                    lastChapterTitle = "Chapter 10"
+                )
+            )
+        )
+        assertEquals(1, storage.getNovelHistory().size)
+        assertEquals("chapter-10", storage.getNovelHistoryItem("shadow-slave")?.lastChapterSlug)
+    }
+
+    @Test
+    fun `cloudstream compat APIs, AES helper, builtin extractors, and progressive streaming work end-to-end`() = kotlinx.coroutines.runBlocking {
+        // 1. Enum coverage & MainAPIHelpers
+        assertEquals(
+            com.lagradost.cloudstream3.SearchQuality.HdCam,
+            com.lagradost.cloudstream3.getQualityFromString("hdcam")
+        )
+        assertEquals(
+            com.lagradost.cloudstream3.SearchQuality.Telecine,
+            com.lagradost.cloudstream3.getQualityFromString("tc")
+        )
+        assertEquals(
+            com.lagradost.cloudstream3.SearchQuality.HDR,
+            com.lagradost.cloudstream3.getQualityFromString("hdr")
+        )
+        assertEquals(
+            com.lagradost.cloudstream3.SearchQuality.SDR,
+            com.lagradost.cloudstream3.getQualityFromString("sdr")
+        )
+        assertEquals(105, com.lagradost.cloudstream3.getDurationFromString("1h 45m"))
+        assertEquals("tt1375666", com.lagradost.cloudstream3.imdbUrlToIdNullable("https://www.imdb.com/title/tt1375666/"))
+        assertNotNull(com.lagradost.cloudstream3.TvType.Music)
+        assertNotNull(com.lagradost.cloudstream3.TvType.AudioBook)
+        assertNotNull(com.lagradost.cloudstream3.TvType.CustomMedia)
+        assertNotNull(com.lagradost.cloudstream3.TvType.Video)
+
+        // 2. Episode copy$default (9-param ctor), AnimeLoadResponse.synonyms, NiceHttp 9-arg ctor & Session
+        val ep1 = com.lagradost.cloudstream3.Episode(data = "https://ep/1", season = 1, episode = 1)
+        val ep2 = ep1.copy(data = "https://ep/2", episode = 2)
+        assertEquals(1, ep2.season)
+        assertEquals(2, ep2.episode)
+
+        val animeResp = com.lagradost.cloudstream3.AnimeLoadResponse(
+            name = "Attack on Titan",
+            url = "https://ani.example/aot",
+            apiName = "Aniworld"
+        ).apply { synonyms = listOf("Shingeki no Kyojin") }
+        assertEquals(listOf("Shingeki no Kyojin"), animeResp.synonyms)
+
+        val niceReq = com.lagradost.nicehttp.Requests()
+        val session = com.lagradost.nicehttp.Session(niceReq.baseClient)
+        assertNotNull(session.baseClient)
+
+        // 3. ParCollections: runAllAsync & List.amapIndexed
+        val indexed = listOf("a", "b").amapIndexedCompatCheck()
+        assertEquals(listOf("0:a", "1:b"), indexed)
+        val batch = com.lagradost.cloudstream3.runAllAsync(
+            { "ok" },
+            { throw IllegalStateException("isolated") },
+            { "ok2" }
+        )
+        assertEquals(listOf("ok", null, "ok2"), batch)
+
+        // 4. ExtractorApi.fixUrl, pre-populated extractors, DrmExtractorLink & AesHelper
+        val voe = com.lagradost.cloudstream3.extractors.Voe1()
+        assertEquals("https://voe-unblock.com/e/xyz", voe.fixUrl("/e/xyz"))
+        assertTrue(com.lagradost.cloudstream3.utils.extractorApis.any { it is com.lagradost.cloudstream3.extractors.OkRuSSL })
+        assertTrue(com.lagradost.cloudstream3.utils.extractorApis.any { it is com.lagradost.cloudstream3.extractors.Vtbe })
+        assertTrue(com.lagradost.cloudstream3.utils.extractorApis.any { it is com.lagradost.cloudstream3.extractors.ByseSX })
+
+        val drmLink = com.lagradost.cloudstream3.utils.newDrmExtractorLink(
+            source = "IPTV",
+            name = "Stream",
+            url = "https://cdn.example/manifest.mpd",
+            type = com.lagradost.cloudstream3.utils.ExtractorLinkType.DASH,
+            uuid = com.lagradost.cloudstream3.utils.CLEARKEY_UUID
+        ) {
+            kid = "kid123"
+            key = "key456"
+        }
+        assertEquals("kid123", drmLink.kid)
+        assertEquals("key456", drmLink.key)
+
+        val secretPass = "my-secret-pass".toByteArray()
+        val encrypted = com.lagradost.cloudstream3.extractors.helper.AesHelper.cryptoAESHandler(
+            data = "https://stream.example/master.m3u8",
+            pass = secretPass,
+            encrypt = true
+        )
+        assertNotNull(encrypted)
+        val decrypted = com.lagradost.cloudstream3.extractors.helper.AesHelper.cryptoAESHandler(
+            data = encrypted!!,
+            pass = secretPass,
+            encrypt = false
+        )
+        assertEquals("https://stream.example/master.m3u8", decrypted)
+
+        // 5. Progressive streaming emits the first playable stream immediately before slow mirrors finish
+        val fastMirrorMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val fakeApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "FastTest"
+            override var mainUrl = "https://fast.example"
+            override suspend fun loadLinks(
+                data: String,
+                isCasting: Boolean,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ): Boolean {
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "DirectCDN",
+                        name = "Direct 1080p",
+                        url = "https://cdn.example.net/video.mp4",
+                        referer = "https://example.net",
+                        quality = com.lagradost.cloudstream3.utils.Qualities.P1080.value,
+                        type = com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO
+                    )
+                )
+                kotlinx.coroutines.delay(2500L)
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "SlowMirror",
+                        name = "Mirror 720p",
+                        url = "https://mirror.example.net/video720.m3u8",
+                        referer = "https://example.net",
+                        quality = com.lagradost.cloudstream3.utils.Qualities.P720.value,
+                        type = com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8
+                    )
+                )
+                return true
+            }
+        }
+        val t0 = System.currentTimeMillis()
+        val finalRes = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.streamAndExtractLinks(
+            api = fakeApi,
+            dataUrl = "https://fast.example/watch/1",
+            pluginName = "FastTest",
+            resolvedTitle = "Fast Test Movie",
+            onPartialResult = { partial ->
+                if (partial.streams.size == 1 && fastMirrorMs.get() == 0L) {
+                    fastMirrorMs.set(System.currentTimeMillis() - t0)
+                }
+            }
+        )
+        assertTrue(finalRes.success)
+        assertEquals(2, finalRes.streams.size)
+        assertTrue("Expected immediate first-link emission < 1200ms, was ${fastMirrorMs.get()}ms", fastMirrorMs.get() in 1L..1200L)
+    }
+
+    @Test
+    fun `CS3 universal matching, wildcard extractors, extensionless VIDEO links, and archive filtering work`() = runBlocking {
+        // 1. Wildcard ExtractorApi mainUrl patterns like *.gdflix.* and vcloud.* must match subdomains/new TLDs
+        val wildcardGd = object : com.lagradost.cloudstream3.utils.ExtractorApi() {
+            override val name = "GdFlix2"
+            override val mainUrl = "https://*.gdflix.*"
+            override val requiresReferer = false
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ) {}
+        }
+        assertTrue(com.lagradost.cloudstream3.utils.apiMatchesUrl(wildcardGd, "https://new10.gdflix.io/file/5GlRs7fTEIXjSX5"))
+        assertTrue(com.lagradost.cloudstream3.utils.apiMatchesUrl(wildcardGd, "https://gdflix.dad/file/xyz"))
+
+        // 2. Release-tagged search headlines & single-word shows must match instead of throwing "no matching title found"
+        val releaseResults = listOf(
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "Download Inception (2010) Dual Audio {Hindi-English} 480p 720p 1080p BluRay ESub [MoviesMod]",
+                url = "https://example.test/inception",
+                apiName = "Test",
+                type = com.lagradost.cloudstream3.TvType.Movie
+            ),
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "Inception documentary behind the scenes (2011)",
+                url = "https://example.test/doc",
+                apiName = "Test",
+                type = com.lagradost.cloudstream3.TvType.Movie
+            )
+        )
+        val pickedMovie = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectBestSearchResponse(
+            releaseResults, "Inception", "movie", "2010"
+        )
+        assertEquals("https://example.test/inception", pickedMovie?.url)
+
+        val singleWordShow = listOf(
+            com.lagradost.cloudstream3.TvSeriesSearchResponse(
+                name = "Wednesday (2022) Season 1-2 [Hindi-English] WEB-DL",
+                url = "https://example.test/wednesday",
+                apiName = "Test",
+                type = com.lagradost.cloudstream3.TvType.TvSeries
+            )
+        )
+        assertEquals(
+            "https://example.test/wednesday",
+            com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectBestSearchResponse(
+                singleWordShow, "Wednesday", "tv", "2022"
+            )?.url
+        )
+
+        // 3. Multiple Episode objects for same S/E (different qualities/hosts) & untagged name fallback are all preserved
+        val eps = listOf(
+            com.lagradost.cloudstream3.Episode(data = "https://h.test/s1e3-480", name = "S01E03 480p", season = null, episode = null),
+            com.lagradost.cloudstream3.Episode(data = "https://h.test/s1e3-1080", season = 1, episode = 3),
+            com.lagradost.cloudstream3.Episode(data = "https://h.test/s1e4", season = 1, episode = 4)
+        )
+        val pickedEps = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.pickMatchingEpisodes(eps, 1, 3)
+        assertEquals(listOf("https://h.test/s1e3-480", "https://h.test/s1e3-1080"), pickedEps.map { it.data })
+
+        // 4. Extensionless VIDEO streams & ?url= redirect wrappers survive, static Range is stripped, .mkv.zip is dropped
+        val compatApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "UniversalTest"
+            override var mainUrl = "https://universal.example"
+            override suspend fun loadLinks(
+                data: String,
+                isCasting: Boolean,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ): Boolean {
+                // Wrapper URL + static Range header + extensionless CDN path
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "DirectTokenCDN",
+                        name = "1080p",
+                        url = "https://fastdl-one.pages.dev/?url=https%3A%2F%2Fcdn.example.net%2Fdl%3Ftoken%3Dabc123",
+                        referer = "https://universal.example/",
+                        quality = com.lagradost.cloudstream3.utils.Qualities.P1080.value,
+                        headers = mapOf("Range" to "bytes=0-", "Origin" to "https://universal.example"),
+                        type = com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO
+                    )
+                )
+                // FAST CLOUD / ZIPDISK archive that must be rejected
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "FastCloud",
+                        name = "ZIPDISK",
+                        url = "https://cloud-dl.example.workers.dev/hash/Inception.mkv.zip?bytes=500000",
+                        referer = "",
+                        quality = com.lagradost.cloudstream3.utils.Qualities.P720.value,
+                        type = com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO
+                    )
+                )
+                return true
+            }
+        }
+        val streamRes = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.streamAndExtractLinks(
+            api = compatApi,
+            dataUrls = listOf("https://universal.example/ep/1"),
+            pluginName = "UniversalTest",
+            resolvedTitle = "Test"
+        )
+        assertTrue(streamRes.success)
+        assertEquals(1, streamRes.streams.size)
+        assertEquals("https://cdn.example.net/dl?token=abc123", streamRes.streams.first().streamUrl)
+        assertFalse(streamRes.streams.first().headers.keys.any { it.equals("range", ignoreCase = true) })
+        assertEquals("https://universal.example", streamRes.streams.first().headers["Origin"])
+    }
+
+    @Test
+    fun `SharedPluginCookieJar shares cookies across subdomains`() {
+        val originUrl = "https://new10.gdflix.io/file/abc".toHttpUrl()
+        val cookie = okhttp3.Cookie.Builder()
+            .name("cf_clearance")
+            .value("tok123")
+            .domain("gdflix.io")
+            .path("/")
+            .build()
+        com.lagradost.nicehttp.SharedPluginCookieJar.saveFromResponse(originUrl, listOf(cookie))
+        val subCdnUrl = "https://cdn2.gdflix.io/stream/video.mkv".toHttpUrl()
+        val loaded = com.lagradost.nicehttp.SharedPluginCookieJar.loadForRequest(subCdnUrl)
+        assertTrue(loaded.any { it.name == "cf_clearance" && it.value == "tok123" })
+    }
+
+    @Test
+    fun `FlixCloud and HLS audio selection defaults to single native sub audio instead of all or none`() {
+        val flixCloudMaster = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="native",DEFAULT=NO,AUTOSELECT=YES,URI="https://cdn.example/native/index.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="english-2",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="https://cdn.example/eng/index.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,AUDIO="audio"
+            https://cdn.example/1080p/index.m3u8
+        """.trimIndent()
+
+        val (_, hlsAudios) = DownloadAudioInspector.parseHlsMasterContent(
+            "https://enc-dec.app/api/parse-flixcloud?url=test",
+            flixCloudMaster
+        )
+        assertEquals(2, hlsAudios.size)
+
+        // Default single track for SUB picks "native" even when LANGUAGE is omitted and English is DEFAULT=YES
+        val subPicked = DownloadAudioInspector.selectDefaultSingleHlsTrack(hlsAudios, "SUB")
+        assertNotNull(subPicked)
+        assertEquals("native", subPicked?.name)
+
+        // Default single track for DUB picks "english-2"
+        val dubPicked = DownloadAudioInspector.selectDefaultSingleHlsTrack(hlsAudios, "DUB")
+        assertNotNull(dubPicked)
+        assertEquals("english-2", dubPicked?.name)
+
+        // Blank / Original / Default selects 1 single track, never null/All-Audio
+        val origIdx = DownloadAudioInspector.selectBestSingleTrackIndex(
+            hlsAudios.map { Triple(it.name, it.language, it.isDefault) },
+            "Original"
+        )
+        assertNotNull(origIdx)
+
+        // Only explicit MULTI or ALL_AUDIO returns null (signaling multi-track download)
+        assertNull(
+            DownloadAudioInspector.selectBestSingleTrackIndex(
+                hlsAudios.map { Triple(it.name, it.language, it.isDefault) },
+                DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+            )
+        )
+        assertNull(
+            DownloadAudioInspector.selectBestSingleTrackIndex(
+                hlsAudios.map { Triple(it.name, it.language, it.isDefault) },
+                "MULTI"
+            )
+        )
+    }
+
+    @Test
+    fun `StorageManager update reminder snooze lasts exactly 24 hours and expires cleanly`() {
+        val t0 = 1_700_000_000_000L
+        assertFalse(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(0L, t0))
+        assertTrue(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(t0, t0))
+        assertTrue(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(t0, t0 + 12L * 3600L * 1000L))
+        assertTrue(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(t0, t0 + com.nyyrox.aniverse.data.StorageManager.UPDATE_REMINDER_SNOOZE_DURATION_MS - 1L))
+        assertFalse(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(t0, t0 + com.nyyrox.aniverse.data.StorageManager.UPDATE_REMINDER_SNOOZE_DURATION_MS))
+        assertFalse(com.nyyrox.aniverse.data.StorageManager.isUpdateSnoozeActive(t0, t0 - 1000L))
+    }
+
+    @Test
+    fun `AnimeStreamDownloader resume resource matching preserves partial files across token rotation and failed probes`() {
+        val url1 = "https://cdn.example.com/media/ep01.mkv?id=42&token=abc111&expires=1700001000"
+        val url2SameFile = "https://cdn.example.com/media/ep01.mkv?expires=1700009000&id=42&token=xyz999"
+        val urlDifferentFile = "https://cdn.example.com/media/ep02.mkv?id=43&token=xyz999"
+
+        assertEquals(
+            com.nyyrox.aniverse.data.download.AnimeStreamDownloader.normalizedResourceKey(url1),
+            com.nyyrox.aniverse.data.download.AnimeStreamDownloader.normalizedResourceKey(url2SameFile)
+        )
+        assertTrue(
+            com.nyyrox.aniverse.data.download.AnimeStreamDownloader.isSameSavedResource(
+                url = url2SameFile,
+                savedUrl = url1,
+                serverEtag = "",
+                savedEtag = "",
+                totalBytes = -1L,
+                savedTotalBytes = 500_000_000L,
+                probeSucceeded = true
+            )
+        )
+        assertTrue(
+            com.nyyrox.aniverse.data.download.AnimeStreamDownloader.isSameSavedResource(
+                url = urlDifferentFile,
+                savedUrl = url1,
+                serverEtag = "",
+                savedEtag = "",
+                totalBytes = -1L,
+                savedTotalBytes = 500_000_000L,
+                probeSucceeded = false
+            )
+        )
+        assertFalse(
+            com.nyyrox.aniverse.data.download.AnimeStreamDownloader.isSameSavedResource(
+                url = urlDifferentFile,
+                savedUrl = url1,
+                serverEtag = "\"v2\"",
+                savedEtag = "\"v1\"",
+                totalBytes = 600_000_000L,
+                savedTotalBytes = 500_000_000L,
+                probeSucceeded = true
+            )
+        )
+
+        assertEquals(1_048_576L, com.nyyrox.aniverse.data.download.AnimeStreamDownloader.parseContentRangeStart("bytes 1048576-2097151/2097152"))
+        assertNull(com.nyyrox.aniverse.data.download.AnimeStreamDownloader.parseContentRangeStart("bytes */2097152"))
+
+        val tmpChunks = java.io.File.createTempFile("chunks_test_", ".json")
+        try {
+            tmpChunks.writeText("""[{"start":0,"cursor":500,"end":999},{"start":1000,"cursor":1250,"end":1999}]""")
+            assertEquals(750L, com.nyyrox.aniverse.data.download.AnimeStreamDownloader.readChunkedProgressBytes(tmpChunks))
+        } finally {
+            tmpChunks.delete()
+        }
+    }
 }
+
+private suspend fun <T> List<T>.amapIndexedCompatCheck(): List<String> =
+    this.amapIndexed { idx, value -> "$idx:$value" }

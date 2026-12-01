@@ -589,8 +589,6 @@ fun IframePlayerView(
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
                     .size(36.dp)
-                    .clip(CircleShape)
-                    .background(androidx.compose.ui.graphics.Color(0x88000000))
             ) {
                 Icon(
                     imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,

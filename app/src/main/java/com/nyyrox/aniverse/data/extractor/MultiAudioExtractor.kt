@@ -51,11 +51,13 @@ object MultiAudioExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client by lazy {
+        com.nyyrox.aniverse.player.ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     /** In-memory session cache keyed by "anilistId:episode". */
     private val serverCache = ConcurrentHashMap<String, List<MultiAudioServer>>()
@@ -424,7 +426,30 @@ object MultiAudioExtractor {
         val inner = tryExtractFromPage(iframeUrl, referer, tempId, tempName)
         if (inner != null) return inner
 
-        // 7. Fallback embed page
+        // 7. Generic CloudStream hoster extractor fallback (StreamWish / VidHide / Filemoon / VidMoly / etc.)
+        val csExtracted = kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                runCatching {
+                    com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.extractAny(
+                        sourceName = tempName,
+                        rawUrl = iframeUrl,
+                        referer = referer
+                    )
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+        }.firstOrNull { it.url.startsWith("http", ignoreCase = true) }
+        if (csExtracted != null) {
+            return MultiAudioServer(
+                id = tempId,
+                name = tempName,
+                streamUrl = csExtracted.url,
+                isDirectStream = true,
+                badge = "Multi-Audio",
+                headers = csExtracted.headers.ifEmpty { mapOf("Referer" to iframeUrl, "User-Agent" to USER_AGENT) }
+            )
+        }
+
+        // 8. Fallback embed page
         return MultiAudioServer(
             id = tempId,
             name = tempName,

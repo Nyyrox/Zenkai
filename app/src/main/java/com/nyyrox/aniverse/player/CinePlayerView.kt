@@ -692,6 +692,86 @@ private enum class PlayerSettingsTab {
     SEARCH_MATCH
 }
 
+internal fun applyPlayerFullscreenWindowBars(activity: ComponentActivity, fullscreen: Boolean) {
+    val window = activity.window ?: return
+    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val attrs = window.attributes
+        val desiredCutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (attrs.layoutInDisplayCutoutMode != desiredCutout) {
+            attrs.layoutInDisplayCutoutMode = desiredCutout
+            window.attributes = attrs
+        }
+    }
+    val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+    insetsController.systemBarsBehavior =
+        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (fullscreen) {
+        insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+    } else {
+        insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+@Composable
+internal fun PlayerFullscreenWindowEffect(
+    isFullscreen: Boolean,
+    defaultOrientation: Int
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context as? ComponentActivity }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    DisposableEffect(activity, isFullscreen, defaultOrientation, lifecycleOwner) {
+        val act = activity
+        if (act != null) {
+            act.requestedOrientation = if (isFullscreen) {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                defaultOrientation
+            }
+            applyPlayerFullscreenWindowBars(act, isFullscreen)
+        }
+        val focusListener = if (act != null && isFullscreen) {
+            android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+                if (hasFocus) {
+                    act.window.decorView.post { applyPlayerFullscreenWindowBars(act, true) }
+                }
+            }
+        } else null
+        if (act != null && focusListener != null) {
+            act.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        }
+        val lifecycleObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (act != null && event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                applyPlayerFullscreenWindowBars(act, isFullscreen)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            if (act != null && focusListener != null) {
+                runCatching {
+                    act.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+                }
+            }
+        }
+    }
+
+    DisposableEffect(activity, defaultOrientation) {
+        onDispose {
+            val act = activity ?: return@onDispose
+            act.requestedOrientation = defaultOrientation
+            applyPlayerFullscreenWindowBars(act, false)
+        }
+    }
+}
+
 data class CinePlayerProps(
     val title: String,
     val episode: Int,
@@ -702,6 +782,7 @@ data class CinePlayerProps(
     val streamUrl: String,
     val isDirectStream: Boolean,
     val isHls: Boolean = false,
+    val isSeekable: Boolean = true,
     val isDub: Boolean = false,
     val audioMode: String? = null,
     val isFullscreen: Boolean = false,
@@ -1968,16 +2049,17 @@ fun CinePlayerView(
 
             val effectiveHeaders = stream.headers.toMutableMap()
             effectiveHeaders.putAll(headers)
+            effectiveHeaders.keys.filter { it.equals("range", ignoreCase = true) }.toList().forEach { effectiveHeaders.remove(it) }
             if (isTrailerMode) {
                 effectiveHeaders.clear()
-                headers.forEach { (k, v) -> if (v.isNotBlank()) effectiveHeaders[k] = v }
+                headers.forEach { (k, v) -> if (v.isNotBlank() && !k.equals("range", ignoreCase = true)) effectiveHeaders[k] = v }
             } else if (isNativeMb) {
                 // Native Mobile MovieBox CDN: MUST have ExoPlayer User-Agent and NO Referer/Origin to avoid 428/429
                 effectiveHeaders["User-Agent"] = "ExoPlayerLib/2.19.1"
                 effectiveHeaders.remove("Referer")
                 effectiveHeaders.remove("Origin")
-            } else if (effectiveHeaders.containsKey("Referer") && !effectiveHeaders["Referer"].isNullOrBlank()) {
-                // If a Referer is already specified (e.g. Web CDN mirrors for TV series like Peaky Blinders & One Piece), ALWAYS preserve it!
+            } else if (isMovieBoxStream && effectiveHeaders.containsKey("Referer") && !effectiveHeaders["Referer"].isNullOrBlank()) {
+                // Web CDN mirror (MovieBox web): preserve active Referer & remove Origin
                 effectiveHeaders["User-Agent"] = headers["User-Agent"] ?: stream.headers["User-Agent"] ?: StreamSniffer.TARGET_UA
                 effectiveHeaders.remove("Origin")
             } else if (isWebMb) {
@@ -2018,11 +2100,41 @@ fun CinePlayerView(
                 rawPlayUrl.startsWith("file://") ||
                 rawPlayUrl.startsWith("content://", ignoreCase = true)
             val isProxyRaw = rawPlayUrl.startsWith("http://127.0.0.1") || rawPlayUrl.startsWith("http://localhost")
-            // Detect servers that ignore Range headers (200 OK always, no partial content)
-            // e.g. video-downloads.googleusercontent.com serves huge MKVs with Cues at EOF
-            val isUnseekableRemote = !isLocalRaw && !isProxyRaw && (
-                rawPlayUrl.contains("googleusercontent.com", ignoreCase = true)
-            )
+            val isGoogleUserContent = !isLocalRaw && !isProxyRaw && rawPlayUrl.contains("googleusercontent.com", ignoreCase = true)
+            val isUnseekableRemote = if (!isLocalRaw && !isProxyRaw && !props.isHls && !stream.isHls) {
+                if (!props.isSeekable) {
+                    true
+                } else if (isGoogleUserContent) {
+                    // Quick non-blocking Range capability verification for unprobed googleusercontent URLs (e.g. .cs3 streams):
+                    // enable MKV Cues seeking whenever the CDN returns 206 Partial Content!
+                    val supportsPartial = kotlinx.coroutines.withTimeoutOrNull(1400L) {
+                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            runCatching {
+                                val probeReq = okhttp3.Request.Builder()
+                                    .url(rawPlayUrl)
+                                    .header("Range", "bytes=0-63")
+                                    .header("Accept-Encoding", "identity")
+                                    .apply {
+                                        effectiveHeaders.forEach { (k, v) ->
+                                            if (!k.equals("range", true) && !k.equals("accept-encoding", true) && v.isNotBlank()) {
+                                                header(k, v)
+                                            }
+                                        }
+                                    }
+                                    .build()
+                                ZenkaiPlayerEngine.sharedOkHttpClient.newCall(probeReq).execute().use { resp ->
+                                    resp.code == 206 || resp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                                }
+                            }.getOrDefault(false)
+                        }
+                    } ?: false
+                    !supportsPartial
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
             val dataSourceFactory = ZenkaiPlayerEngine.createDataSourceFactory(
                 context = context,
                 headers = effectiveHeaders,
@@ -2603,8 +2715,14 @@ fun CinePlayerView(
                     playbackErrorInfo = issueMsg
                     android.util.Log.e("CinePlayerView", "Player error: $codeName ($code): $issueMsg", error)
 
-                    // If stream fails with network or bad HTTP status, try alternate transport at most once (Proxy <-> Direct)
-                    if (!isLocalFile && !isAlreadyProxy && (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) {
+                    // If stream fails with network, timeout, bad HTTP status, or HTML masquerading as media, try alternate transport at most once (Proxy <-> Direct)
+                    val retryableTransportError = code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                        code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                        code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                        code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                        code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                    if (!isLocalFile && !isAlreadyProxy && retryableTransportError) {
                         val currentPlayUri = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                         val currentlyProxied = currentPlayUri.startsWith("http://127.0.0.1") || currentPlayUri.startsWith("http://localhost")
                         if (currentlyProxied) {

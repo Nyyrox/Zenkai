@@ -44,17 +44,24 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.ViewHeadline
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -92,12 +99,14 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.AnimeRecommendation
 import com.nyyrox.aniverse.data.StorageManager
+import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.download.DownloadManager
 import com.nyyrox.aniverse.data.download.DownloadManager.Companion.normalizeTmdbImageUrl
 import com.nyyrox.aniverse.data.download.DownloadStatus
 import com.nyyrox.aniverse.data.movie.MovieDetails
 import com.nyyrox.aniverse.data.movie.MovieEpisode
 import com.nyyrox.aniverse.data.movie.MovieRepository
+import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet
 import com.nyyrox.aniverse.ui.components.HeroTrailerBackground
 import com.nyyrox.aniverse.ui.components.TrailerOverlayVideo
@@ -111,6 +120,7 @@ import java.util.Locale
 private const val MOVIE_TABS_INDEX = 2
 private val MovieTabsHeight = 54.dp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MovieDetailsScreen(
     id: Int,
@@ -132,6 +142,9 @@ fun MovieDetailsScreen(
     val downloadManager = remember { DownloadManager.getInstance(context) }
     val movieTasks by downloadManager.movieTasks.collectAsState()
     val downloadedMovies by downloadManager.downloadedMovies.collectAsState()
+    val installedExtensions by ZenkaiPluginManager.installedExtensions.collectAsState()
+    val pluginStates by ZenkaiPluginManager.plugins.collectAsState()
+    var showSourcePickerSheet by remember { mutableStateOf(false) }
 
     var details by remember(id, type) { mutableStateOf<MovieDetails?>(null) }
     var isLoading by remember(id, type) { mutableStateOf(true) }
@@ -715,6 +728,60 @@ fun MovieDetailsScreen(
                                     ) {
                                         Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(22.dp))
                                     }
+                                }
+
+                                // Source / Extension Picker Pill (applies to MoviePlayerScreen playback)
+                                val aniBridgeVersion by com.nyyrox.aniverse.data.mapping.AniBridgeResolver.mappingVersion.collectAsState()
+                                val availableSources = remember(id, type, resumeSeason, resumeEpisode, installedExtensions, pluginStates, aniBridgeVersion) {
+                                    MovieRepository.getMovieServers(id, type, resumeSeason, resumeEpisode)
+                                }
+                                var selectedSourceId by remember(id, type, availableSources) {
+                                    val saved = storage.getPreferredMovieServerId(id, type)
+                                    val resolved = saved?.takeIf { s -> s == "auto" || availableSources.any { it.id == s } } ?: "auto"
+                                    mutableStateOf(resolved)
+                                }
+                                val selectedSourceLabel = remember(selectedSourceId, availableSources) {
+                                    if (selectedSourceId == "auto") "Auto (Cascade)"
+                                    else availableSources.firstOrNull { it.id == selectedSourceId }?.label ?: "Auto (Cascade)"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(p.flatFill)
+                                        .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                        .pressable(0.98f) { showSourcePickerSheet = true }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Dns,
+                                            contentDescription = "Source",
+                                            tint = p.textSub,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Source · $selectedSourceLabel",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Choose Source",
+                                        tint = p.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
 
                                 // Synopsis
@@ -1329,6 +1396,11 @@ fun MovieDetailsScreen(
                                     ?: "moviebox"
                             )
                         }
+                        val hintHolder = remember {
+                            object {
+                                var value: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
+                            }
+                        }
                         DownloadMovieOptionsSheet(
                             movieId = id,
                             title = d.title,
@@ -1350,6 +1422,7 @@ fun MovieDetailsScreen(
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
                             },
+                            onSelectionHint = { hintHolder.value = it },
                             onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
@@ -1443,6 +1516,113 @@ fun MovieDetailsScreen(
                             showTitle = d.title,
                             onDismiss = { activeTrailerVideo = null }
                         )
+                    }
+
+                    if (showSourcePickerSheet) {
+                        val sheetAniBridgeVersion by com.nyyrox.aniverse.data.mapping.AniBridgeResolver.mappingVersion.collectAsState()
+                        val sheetSources = remember(id, type, resumeSeason, resumeEpisode, installedExtensions, pluginStates, sheetAniBridgeVersion) {
+                            MovieRepository.getMovieServers(id, type, resumeSeason, resumeEpisode)
+                        }
+                        var pickerSelectedId by remember(id, type, sheetSources) {
+                            val saved = storage.getPreferredMovieServerId(id, type)
+                            mutableStateOf(saved?.takeIf { s -> s == "auto" || sheetSources.any { it.id == s } } ?: "auto")
+                        }
+                        ModalBottomSheet(
+                            onDismissRequest = { showSourcePickerSheet = false },
+                            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                            containerColor = if (p.dark) Color(0xFF141418) else Color(0xFFF7F7FA),
+                            contentColor = p.text,
+                            dragHandle = null
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Select Playback Source",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = p.text
+                                )
+                                Text(
+                                    text = "Pick an installed extension (.cs3 / .js / Stremio) or built-in server before playing.",
+                                    fontSize = 12.sp,
+                                    color = p.textMuted
+                                )
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 420.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    item(key = "auto_source") {
+                                        val active = pickerSelectedId == "auto"
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                                .border(
+                                                    1.dp,
+                                                    if (active) p.accentA else p.glassBorder,
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    pickerSelectedId = "auto"
+                                                    storage.savePreferredMovieServerId(id, type, "auto")
+                                                    showSourcePickerSheet = false
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Auto (Cascade)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                                Text("Automatically resolves best fast mirror", fontSize = 11.5.sp, color = p.textMuted)
+                                            }
+                                            if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+
+                                    itemsIndexed(sheetSources, key = { _, srv -> srv.id }) { _, srv ->
+                                        val active = pickerSelectedId == srv.id
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                                .border(
+                                                    1.dp,
+                                                    if (active) p.accentA else p.glassBorder,
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    pickerSelectedId = srv.id
+                                                    storage.savePreferredMovieServerId(id, type, srv.id)
+                                                    showSourcePickerSheet = false
+                                                    android.widget.Toast.makeText(context, "Source set to ${srv.label}", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(srv.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                                if (srv.tags.isNotEmpty()) {
+                                                    Text(srv.tags.joinToString(" · "), fontSize = 11.sp, color = p.textMuted)
+                                                }
+                                            }
+                                            if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

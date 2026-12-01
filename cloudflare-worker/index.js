@@ -17,9 +17,44 @@ import animedunyaHandler           from "./providers/animedunya.js";
 import animesaltHandler            from "./providers/animesalt.js";
 import avatarsData                 from "./avatars.json";
 import bannersData                 from "./banners.json";
+import urlsConfigData              from "./urls.json";
 import { getEpisodesResponse, getFilteredEpisodesResponse } from "./core/episode-cache.js";
 import { resolveProviders }         from "./core/episode-strategy.js";
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
+
+let cachedUrlsConfig = null;
+let cachedUrlsAtMs = 0;
+const URLS_CONFIG_TTL_MS = 15 * 60 * 1000;
+
+async function handleUrlsConfig() {
+  const now = Date.now();
+  if (cachedUrlsConfig && (now - cachedUrlsAtMs) < URLS_CONFIG_TTL_MS) {
+    return json(cachedUrlsConfig);
+  }
+  const merged = { ...urlsConfigData };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const resp = await fetch("https://cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils@main/urls.json", {
+      headers: { "User-Agent": "ZenkaiWorkerConfig/1.0" },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const upstream = await resp.json();
+      if (upstream && typeof upstream === "object") {
+        for (const [k, v] of Object.entries(upstream)) {
+          if (typeof v === "string" && v.startsWith("http") && !v.includes("google.com")) {
+            merged[k] = v;
+          }
+        }
+      }
+    }
+  } catch {}
+  cachedUrlsConfig = merged;
+  cachedUrlsAtMs = now;
+  return json(merged);
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -409,6 +444,10 @@ export default {
       return json(bannersData);
     }
 
+    if (path === "/api/config/urls.json" || path === "/urls.json") {
+      return handleUrlsConfig();
+    }
+
     m = path.match(/^\/stream\/2dhive\/(\d+)\/(sub|dub)\/(\d+)\/?$/);
     if (m) return dhiveHandler.fetch(request);
 
@@ -436,6 +475,7 @@ export default {
         "animesalt",
       ],
       routes: [
+        "/api/config/urls.json",
         "/avatars.json",
         "/banners.json",
         "/map/:anilistId",

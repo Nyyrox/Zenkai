@@ -22,9 +22,10 @@ object DynamicConfigManager {
     val workerConfigs: StateFlow<Map<String, String>> = _workerConfigs.asStateFlow()
 
     fun updateProviders(servers: List<Provider>) {
-        if (servers.isNotEmpty()) {
-            val remoteIds = servers.map { it.id }.toSet()
-            _activeProviders.value = servers + DEFAULT_STATIC_PROVIDERS.filter { it.id !in remoteIds }
+        val directServers = servers.filterNot { it.isEmbedOnly }
+        if (directServers.isNotEmpty()) {
+            val remoteIds = directServers.map { it.id }.toSet()
+            _activeProviders.value = directServers + DEFAULT_STATIC_PROVIDERS.filter { it.id !in remoteIds }
         }
     }
 

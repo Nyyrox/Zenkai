@@ -194,6 +194,18 @@ data class MovieServerOption(
     val embedUrl: String = ""
 )
 
+data class MovieManualCandidate(
+    val id: String,
+    val title: String,
+    val url: String = "",
+    val year: Int? = null,
+    val type: String = "movie",
+    val posterUrl: String = "",
+    val sourceServerId: String = "",
+    val tmdbId: Int? = null,
+    val imdbId: String? = null
+)
+
 data class MovieHistoryItem(
     val id: Int,
     val type: String = "movie", // "movie" or "tv"

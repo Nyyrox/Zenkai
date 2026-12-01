@@ -112,9 +112,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
@@ -131,15 +133,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -228,7 +233,7 @@ import coil3.request.ImageRequest
 private const val TABS_INDEX = 2
 private val TabsHeight = 54.dp // pill height 38dp + 8dp padding top/bottom
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
     vm: MainViewModel,
@@ -453,15 +458,34 @@ fun DetailScreen(
     val downloadedAnimeList by vm.downloadManager.downloadedAnime.collectAsState()
     val activeAnimeTasks by vm.downloadManager.animeTasks.collectAsState()
 
-    var selectedSourceMode by remember(anime.id) { mutableStateOf("DIRECT") }
+    val detailStorage = remember { com.nyyrox.aniverse.data.StorageManager(context) }
+    val installedExtensions by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.installedExtensions.collectAsState()
+    val pluginStates by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.plugins.collectAsState()
+    val animeExtensions = remember(installedExtensions, pluginStates) {
+        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType = "anime")
+    }
+    var selectedSourceMode by remember(anime.id) {
+        mutableStateOf(if (detailStorage.isAutoServerEnabled()) "AUTO" else "DIRECT")
+    }
     var selectedAudioMode by remember(anime.id) { mutableStateOf("SUB") }
 
     var availableDirectServers by remember(anime.id, selectedAudioMode, selectedEpisode) {
         mutableStateOf(com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(selectedAudioMode))
     }
 
-    var selectedProvider by remember(anime.id, selectedAudioMode, selectedSourceMode) {
-        val preferred = vm.preferredServerId?.let { prefId -> ALL_PROVIDERS.firstOrNull { it.id == prefId } }
+    var selectedProvider by remember(anime.id, selectedAudioMode, selectedSourceMode, animeExtensions) {
+        val prefId = vm.preferredServerId
+        val extMatch = prefId?.let { pid ->
+            animeExtensions.firstOrNull { it.serverId.equals(pid, ignoreCase = true) }?.let { ext ->
+                Provider(ext.serverId, ext.name, ext.sourceUrl.ifBlank { ext.manifestUrl }, ext.kind.badge, isDirectStream = true, isMultiAudio = true)
+            }
+        }
+        val tmdbMatch = prefId?.let { pid ->
+            com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
+                .firstOrNull { it.first.equals(pid, ignoreCase = true) }
+                ?.let { (k, label) -> Provider(k, label, "https://zenkaii.pages.dev", "Direct", isDirectStream = true, isMultiAudio = true) }
+        }
+        val preferred = extMatch ?: tmdbMatch ?: prefId?.let { pid -> ALL_PROVIDERS.firstOrNull { it.id == pid } }
         mutableStateOf(preferred ?: availableDirectServers.firstOrNull() ?: SUB_PROVIDERS.first())
     }
 
@@ -474,9 +498,8 @@ fun DetailScreen(
             )
             if (servers.isNotEmpty()) {
                 availableDirectServers = servers
-                if (selectedSourceMode == "DIRECT" && servers.none { it.id == selectedProvider.id }) {
+                if (selectedSourceMode == "AUTO" && servers.none { it.id == selectedProvider.id }) {
                     selectedProvider = servers.first()
-                    vm.setPreferredServer(servers.first().id)
                 }
             } else {
                 availableDirectServers = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(selectedAudioMode)
@@ -1089,6 +1112,52 @@ fun DetailScreen(
                             ) {
                                 Icon(Icons.Default.Share, contentDescription = "Share", tint = p.text, modifier = Modifier.size(22.dp))
                             }
+                        }
+
+                        // Source / Extension Picker Pill for Anime playback
+                        val activeSourceLabel = if (selectedSourceMode == "AUTO") {
+                            "Auto (${selectedProvider.name})"
+                        } else {
+                            selectedProvider.name
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.flatFill)
+                                .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                .pressable(0.98f) { isServerDropdownExpanded = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Dns,
+                                    contentDescription = "Source",
+                                    tint = p.textSub,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Source · $activeSourceLabel",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Choose Source",
+                                tint = p.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
 
                         // Next airing (a line, not a card)
@@ -2039,6 +2108,183 @@ fun DetailScreen(
             containerColor = p.sheet,
             shape = RoundedCornerShape(22.dp)
         )
+    }
+
+    if (isServerDropdownExpanded) {
+        val extProviders = animeExtensions.map { ext ->
+            Provider(
+                id = ext.serverId,
+                name = ext.name,
+                pattern = ext.sourceUrl.ifBlank { ext.manifestUrl },
+                serverBadge = ext.kind.badge,
+                isDirectStream = true,
+                isMultiAudio = true
+            )
+        }
+        val tmdbProviders = com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.mapNotNull { (k, label) ->
+            if (!com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabledForType(k, "anime")) null
+            else Provider(
+                id = k,
+                name = label,
+                pattern = "https://zenkaii.pages.dev",
+                serverBadge = "Direct",
+                isDirectStream = true,
+                isMultiAudio = true
+            )
+        }
+        ModalBottomSheet(
+            onDismissRequest = { isServerDropdownExpanded = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = if (p.dark) Color(0xFF141418) else Color(0xFFF7F7FA),
+            contentColor = p.text,
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Select Anime Source",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.text
+                )
+                Text(
+                    text = "Choose an installed anime extension (.cs3 / .js / Stremio) or direct anime server.",
+                    fontSize = 12.sp,
+                    color = p.textMuted
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "anime_auto_src") {
+                        val active = selectedSourceMode == "AUTO"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedSourceMode = "AUTO"
+                                    detailStorage.setAutoServerEnabled(true)
+                                    selectedProvider = availableDirectServers.firstOrNull() ?: SUB_PROVIDERS.first()
+                                    isServerDropdownExpanded = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto (Recommended)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                Text("Uses ACDN & fastest available anime server", fontSize = 11.5.sp, color = p.textMuted)
+                            }
+                            if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (extProviders.isNotEmpty()) {
+                        item(key = "hdr_ext") {
+                            Text("INSTALLED EXTENSIONS", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = p.textMuted, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        items(extProviders, key = { "ext_${it.id}" }) { extProv ->
+                            val active = selectedSourceMode != "AUTO" && selectedProvider.id.equals(extProv.id, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
+                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedSourceMode = "EXTENSION"
+                                        detailStorage.setAutoServerEnabled(false)
+                                        selectedProvider = extProv
+                                        vm.setPreferredServer(extProv.id)
+                                        isServerDropdownExpanded = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(extProv.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                    Text(extProv.serverBadge, fontSize = 11.sp, color = p.textMuted)
+                                }
+                                if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    item(key = "hdr_direct") {
+                        Text("DIRECT ANIME SERVERS", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = p.textMuted, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    items(availableDirectServers, key = { "dir_${it.id}" }) { prov ->
+                        val active = selectedSourceMode != "AUTO" && selectedProvider.id.equals(prov.id, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedSourceMode = "DIRECT"
+                                    detailStorage.setAutoServerEnabled(false)
+                                    selectedProvider = prov
+                                    vm.setPreferredServer(prov.id)
+                                    isServerDropdownExpanded = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(prov.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                Text(if (prov.isMulti) "Multi-Audio Direct" else if (prov.isDub) "English Dub" else "Japanese Sub", fontSize = 11.sp, color = p.textMuted)
+                            }
+                            if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (tmdbProviders.isNotEmpty()) {
+                        item(key = "hdr_tmdb") {
+                            Text("MULTI-HOST EXTRACTORS", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = p.textMuted, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        items(tmdbProviders, key = { "tmdb_${it.id}" }) { tmdbProv ->
+                            val active = selectedSourceMode != "AUTO" && selectedProvider.id.equals(tmdbProv.id, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
+                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
+                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedSourceMode = "TMDB"
+                                        detailStorage.setAutoServerEnabled(false)
+                                        selectedProvider = tmdbProv
+                                        vm.setPreferredServer(tmdbProv.id)
+                                        isServerDropdownExpanded = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tmdbProv.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                    Text("TMDB / IMDb Direct Resolver", fontSize = 11.sp, color = p.textMuted)
+                                }
+                                if (active) Icon(Icons.Default.Check, null, tint = p.accentA, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showDownloadSheet) {

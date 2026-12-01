@@ -3,15 +3,19 @@ package com.nyyrox.aniverse.data.download
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -74,6 +78,8 @@ private data class AudioTrackEntry(
 
 class AnimeStreamDownloader(
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .dns(com.nyyrox.aniverse.player.ZenkaiPlayerEngine.dohDns)
+        .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -95,6 +101,77 @@ class AnimeStreamDownloader(
             val totalStr = contentRange.substring(slashIdx + 1).trim()
             if (totalStr == "*" || totalStr.isBlank()) return null
             return totalStr.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        internal fun parseContentRangeStart(contentRange: String?): Long? {
+            if (contentRange.isNullOrBlank()) return null
+            val m = Regex("""(?i)\bbytes\s+(\d+)-""").find(contentRange) ?: return null
+            return m.groupValues[1].toLongOrNull()
+        }
+
+        private val EPHEMERAL_QUERY_PARAMS = setOf(
+            "token", "sign", "sig", "signature", "expires", "expire", "exp",
+            "t", "ts", "hash", "hdnea", "st", "e", "key", "auth", "md5",
+            "policy", "key-pair-id", "x-amz-signature", "x-amz-date", "x-amz-expires"
+        )
+
+        internal fun normalizedResourceKey(url: String): String {
+            return runCatching {
+                val u = URI(url.trim())
+                val scheme = (u.scheme ?: "https").lowercase()
+                val host = (u.host ?: "").lowercase()
+                val path = u.path ?: ""
+                val keptQuery = u.rawQuery.orEmpty()
+                    .split("&")
+                    .mapNotNull { part ->
+                        if (part.isBlank()) null
+                        else {
+                            val k = part.substringBefore("=").lowercase()
+                            if (k in EPHEMERAL_QUERY_PARAMS) null else part
+                        }
+                    }
+                    .sorted()
+                    .joinToString("&")
+                if (keptQuery.isBlank()) "$scheme://$host$path" else "$scheme://$host$path?$keptQuery"
+            }.getOrElse { url.substringBefore("?").trim() }
+        }
+
+        internal fun isSameSavedResource(
+            url: String,
+            savedUrl: String,
+            serverEtag: String,
+            savedEtag: String,
+            totalBytes: Long,
+            savedTotalBytes: Long,
+            probeSucceeded: Boolean
+        ): Boolean {
+            if (!probeSucceeded) return true
+            if (serverEtag.isNotBlank() && savedEtag.isNotBlank() && serverEtag != savedEtag) {
+                return false
+            }
+            if (totalBytes > 0L && savedTotalBytes > 0L && totalBytes != savedTotalBytes) {
+                return false
+            }
+            if (savedUrl == url) return true
+            if (serverEtag.isNotBlank() && savedEtag == serverEtag) return true
+            if (totalBytes > 0L && savedTotalBytes == totalBytes) return true
+            return normalizedResourceKey(url) == normalizedResourceKey(savedUrl)
+        }
+
+        internal fun readChunkedProgressBytes(chunksFile: File): Long {
+            if (!chunksFile.exists()) return 0L
+            return runCatching {
+                val arr = org.json.JSONArray(chunksFile.readText(Charsets.UTF_8))
+                var sum = 0L
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val start = o.optLong("start", 0L)
+                    val cursor = o.optLong("cursor", start)
+                    val end = o.optLong("end", start)
+                    sum += (cursor.coerceAtMost(end + 1L) - start).coerceAtLeast(0L)
+                }
+                sum
+            }.getOrDefault(0L)
         }
 
         internal fun computeChunkRanges(totalBytes: Long, threadCount: Int): List<LongRange> {
@@ -123,13 +200,15 @@ class AnimeStreamDownloader(
         preferredQuality: String? = null,
         preferredAudio: String? = null,
         directThreadCount: Int = 4,
+        formatHint: String? = null,
         isCancelled: () -> Boolean = { false },
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedFormatted: String, completedSegments: Int, totalSegments: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         if (!outputDir.exists()) outputDir.mkdirs()
 
         val cleanUrl = streamUrl.trim()
-        val (isHlsStream, directExt) = sniffStreamKind(cleanUrl, headers)
+        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
+        val (isHlsStream, directExt) = sniffStreamKind(cleanUrl, headers, formatHint, isCancelled)
 
         if (!isHlsStream) {
             val destFile = File(outputDir, "video.$directExt")
@@ -138,7 +217,7 @@ class AnimeStreamDownloader(
         }
 
         // 1. Resolve Master Playlist or Media Playlist with preferred Quality & Audio
-        val mediaInfo = parseHlsPlaylist(cleanUrl, headers, preferredQuality, preferredAudio)
+        val mediaInfo = parseHlsPlaylist(cleanUrl, headers, preferredQuality, preferredAudio, isCancelled)
         if (mediaInfo.segments.isEmpty()) {
             // Fallback: If it's not a valid HLS manifest, attempt direct progressive download
             val destFile = File(outputDir, "video.$directExt")
@@ -168,14 +247,18 @@ class AnimeStreamDownloader(
             audioTracks.forEach { addAll(it.mediaInfo.segments) }
         }
         for (seg in allSegments) {
+            if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
             val kUri = seg.keyUri
             if (!kUri.isNullOrBlank() && !keysCache.containsKey(kUri)) {
                 try {
-                    val keyBytes = downloadBytes(kUri, headers)
+                    val keyBytes = downloadBytes(kUri, headers, isCancelled)
                     if (keyBytes.size == 16) {
                         keysCache[kUri] = keyBytes
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
+                    if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
                     Log.w(TAG, "Failed to fetch AES key from $kUri: ${e.message}")
                 }
             }
@@ -189,10 +272,13 @@ class AnimeStreamDownloader(
                 initSegmentBytes = videoInitFile.readBytes()
             } else {
                 try {
-                    val bytes = downloadBytes(mediaInfo.initSegmentUri, headers)
+                    val bytes = downloadBytes(mediaInfo.initSegmentUri, headers, isCancelled)
                     initSegmentBytes = bytes
                     videoInitFile.writeBytes(bytes)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
+                    if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
                     Log.w(TAG, "Failed to download video init segment: ${e.message}")
                 }
             }
@@ -200,13 +286,17 @@ class AnimeStreamDownloader(
 
         // Save each audio track's init segment (fMP4 audio can't be decoded without it, needed for export/mux)
         audioTracks.forEach { track ->
+            if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
             val initUri = track.mediaInfo.initSegmentUri
             val initFile = File(segmentsDir, "audio_${track.index}_init.mp4")
             if (!initUri.isNullOrBlank()) {
                 if (!initFile.exists() || initFile.length() < 8L) {
                     try {
-                        initFile.writeBytes(downloadBytes(initUri, headers))
+                        initFile.writeBytes(downloadBytes(initUri, headers, isCancelled))
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
                         Log.w(TAG, "Failed to download audio init segment: ${e.message}")
                     }
                 }
@@ -279,7 +369,7 @@ class AnimeStreamDownloader(
                         val currentBytes = totalDownloadedBytes.addAndGet(segFile.length())
 
                         val now = System.currentTimeMillis()
-                        if (now - lastReportTime > 100 || currentCount == totalSegments) {
+                        if (!isCancelled() && (now - lastReportTime > 100 || currentCount == totalSegments)) {
                             lastReportTime = now
                             val elapsedSec = (now - startTime) / 1000.0
                             val networkBytes = currentBytes - preExistingBytes.get()
@@ -322,14 +412,14 @@ class AnimeStreamDownloader(
                             val currentBytes = totalDownloadedBytes.addAndGet(segFile.length())
 
                             val now = System.currentTimeMillis()
-                            if (now - lastReportTime > 100 || currentCount == totalSegments) {
+                            if (!isCancelled() && (now - lastReportTime > 100 || currentCount == totalSegments)) {
                                 lastReportTime = now
                                 val elapsedSec = (now - startTime) / 1000.0
                                 val networkBytes = currentBytes - preExistingBytes.get()
                                 val speedBytesPerSec = if (elapsedSec > 0.5) (maxOf(0L, networkBytes) / elapsedSec).toLong() else 0L
                                 val speedFormatted = formatSpeed(speedBytesPerSec)
                                 val rawProg1 = if (totalSegments > 0) (currentCount.toFloat() / totalSegments).coerceIn(0f, 0.98f) else 0f
-                            val progress = if (rawProg1.isNaN() || !rawProg1.isFinite()) 0f else rawProg1
+                                val progress = if (rawProg1.isNaN() || !rawProg1.isFinite()) 0f else rawProg1
                                 onProgress(progress, currentBytes, currentBytes * totalSegments / maxOf(currentCount, 1), speedFormatted, currentCount, totalSegments)
                             }
                         }
@@ -342,6 +432,7 @@ class AnimeStreamDownloader(
         }
 
         // 5. Combine and align video segments into consolidated video file
+        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
         onProgress(0.99f, totalDownloadedBytes.get(), totalDownloadedBytes.get(), "Finalizing...", totalSegments, totalSegments)
 
         BufferedOutputStream(FileOutputStream(tempCombinedFile)).use { outStream ->
@@ -404,9 +495,10 @@ class AnimeStreamDownloader(
         playlistUrl: String,
         headers: Map<String, String>,
         preferredQuality: String? = null,
-        preferredAudio: String? = null
+        preferredAudio: String? = null,
+        isCancelled: () -> Boolean = { false }
     ): HlsMediaInfo = withContext(Dispatchers.IO) {
-        val content = downloadString(playlistUrl, headers)
+        val content = downloadString(playlistUrl, headers, isCancelled)
         val lines = content.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         val isMaster = lines.any { it.startsWith("#EXT-X-STREAM-INF") }
@@ -441,20 +533,20 @@ class AnimeStreamDownloader(
                             )
                         )
                     }
-                } else if (line.startsWith("#EXT-X-MEDIA:TYPE=AUDIO")) {
-                    val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
-                    val uri = uriMatch?.groupValues?.get(1)
+                } else if (line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true)) {
+                    val uriMatch = Regex("""URI=("([^"]*)"|[^,\s]*)""", RegexOption.IGNORE_CASE).find(line)
+                    val uri = uriMatch?.let { it.groupValues[2].ifEmpty { it.groupValues[1] } }?.trim()
                     if (!uri.isNullOrBlank()) {
-                        val groupMatch = Regex("GROUP-ID=\"([^\"]+)\"").find(line)
-                        val groupId = groupMatch?.groupValues?.get(1) ?: ""
+                        val groupMatch = Regex("""GROUP-ID=("([^"]*)"|[^,\s]*)""", RegexOption.IGNORE_CASE).find(line)
+                        val groupId = groupMatch?.let { it.groupValues[2].ifEmpty { it.groupValues[1] } }?.trim().orEmpty()
 
-                        val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
-                        val name = nameMatch?.groupValues?.get(1) ?: ""
+                        val nameMatch = Regex("""NAME=("([^"]*)"|[^,\s]*)""", RegexOption.IGNORE_CASE).find(line)
+                        val name = nameMatch?.let { it.groupValues[2].ifEmpty { it.groupValues[1] } }?.trim().orEmpty()
 
-                        val langMatch = Regex("LANGUAGE=\"([^\"]+)\"").find(line)
-                        val lang = langMatch?.groupValues?.get(1)
+                        val langMatch = Regex("""LANGUAGE=("([^"]*)"|[^,\s]*)""", RegexOption.IGNORE_CASE).find(line)
+                        val lang = langMatch?.let { it.groupValues[2].ifEmpty { it.groupValues[1] } }?.trim()
 
-                        val defMatch = Regex("DEFAULT=(YES|NO)").find(line)
+                        val defMatch = Regex("""DEFAULT=(YES|NO)""", RegexOption.IGNORE_CASE).find(line)
                         val isDefault = defMatch?.groupValues?.get(1)?.equals("YES", ignoreCase = true) == true
 
                         audioTracks.add(
@@ -497,75 +589,64 @@ class AnimeStreamDownloader(
 
                 val effectiveTracks = if (groupTracks.isNotEmpty()) groupTracks else audioTracks
                 val parsedSelection = DownloadAudioInspector.parseHlsAudioSelection(preferredAudio)
+                val prefTrim = preferredAudio?.trim().orEmpty()
+                val explicitAllAudio = parsedSelection?.isAllAudio == true ||
+                    prefTrim.equals("MULTI", ignoreCase = true) ||
+                    prefTrim.contains("MULTI-AUDIO", ignoreCase = true) ||
+                    prefTrim.equals(DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN, ignoreCase = true) ||
+                    prefTrim.endsWith("::${DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN}", ignoreCase = true)
 
-                when {
-                    parsedSelection?.isAllAudio == true || preferredAudio?.contains("MULTI", ignoreCase = true) == true -> {
-                        val baseGroup = effectiveTracks.ifEmpty { audioTracks }
-                        val extraByLang = audioTracks.filter { cand ->
-                            val cl = cand.language?.lowercase().orEmpty()
-                            val cn = cand.name.lowercase()
-                            baseGroup.none { ex ->
-                                (cl.isNotBlank() && ex.language.equals(cl, true)) ||
-                                    ex.name.equals(cn, true)
-                            }
+                if (explicitAllAudio) {
+                    val baseGroup = effectiveTracks.ifEmpty { audioTracks }
+                    val extraByLang = audioTracks.filter { cand ->
+                        val cl = cand.language?.lowercase().orEmpty()
+                        val cn = cand.name.lowercase()
+                        baseGroup.none { ex ->
+                            (cl.isNotBlank() && ex.language.equals(cl, true)) ||
+                                ex.name.equals(cn, true)
                         }
-                        tracksToDownload.addAll((baseGroup + extraByLang).distinctBy { it.uri })
                     }
-                    parsedSelection != null -> {
-                        val specific = parsedSelection.uri?.let { wantUri ->
-                            effectiveTracks.firstOrNull { it.uri == wantUri }
-                                ?: audioTracks.firstOrNull { it.uri == wantUri }
-                        } ?: parsedSelection.name?.let { wantName ->
-                            effectiveTracks.firstOrNull { it.name.equals(wantName, true) }
-                                ?: audioTracks.firstOrNull { it.name.equals(wantName, true) }
-                        } ?: parsedSelection.language?.let { wantLang ->
-                            effectiveTracks.firstOrNull { it.language.equals(wantLang, true) }
-                                ?: audioTracks.firstOrNull { it.language.equals(wantLang, true) }
-                        } ?: effectiveTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
-                        if (specific != null) tracksToDownload.add(specific)
+                    tracksToDownload.addAll((baseGroup + extraByLang).distinctBy { it.uri })
+                } else {
+                    val uriMatch = parsedSelection?.uri?.let { wantUri ->
+                        effectiveTracks.firstOrNull { it.uri == wantUri }
+                            ?: audioTracks.firstOrNull { it.uri == wantUri }
                     }
-                    else -> {
-                        val singleTrack = when {
-                            preferredAudio?.contains("DUB", ignoreCase = true) == true ||
-                                preferredAudio?.contains("English", ignoreCase = true) == true -> {
-                                audioTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
-                                    ?: effectiveTracks.firstOrNull { it.name.contains("Dub", true) || it.name.contains("English", true) || it.language?.startsWith("en", true) == true }
-                                    ?: effectiveTracks.firstOrNull { !it.name.contains("Sub", true) && !it.name.contains("Japanese", true) && it.language?.startsWith("ja", true) != true }
-                            }
-                            preferredAudio?.contains("SUB", ignoreCase = true) == true ||
-                                preferredAudio?.contains("Japanese", ignoreCase = true) == true -> {
-                                // Only attach separate audio track playlist if explicit SUB/Japanese audio track exists
-                                audioTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
-                                    ?: effectiveTracks.firstOrNull { it.name.contains("Sub", true) || it.name.contains("Japanese", true) || it.language?.startsWith("ja", true) == true }
-                            }
-                            !preferredAudio.isNullOrBlank() &&
-                                !preferredAudio.equals("Original", true) &&
-                                !preferredAudio.equals("Default", true) -> {
-                                effectiveTracks.firstOrNull { it.name.equals(preferredAudio, true) || it.language.equals(preferredAudio, true) }
-                                    ?: audioTracks.firstOrNull { it.name.equals(preferredAudio, true) || it.language.equals(preferredAudio, true) }
-                                    ?: effectiveTracks.firstOrNull { it.isDefault }
-                                    ?: effectiveTracks.firstOrNull()
-                            }
-                            else -> effectiveTracks.firstOrNull { it.isDefault } ?: effectiveTracks.firstOrNull()
+                    val chosenSingle = uriMatch ?: run {
+                        val candidatePool = effectiveTracks.ifEmpty { audioTracks }
+                        val idxInEffective = DownloadAudioInspector.selectBestSingleTrackIndex(
+                            candidatePool.map { Triple(it.name, it.language, it.isDefault) },
+                            preferredAudio
+                        )
+                        val fromEff = idxInEffective?.let { candidatePool.getOrNull(it) }
+                        if (fromEff != null) {
+                            fromEff
+                        } else {
+                            val idxAll = DownloadAudioInspector.selectBestSingleTrackIndex(
+                                audioTracks.map { Triple(it.name, it.language, it.isDefault) },
+                                preferredAudio
+                            )
+                            idxAll?.let { audioTracks.getOrNull(it) }
                         }
-                        if (singleTrack != null) {
-                            tracksToDownload.add(singleTrack)
-                        }
+                    }
+                    if (chosenSingle != null) {
+                        tracksToDownload.add(chosenSingle)
                     }
                 }
             }
 
             val videoMediaInfo = if (chosenVariant != null) {
-                parseHlsMediaPlaylist(chosenVariant.uri, headers)
+                parseHlsMediaPlaylist(chosenVariant.uri, headers, isAudio = false, isCancelled = isCancelled)
             } else {
-                parseHlsMediaPlaylist(playlistUrl, headers)
+                parseHlsMediaPlaylist(playlistUrl, headers, isAudio = false, isCancelled = isCancelled)
             }
 
             val parsedAudioTracks = mutableListOf<HlsAudioTrackInfo>()
             tracksToDownload.forEachIndexed { idx, track ->
+                if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Cancelled")
                 if (track.uri != chosenVariant?.uri) {
                     try {
-                        val aMedia = parseHlsMediaPlaylist(track.uri, headers, isAudio = true)
+                        val aMedia = parseHlsMediaPlaylist(track.uri, headers, isAudio = true, isCancelled = isCancelled)
                         parsedAudioTracks.add(
                             HlsAudioTrackInfo(
                                 index = idx,
@@ -576,7 +657,10 @@ class AnimeStreamDownloader(
                                 mediaInfo = aMedia
                             )
                         )
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Cancelled")
                         Log.w(TAG, "Failed to parse audio playlist ${track.uri}: ${e.message}")
                     }
                 }
@@ -586,7 +670,7 @@ class AnimeStreamDownloader(
         }
 
         // Already a media playlist
-        parseHlsMediaPlaylist(playlistUrl, headers)
+        parseHlsMediaPlaylist(playlistUrl, headers, isAudio = false, isCancelled = isCancelled)
     }
 
     /**
@@ -595,9 +679,10 @@ class AnimeStreamDownloader(
     private suspend fun parseHlsMediaPlaylist(
         playlistUrl: String,
         headers: Map<String, String>,
-        isAudio: Boolean = false
+        isAudio: Boolean = false,
+        isCancelled: () -> Boolean = { false }
     ): HlsMediaInfo = withContext(Dispatchers.IO) {
-        val content = downloadString(playlistUrl, headers)
+        val content = downloadString(playlistUrl, headers, isCancelled)
         val lines = content.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         val segments = mutableListOf<HlsSegment>()
@@ -702,6 +787,40 @@ class AnimeStreamDownloader(
         )
     }
 
+    private suspend inline fun <T> executeCancellable(
+        req: Request,
+        crossinline isCancelled: () -> Boolean,
+        block: (Response) -> T
+    ): T {
+        val job = currentCoroutineContext()[Job]
+        if (isCancelled() || job?.isCancelled == true) {
+            throw CancellationException("Download cancelled")
+        }
+        val call = client.newCall(req)
+        val handle = job?.invokeOnCompletion { call.cancel() }
+        return try {
+            if (isCancelled() || job?.isCancelled == true) {
+                call.cancel()
+                throw CancellationException("Download cancelled")
+            }
+            call.execute().use { resp ->
+                if (isCancelled() || job?.isCancelled == true) {
+                    throw CancellationException("Download cancelled")
+                }
+                block(resp)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            if (isCancelled() || job?.isCancelled == true) {
+                throw CancellationException("Download cancelled")
+            }
+            throw e
+        } finally {
+            handle?.dispose()
+        }
+    }
+
     private suspend fun downloadSegmentBytesWithRetry(
         segment: HlsSegment,
         headers: Map<String, String>,
@@ -710,14 +829,14 @@ class AnimeStreamDownloader(
     ): ByteArray = withContext(Dispatchers.IO) {
         var lastErr: Exception? = null
         for (attempt in 1..maxRetries) {
-            if (isCancelled()) throw CancellationException("Cancelled")
+            if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Cancelled")
             try {
                 val reqBuilder = Request.Builder()
                     .url(segment.uri)
                     .header("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
 
                 headers.forEach { (k, v) ->
-                    if (!k.equals("User-Agent", ignoreCase = true)) {
+                    if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
                         reqBuilder.header(k, v)
                     }
                 }
@@ -727,16 +846,17 @@ class AnimeStreamDownloader(
                     reqBuilder.header("Range", "bytes=${segment.byteRangeOffset}-$end")
                 }
 
-                client.newCall(reqBuilder.build()).execute().use { response ->
+                return@withContext executeCancellable(reqBuilder.build(), isCancelled) { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code} downloading segment ${segment.index}")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty segment body")
-                    return@withContext body.bytes()
+                    body.bytes()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Cancelled")
                 lastErr = e
                 Log.w(TAG, "Segment ${segment.index} attempt $attempt/$maxRetries failed: ${e.message}")
                 if (attempt < maxRetries) {
@@ -803,7 +923,8 @@ class AnimeStreamDownloader(
 
         var lastException: Exception? = null
         for (strategyHeaders in strategies) {
-            if (isCancelled()) throw CancellationException("Download cancelled")
+            if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
+            val sanitizedHeaders = strategyHeaders.filterKeys { !it.equals("Range", ignoreCase = true) }
 
             var successful = false
             try {
@@ -812,125 +933,211 @@ class AnimeStreamDownloader(
                 var totalBytes = -1L
                 var serverEtag = ""
                 var authBlocked = false
+                var probeSucceeded = false
 
                 val probeBuilder = Request.Builder()
                     .url(url)
                     .header("Range", "bytes=0-0")
-                strategyHeaders.forEach { (k, v) -> probeBuilder.header(k, v) }
+                    .header("Accept-Encoding", "identity")
+                sanitizedHeaders.forEach { (k, v) -> probeBuilder.header(k, v) }
 
-                runCatching {
-                    client.newCall(probeBuilder.build()).execute().use { pResp ->
+                try {
+                    executeCancellable(probeBuilder.build(), isCancelled) { pResp ->
                         if (pResp.code in listOf(401, 403, 428, 429)) {
                             authBlocked = true
                             lastException = IllegalStateException("HTTP ${pResp.code} probing video")
-                            return@use
+                            return@executeCancellable
                         }
                         if (pResp.code == 410 || pResp.code == 404) {
                             throw IllegalStateException("HTTP ${pResp.code} resource expired or not found")
                         }
-                        serverEtag = pResp.header("ETag").orEmpty()
-                        acceptsRanges = pResp.code == 206 || pResp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
-                        totalBytes = parseContentRangeTotal(pResp.header("Content-Range"))
-                            ?: pResp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
-                            ?: -1L
+                        if (pResp.isSuccessful || pResp.code == 206) {
+                            probeSucceeded = true
+                            serverEtag = pResp.header("ETag").orEmpty()
+                            acceptsRanges = pResp.code == 206 || pResp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                            totalBytes = parseContentRangeTotal(pResp.header("Content-Range"))
+                                ?: pResp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
+                                ?: -1L
+                        }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
+                    Log.w(TAG, "Direct probe failed: ${e.message}")
                 }
                 if (authBlocked) continue
 
                 val savedMeta = readSavedMeta()
-                val sameResource = savedMeta != null && (
-                    savedMeta.first == url ||
-                        (serverEtag.isNotBlank() && savedMeta.second == serverEtag) ||
-                        (totalBytes > 0L && savedMeta.third == totalBytes)
-                    )
+                val sameResource = savedMeta == null || isSameSavedResource(
+                    url = url,
+                    savedUrl = savedMeta.first,
+                    serverEtag = serverEtag,
+                    savedEtag = savedMeta.second,
+                    totalBytes = totalBytes,
+                    savedTotalBytes = savedMeta.third,
+                    probeSucceeded = probeSucceeded
+                )
                 if (!sameResource) {
                     if (tempFile.exists()) tempFile.delete()
                     if (chunksFile.exists()) chunksFile.delete()
                 }
-                writeSavedMeta(serverEtag, totalBytes)
+                val effTotalForMeta = if (totalBytes > 0L) totalBytes else savedMeta?.third ?: -1L
+                val effEtagForMeta = serverEtag.ifBlank { savedMeta?.second.orEmpty() }
+                if (probeSucceeded || savedMeta == null) {
+                    writeSavedMeta(effEtagForMeta, effTotalForMeta)
+                }
 
-                val useParallelChunks = directThreadCount > 1 &&
-                    acceptsRanges &&
-                    totalBytes > 20L * 1024L * 1024L &&
-                    (!tempFile.exists() || chunksFile.exists())
+                val isRateLimitedFileHost = url.contains("pixeldra", ignoreCase = true) ||
+                    url.contains("gofile", ignoreCase = true) ||
+                    url.contains("fuckingfast", ignoreCase = true)
+                val effectiveDirectThreads = if (isRateLimitedFileHost) directThreadCount.coerceIn(1, 2) else directThreadCount.coerceIn(2, 8)
+                val hasPartialChunks = chunksFile.exists() && tempFile.exists()
+                val effectiveChunkTotal = if (totalBytes > 0L) totalBytes else savedMeta?.third ?: -1L
+                val useParallelChunks = (hasPartialChunks && (acceptsRanges || !probeSucceeded) && effectiveChunkTotal > 0L) ||
+                    (effectiveDirectThreads > 1 && acceptsRanges && effectiveChunkTotal > 20L * 1024L * 1024L && !tempFile.exists())
 
-                if (useParallelChunks) {
-                    val ranOk = runCatching {
+                if (useParallelChunks && effectiveChunkTotal > 0L) {
+                    val ranOk = try {
                         downloadDirectMultiThread(
                             url = url,
                             tempFile = tempFile,
                             chunksFile = chunksFile,
-                            strategyHeaders = strategyHeaders,
-                            totalBytes = totalBytes,
-                            threadCount = directThreadCount.coerceIn(2, 8),
+                            strategyHeaders = sanitizedHeaders,
+                            totalBytes = effectiveChunkTotal,
+                            threadCount = if (hasPartialChunks) effectiveDirectThreads.coerceAtLeast(1) else effectiveDirectThreads,
                             isCancelled = isCancelled,
                             onProgress = onProgress
                         )
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        Log.w(TAG, "Multi-thread chunk download fell back to single stream: ${err.message}")
-                    }.isSuccess
+                        true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Exception) {
+                        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
+                        Log.w(TAG, "Multi-thread chunk download fell back: ${err.message}")
+                        lastException = err
+                        false
+                    }
 
                     if (ranOk) {
                         successful = true
                     } else {
-                        if (tempFile.exists()) tempFile.delete()
-                        if (chunksFile.exists()) chunksFile.delete()
+                        val savedChunkBytes = readChunkedProgressBytes(chunksFile)
+                        if (savedChunkBytes <= 0L) {
+                            // Zero chunk bytes written cleanly; remove sparse skeleton before single-stream fallback
+                            if (tempFile.exists()) tempFile.delete()
+                            if (chunksFile.exists()) chunksFile.delete()
+                        } else {
+                            // Partial chunks already written on disk: NEVER wipe or overwrite!
+                            // Retry with next header strategy or fail cleanly so user can Resume from saved cursors.
+                            continue
+                        }
                     }
                 }
 
                 if (!successful) {
-                    if (chunksFile.exists()) chunksFile.delete()
-                    val existingBytes = if (acceptsRanges && tempFile.exists() && sameResource) tempFile.length() else 0L
-                    if (totalBytes > 0L && existingBytes >= totalBytes) {
+                    // Safety guard: never run single-stream append over a sparse multi-chunk file
+                    if (chunksFile.exists()) {
+                        val savedChunkBytes = readChunkedProgressBytes(chunksFile)
+                        if (savedChunkBytes > 0L) {
+                            lastException = lastException ?: IllegalStateException("Paused chunk download awaiting Range support")
+                            continue
+                        } else {
+                            tempFile.delete()
+                            chunksFile.delete()
+                        }
+                    }
+                    var existingBytes = if (sameResource && tempFile.exists()) tempFile.length() else 0L
+                    val knownTotal = effectiveChunkTotal
+                    if (knownTotal > 0L && existingBytes == knownTotal) {
                         successful = true
                     } else {
-                        val reqBuilder = Request.Builder().url(url)
-                        strategyHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-                        if (existingBytes > 0L && acceptsRanges) {
+                        if (knownTotal > 0L && existingBytes > knownTotal) {
+                            tempFile.delete()
+                            existingBytes = 0L
+                        }
+                        val reqBuilder = Request.Builder()
+                            .url(url)
+                            .header("Accept-Encoding", "identity")
+                        sanitizedHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        if (existingBytes > 0L && (acceptsRanges || !probeSucceeded)) {
                             reqBuilder.header("Range", "bytes=$existingBytes-")
                         }
 
-                        client.newCall(reqBuilder.build()).execute().use { response ->
-                            if (response.code == 428 || response.code == 429 || response.code == 403 || response.code == 401) {
-                                Log.w(TAG, "Direct download got HTTP ${response.code} with UA '${strategyHeaders["User-Agent"]}', trying next strategy...")
+                        executeCancellable(reqBuilder.build(), isCancelled) { response ->
+                            if (response.code == 416) {
+                                val rangeTot = parseContentRangeTotal(response.header("Content-Range"))
+                                if (rangeTot != null && existingBytes == rangeTot && existingBytes > 0L) {
+                                    successful = true
+                                    return@executeCancellable
+                                }
+                                if (existingBytes > 0L) {
+                                    tempFile.delete()
+                                    existingBytes = 0L
+                                    lastException = IllegalStateException("HTTP 416 Range mismatch")
+                                    return@executeCancellable
+                                }
+                            }
+                            if (response.code in listOf(428, 429, 403, 401)) {
+                                Log.w(TAG, "Direct download got HTTP ${response.code} with UA '${sanitizedHeaders["User-Agent"]}', trying next strategy...")
                                 lastException = IllegalStateException("HTTP ${response.code} downloading video")
-                                return@use
+                                return@executeCancellable
                             }
                             if (!response.isSuccessful) {
                                 throw IllegalStateException("HTTP ${response.code} downloading video")
                             }
 
-                            val isPartialAppend = response.code == 206 && existingBytes > 0L
+                            val rangeStart = if (response.code == 206) {
+                                parseContentRangeStart(response.header("Content-Range")) ?: existingBytes
+                            } else {
+                                0L
+                            }
+                            val isPartialAppend = response.code == 206 && existingBytes > 0L && rangeStart == existingBytes
+                            val isPartialSeekOverwrite = response.code == 206 && existingBytes > 0L && rangeStart in 0L until existingBytes
                             val body = response.body ?: throw IllegalStateException("Empty body")
                             val rawLen = body.contentLength()
                             val finalTotal = parseContentRangeTotal(response.header("Content-Range"))
-                                ?: totalBytes.takeIf { it > 0L }
-                                ?: if (rawLen > 0L) (existingBytes.takeIf { isPartialAppend } ?: 0L) + rawLen else -1L
+                                ?: knownTotal.takeIf { it > 0L }
+                                ?: if (rawLen > 0L) rangeStart + rawLen else -1L
 
-                            if (!isPartialAppend && tempFile.exists()) {
+                            if (response.code == 200 && tempFile.exists()) {
+                                // Upstream ignored Range and is serving byte 0..EOF
                                 tempFile.delete()
                             }
-                            writeSavedMeta(response.header("ETag").orEmpty().ifBlank { serverEtag }, finalTotal)
+                            writeSavedMeta(response.header("ETag").orEmpty().ifBlank { effEtagForMeta }, finalTotal)
 
-                            var downloadedBytes = if (isPartialAppend) existingBytes else 0L
+                            var downloadedBytes = if (isPartialAppend || isPartialSeekOverwrite) rangeStart else 0L
                             var sessionBytes = 0L
                             val startTime = System.currentTimeMillis()
                             var lastReportTime = 0L
                             val buffer = ByteArray(64 * 1024)
 
-                            FileOutputStream(tempFile, isPartialAppend).use { fos ->
+                            val outStream = if (isPartialSeekOverwrite) {
+                                null
+                            } else {
+                                FileOutputStream(tempFile, isPartialAppend)
+                            }
+                            val seekRaf = if (isPartialSeekOverwrite) {
+                                java.io.RandomAccessFile(tempFile, "rw").apply { seek(rangeStart) }
+                            } else {
+                                null
+                            }
+                            try {
                                 body.byteStream().use { input ->
                                     while (true) {
-                                        if (isCancelled()) throw CancellationException("Download cancelled")
+                                        if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
                                         val read = input.read(buffer)
                                         if (read == -1) break
-                                        fos.write(buffer, 0, read)
+                                        if (seekRaf != null) {
+                                            seekRaf.write(buffer, 0, read)
+                                        } else {
+                                            outStream!!.write(buffer, 0, read)
+                                        }
                                         downloadedBytes += read
                                         sessionBytes += read
 
                                         val now = System.currentTimeMillis()
-                                        if (now - lastReportTime > 200) {
+                                        if (!isCancelled() && (now - lastReportTime > 200)) {
                                             lastReportTime = now
                                             val elapsedSec = (now - startTime) / 1000.0
                                             val speed = if (elapsedSec > 0.4) (sessionBytes / elapsedSec).toLong() else 0L
@@ -939,8 +1146,11 @@ class AnimeStreamDownloader(
                                             onProgress(progress, downloadedBytes, if (finalTotal > 0L) finalTotal else 0L, formatSpeed(speed), 1, 1)
                                         }
                                     }
-                                    fos.flush()
+                                    outStream?.flush()
                                 }
+                            } finally {
+                                runCatching { outStream?.close() }
+                                runCatching { seekRaf?.close() }
                             }
                             successful = true
                         }
@@ -949,6 +1159,7 @@ class AnimeStreamDownloader(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (isCancelled() || !coroutineContext.isActive) throw CancellationException("Download cancelled")
                 lastException = e
                 Log.w(TAG, "Direct download attempt failed: ${e.message}")
             }
@@ -963,7 +1174,9 @@ class AnimeStreamDownloader(
                 metaFile.delete()
                 chunksFile.delete()
                 val finalLen = destFile.length()
-                onProgress(1.0f, finalLen, finalLen, "Completed", 1, 1)
+                if (!isCancelled()) {
+                    onProgress(1.0f, finalLen, finalLen, "Completed", 1, 1)
+                }
                 return@withContext
             }
         }
@@ -981,23 +1194,29 @@ class AnimeStreamDownloader(
         isCancelled: () -> Boolean,
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedFormatted: String, completedSegments: Int, totalSegments: Int) -> Unit
     ) = coroutineScope {
-        val baseRanges = computeChunkRanges(totalBytes, threadCount)
-        val cursors = LongArray(baseRanges.size) { idx -> baseRanges[idx].first }
+        var baseRanges = computeChunkRanges(totalBytes, threadCount)
+        var cursors = LongArray(baseRanges.size) { idx -> baseRanges[idx].first }
         if (chunksFile.exists()) {
             runCatching {
                 val arr = org.json.JSONArray(chunksFile.readText(Charsets.UTF_8))
-                if (arr.length() == baseRanges.size) {
+                if (arr.length() > 0) {
+                    // Always honor persisted chunk boundaries even if threadCount setting changed between pause and resume
+                    val loadedRanges = ArrayList<LongRange>(arr.length())
+                    val loadedCursors = LongArray(arr.length())
                     for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val c = o.optLong("cursor", baseRanges[i].first)
-                        cursors[i] = c.coerceIn(baseRanges[i].first, baseRanges[i].last + 1L)
+                        val o = arr.optJSONObject(i) ?: throw IllegalStateException("Invalid chunk entry")
+                        val s = o.optLong("start", 0L)
+                        val e = o.optLong("end", -1L)
+                        val c = o.optLong("cursor", s).coerceIn(s, e + 1L)
+                        loadedRanges.add(s..e)
+                        loadedCursors[i] = c
+                    }
+                    if (loadedRanges.isNotEmpty() && loadedRanges.last().last == totalBytes - 1L) {
+                        baseRanges = loadedRanges
+                        cursors = loadedCursors
                     }
                 }
             }
-        }
-
-        java.io.RandomAccessFile(tempFile, "rw").use { raf ->
-            raf.setLength(totalBytes)
         }
 
         val initialDone = baseRanges.indices.sumOf { i -> (cursors[i] - baseRanges[i].first).coerceAtLeast(0L) }
@@ -1009,7 +1228,7 @@ class AnimeStreamDownloader(
 
         fun saveChunkCheckpoints(force: Boolean = false) {
             val now = System.currentTimeMillis()
-            if (!force && now - lastReportMs.get() < 400L) return
+            if (!force && now - lastReportMs.get() < 350L) return
             synchronized(checkpointLock) {
                 runCatching {
                     val arr = org.json.JSONArray()
@@ -1026,12 +1245,22 @@ class AnimeStreamDownloader(
             }
         }
 
+        if (!tempFile.exists() || tempFile.length() != totalBytes) {
+            java.io.RandomAccessFile(tempFile, "rw").use { raf ->
+                raf.setLength(totalBytes)
+            }
+        }
+        if (!chunksFile.exists()) {
+            saveChunkCheckpoints(force = true)
+        }
+
         val channel = java.io.RandomAccessFile(tempFile, "rw").channel
         try {
             val sem = Semaphore(threadCount)
             val jobs = baseRanges.indices.map { idx ->
                 async(Dispatchers.IO) {
                     sem.withPermit {
+                        if (isCancelled() || !isActive) throw CancellationException("Download cancelled")
                         val rangeEnd = baseRanges[idx].last
                         var writePos = cursors[idx]
                         if (writePos > rangeEnd) return@withPermit
@@ -1039,9 +1268,12 @@ class AnimeStreamDownloader(
                         val req = Request.Builder()
                             .url(url)
                             .header("Range", "bytes=$writePos-$rangeEnd")
-                        strategyHeaders.forEach { (k, v) -> req.header(k, v) }
+                            .header("Accept-Encoding", "identity")
+                        strategyHeaders.forEach { (k, v) ->
+                            if (!k.equals("Range", ignoreCase = true)) req.header(k, v)
+                        }
 
-                        client.newCall(req.build()).execute().use { resp ->
+                        executeCancellable(req.build(), isCancelled) { resp ->
                             if (resp.code != 206) {
                                 throw IllegalStateException("Server did not honor chunk Range (HTTP ${resp.code})")
                             }
@@ -1049,7 +1281,7 @@ class AnimeStreamDownloader(
                             val buf = ByteArray(64 * 1024)
                             body.byteStream().use { inp ->
                                 while (writePos <= rangeEnd) {
-                                    if (isCancelled()) throw CancellationException("Download cancelled")
+                                    if (isCancelled() || !isActive) throw CancellationException("Download cancelled")
                                     val maxNeed = ((rangeEnd - writePos) + 1L).coerceAtMost(buf.size.toLong()).toInt()
                                     val n = inp.read(buf, 0, maxNeed)
                                     if (n <= 0) break
@@ -1067,7 +1299,7 @@ class AnimeStreamDownloader(
 
                                     val now = System.currentTimeMillis()
                                     val prev = lastReportMs.get()
-                                    if (now - prev > 220L && lastReportMs.compareAndSet(prev, now)) {
+                                    if (!isCancelled() && now - prev > 220L && lastReportMs.compareAndSet(prev, now)) {
                                         saveChunkCheckpoints(force = false)
                                         val elapsedSec = (now - startTime) / 1000.0
                                         val speed = if (elapsedSec > 0.4) (sessTotal / elapsedSec).toLong() else 0L
@@ -1082,13 +1314,10 @@ class AnimeStreamDownloader(
                 }
             }
             jobs.awaitAll()
-            saveChunkCheckpoints(force = true)
-        } catch (ce: CancellationException) {
-            saveChunkCheckpoints(force = true)
-            throw ce
         } finally {
             runCatching { channel.force(true) }
             runCatching { channel.close() }
+            saveChunkCheckpoints(force = true)
         }
     }
 
@@ -1127,40 +1356,59 @@ class AnimeStreamDownloader(
         return data
     }
 
-    private suspend fun downloadString(url: String, headers: Map<String, String>): String = withContext(Dispatchers.IO) {
+    private suspend fun downloadString(
+        url: String,
+        headers: Map<String, String>,
+        isCancelled: () -> Boolean = { false }
+    ): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
         headers.forEach { (k, v) ->
-            if (!k.equals("User-Agent", ignoreCase = true)) req.header(k, v)
+            if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                req.header(k, v)
+            }
         }
-        client.newCall(req.build()).execute().use { resp ->
+        executeCancellable(req.build(), isCancelled) { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} from $url")
             resp.body?.string() ?: ""
         }
     }
 
-    private suspend fun downloadBytes(url: String, headers: Map<String, String>): ByteArray = withContext(Dispatchers.IO) {
+    private suspend fun downloadBytes(
+        url: String,
+        headers: Map<String, String>,
+        isCancelled: () -> Boolean = { false }
+    ): ByteArray = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
         headers.forEach { (k, v) ->
-            if (!k.equals("User-Agent", ignoreCase = true)) req.header(k, v)
+            if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                req.header(k, v)
+            }
         }
-        client.newCall(req.build()).execute().use { resp ->
+        executeCancellable(req.build(), isCancelled) { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} from $url")
             resp.body?.bytes() ?: ByteArray(0)
         }
     }
 
-    private fun sniffStreamKind(url: String, headers: Map<String, String>): Pair<Boolean, String> {
+    private suspend fun sniffStreamKind(
+        url: String,
+        headers: Map<String, String>,
+        formatHint: String? = null,
+        isCancelled: () -> Boolean = { false }
+    ): Pair<Boolean, String> {
         val cleanPath = url.substringBefore("?").lowercase()
-        if (cleanPath.endsWith(".m3u8")) return true to "mp4"
-        if (cleanPath.endsWith(".mkv")) return false to "mkv"
+        val hintLower = formatHint?.trim()?.lowercase().orEmpty()
+        if (cleanPath.endsWith(".m3u8") || hintLower == "hls") return true to "mp4"
+        if (cleanPath.endsWith(".mkv") || url.contains(".mkv", ignoreCase = true) || hintLower == "mkv") return false to "mkv"
+        if (cleanPath.endsWith(".webm") || hintLower == "webm") return false to "webm"
         if (cleanPath.endsWith(".mp4")) return false to "mp4"
 
-        // Quick byte-range peek so extensionless CDNs (R2, Google CDN, Pixeldrain) and proxy HLS URLs are detected accurately
-        val peeked = runCatching {
+        // Quick byte-range peek so extensionless CDNs (R2, Google CDN, Pixeldrain, HubCloud, Workers) and proxy HLS URLs are detected accurately
+        val peeked = try {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
@@ -1173,30 +1421,49 @@ class AnimeStreamDownloader(
                     }
                 }
                 .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) return@runCatching null
+            executeCancellable(req, isCancelled) { resp ->
+                if (!resp.isSuccessful && resp.code != 206) return@executeCancellable null
                 val ct = resp.header("Content-Type").orEmpty().lowercase()
                 val disp = resp.header("Content-Disposition").orEmpty().lowercase()
                 val buf = ByteArray(64)
-                val n = resp.body.byteStream().read(buf)
-                val headText = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart() else ""
-                val isEbmlMkv = n >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
+                val stream = resp.body.byteStream()
+                var totalRead = 0
+                while (totalRead < buf.size) {
+                    val read = stream.read(buf, totalRead, buf.size - totalRead)
+                    if (read <= 0) break
+                    totalRead += read
+                }
+                val headText = if (totalRead > 0) String(buf, 0, totalRead, Charsets.UTF_8).trimStart() else ""
+                val isEbmlMkv = totalRead >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
+                val isFtypMp4 = totalRead >= 8 && buf[4] == 'f'.code.toByte() && buf[5] == 't'.code.toByte() && buf[6] == 'y'.code.toByte() && buf[7] == 'p'.code.toByte()
                 when {
                     ct.contains("mpegurl") || headText.startsWith("#EXTM3U") -> true to "mp4"
                     ct.contains("matroska") || ct.contains("webm") || disp.contains(".mkv") || isEbmlMkv -> false to "mkv"
-                    ct.contains("video/") || ct.contains("octet-stream") -> false to "mp4"
+                    isFtypMp4 || disp.contains(".mp4") -> false to "mp4"
+                    ct.contains("video/") || ct.contains("octet-stream") -> false to if (hintLower == "mkv") "mkv" else "mp4"
                     else -> null
                 }
             }
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            if (isCancelled()) throw CancellationException("Download cancelled")
+            null
+        }
 
         if (peeked != null) return peeked
 
         val low = url.lowercase()
-        val isLikelyBinary = low.contains("googleusercontent") || low.contains("r2.dev") ||
+        val isExplicitDirectFmt = hintLower in setOf("mkv", "mp4", "webm")
+        val isLikelyBinary = isExplicitDirectFmt ||
+            low.contains("googleusercontent") || low.contains("r2.dev") ||
             low.contains("r2.cloudflarestorage") || low.contains("pixeldrain") ||
-            low.contains("hakunaymatata") || low.contains("aoneroom")
-        return if (isLikelyBinary) (false to if (low.contains(".mkv")) "mkv" else "mp4") else (true to "mp4")
+            low.contains("hakunaymatata") || low.contains("aoneroom") ||
+            low.contains("workers.dev") || low.contains("hubcloud") ||
+            low.contains("fsl") || low.contains("gpdl") ||
+            low.contains("busycdn") || low.contains("instadl") ||
+            low.contains("gofile") || low.contains("cloudpaglu")
+        return if (isLikelyBinary) (false to if (low.contains(".mkv") || hintLower == "mkv") "mkv" else "mp4") else (true to "mp4")
     }
 
     private fun resolveUrl(baseUrl: String, relativeUrl: String): String {

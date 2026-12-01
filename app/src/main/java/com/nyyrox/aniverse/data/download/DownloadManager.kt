@@ -16,20 +16,26 @@ import com.nyyrox.aniverse.data.manga.MangaRepository
 import com.nyyrox.aniverse.data.novel.INovelSourceRepository
 import com.nyyrox.aniverse.data.novel.NovelChapter
 import com.nyyrox.aniverse.data.novel.NovelChapterContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -38,6 +44,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import android.net.Uri
 
 class DownloadManager(private val context: Context) {
@@ -65,14 +72,34 @@ class DownloadManager(private val context: Context) {
 
         internal fun matchBestStreamForQuality(
             streams: List<com.nyyrox.aniverse.data.movie.MovieStream>,
-            requestedQuality: String
+            requestedQuality: String,
+            expectsMultiAudio: Boolean = false
         ): com.nyyrox.aniverse.data.movie.MovieStream? {
             if (streams.isEmpty()) return null
             val qTrim = requestedQuality.trim()
-            if (qTrim.isBlank() || qTrim.equals("Auto HD", ignoreCase = true) || qTrim.equals("Auto", ignoreCase = true)) {
-                return streams.maxByOrNull { it.resolutionNum ?: 0 } ?: streams.firstOrNull()
+            fun multiAudioBonus(s: com.nyyrox.aniverse.data.movie.MovieStream): Int {
+                val hay = "${s.quality} ${s.downloadFileName.orEmpty()} ${s.streamUrl}".lowercase()
+                var b = 0
+                if (hay.contains("multi")) b += 60
+                if (hay.contains("dual")) b += 35
+                if (s.format.equals("mkv", ignoreCase = true)) b += 15
+                if (hay.contains("hindi") && hay.contains("english")) b += 25
+                return b
             }
-            streams.firstOrNull { it.quality.trim().equals(qTrim, ignoreCase = true) }?.let { return it }
+            if (qTrim.isBlank() || qTrim.equals("Auto HD", ignoreCase = true) || qTrim.equals("Auto", ignoreCase = true)) {
+                return streams.maxWithOrNull(
+                    compareBy<com.nyyrox.aniverse.data.movie.MovieStream> { it.resolutionNum ?: 0 }
+                        .thenBy { if (expectsMultiAudio) multiAudioBonus(it) else 0 }
+                ) ?: streams.firstOrNull()
+            }
+            val exactMatches = streams.filter { it.quality.trim().equals(qTrim, ignoreCase = true) }
+            if (exactMatches.isNotEmpty()) {
+                return if (expectsMultiAudio && exactMatches.size > 1) {
+                    exactMatches.maxByOrNull { multiAudioBonus(it) }
+                } else {
+                    exactMatches.first()
+                }
+            }
 
             val nthMatch = Regex("""^(.*?)\s+#(\d+)$""").find(qTrim)
             val baseQuery = nthMatch?.groupValues?.getOrNull(1)?.trim().orEmpty().ifBlank { qTrim }
@@ -93,12 +120,12 @@ class DownloadManager(private val context: Context) {
             }
             val reqTokens = baseQuery.lowercase()
                 .split(Regex("""[^a-z0-9.+]+"""))
-                .filter { it.length >= 2 && it !in setOf("mkv", "mp4", "hls", "auto", "hd") }
+                .filter { it.length >= 2 && it !in setOf("mp4", "hls", "auto", "hd") }
                 .toSet()
 
             val scored = streams.map { s ->
                 var score = 0
-                val sLow = (s.quality + " " + s.downloadFileName.orEmpty() + " " + s.sizeLabel.orEmpty()).lowercase()
+                val sLow = (s.quality + " " + s.downloadFileName.orEmpty() + " " + s.sizeLabel.orEmpty() + " " + s.format).lowercase()
                 val sRes = s.resolutionNum ?: when {
                     sLow.contains("2160") || sLow.contains("4k") -> 2160
                     sLow.contains("1440") || sLow.contains("2k") -> 1440
@@ -113,7 +140,10 @@ class DownloadManager(private val context: Context) {
                     else score -= kotlin.math.abs(sRes - reqRes) / 10
                 }
                 reqTokens.forEach { tok ->
-                    if (sLow.contains(tok)) score += 25
+                    if (sLow.contains(tok)) score += 30
+                }
+                if (expectsMultiAudio) {
+                    score += multiAudioBonus(s)
                 }
                 s to score
             }.sortedByDescending { it.second }
@@ -185,7 +215,15 @@ class DownloadManager(private val context: Context) {
         }
         return@withContext null
     }
-    private val animeCancellationTokens = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
+    private data class TaskControl(
+        val stopToken: AtomicBoolean = AtomicBoolean(false),
+        val isHardCancel: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var job: Job? = null
+    )
+
+    private fun controlKey(type: DownloadType, taskKey: String): String = "${type.name}:$taskKey"
+
+    private val taskControls = ConcurrentHashMap<String, TaskControl>()
     // Folder the user picked for this exact download (kept across Retry, dropped on cancel/success)
     private val exportTargets = ConcurrentHashMap<String, Uri>()
 
@@ -243,8 +281,6 @@ class DownloadManager(private val context: Context) {
 
     private val _movieTasks = MutableStateFlow<Map<String, MovieDownloadTask>>(emptyMap())
     val movieTasks: StateFlow<Map<String, MovieDownloadTask>> = _movieTasks.asStateFlow()
-
-    private val movieCancellationTokens = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
 
     private val _animeTasks = MutableStateFlow<Map<String, AnimeDownloadTask>>(emptyMap())
     val animeTasks: StateFlow<Map<String, AnimeDownloadTask>> = _animeTasks.asStateFlow()
@@ -342,53 +378,210 @@ class DownloadManager(private val context: Context) {
         list
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    fun cancelTask(type: DownloadType, itemId: String, chapterId: String) {
-        val taskKey = "$itemId:$chapterId"
-        when (type) {
-            DownloadType.ANIME -> {
-                animeCancellationTokens[taskKey]?.set(true)
-                animeCancellationTokens.remove(taskKey)
-                exportTargets.remove(taskKey)
-                _animeTasks.value = _animeTasks.value - taskKey
-                persistQueueState()
-                DownloadNotificationHelper.cancelNotification(context, taskKey)
-            }
-            DownloadType.NOVEL -> {
-                _novelTasks.value = _novelTasks.value - taskKey
-            }
-            DownloadType.MANGA -> {
-                _mangaTasks.value = _mangaTasks.value - taskKey
-            }
-            DownloadType.MOVIE -> {
-                movieCancellationTokens[taskKey]?.set(true)
-                movieCancellationTokens.remove(taskKey)
-                _movieTasks.value = _movieTasks.value - taskKey
-                persistQueueState()
-                DownloadNotificationHelper.cancelNotification(context, taskKey)
+    private fun isAnimeEpisodeDirFinalized(epDir: File): Boolean {
+        if (!epDir.exists() || !epDir.isDirectory) return false
+        val hasMeta = File(epDir, "meta.json").let { it.exists() && it.length() > 0L }
+        val hasVideo = File(epDir, "playlist.m3u8").let { it.exists() && it.length() > 0L } ||
+            File(epDir, "video.mp4").let { it.exists() && it.length() > 1024L } ||
+            File(epDir, "video.mkv").let { it.exists() && it.length() > 1024L } ||
+            File(epDir, "video.webm").let { it.exists() && it.length() > 1024L } ||
+            File(epDir, "video.ts").let { it.exists() && it.length() > 1024L }
+        return hasMeta && hasVideo
+    }
+
+    private fun isMovieTargetDirFinalized(targetDir: File): Boolean {
+        if (!targetDir.exists() || !targetDir.isDirectory) return false
+        val hasMeta = File(targetDir, "meta.json").let { it.exists() && it.length() > 0L }
+        return hasMeta && resolveOfflineMovieMedia(targetDir) != null
+    }
+
+    private fun cleanupIncompleteAnimeEpisode(animeId: Int, episode: Int) {
+        runCatching {
+            for (baseDir in allAnimeDirs) {
+                val epDir = File(baseDir, "$animeId/$episode")
+                if (epDir.exists() && !isAnimeEpisodeDirFinalized(epDir)) {
+                    epDir.deleteRecursively()
+                }
+                val animeDir = File(baseDir, animeId.toString())
+                if (animeDir.exists()) {
+                    val hasAnyFinalizedEp = animeDir.listFiles { f ->
+                        f.isDirectory && f.name.toIntOrNull() != null && isAnimeEpisodeDirFinalized(f)
+                    }?.isNotEmpty() == true
+                    if (!hasAnyFinalizedEp) {
+                        animeDir.deleteRecursively()
+                    }
+                }
             }
         }
     }
 
+    private fun cleanupIncompleteMovieTarget(movieId: Int, chapterId: String) {
+        runCatching {
+            val movieFolder = File(baseMovieDir, movieId.toString())
+            if (!movieFolder.exists()) return
+            val targetFolders = if (chapterId == "movie") {
+                listOf(File(movieFolder, "item"))
+            } else {
+                listOf(File(movieFolder, chapterId))
+            }
+            targetFolders.forEach { dir ->
+                if (dir.exists() && !isMovieTargetDirFinalized(dir)) {
+                    dir.deleteRecursively()
+                }
+            }
+            val hasRemainingMedia = movieFolder.listFiles { f ->
+                f.isDirectory && isMovieTargetDirFinalized(f)
+            }?.isNotEmpty() == true
+            if (!hasRemainingMedia && resolveOfflineMovieMedia(movieFolder) == null) {
+                movieFolder.deleteRecursively()
+            }
+        }
+    }
+
+    private fun cleanupIncompleteMangaChapter(mangaId: String, chapterId: String) {
+        runCatching {
+            val cleanManga = MangaRepository.cleanWeebId(mangaId)
+            val cleanCh = MangaRepository.cleanChapterId(chapterId)
+            listOf(
+                File(baseMangaDir, "$cleanManga/$cleanCh"),
+                File(baseMangaDir, "$mangaId/$chapterId")
+            ).forEach { dir ->
+                if (dir.exists() && !File(dir, "meta.json").exists()) {
+                    dir.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    private fun cleanupAllIncompleteDownloads() {
+        runCatching {
+            for (baseDir in allAnimeDirs) {
+                baseDir.listFiles { f -> f.isDirectory }?.forEach { animeDir ->
+                    val epDirs = animeDir.listFiles { f -> f.isDirectory && f.name.toIntOrNull() != null }.orEmpty()
+                    epDirs.forEach { epDir ->
+                        if (!isAnimeEpisodeDirFinalized(epDir)) epDir.deleteRecursively()
+                    }
+                    val anyFinal = animeDir.listFiles { f -> f.isDirectory && isAnimeEpisodeDirFinalized(f) }?.isNotEmpty() == true
+                    if (!anyFinal) animeDir.deleteRecursively()
+                }
+            }
+            baseMovieDir.listFiles { f -> f.isDirectory }?.forEach { movieDir ->
+                val subDirs = movieDir.listFiles { f -> f.isDirectory }.orEmpty()
+                subDirs.forEach { dir ->
+                    if (!isMovieTargetDirFinalized(dir)) dir.deleteRecursively()
+                }
+                val anyFinal = movieDir.listFiles { f -> f.isDirectory && isMovieTargetDirFinalized(f) }?.isNotEmpty() == true
+                if (!anyFinal && resolveOfflineMovieMedia(movieDir) == null) movieDir.deleteRecursively()
+            }
+            baseMangaDir.listFiles { f -> f.isDirectory }?.forEach { mDir ->
+                mDir.listFiles { f -> f.isDirectory }?.forEach { chDir ->
+                    if (!File(chDir, "meta.json").exists()) chDir.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    private fun updateDownloadForegroundServiceState() {
+        val active = tasks.value.filter {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.PAUSED
+        }
+        if (active.isEmpty()) {
+            ZenkaiDownloadService.stop(context)
+        } else {
+            DownloadNotificationHelper.updateUnifiedForegroundNotification(context, active)
+        }
+    }
+
+    fun cancelTask(type: DownloadType, itemId: String, chapterId: String) {
+        val taskKey = "$itemId:$chapterId"
+        val ctrlKey = controlKey(type, taskKey)
+        val prevCtrl = taskControls.remove(ctrlKey)
+        prevCtrl?.isHardCancel?.set(true)
+        prevCtrl?.stopToken?.set(true)
+        val prevJob = prevCtrl?.job
+        prevJob?.cancel(CancellationException("Cancelled by user"))
+
+        when (type) {
+            DownloadType.ANIME -> {
+                exportTargets.remove(taskKey)
+                _animeTasks.value = _animeTasks.value - taskKey
+                persistQueueState()
+                DownloadNotificationHelper.cancelNotification(context, taskKey)
+                val animeIdInt = itemId.toIntOrNull()
+                val epInt = chapterId.toIntOrNull()
+                scope.launch(Dispatchers.IO) {
+                    withTimeoutOrNull(2500L) { runCatching { prevJob?.cancelAndJoin() } }
+                    if (animeIdInt != null && epInt != null) {
+                        cleanupIncompleteAnimeEpisode(animeIdInt, epInt)
+                    }
+                }
+            }
+            DownloadType.NOVEL -> {
+                _novelTasks.value = _novelTasks.value - taskKey
+                DownloadNotificationHelper.cancelNotification(context, taskKey)
+                scope.launch(Dispatchers.IO) {
+                    withTimeoutOrNull(1500L) { runCatching { prevJob?.cancelAndJoin() } }
+                }
+            }
+            DownloadType.MANGA -> {
+                _mangaTasks.value = _mangaTasks.value - taskKey
+                DownloadNotificationHelper.cancelNotification(context, taskKey)
+                scope.launch(Dispatchers.IO) {
+                    withTimeoutOrNull(2000L) { runCatching { prevJob?.cancelAndJoin() } }
+                    cleanupIncompleteMangaChapter(itemId, chapterId)
+                }
+            }
+            DownloadType.MOVIE -> {
+                exportTargets.remove(taskKey)
+                _movieTasks.value = _movieTasks.value - taskKey
+                persistQueueState()
+                DownloadNotificationHelper.cancelNotification(context, taskKey)
+                val movieIdInt = itemId.toIntOrNull()
+                scope.launch(Dispatchers.IO) {
+                    withTimeoutOrNull(2500L) { runCatching { prevJob?.cancelAndJoin() } }
+                    if (movieIdInt != null) {
+                        cleanupIncompleteMovieTarget(movieIdInt, chapterId)
+                    }
+                }
+            }
+        }
+        updateDownloadForegroundServiceState()
+    }
+
     fun cancelAll() {
-        animeCancellationTokens.forEach { (_, token) -> token.set(true) }
-        animeCancellationTokens.clear()
+        val jobsToStop = mutableListOf<Job>()
+        taskControls.entries.toList().forEach { (key, ctrl) ->
+            ctrl.isHardCancel.set(true)
+            ctrl.stopToken.set(true)
+            ctrl.job?.let { jobsToStop.add(it) }
+            taskControls.remove(key)
+        }
+        jobsToStop.forEach { it.cancel(CancellationException("All downloads cancelled")) }
         exportTargets.clear()
         _animeTasks.value = emptyMap()
         _novelTasks.value = emptyMap()
         _mangaTasks.value = emptyMap()
-        movieCancellationTokens.forEach { (_, token) -> token.set(true) }
-        movieCancellationTokens.clear()
         _movieTasks.value = emptyMap()
         persistQueueState()
         ZenkaiDownloadService.stop(context)
+        scope.launch(Dispatchers.IO) {
+            withTimeoutOrNull(3000L) {
+                jobsToStop.forEach { runCatching { it.cancelAndJoin() } }
+            }
+            cleanupAllIncompleteDownloads()
+        }
     }
 
     fun pauseTask(type: DownloadType, itemId: String, chapterId: String) {
         val taskKey = "$itemId:$chapterId"
+        val ctrlKey = controlKey(type, taskKey)
+        taskControls[ctrlKey]?.let { ctrl ->
+            ctrl.isHardCancel.set(false)
+            ctrl.stopToken.set(true)
+            ctrl.job?.cancel(CancellationException("Paused by user"))
+        }
         when (type) {
             DownloadType.ANIME -> {
-                animeCancellationTokens[taskKey]?.set(true)
-                animeCancellationTokens.remove(taskKey)
                 val current = _animeTasks.value[taskKey] ?: return
                 _animeTasks.value = _animeTasks.value + (taskKey to current.copy(
                     status = DownloadStatus.PAUSED,
@@ -409,8 +602,6 @@ class DownloadManager(private val context: Context) {
                 ))
             }
             DownloadType.MOVIE -> {
-                movieCancellationTokens[taskKey]?.set(true)
-                movieCancellationTokens.remove(taskKey)
                 val current = _movieTasks.value[taskKey] ?: return
                 _movieTasks.value = _movieTasks.value + (taskKey to current.copy(
                     status = DownloadStatus.PAUSED,
@@ -419,10 +610,7 @@ class DownloadManager(private val context: Context) {
                 persistQueueState()
             }
         }
-        val active = tasks.value.filter {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.PAUSED
-        }
-        DownloadNotificationHelper.updateUnifiedForegroundNotification(context, active)
+        updateDownloadForegroundServiceState()
     }
 
     fun resumeTask(type: DownloadType, itemId: String, chapterId: String) {
@@ -437,10 +625,21 @@ class DownloadManager(private val context: Context) {
                     cover = current.animeCover,
                     banner = current.animeCover
                 )
+                val targetProvider = current.providerId.takeIf { it.isNotBlank() }?.let { pid ->
+                    com.nyyrox.aniverse.data.ALL_PROVIDERS.find { it.id == pid }
+                        ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.createProviderForDirectKey(pid, current.audio)
+                        ?: Provider(
+                            id = pid,
+                            name = current.providerName.ifBlank { "Direct HD" },
+                            pattern = "",
+                            serverBadge = "Direct HD",
+                            isDirectStream = true
+                        )
+                }
                 downloadAnimeEpisode(
                     anime = anime,
                     episode = ep,
-                    provider = null,
+                    provider = targetProvider,
                     episodeTitle = current.episodeTitle,
                     quality = current.quality,
                     audio = current.audio,
@@ -482,7 +681,6 @@ class DownloadManager(private val context: Context) {
             }
             DownloadType.MOVIE -> {
                 val current = _movieTasks.value[taskKey] ?: return
-                _movieTasks.value = _movieTasks.value - taskKey
                 downloadMovie(
                     id = current.movieId,
                     title = current.title,
@@ -499,7 +697,15 @@ class DownloadManager(private val context: Context) {
                     selectedSubtitleLanguages = current.subtitleLanguages,
                     serverId = current.serverId,
                     imdbId = current.imdbId,
-                    exportTo = current.exportTreeUri?.let { Uri.parse(it) }
+                    exportTo = current.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
+                    selectionHint = DownloadStreamSelectionHint(
+                        season = current.season,
+                        episode = current.episode,
+                        streamUrl = current.preferredStreamUrl,
+                        headers = current.preferredStreamHeaders,
+                        format = current.preferredFormat,
+                        expectsMultiAudio = current.expectsMultiAudio
+                    )
                 )
             }
         }
@@ -587,7 +793,15 @@ class DownloadManager(private val context: Context) {
                     selectedSubtitleLanguages = existing.subtitleLanguages,
                     serverId = existing.serverId,
                     imdbId = existing.imdbId,
-                    exportTo = existing.exportTreeUri?.let { Uri.parse(it) }
+                    exportTo = existing.exportTreeUri?.let { Uri.parse(it) },
+                    selectionHint = DownloadStreamSelectionHint(
+                        season = existing.season,
+                        episode = existing.episode,
+                        streamUrl = existing.preferredStreamUrl,
+                        headers = existing.preferredStreamHeaders,
+                        format = existing.preferredFormat,
+                        expectsMultiAudio = existing.expectsMultiAudio
+                    )
                 )
             }
         }
@@ -667,6 +881,10 @@ class DownloadManager(private val context: Context) {
                             put("progress", t.progress.toDouble())
                             put("status", t.status.name)
                             put("error", t.error.orEmpty())
+                            put("preferredStreamUrl", t.preferredStreamUrl.orEmpty())
+                            put("preferredFormat", t.preferredFormat.orEmpty())
+                            put("expectsMultiAudio", t.expectsMultiAudio)
+                            put("preferredStreamHeaders", JSONObject(t.preferredStreamHeaders))
                         })
                     }
                 root.put("movies", mvArr)
@@ -741,7 +959,13 @@ class DownloadManager(private val context: Context) {
                         progress = o.optDouble("progress", 0.0).toFloat(),
                         speedFormatted = if (restoredStatus == DownloadStatus.PAUSED) "Paused" else "",
                         status = restoredStatus,
-                        error = o.optString("error").takeIf { it.isNotBlank() }
+                        error = o.optString("error").takeIf { it.isNotBlank() },
+                        preferredStreamUrl = o.optString("preferredStreamUrl").takeIf { it.isNotBlank() },
+                        preferredFormat = o.optString("preferredFormat").takeIf { it.isNotBlank() },
+                        expectsMultiAudio = o.optBoolean("expectsMultiAudio", false),
+                        preferredStreamHeaders = o.optJSONObject("preferredStreamHeaders")?.let { hj ->
+                            hj.keys().asSequence().associateWith { k -> hj.optString(k) }
+                        } ?: emptyMap()
                     )
                 }
             }
@@ -1030,22 +1254,14 @@ class DownloadManager(private val context: Context) {
         val isDub = targetAudio == "DUB"
         val isMulti = targetAudio == "MULTI"
 
-                // 1. Embed servers
-        val embedServers = when {
-            isDub -> com.nyyrox.aniverse.data.DUB_PROVIDERS.filter { it.isEmbedOnly }
-            isMulti -> com.nyyrox.aniverse.data.MULTI_PROVIDERS.filter { it.isEmbedOnly }
-            else -> com.nyyrox.aniverse.data.SUB_PROVIDERS.filter { it.isEmbedOnly }
-        }
-
-        // 2. Direct HD servers
+        // Direct HD servers only (pure iframe embed servers removed)
         val directServers = when {
             isDub -> com.nyyrox.aniverse.data.DUB_PROVIDERS.filter { it.isDirectStream }
             isMulti -> com.nyyrox.aniverse.data.MULTI_PROVIDERS.filter { it.isDirectStream }
             else -> com.nyyrox.aniverse.data.SUB_PROVIDERS.filter { it.isDirectStream }
         }
 
-        // Rule: First try direct HD servers, then embed servers via stream sniffer
-        val fullList = directServers + embedServers
+        val fullList = directServers
 
         if (selectedProvider != null && !selectedProvider.id.startsWith("auto-all")) {
             val prioritized = mutableListOf<Provider>()
@@ -1087,8 +1303,13 @@ class DownloadManager(private val context: Context) {
             return
         }
 
-        val cancelToken = java.util.concurrent.atomic.AtomicBoolean(false)
-        animeCancellationTokens[taskKey] = cancelToken
+        val ctrlKey = controlKey(DownloadType.ANIME, taskKey)
+        val previousCtrl = taskControls[ctrlKey]
+        previousCtrl?.stopToken?.set(true)
+        val previousJob = previousCtrl?.job
+        val ctrl = TaskControl()
+        taskControls[ctrlKey] = ctrl
+        val cancelToken = ctrl.stopToken
 
         val isDub = audio.startsWith("DUB", ignoreCase = true) || audio.equals("dub", ignoreCase = true)
         val audioMode = if (isDub) "dub" else "sub"
@@ -1096,6 +1317,7 @@ class DownloadManager(private val context: Context) {
             ?: DirectStreamResolver.getDefaultDirectProviders(audioMode).firstOrNull()
             ?: Provider("auto-direct", "Best Server", "", "HD", isDirectStream = true)
 
+        val previousProgress = existingTask?.takeIf { it.status == DownloadStatus.PAUSED }
         val initialTask = AnimeDownloadTask(
             animeId = anime.id,
             animeTitle = anime.title,
@@ -1109,8 +1331,12 @@ class DownloadManager(private val context: Context) {
             subtitleLanguages = selectedSubtitleLanguages,
             exportTreeUri = exportTo?.toString(),
             status = DownloadStatus.QUEUED,
-            speedFormatted = "Queued...",
-            progress = 0f
+            speedFormatted = if (previousProgress != null) "Resuming..." else "Queued...",
+            progress = previousProgress?.progress ?: 0f,
+            downloadedBytes = previousProgress?.downloadedBytes ?: 0L,
+            totalBytes = previousProgress?.totalBytes ?: 0L,
+            downloadedSegments = previousProgress?.downloadedSegments ?: 0,
+            totalSegments = previousProgress?.totalSegments ?: 0
         )
         _animeTasks.value = _animeTasks.value + (taskKey to initialTask)
         persistQueueState()
@@ -1119,9 +1345,17 @@ class DownloadManager(private val context: Context) {
 
         // Any error outside the retry loop (storage, resolver, etc.) marks the task FAILED instead of crashing
         val failHandler = CoroutineExceptionHandler { _, e ->
+            if (e is CancellationException || ctrl.isHardCancel.get() || ctrl.stopToken.get()) {
+                if (ctrl.isHardCancel.get()) {
+                    taskControls.remove(ctrlKey, ctrl)
+                    _animeTasks.value = _animeTasks.value - taskKey
+                    cleanupIncompleteAnimeEpisode(anime.id, episode)
+                }
+                return@CoroutineExceptionHandler
+            }
             Log.e("DownloadManager", "Anime download failed: ${e.message}", e)
-            animeCancellationTokens.remove(taskKey)
-            val failed = initialTask.copy(
+            taskControls.remove(ctrlKey, ctrl)
+            val failed = (_animeTasks.value[taskKey] ?: initialTask).copy(
                 status = DownloadStatus.FAILED,
                 error = "Download failed: ${e.message ?: "Storage error"}. Tap Retry."
             )
@@ -1130,20 +1364,30 @@ class DownloadManager(private val context: Context) {
             try { DownloadNotificationHelper.showFailedNotification(context, failed, e.message ?: "Error") } catch (_: Exception) {}
         }
 
-        scope.launch(failHandler) {
-            if (cancelToken.get()) {
+        ctrl.job = scope.launch(failHandler) {
+            if (previousJob != null) {
+                withTimeoutOrNull(3000L) { runCatching { previousJob.cancelAndJoin() } }
+            }
+            if (cancelToken.get() || !isActive) {
+                if (ctrl.isHardCancel.get()) {
+                    _animeTasks.value = _animeTasks.value - taskKey
+                    cleanupIncompleteAnimeEpisode(anime.id, episode)
+                }
                 DownloadNotificationHelper.cancelNotification(context, taskKey)
                 return@launch
             }
             getDownloadSemaphore().withPermit {
-                if (cancelToken.get()) {
+                if (cancelToken.get() || !isActive) {
+                    if (ctrl.isHardCancel.get()) {
+                        _animeTasks.value = _animeTasks.value - taskKey
+                        cleanupIncompleteAnimeEpisode(anime.id, episode)
+                    }
                     DownloadNotificationHelper.cancelNotification(context, taskKey)
                     return@withPermit
                 }
 
                 val isMulti = audio.contains("MULTI", ignoreCase = true) ||
-                    audio.contains("ALL_AUDIO", ignoreCase = true) ||
-                    audio.contains("HLS_AUDIO::", ignoreCase = true)
+                    audio.contains("ALL_AUDIO", ignoreCase = true)
                 var activeProvider = effectiveProvider
                 val maxAttempts = 5
                 var attempt = 0
@@ -1365,12 +1609,14 @@ class DownloadManager(private val context: Context) {
                             }
                         }
 
-                        _animeTasks.value = _animeTasks.value + (taskKey to initialTask.copy(
-                            providerId = activeProvider.id,
-                            providerName = activeProvider.name,
-                            speedFormatted = if (attempt > 1) "Resuming from ${activeProvider.name}..." else "Downloading from ${activeProvider.name}...",
-                            status = DownloadStatus.DOWNLOADING
-                        ))
+                        if (!cancelToken.get()) {
+                            _animeTasks.value = _animeTasks.value + (taskKey to (_animeTasks.value[taskKey] ?: initialTask).copy(
+                                providerId = activeProvider.id,
+                                providerName = activeProvider.name,
+                                speedFormatted = if (attempt > 1) "Resuming from ${activeProvider.name}..." else "Downloading from ${activeProvider.name}...",
+                                status = DownloadStatus.DOWNLOADING
+                            ))
+                        }
 
                         val finalFile = animeDownloader.downloadStream(
                             streamUrl = streamUrl,
@@ -1379,9 +1625,12 @@ class DownloadManager(private val context: Context) {
                             preferredQuality = quality,
                             preferredAudio = audio,
                             directThreadCount = DownloadPreferences.getDirectThreadCount(context),
-                            isCancelled = { cancelToken.get() },
+                            isCancelled = { cancelToken.get() || ctrl.isHardCancel.get() },
                             onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
-                                val currentTask = initialTask.copy(
+                                if (cancelToken.get() || ctrl.isHardCancel.get()) return@downloadStream
+                                val baseTask = _animeTasks.value[taskKey] ?: return@downloadStream
+                                if (baseTask.status == DownloadStatus.PAUSED) return@downloadStream
+                                val currentTask = baseTask.copy(
                                     providerId = activeProvider.id,
                                     providerName = activeProvider.name,
                                     progress = prog,
@@ -1491,7 +1740,7 @@ class DownloadManager(private val context: Context) {
                         }
                     }
                     exportTargets.remove(taskKey)
-                    animeCancellationTokens.remove(taskKey)
+                    taskControls.remove(ctrlKey, ctrl)
                     val completedTask = initialTask.copy(
                         providerId = activeProvider.id,
                         providerName = activeProvider.name,
@@ -1506,8 +1755,21 @@ class DownloadManager(private val context: Context) {
                     downloadSucceeded = true
                     break
                 } catch (e: kotlinx.coroutines.CancellationException) {
+                    if (ctrl.isHardCancel.get()) {
+                        taskControls.remove(ctrlKey, ctrl)
+                        _animeTasks.value = _animeTasks.value - taskKey
+                        cleanupIncompleteAnimeEpisode(anime.id, episode)
+                    }
                     throw e
                 } catch (e: Exception) {
+                    if (cancelToken.get() || ctrl.isHardCancel.get() || !currentCoroutineContext().isActive) {
+                        if (ctrl.isHardCancel.get()) {
+                            taskControls.remove(ctrlKey, ctrl)
+                            _animeTasks.value = _animeTasks.value - taskKey
+                            cleanupIncompleteAnimeEpisode(anime.id, episode)
+                        }
+                        throw CancellationException("Download stopped")
+                    }
                     Log.w("DownloadManager", "${activeProvider.name} download attempt $attempt failed: ${e.message}")
                     lastFailureReason = "${activeProvider.name}: ${e.message ?: "Failed"}"
                     if (attempt < maxAttempts) {
@@ -1517,10 +1779,14 @@ class DownloadManager(private val context: Context) {
                 }
             }
 
-            if (!downloadSucceeded && !cancelToken.get()) {
-                animeCancellationTokens.remove(taskKey)
+            if (ctrl.isHardCancel.get()) {
+                taskControls.remove(ctrlKey, ctrl)
+                _animeTasks.value = _animeTasks.value - taskKey
+                cleanupIncompleteAnimeEpisode(anime.id, episode)
+            } else if (!downloadSucceeded && !cancelToken.get()) {
+                taskControls.remove(ctrlKey, ctrl)
                 val userErrorMessage = "Download stopped on ${activeProvider.name} ($lastFailureReason). Tap Retry to resume."
-                val failedTask = initialTask.copy(
+                val failedTask = (_animeTasks.value[taskKey] ?: initialTask).copy(
                     providerId = activeProvider.id,
                     providerName = activeProvider.name,
                     status = DownloadStatus.FAILED,
@@ -1583,8 +1849,12 @@ class DownloadManager(private val context: Context) {
         val taskKey = "${anime.id}:$episode"
         val existingTask = _animeTasks.value[taskKey]
 
-        animeCancellationTokens[taskKey]?.set(true)
-        animeCancellationTokens.remove(taskKey)
+        val ctrlKey = controlKey(DownloadType.ANIME, taskKey)
+        taskControls[ctrlKey]?.let { prev ->
+            prev.isHardCancel.set(false)
+            prev.stopToken.set(true)
+            prev.job?.cancel(CancellationException("Retrying download"))
+        }
         _animeTasks.value = _animeTasks.value - taskKey
 
         val targetProvider = provider ?: if (existingTask != null && !existingTask.providerId.isNullOrBlank()) {
@@ -1914,6 +2184,13 @@ class DownloadManager(private val context: Context) {
         val taskKey = "$novelSlug:${chapter.slug}"
         if (isNovelChapterDownloaded(novelSlug, chapter.slug)) return
 
+        val ctrlKey = controlKey(DownloadType.NOVEL, taskKey)
+        val prevCtrl = taskControls[ctrlKey]
+        prevCtrl?.stopToken?.set(true)
+        val prevJob = prevCtrl?.job
+        val ctrl = TaskControl()
+        taskControls[ctrlKey] = ctrl
+
         val initialTask = NovelDownloadTask(
             novelSlug = novelSlug,
             novelTitle = novelTitle,
@@ -1928,9 +2205,14 @@ class DownloadManager(private val context: Context) {
         _novelTasks.value = _novelTasks.value + (taskKey to initialTask)
         ZenkaiDownloadService.start(context)
 
-        scope.launch {
+        ctrl.job = scope.launch {
+            if (prevJob != null) {
+                withTimeoutOrNull(1500L) { runCatching { prevJob.cancelAndJoin() } }
+            }
             try {
+                if (ctrl.stopToken.get() || !isActive) return@launch
                 val content = repo.getChapterContent(novelSlug, chapter.slug)
+                if (ctrl.stopToken.get() || !isActive) return@launch
                 if (content == null || content.paragraphs.isEmpty()) {
                     throw IllegalStateException("Empty chapter content")
                 }
@@ -1964,9 +2246,20 @@ class DownloadManager(private val context: Context) {
                 }
                 chFile.writeText(chObj.toString())
 
+                taskControls.remove(ctrlKey, ctrl)
                 _novelTasks.value = _novelTasks.value + (taskKey to initialTask.copy(status = DownloadStatus.COMPLETED, progress = 1.0f))
                 refreshDownloadedLists()
+            } catch (ce: CancellationException) {
+                if (ctrl.isHardCancel.get()) {
+                    taskControls.remove(ctrlKey, ctrl)
+                    _novelTasks.value = _novelTasks.value - taskKey
+                }
             } catch (e: Exception) {
+                if (ctrl.stopToken.get() || ctrl.isHardCancel.get()) {
+                    if (ctrl.isHardCancel.get()) _novelTasks.value = _novelTasks.value - taskKey
+                    return@launch
+                }
+                taskControls.remove(ctrlKey, ctrl)
                 Log.e("DownloadManager", "Error downloading novel chapter $taskKey: ${e.message}")
                 _novelTasks.value = _novelTasks.value + (taskKey to initialTask.copy(status = DownloadStatus.FAILED, error = e.message))
             }
@@ -2166,6 +2459,13 @@ class DownloadManager(private val context: Context) {
         val taskKey = "$cleanManga:$cleanCh"
         if (isMangaChapterDownloaded(cleanManga, cleanCh)) return
 
+        val ctrlKey = controlKey(DownloadType.MANGA, taskKey)
+        val prevCtrl = taskControls[ctrlKey]
+        prevCtrl?.stopToken?.set(true)
+        val prevJob = prevCtrl?.job
+        val ctrl = TaskControl()
+        taskControls[ctrlKey] = ctrl
+
         val initialTask = MangaDownloadTask(
             mangaId = cleanManga,
             mangaTitle = mangaTitle,
@@ -2179,9 +2479,14 @@ class DownloadManager(private val context: Context) {
         _mangaTasks.value = _mangaTasks.value + (taskKey to initialTask)
         ZenkaiDownloadService.start(context)
 
-        scope.launch {
+        ctrl.job = scope.launch {
+            if (prevJob != null) {
+                withTimeoutOrNull(2000L) { runCatching { prevJob.cancelAndJoin() } }
+            }
             try {
+                if (ctrl.stopToken.get() || !isActive) throw CancellationException("Cancelled")
                 val pages = MangaRepository.getPages(cleanCh)
+                if (ctrl.stopToken.get() || !isActive) throw CancellationException("Cancelled")
                 if (pages.isEmpty()) {
                     throw IllegalStateException("No pages found for chapter")
                 }
@@ -2204,17 +2509,20 @@ class DownloadManager(private val context: Context) {
 
                 var downloadedCount = 0
                 for ((index, pageUrl) in pages.withIndex()) {
+                    if (ctrl.stopToken.get() || !isActive) throw CancellationException("Cancelled")
                     val pageFile = File(chFolder, "page_$index.jpg")
                     if (!pageFile.exists() || pageFile.length() == 0L) {
                         downloadFileWithRetry(pageUrl, pageFile)
                     }
                     downloadedCount++
-                    val progress = downloadedCount.toFloat() / pages.size
-                    _mangaTasks.value = _mangaTasks.value + (taskKey to initialTask.copy(
-                        totalPages = pages.size,
-                        downloadedPages = downloadedCount,
-                        progress = progress
-                    ))
+                    if (!ctrl.stopToken.get()) {
+                        val progress = downloadedCount.toFloat() / pages.size
+                        _mangaTasks.value = _mangaTasks.value + (taskKey to initialTask.copy(
+                            totalPages = pages.size,
+                            downloadedPages = downloadedCount,
+                            progress = progress
+                        ))
+                    }
                 }
 
                 // Save chapter meta.json
@@ -2227,6 +2535,7 @@ class DownloadManager(private val context: Context) {
                 }
                 chMeta.writeText(chMetaObj.toString())
 
+                taskControls.remove(ctrlKey, ctrl)
                 _mangaTasks.value = _mangaTasks.value + (taskKey to initialTask.copy(
                     totalPages = pages.size,
                     downloadedPages = pages.size,
@@ -2234,7 +2543,22 @@ class DownloadManager(private val context: Context) {
                     progress = 1.0f
                 ))
                 refreshDownloadedLists()
+            } catch (ce: CancellationException) {
+                if (ctrl.isHardCancel.get()) {
+                    taskControls.remove(ctrlKey, ctrl)
+                    _mangaTasks.value = _mangaTasks.value - taskKey
+                    cleanupIncompleteMangaChapter(cleanManga, cleanCh)
+                }
             } catch (e: Exception) {
+                if (ctrl.stopToken.get() || ctrl.isHardCancel.get()) {
+                    if (ctrl.isHardCancel.get()) {
+                        taskControls.remove(ctrlKey, ctrl)
+                        _mangaTasks.value = _mangaTasks.value - taskKey
+                        cleanupIncompleteMangaChapter(cleanManga, cleanCh)
+                    }
+                    return@launch
+                }
+                taskControls.remove(ctrlKey, ctrl)
                 Log.e("DownloadManager", "Error downloading manga chapter $taskKey: ${e.message}")
                 _mangaTasks.value = _mangaTasks.value + (taskKey to initialTask.copy(
                     status = DownloadStatus.FAILED,
@@ -2450,7 +2774,11 @@ class DownloadManager(private val context: Context) {
         runCatching {
             findLocalMovieVideoFile(targetFolder)?.delete()
             targetFolder.listFiles { f ->
-                f.isFile && (f.name.endsWith(".m3u8", ignoreCase = true) || f.name.endsWith(".tmp", ignoreCase = true))
+                f.isFile && (f.name.endsWith(".m3u8", ignoreCase = true) ||
+                    f.name.endsWith(".tmp", ignoreCase = true) ||
+                    f.name.endsWith(".tmp.meta.json", ignoreCase = true) ||
+                    f.name.endsWith(".tmp.chunks.json", ignoreCase = true) ||
+                    f.name.endsWith(".part", ignoreCase = true))
             }?.forEach { it.delete() }
             val segs = File(targetFolder, "segments")
             if (segs.exists()) segs.deleteRecursively()
@@ -2541,6 +2869,7 @@ class DownloadManager(private val context: Context) {
             var overview: String? = null
             var epTitle: String? = null
             var quality = "Auto HD"
+            var audioLabel: String? = null
             var metaJson: JSONObject? = null
             var downloadedAt = localFile?.lastModified() ?: metaFile.lastModified()
 
@@ -2558,6 +2887,7 @@ class DownloadManager(private val context: Context) {
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     epTitle = j.optString("title").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
+                    audioLabel = j.optString("audio").takeIf { it.isNotBlank() }
                     downloadedAt = j.optLong("downloadedAt", downloadedAt)
                 } catch (_: Exception) {}
             }
@@ -2578,7 +2908,8 @@ class DownloadManager(private val context: Context) {
                 sizeBytes = mediaSize,
                 downloadedAt = downloadedAt,
                 quality = quality,
-                subtitles = parsedSubtitles
+                subtitles = parsedSubtitles,
+                audio = audioLabel
             )
         }
         return null
@@ -2839,7 +3170,8 @@ class DownloadManager(private val context: Context) {
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
         imdbId: String? = null,
-        exportTo: Uri? = null
+        exportTo: Uri? = null,
+        selectionHint: DownloadStreamSelectionHint? = null
     ) {
         val taskKey = if (type == "tv") "$id:s${season}_e$episode" else "$id:movie"
         if (exportTo != null) exportTargets[taskKey] = exportTo
@@ -2858,8 +3190,27 @@ class DownloadManager(private val context: Context) {
             return
         }
 
-        val cancelToken = java.util.concurrent.atomic.AtomicBoolean(false)
-        movieCancellationTokens[taskKey] = cancelToken
+        val previousPaused = existing?.takeIf { it.status == DownloadStatus.PAUSED }
+        val matchesInspectedTarget = selectionHint != null &&
+            (!type.equals("tv", ignoreCase = true) || (selectionHint.season == season && selectionHint.episode == episode))
+        val exactPreferredUrl = (if (matchesInspectedTarget) selectionHint?.streamUrl else null)
+            ?.takeIf { it.startsWith("http") }
+            ?: previousPaused?.preferredStreamUrl?.takeIf { it.startsWith("http") }
+        val exactPreferredHeaders = (if (matchesInspectedTarget) selectionHint?.headers else null)
+            ?.takeIf { it.isNotEmpty() }
+            ?: previousPaused?.preferredStreamHeaders.orEmpty()
+        val expectsMultiAudio = selectionHint?.expectsMultiAudio == true ||
+            previousPaused?.expectsMultiAudio == true ||
+            dubId?.contains("MULTI", ignoreCase = true) == true ||
+            dubId.equals(DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN, ignoreCase = true)
+
+        val ctrlKey = controlKey(DownloadType.MOVIE, taskKey)
+        val previousCtrl = taskControls[ctrlKey]
+        previousCtrl?.stopToken?.set(true)
+        val previousJob = previousCtrl?.job
+        val ctrl = TaskControl()
+        taskControls[ctrlKey] = ctrl
+        val cancelToken = ctrl.stopToken
 
         val initialTask = MovieDownloadTask(
             movieId = id,
@@ -2882,17 +3233,33 @@ class DownloadManager(private val context: Context) {
             year = year,
             imdbId = imdbId,
             status = DownloadStatus.QUEUED,
-            speedFormatted = "Queued...",
-            progress = 0f
+            speedFormatted = if (previousPaused != null) "Resuming..." else "Queued...",
+            progress = previousPaused?.progress ?: 0f,
+            downloadedBytes = previousPaused?.downloadedBytes ?: 0L,
+            totalBytes = previousPaused?.totalBytes ?: 0L,
+            downloadedSegments = previousPaused?.downloadedSegments ?: 0,
+            totalSegments = previousPaused?.totalSegments ?: 0,
+            preferredStreamUrl = exactPreferredUrl,
+            preferredStreamHeaders = exactPreferredHeaders,
+            preferredFormat = selectionHint?.format ?: previousPaused?.preferredFormat,
+            expectsMultiAudio = expectsMultiAudio
         )
         _movieTasks.value = _movieTasks.value + (taskKey to initialTask)
         persistQueueState()
         ZenkaiDownloadService.start(context)
 
         val failHandler = CoroutineExceptionHandler { _, e ->
+            if (e is CancellationException || ctrl.isHardCancel.get() || ctrl.stopToken.get()) {
+                if (ctrl.isHardCancel.get()) {
+                    taskControls.remove(ctrlKey, ctrl)
+                    _movieTasks.value = _movieTasks.value - taskKey
+                    cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                }
+                return@CoroutineExceptionHandler
+            }
             Log.e("DownloadManager", "Movie download failed: ${e.message}", e)
-            movieCancellationTokens.remove(taskKey)
-            val failed = initialTask.copy(
+            taskControls.remove(ctrlKey, ctrl)
+            val failed = (_movieTasks.value[taskKey] ?: initialTask).copy(
                 status = DownloadStatus.FAILED,
                 error = "Download failed: ${e.message ?: "Error"}. Tap Retry."
             )
@@ -2900,19 +3267,36 @@ class DownloadManager(private val context: Context) {
             persistQueueState()
         }
 
-        scope.launch(failHandler) {
-            if (cancelToken.get()) return@launch
+        ctrl.job = scope.launch(failHandler) {
+            if (previousJob != null) {
+                withTimeoutOrNull(3000L) { runCatching { previousJob.cancelAndJoin() } }
+            }
+            if (cancelToken.get() || !isActive) {
+                if (ctrl.isHardCancel.get()) {
+                    _movieTasks.value = _movieTasks.value - taskKey
+                    cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                }
+                return@launch
+            }
             getDownloadSemaphore().withPermit {
-                if (cancelToken.get()) return@withPermit
+                if (cancelToken.get() || !isActive) {
+                    if (ctrl.isHardCancel.get()) {
+                        _movieTasks.value = _movieTasks.value - taskKey
+                        cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                    }
+                    return@withPermit
+                }
 
                 val movieFolder = File(baseMovieDir, id.toString())
                 val targetFolder = if (type == "tv") File(movieFolder, "s${season}_e$episode") else File(movieFolder, "item")
                 check(targetFolder.exists() || targetFolder.mkdirs()) { "Can't create download folder" }
 
-                _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
-                    speedFormatted = "Resolving stream from $serverId...",
-                    status = DownloadStatus.DOWNLOADING
-                ))
+                if (!cancelToken.get()) {
+                    _movieTasks.value = _movieTasks.value + (taskKey to (_movieTasks.value[taskKey] ?: initialTask).copy(
+                        speedFormatted = "Resolving stream from $serverId...",
+                        status = DownloadStatus.DOWNLOADING
+                    ))
+                }
 
                 // Cache poster/backdrop with URL normalization
                 val normPoster = normalizeTmdbImageUrl(poster, isBackdrop = false)
@@ -2934,9 +3318,16 @@ class DownloadManager(private val context: Context) {
                 mJson.put("type", type)
                 movieMeta.writeText(mJson.toString(2), Charsets.UTF_8)
 
+                if (cancelToken.get() || !isActive) throw CancellationException("Stopped")
+
                 val apiDubId = if (serverId.equals("moviebox", ignoreCase = true)) {
                     DownloadAudioInspector.stripHlsAudioTokenForMovieBox(dubId)
                 } else null
+
+                val hasPartialTempOnDisk = targetFolder.listFiles { f ->
+                    f.name.endsWith(".tmp") || f.name == "segments"
+                }?.isNotEmpty() == true
+
                 val streamRes = MovieRepository.fetchMovieStream(
                     id = id,
                     type = type,
@@ -2957,7 +3348,7 @@ class DownloadManager(private val context: Context) {
                 }
 
                 val validStreams = streamRes.streams.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
-                val primaryMatch = matchBestStreamForQuality(validStreams, quality)
+                val primaryMatch = matchBestStreamForQuality(validStreams, quality, expectsMultiAudio)
                 val reqResNum = primaryMatch?.resolutionNum
                 val candidateStreams = buildList {
                     if (primaryMatch != null) add(primaryMatch)
@@ -2971,7 +3362,7 @@ class DownloadManager(private val context: Context) {
 
                 val fallbackUrl = streamRes.downloadUrl?.takeIf { isValidDownloadUrl(it) }
                     ?: streamRes.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
-                val mirrorTargets = if (candidateStreams.isNotEmpty()) {
+                val fetchedMirrors = if (candidateStreams.isNotEmpty()) {
                     candidateStreams.mapNotNull { ms ->
                         val u = ms.downloadUrl?.takeIf { isValidDownloadUrl(it) }
                             ?: ms.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
@@ -2981,6 +3372,17 @@ class DownloadManager(private val context: Context) {
                     listOf(null to fallbackUrl)
                 } else {
                     emptyList()
+                }
+                val mirrorTargets = buildList {
+                    if (exactPreferredUrl != null && isValidDownloadUrl(exactPreferredUrl)) {
+                        val matchingMs = validStreams.firstOrNull {
+                            it.downloadUrl == exactPreferredUrl || it.streamUrl == exactPreferredUrl
+                        }
+                        add(matchingMs to exactPreferredUrl)
+                    }
+                    fetchedMirrors.forEach { pair ->
+                        if (none { it.second == pair.second }) add(pair)
+                    }
                 }
                 if (mirrorTargets.isEmpty()) {
                     throw IllegalStateException(streamRes.error ?: "Stream not available for download")
@@ -2992,23 +3394,13 @@ class DownloadManager(private val context: Context) {
                 var lastMirrorErr: Exception? = null
 
                 for ((mirrorIdx, pair) in mirrorTargets.withIndex()) {
-                    if (cancelToken.get()) throw kotlinx.coroutines.CancellationException("Cancelled")
+                    if (cancelToken.get() || !isActive) throw CancellationException("Cancelled")
                     val (matchedStream, targetUrl) = pair
-                    _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
-                        serverLabel = srvDisplay,
-                        speedFormatted = if (mirrorIdx == 0) "Downloading from $srvDisplay..." else "Mirror #${mirrorIdx + 1} ($srvDisplay)...",
-                        status = DownloadStatus.DOWNLOADING
-                    ))
-
-                    // Wipe partial file only when failing over to a DIFFERENT mirror URL
-                    if (mirrorIdx > 0) {
-                        targetFolder.listFiles { f -> f.name.endsWith(".tmp") || f.name.endsWith(".tmp.meta.json") || f.name.endsWith(".tmp.chunks.json") }
-                            ?.forEach { it.delete() }
-                    }
-
                     val isWebCdn = targetUrl.contains("bcdnxw") || targetUrl.contains("hakunaymatata.com/bt/")
                     val isNativeMb = (targetUrl.contains("hakunaymatata") || targetUrl.contains("aoneroom") || targetUrl.contains("febbox")) && !isWebCdn
-                    val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() } ?: streamRes.headers
+                    val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() }
+                        ?: exactPreferredHeaders.takeIf { it.isNotEmpty() && targetUrl == exactPreferredUrl }
+                        ?: streamRes.headers
                     val headers = mutableMapOf<String, String>()
                     if (isNativeMb) {
                         headers["User-Agent"] = "ExoPlayerLib/2.19.1"
@@ -3025,6 +3417,26 @@ class DownloadManager(private val context: Context) {
                         headers["Accept"] = "*/*"
                     }
 
+                    if (!cancelToken.get()) {
+                        val running = (_movieTasks.value[taskKey] ?: initialTask).copy(
+                            serverLabel = srvDisplay,
+                            speedFormatted = if (mirrorIdx == 0) "Downloading from $srvDisplay..." else "Mirror #${mirrorIdx + 1} ($srvDisplay)...",
+                            status = DownloadStatus.DOWNLOADING,
+                            preferredStreamUrl = targetUrl,
+                            preferredStreamHeaders = headers,
+                            preferredFormat = matchedStream?.format ?: initialTask.preferredFormat
+                        )
+                        _movieTasks.value = _movieTasks.value + (taskKey to running)
+                        persistQueueState()
+                    }
+
+                    // Wipe partial files ONLY when actively switching mirrors during a fresh failover — NEVER wipe paused/resumed mirror #0!
+                    if (mirrorIdx > 0 && !hasPartialTempOnDisk) {
+                        targetFolder.listFiles { f ->
+                            f.name.endsWith(".tmp") || f.name.endsWith(".tmp.meta.json") || f.name.endsWith(".tmp.chunks.json")
+                        }?.forEach { it.delete() }
+                    }
+
                     try {
                         downloadedFile = animeDownloader.downloadStream(
                             streamUrl = targetUrl,
@@ -3033,10 +3445,14 @@ class DownloadManager(private val context: Context) {
                             preferredQuality = quality,
                             preferredAudio = dubId,
                             directThreadCount = threadCount,
-                            isCancelled = { cancelToken.get() },
+                            formatHint = matchedStream?.format ?: initialTask.preferredFormat,
+                            isCancelled = { cancelToken.get() || ctrl.isHardCancel.get() },
                             onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
+                                if (cancelToken.get() || ctrl.isHardCancel.get()) return@downloadStream
+                                val baseTask = _movieTasks.value[taskKey] ?: return@downloadStream
+                                if (baseTask.status == DownloadStatus.PAUSED) return@downloadStream
                                 val safeProg = if (prog.isNaN() || !prog.isFinite()) 0f else prog.coerceIn(0f, 1f)
-                                val currentTask = initialTask.copy(
+                                val currentTask = baseTask.copy(
                                     serverLabel = srvDisplay,
                                     progress = safeProg,
                                     downloadedBytes = dlBytes,
@@ -3050,9 +3466,22 @@ class DownloadManager(private val context: Context) {
                             }
                         )
                         break
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                    } catch (ce: CancellationException) {
+                        if (ctrl.isHardCancel.get()) {
+                            taskControls.remove(ctrlKey, ctrl)
+                            _movieTasks.value = _movieTasks.value - taskKey
+                            cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                        }
                         throw ce
                     } catch (e: Exception) {
+                        if (cancelToken.get() || ctrl.isHardCancel.get() || !currentCoroutineContext().isActive) {
+                            if (ctrl.isHardCancel.get()) {
+                                taskControls.remove(ctrlKey, ctrl)
+                                _movieTasks.value = _movieTasks.value - taskKey
+                                cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                            }
+                            throw CancellationException("Stopped")
+                        }
                         lastMirrorErr = e
                         Log.w("DownloadManager", "Mirror ${mirrorIdx + 1}/${mirrorTargets.size} failed ($targetUrl): ${e.message}")
                     }
@@ -3165,8 +3594,8 @@ class DownloadManager(private val context: Context) {
                 }
                 exportTargets.remove(taskKey)
 
-                movieCancellationTokens.remove(taskKey)
-                _movieTasks.value = _movieTasks.value + (taskKey to initialTask.copy(
+                taskControls.remove(ctrlKey, ctrl)
+                _movieTasks.value = _movieTasks.value + (taskKey to (_movieTasks.value[taskKey] ?: initialTask).copy(
                     status = DownloadStatus.COMPLETED,
                     progress = 1f,
                     speedFormatted = "Complete",

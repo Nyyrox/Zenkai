@@ -59,13 +59,21 @@ data class AnimeSaltSeriesRelationship(
 }
 
 object AnimeSaltResolver {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client by lazy {
+        com.nyyrox.aniverse.player.ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     private const val BASE_URL = "https://animesalt.cx"
+    private val MIRROR_URLS = listOf(
+        "https://animesalt.cx",
+        "https://animesalt.ac",
+        "https://animesalt.ro",
+        "https://animesalt.cc"
+    )
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     // Cache of series relationships by anilistId
@@ -609,24 +617,27 @@ object AnimeSaltResolver {
         serversCache[slug]?.let { return@withContext it }
         val movieMode = isMovie || !slug.contains(Regex("""-\d+x\d+$"""))
         val baseMovieSlug = slug.replace(Regex("""-\d+x\d+$"""), "")
-        val candidateUrls = if (movieMode) {
+        val overrideBase = com.nyyrox.aniverse.data.config.ZenkaiPluginManager
+            .getEffectiveBaseUrl("animesalt")?.trimEnd('/')?.takeIf { it.startsWith("http") }
+        val mirrors = (listOfNotNull(overrideBase) + MIRROR_URLS).distinct()
+        val unpriv = slug.removePrefix("private-")
+        val candidatePaths = if (movieMode) {
             listOfNotNull(
-                "$BASE_URL/movies/$baseMovieSlug/",
-                "$BASE_URL/anime/$baseMovieSlug/",
-                if (!baseMovieSlug.endsWith("-the-movie") && !baseMovieSlug.endsWith("-movie")) "$BASE_URL/movies/$baseMovieSlug-the-movie/" else null,
-                if (!baseMovieSlug.endsWith("-the-movie") && !baseMovieSlug.endsWith("-movie")) "$BASE_URL/movies/$baseMovieSlug-movie/" else null,
-                if (baseMovieSlug.endsWith("-the-movie")) "$BASE_URL/movies/${baseMovieSlug.removeSuffix("-the-movie")}/" else null,
-                if (baseMovieSlug.endsWith("-movie")) "$BASE_URL/movies/${baseMovieSlug.removeSuffix("-movie")}/" else null,
-                "$BASE_URL/episode/$slug/"
+                "/movies/$baseMovieSlug/",
+                "/anime/$baseMovieSlug/",
+                if (!baseMovieSlug.endsWith("-the-movie") && !baseMovieSlug.endsWith("-movie")) "/movies/$baseMovieSlug-the-movie/" else null,
+                if (!baseMovieSlug.endsWith("-the-movie") && !baseMovieSlug.endsWith("-movie")) "/movies/$baseMovieSlug-movie/" else null,
+                if (baseMovieSlug.endsWith("-the-movie")) "/movies/${baseMovieSlug.removeSuffix("-the-movie")}/" else null,
+                if (baseMovieSlug.endsWith("-movie")) "/movies/${baseMovieSlug.removeSuffix("-movie")}/" else null,
+                "/episode/$slug/"
             ).distinct()
         } else {
-            val unpriv = slug.removePrefix("private-")
             listOf(
-                "$BASE_URL/episode/$slug/",
-                "$BASE_URL/episode/private-$unpriv/",
-                "$BASE_URL/episode/$unpriv/",
-                "$BASE_URL/movies/$slug/",
-                "$BASE_URL/anime/$slug/"
+                "/episode/$slug/",
+                "/episode/private-$unpriv/",
+                "/episode/$unpriv/",
+                "/movies/$slug/",
+                "/anime/$slug/"
             ).distinct()
         }
 
@@ -635,73 +646,85 @@ object AnimeSaltResolver {
         val allServersList = mutableListOf<AnimeSaltServerEntry>()
         var resolvedPageUrl: String? = null
 
-        for (candidateUrl in candidateUrls) {
-            try {
-                val req = Request.Builder()
-                    .url(candidateUrl)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Referer", "$BASE_URL/")
-                    .build()
-                val resp = client.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string().orEmpty()
-                    if (html.length > 200) {
-                        allServersList.addAll(parseServers(html))
+        outerLoop@ for (mirror in mirrors) {
+            for (path in candidatePaths) {
+                val candidateUrl = "$mirror$path"
+                try {
+                    val req = Request.Builder()
+                        .url(candidateUrl)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Referer", "$mirror/")
+                        .build()
+                    val resp = client.newCall(req).execute()
+                    if (resp.isSuccessful) {
+                        val html = resp.body?.string().orEmpty()
+                        if (html.length > 200) {
+                            allServersList.addAll(parseServers(html))
 
-                        // Extract options-0 (Server 1: MyStream / as-cdn / Play)
-                        val opt0Matcher = Pattern.compile(
-                            "<div[^>]+id=[\"']options-0[\"'][^>]*>[\\s\\S]*?<iframe[^>]+(?:data-src|src)=[\"']([^\"']+)[\"']",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(html)
-                        if (opt0Matcher.find()) {
-                            var u = opt0Matcher.group(1).orEmpty().trim()
-                            if (u.startsWith("/")) u = "$BASE_URL$u"
-                            myStream = u
-                        }
+                            // Extract options-0 (Server 1: MyStream / as-cdn / Play)
+                            val opt0Matcher = Pattern.compile(
+                                "<div[^>]+id=[\"']options-0[\"'][^>]*>[\\s\\S]*?<iframe[^>]+(?:data-src|src)=[\"']([^\"']+)[\"']",
+                                Pattern.CASE_INSENSITIVE
+                            ).matcher(html)
+                            if (opt0Matcher.find()) {
+                                var u = opt0Matcher.group(1).orEmpty().trim()
+                                if (u.startsWith("//")) u = "https:$u"
+                                if (u.startsWith("/")) u = "$mirror$u"
+                                myStream = u
+                            }
 
-                        // Extract options-1 (Server 2: Abyss / multi-lang player)
-                        val opt1Matcher = Pattern.compile(
-                            "<div[^>]+id=[\"']options-1[\"'][^>]*>[\\s\\S]*?<iframe[^>]+(?:data-src|src)=[\"']([^\"']+)[\"']",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(html)
-                        if (opt1Matcher.find()) {
-                            var u = opt1Matcher.group(1).orEmpty().trim()
-                            if (u.startsWith("/")) u = "$BASE_URL$u"
-                            abyss = u
-                        }
+                            // Extract options-1 (Server 2: Abyss / multi-lang player)
+                            val opt1Matcher = Pattern.compile(
+                                "<div[^>]+id=[\"']options-1[\"'][^>]*>[\\s\\S]*?<iframe[^>]+(?:data-src|src)=[\"']([^\"']+)[\"']",
+                                Pattern.CASE_INSENSITIVE
+                            ).matcher(html)
+                            if (opt1Matcher.find()) {
+                                var u = opt1Matcher.group(1).orEmpty().trim()
+                                if (u.startsWith("//")) u = "https:$u"
+                                if (u.startsWith("/")) u = "$mirror$u"
+                                abyss = u
+                            }
 
-                        // Fallbacks if not matched by options-0/1
-                        if (myStream.isNullOrBlank()) {
-                            val anyAsCdn = Pattern.compile("<iframe[^>]*(?:data-src|src)=[\"']([^\"']*as-cdn[^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(html)
-                            if (anyAsCdn.find()) {
-                                myStream = anyAsCdn.group(1).orEmpty().trim()
-                            } else {
-                                val ms = allServersList.find {
-                                    it.url.contains("as-cdn", ignoreCase = true) || it.name.contains("mystream", ignoreCase = true) || it.name.contains("play", ignoreCase = true)
-                                } ?: allServersList.firstOrNull { !it.url.contains("player.php", ignoreCase = true) }
-                                myStream = ms?.url
+                            // Fallbacks if not matched by options-0/1
+                            if (myStream.isNullOrBlank()) {
+                                val anyAsCdn = Pattern.compile("<iframe[^>]*(?:data-src|src)=[\"']([^\"']*as-cdn[^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(html)
+                                if (anyAsCdn.find()) {
+                                    myStream = anyAsCdn.group(1).orEmpty().trim()
+                                } else {
+                                    val ms = allServersList.find {
+                                        it.url.contains("as-cdn", ignoreCase = true) ||
+                                            it.url.contains("ravok", ignoreCase = true) ||
+                                            it.name.contains("mystream", ignoreCase = true) ||
+                                            it.name.contains("play", ignoreCase = true)
+                                    } ?: allServersList.firstOrNull { !it.url.contains("player.php", ignoreCase = true) }
+                                    myStream = ms?.url
+                                }
+                            }
+
+                            if (abyss.isNullOrBlank()) {
+                                val anyPhp = Pattern.compile("<iframe[^>]*(?:data-src|src)=[\"']([^\"']*player\\.php[^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(html)
+                                if (anyPhp.find()) {
+                                    var u = anyPhp.group(1).orEmpty().trim()
+                                    if (u.startsWith("/")) u = "$mirror$u"
+                                    abyss = u
+                                } else {
+                                    val ab = allServersList.find {
+                                        it.url.contains("player.php", ignoreCase = true) || it.name.contains("abyss", ignoreCase = true)
+                                    } ?: allServersList.getOrNull(1)
+                                    abyss = ab?.url
+                                }
+                            }
+
+                            if (!myStream.isNullOrBlank() || !abyss.isNullOrBlank() || allServersList.isNotEmpty()) {
+                                resolvedPageUrl = candidateUrl
+                                break@outerLoop
                             }
                         }
-
-                        if (abyss.isNullOrBlank()) {
-                            val anyPhp = Pattern.compile("<iframe[^>]*(?:data-src|src)=[\"']([^\"']*player\\.php[^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(html)
-                            if (anyPhp.find()) {
-                                abyss = anyPhp.group(1).orEmpty().trim()
-                            } else {
-                                val ab = allServersList.find {
-                                    it.url.contains("player.php", ignoreCase = true) || it.name.contains("abyss", ignoreCase = true)
-                                } ?: allServersList.getOrNull(1)
-                                abyss = ab?.url
-                            }
-                        }
-
-                        if (!myStream.isNullOrBlank() || !abyss.isNullOrBlank() || allServersList.isNotEmpty()) {
-                            resolvedPageUrl = candidateUrl
-                            break
-                        }
+                    } else {
+                        resp.close()
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
         }
 
         val finalPage = resolvedPageUrl.orEmpty()

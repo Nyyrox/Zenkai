@@ -65,7 +65,21 @@ data class MovieDownloadTask(
     val status: DownloadStatus = DownloadStatus.IDLE,
     val progress: Float = 0f,
     val error: String? = null,
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    val preferredStreamUrl: String? = null,
+    val preferredStreamHeaders: Map<String, String> = emptyMap(),
+    val preferredFormat: String? = null,
+    val expectsMultiAudio: Boolean = false
+)
+
+data class DownloadStreamSelectionHint(
+    val season: Int = 1,
+    val episode: Int = 1,
+    val streamUrl: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val format: String? = null,
+    val expectsMultiAudio: Boolean = false,
+    val preferredHostTag: String? = null
 )
 
 data class NovelDownloadTask(
@@ -157,7 +171,8 @@ data class DownloadedMovieEpisode(
     val sizeBytes: Long = 0L,
     val downloadedAt: Long = System.currentTimeMillis(),
     val quality: String = "Auto HD",
-    val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
+    val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList(),
+    val audio: String? = null
 )
 
 data class DownloadedNovel(

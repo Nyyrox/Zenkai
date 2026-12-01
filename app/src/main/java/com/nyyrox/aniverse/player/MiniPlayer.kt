@@ -448,15 +448,12 @@ private fun MiniPlayerContent(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Circular Frosted Play/Pause Button
+                    // Play/Pause Button (borderless)
                     Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                             .zenkaiFocus(shape = CircleShape)
                             .clickable {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
@@ -468,17 +465,14 @@ private fun MiniPlayerContent(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             tint = Color.White,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // Circular Frosted Close Button
+                    // Close Button (borderless)
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                             .zenkaiFocus(shape = CircleShape)
                             .clickable {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
@@ -490,7 +484,7 @@ private fun MiniPlayerContent(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
                             tint = Color.White,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

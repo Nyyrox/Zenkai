@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,7 +48,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.nyyrox.aniverse.data.discord.DiscordAccountManager
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
     companion object {
         /**
          * The UI is laid out as if the phone's shorter screen side were exactly this many dp wide, on every device.
@@ -129,11 +130,23 @@ class MainActivity : ComponentActivity() {
     var keepSplash = true
     splashScreen.setKeepOnScreenCondition { keepSplash }
     super.onCreate(savedInstanceState)
+    com.lagradost.cloudstream3.CommonActivity.setActivity(this)
+    com.lagradost.cloudstream3.initClient(applicationContext)
     com.nyyrox.aniverse.data.supabase.SupabaseManager.init(this)
     com.nyyrox.aniverse.party.WatchRoomRepository.init(this, com.nyyrox.aniverse.party.AniverseSupabaseConfig)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.postDelayed({ keepSplash = false }, 250)
     enableEdgeToEdge()
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
     applyConfiguredRefreshRate()
 
     if (com.styropyr0.prismal.isAGSLShaderSupported()) {
@@ -449,11 +462,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.lagradost.cloudstream3.CommonActivity.setActivity(this)
         applyConfiguredRefreshRate()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (com.lagradost.cloudstream3.CommonActivity.getActivity() === this) {
+            com.lagradost.cloudstream3.CommonActivity.setActivity(null)
+        }
         try {
             unregisterReceiver(powerSaveReceiver)
         } catch (_: Throwable) {}

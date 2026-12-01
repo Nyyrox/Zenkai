@@ -22,8 +22,12 @@ import androidx.media3.extractor.mkv.UpdatedMatroskaExtractor
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.File
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /**
@@ -37,6 +41,74 @@ object ZenkaiPlayerEngine {
 
     private const val MEDIA_CACHE_BYTES = 150L * 1024L * 1024L
 
+    @Volatile
+    var isDohEnabled: Boolean = true
+
+    private val bootstrapDnsClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(3000, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    @Volatile
+    private var dohBackoffUntilMs: Long = 0L
+
+    private val dohFailureCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val cloudflareDoh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrapDnsClient)
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1")
+            )
+            .includeIPv6(false)
+            .build()
+    }
+
+    private val quad9Doh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrapDnsClient)
+            .url("https://dns.quad9.net/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("9.9.9.9"),
+                InetAddress.getByName("149.112.112.112")
+            )
+            .includeIPv6(false)
+            .build()
+    }
+
+    val dohDns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            if (!isDohEnabled || now < dohBackoffUntilMs) {
+                return Dns.SYSTEM.lookup(hostname)
+            }
+            runCatching {
+                val res = cloudflareDoh.lookup(hostname)
+                if (res.isNotEmpty()) {
+                    dohFailureCount.set(0)
+                    return res
+                }
+            }
+            runCatching {
+                val res = quad9Doh.lookup(hostname)
+                if (res.isNotEmpty()) {
+                    dohFailureCount.set(0)
+                    return res
+                }
+            }
+            // Circuit breaker: after 2 consecutive DoH misses, bypass blocked DoH for 2 minutes
+            if (dohFailureCount.incrementAndGet() >= 2) {
+                dohBackoffUntilMs = now + 120_000L
+            }
+            return Dns.SYSTEM.lookup(hostname)
+        }
+    }
+
     val sharedOkHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
             maxRequests = 64
@@ -44,6 +116,8 @@ object ZenkaiPlayerEngine {
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
+            .dns(dohDns)
+            .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
             .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -105,10 +179,16 @@ object ZenkaiPlayerEngine {
         userAgent: String,
         useCache: Boolean = true
     ): DataSource.Factory {
+        val sanitizedHeaders = headers
+            .filterKeys { k ->
+                !k.equals("range", ignoreCase = true) &&
+                    !k.equals("accept-encoding", ignoreCase = true) &&
+                    !k.equals("user-agent", ignoreCase = true)
+            } + ("Accept-Encoding" to "identity")
         val httpFactory = OkHttpDataSource.Factory(sharedOkHttpClient)
             .setUserAgent(userAgent)
-        if (headers.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(headers)
+        if (sanitizedHeaders.isNotEmpty()) {
+            httpFactory.setDefaultRequestProperties(sanitizedHeaders)
         }
         val baseFactory = DefaultDataSource.Factory(context, httpFactory)
         if (!useCache) return baseFactory

@@ -638,6 +638,32 @@ object MovieBoxResolver {
         }
     }
 
+    suspend fun searchManualCandidates(
+        query: String,
+        type: String = "movie"
+    ): List<MovieManualCandidate> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val targetType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) "tv" else "movie"
+        coroutineScope {
+            val nativeDef = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBox(clean) }.orEmpty() }.getOrDefault(emptyList()) }
+            val h5Def = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBoxH5(clean, targetType) }.orEmpty() }.getOrDefault(emptyList()) }
+            (nativeDef.await() + h5Def.await())
+                .distinctBy { it.subjectId }
+                .take(15)
+                .map { cand ->
+                    MovieManualCandidate(
+                        id = cand.subjectId,
+                        title = cand.title.trim(),
+                        url = cand.detailPath.orEmpty(),
+                        year = cand.releaseDate?.take(4)?.toIntOrNull(),
+                        type = if (cand.type == "tv") "tv" else "movie",
+                        sourceServerId = "moviebox"
+                    )
+                }
+        }
+    }
+
     /**
      * Resolves MovieBox stream directly using native Android cryptographic authentication.
      */
@@ -648,7 +674,9 @@ object MovieBoxResolver {
         episode: Int = 1,
         title: String? = null,
         year: String? = null,
-        dubId: String? = null
+        dubId: String? = null,
+        overrideSubjectId: String? = null,
+        overrideDetailPath: String? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         var callerTitle = title?.trim().orEmpty()
         var resolvedTitle = callerTitle
@@ -770,13 +798,15 @@ object MovieBoxResolver {
             val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
             if (targetYearNum > 0 && cYear > 0) {
                 val diff = abs(cYear - targetYearNum)
-                val maxAllowedDiff = if (targetType == "tv") 5 else 2
-                if (diff > maxAllowedDiff) {
-                    return 0
+                val maxAllowedDiff = if (targetType == "tv") 6 else 4
+                when {
+                    diff == 0 -> score += 50
+                    diff == 1 -> score += 20
+                    diff <= 2 -> score += 5
+                    diff <= maxAllowedDiff -> score -= 20
+                    c.title.equals(resolvedTitle, ignoreCase = true) && diff <= 8 -> score -= 35
+                    else -> return 0
                 }
-                if (diff == 0) score += 50
-                else if (diff == 1) score += 20
-                else if (diff == 2) score += 5
             }
 
             val clean = c.title.trim()
@@ -794,25 +824,35 @@ object MovieBoxResolver {
         }
 
         val allCandidates = mutableListOf<MbCandidate>()
-        val seenSubIds = mutableSetOf<String>()
-        for (q in searchQueries) {
-            coroutineScope {
-                val nativeDef = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBox(q) }.orEmpty() }.getOrDefault(emptyList()) }
-                val h5Def = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBoxH5(q, targetType) }.orEmpty() }.getOrDefault(emptyList()) }
-                val combined = nativeDef.await() + h5Def.await()
-                combined.forEach { if (seenSubIds.add(it.subjectId)) allCandidates += it }
+        val matched: MbCandidate = if (!overrideSubjectId.isNullOrBlank()) {
+            MbCandidate(
+                subjectId = overrideSubjectId,
+                title = resolvedTitle,
+                detailPath = overrideDetailPath.orEmpty(),
+                releaseDate = resolvedYear.takeIf { it.isNotBlank() },
+                type = targetType
+            )
+        } else {
+            val seenSubIds = mutableSetOf<String>()
+            for (q in searchQueries) {
+                coroutineScope {
+                    val nativeDef = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBox(q) }.orEmpty() }.getOrDefault(emptyList()) }
+                    val h5Def = async { runCatching { withTimeoutOrNull(7000L) { searchMovieBoxH5(q, targetType) }.orEmpty() }.getOrDefault(emptyList()) }
+                    val combined = nativeDef.await() + h5Def.await()
+                    combined.forEach { if (seenSubIds.add(it.subjectId)) allCandidates += it }
+                }
+                if (allCandidates.any { scoreCandidate(it) >= 70 }) break
             }
-            if (allCandidates.any { scoreCandidate(it) >= 70 }) break
-        }
 
-        if (allCandidates.isEmpty()) {
-            throw IllegalStateException("No MovieBox results found for '$resolvedTitle'")
-        }
-        val candidates = allCandidates
+            if (allCandidates.isEmpty()) {
+                throw IllegalStateException("No MovieBox results found for '$resolvedTitle'")
+            }
 
-        val sortedCandidates = candidates.filter { scoreCandidate(it) > 0 }.sortedByDescending { scoreCandidate(it) }
-        val matched = sortedCandidates.firstOrNull()
-            ?: throw IllegalStateException("No matching MovieBox result for '$resolvedTitle' ($targetType, year=$resolvedYear). ${candidates.size} candidates rejected.")
+            val sortedCandidates = allCandidates.filter { scoreCandidate(it) > 0 }.sortedByDescending { scoreCandidate(it) }
+            sortedCandidates.firstOrNull()
+                ?: throw IllegalStateException("No matching MovieBox result for '$resolvedTitle' ($targetType, year=$resolvedYear). ${allCandidates.size} candidates rejected.")
+        }
+        val candidates: List<MbCandidate> = allCandidates
 
         Log.d(TAG, "Matched candidate: '${matched.title}' (ID: ${matched.subjectId})")
 

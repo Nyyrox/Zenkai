@@ -1326,13 +1326,17 @@ class SupabaseRepository {
 
         watchlist: List<WebWatchlistItem>,
 
-        reading: List<WebReadingItem>
+        reading: List<WebReadingItem>,
+
+        syncPrefs: JsonElement? = null
 
     ): Boolean = withContext(Dispatchers.IO) {
 
         try {
 
             val nowIso = java.time.Instant.now().toString()
+
+            val existingPrefs = syncPrefs ?: SupabaseLocalCache.getAnyUserSync(userId)?.prefs
 
             val syncDto = UserSyncRow(
 
@@ -1347,6 +1351,8 @@ class SupabaseRepository {
                 watchlist = watchlist,
 
                 reading = reading,
+
+                prefs = existingPrefs,
 
                 updatedAt = nowIso
 

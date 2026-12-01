@@ -99,7 +99,7 @@ fun ExtensionsGuideSheet(
 
             item {
                 Text(
-                    "Zenkai supports 3 types of extensions to add more streaming sources to your player.",
+                    "Zenkai supports 4 types of extensions to add more streaming sources across Movies, Series & Anime.",
                     fontSize = 13.5.sp,
                     color = GuideSilver,
                     lineHeight = 20.sp
@@ -114,16 +114,31 @@ fun ExtensionsGuideSheet(
                     icon = Icons.Default.LiveTv,
                     iconTint = GuideGreen,
                     title = "Stremio Streaming Addons",
-                    subtitle = "Addons that have \"stream\" resource",
+                    subtitle = "Addons that have \"stream\" resource (HTTP / Debrid / Anime)",
                     body = buildAnnotatedString {
-                        append("These addons provide actual video streams. When you open a movie/show from Zenkai's TMDB search, the app:\n")
-                        append("1. Resolves IMDb ID (tt...) & queries ")
+                        append("These addons provide actual video streams. When you open a movie, show, or anime episode, Zenkai:\n")
+                        append("1. Resolves IMDb ID (tt...) & Anime IDs (kitsu:/mal:/anilist:) and queries ")
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) { append("/stream/{type}/{id}.json") }
                         append("\n2. Automatically searches the addon's catalog by title if it uses custom IDs (e.g. Public Domain Movies) and resolves streams.\n\n")
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = GuideGreen)) { append("Working streaming addons:\n") }
                         append("• WebStreamr / AIOStreams / Nuvio Stremio — Direct HTTP streams\n")
                         append("• Public Domain Movies — Free classic films (auto catalog-matched)\n")
+                        append("• Anime Kitsu / TMDB addons — Anime streams filtered cleanly into the Anime player\n")
                         append("• Torrentio / MediaFusion / Comet — Requires Real-Debrid / AllDebrid / TorBox configured in the addon URL for direct HTTP playback")
+                    }
+                )
+            }
+
+            item {
+                GuideCard(
+                    icon = Icons.Default.Extension,
+                    iconTint = GuideGreen,
+                    title = "CloudStream Plugins (.cs3 files)",
+                    subtitle = "Real CloudStream DEX compatibility runtime",
+                    body = buildAnnotatedString {
+                        append("CloudStream .cs3 extension bundles load directly inside Zenkai's read-only DexClassLoader compatibility layer and auto-route their extracted links (HubCloud, GDFlix, VidHide, M3u8Helper) through Zenkai's extractors & DoH.\n\n")
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) { append("How to add:\n") }
+                        append("Sync any CloudStream plugins.json repo (CSX, Phisher98, MegaRepo) and tap Install in REPO CATALOG, or paste a direct .cs3 URL.")
                     }
                 )
             }
@@ -133,9 +148,9 @@ fun ExtensionsGuideSheet(
                     icon = Icons.Default.AutoFixHigh,
                     iconTint = GuideAccent,
                     title = "JS Plugins (.js files)",
-                    subtitle = "QuickJS sandboxed video providers",
+                    subtitle = "QuickJS sandboxed video & novel providers",
                     body = buildAnnotatedString {
-                        append("JavaScript plugins run inside a sandboxed QuickJS engine. They can scrape websites, call APIs, and return video links.\n\n")
+                        append("JavaScript plugins run inside a sandboxed QuickJS engine (supporting TMDB/IMDb, AniList/MAL/Kitsu anime params, @types filtering, and search/load/getLinks fallback).\n\n")
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) { append("How to add:\n") }
                         append("Paste the raw .js file URL into the addon URL field and tap Add.")
                     }

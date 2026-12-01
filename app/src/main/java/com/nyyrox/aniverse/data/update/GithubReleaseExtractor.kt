@@ -43,19 +43,16 @@ object GithubReleaseExtractor {
     private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val BUILTIN_CURRENT_RELEASE_NOTES = """
-        ### Tablet & Android TV Adaptive Layout & Full Remote Control
-        - Added a collapsible left navigation rail for Tablets and Android TV (`600dp+` & TV mode), native DPI scaling, centered max-width frames, and multi-column adaptive grids across Home, Discover, Browse, Airing, Manga, Novels, Watchlist, Profiles, and Downloads.
-        - Wired visible D-pad focus rings and remote click support across cards, tabs, chips, glass player buttons, modals, dialog scrims, and swipe sheets so no control is unreachable on Android TV or keyboard navigation.
-        - Added full Android TV remote (`D-pad` / `Enter` / `Back` / `Menu` / media keys) playback controls in CinePlayer and page-turn / continuous-scroll / HUD shortcuts in the Manga & Novel readers.
+        ### Universal Extension Extraction, Streaming & Seeking Fixes
+        - Added DoH DNS resolution and cross-subdomain session cookie sharing (`SharedPluginCookieJar`) across `.cs3` extensions, built-in extractors, playback, and range seeking.
+        - Fixed `.cs3` universal search variant fallback, TMDB metadata-provider load fallback, release-tag headline cleanup, multi-episode quality preservation, wildcard extractor URL matching, and extensionless direct video playback.
+        - Rejected fake archive/ZIP links (e.g. `.mkv.zip`), unwrapped HTML redirect wrappers (`?url=` / `?link=`), hardened link probing (`405`/`416`/token-locked CDNs), and fixed blocked seeking on seekable streams and proxies.
 
-        ### Community Repos, MegaRepo Sync & Selectable Catalogs
-        - Upgraded Plugin Repository syncing with recursive MegaRepo bundle parsing (`pluginLists`, nested repo descriptors, raw GitHub blob URLs, and bundled Stremio addon lists).
-        - Made every `REPO CATALOG` entry interactive with live search, filter chips (`All`, `Ready`, `Selected`), selection persistence, and automatic sync into CinePlayer & Movie Server switchers.
-
-        ### Stremio Addons Workflow, Search Fallback & In-App Guide
-        - Added automatic Stremio catalog search & title-matching fallback for non-IMDb addons (such as Public Domain Movies and custom-ID addons), plus series episode metadata lookup.
-        - Added metadata-only addon detection (clearly flagging catalog-only manifests like Cinemeta) and clear diagnostics when P2P torrent addons return `infoHash` without a direct HTTP stream or API key.
-        - Added a built-in **Extensions & Addons Guide** accessible from both the Extensions sheet and Movie Servers sheet explaining Stremio streaming vs metadata-only manifests, community repos, and discovery directories.
+        ### Downloads, Audio Selection, Updater & Fullscreen Polish
+        - Defaulted HLS downloads (including `FlixCloud`) to single-track audio selection and fixed `FlixCloud` subbed downloads missing `"native"` / Japanese audio tracks.
+        - Fixed cancelled downloads leaving partial files/allocated storage behind on disk and fixed pause/resume accidentally overwriting partial downloads.
+        - Replaced `"Later"` in the Update Available modal with `"Don't remind today"` (24-hour automatic update reminder suppression).
+        - Enabled true edge-to-edge camera cutout fullscreen in the video player with persistent hidden status/navigation bars across sheets, dialogs, and phone landscape rotation.
     """.trimIndent()
 
     private val apiClient = OkHttpClient.Builder()

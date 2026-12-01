@@ -348,6 +348,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     var pendingUpdateRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
+    var dismissedUpdateThisSession by remember { mutableStateOf(false) }
     var postUpdateChangelogRelease by remember { mutableStateOf<ZenkaiRelease?>(null) }
     var postUpdateStampToAck by remember { mutableStateOf<String?>(null) }
     var showAllChangelogsAfterUpdate by remember { mutableStateOf(false) }
@@ -381,16 +382,18 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         }
         vm.loadInitial()
         vm.loadNotifications(isSilent = true)
+        val storageMgr = com.nyyrox.aniverse.data.StorageManager(context)
         try {
             lastUpdateCheckAtMs = System.currentTimeMillis()
-            val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
-            val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
-            if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
-                pendingUpdateRelease = latest
+            if (!dismissedUpdateThisSession && !storageMgr.isUpdateReminderSnoozed()) {
+                val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
+                val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+                if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
+                    pendingUpdateRelease = latest
+                }
             }
         } catch (_: Exception) {}
         try {
-            val storageMgr = com.nyyrox.aniverse.data.StorageManager(context)
             val pkgInfo = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }.getOrNull()
@@ -406,13 +409,19 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     LaunchedEffect(vm.isAppInForeground) {
-        if (vm.isAppInForeground && pendingUpdateRelease == null && (System.currentTimeMillis() - lastUpdateCheckAtMs) >= 5 * 60 * 1000L) {
+        if (vm.isAppInForeground &&
+            pendingUpdateRelease == null &&
+            !dismissedUpdateThisSession &&
+            (System.currentTimeMillis() - lastUpdateCheckAtMs) >= 5 * 60 * 1000L
+        ) {
             try {
                 lastUpdateCheckAtMs = System.currentTimeMillis()
-                val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
-                val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
-                if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
-                    pendingUpdateRelease = latest
+                if (!com.nyyrox.aniverse.data.StorageManager(context).isUpdateReminderSnoozed()) {
+                    val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
+                    val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
+                    if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
+                        pendingUpdateRelease = latest
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -1441,7 +1450,14 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                     pendingUpdateRelease?.let { release ->
                         ZenkaiUpdateDialog(
                             release = release,
-                            onDismiss = { pendingUpdateRelease = null }
+                            onDontRemindToday = {
+                                dismissedUpdateThisSession = true
+                                pendingUpdateRelease = null
+                            },
+                            onDismiss = {
+                                dismissedUpdateThisSession = true
+                                pendingUpdateRelease = null
+                            }
                         )
                     }
 

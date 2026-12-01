@@ -1911,13 +1911,13 @@ object StreamProxyServer {
         output: OutputStream
     ) {
         val lowUrl = targetUrl.lowercase(Locale.US)
-        val isM3u8 = !convertSrtToVtt && (lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
-                lowUrl.contains("type=m3u8") || lowUrl.contains("format=m3u8") ||
-                lowUrl.contains("/master") || lowUrl.contains("/playlist") ||
-                lowUrl.contains("/hls") || lowUrl.contains("/index") || lowUrl.contains("parse-flixcloud")) &&
-                !lowUrl.contains(".mp4") && !lowUrl.contains(".ts") && !lowUrl.contains(".mkv") && !lowUrl.contains(".webm") &&
-                !lowUrl.contains(".jpg") && !lowUrl.contains(".jpeg") && !lowUrl.contains(".png") && !lowUrl.contains(".webp") &&
-                !lowUrl.contains(".key") && !lowUrl.contains(".bin") && !lowUrl.contains(".vtt") && !lowUrl.contains(".srt")
+        val cleanNoQuery = lowUrl.substringBefore("?")
+        val isM3u8 = !convertSrtToVtt && (headers["X-Is-Hls"] == "1" ||
+                lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
+                lowUrl.contains("type=m3u8") || lowUrl.contains("format=m3u8") || lowUrl.contains("parse-flixcloud")) &&
+                !cleanNoQuery.endsWith(".mp4") && !cleanNoQuery.endsWith(".ts") && !cleanNoQuery.endsWith(".mkv") && !cleanNoQuery.endsWith(".webm") &&
+                !cleanNoQuery.endsWith(".jpg") && !cleanNoQuery.endsWith(".jpeg") && !cleanNoQuery.endsWith(".png") && !cleanNoQuery.endsWith(".webp") &&
+                !cleanNoQuery.endsWith(".key") && !cleanNoQuery.endsWith(".bin") && !cleanNoQuery.endsWith(".vtt") && !cleanNoQuery.endsWith(".srt")
 
         if (isM3u8 && method != "HEAD") {
             proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
@@ -2017,17 +2017,19 @@ object StreamProxyServer {
             val code = resp.code
 
             val upstreamType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
-            val lowTarget = targetUrl.lowercase(Locale.US)
-            val mightBeHlsPlaylist = !convertSrtToVtt && method != "HEAD" &&
-                !lowTarget.contains(".mp4") && !lowTarget.contains(".mkv") && !lowTarget.endsWith(".ts") &&
-                !lowTarget.endsWith(".m4s") && !lowTarget.endsWith(".aac") && !lowTarget.endsWith(".key") && !lowTarget.endsWith(".bin") &&
-                (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl") ||
-                    headers["X-Is-Hls"] == "1" || upstreamType.contains("text/plain"))
+            val cleanTarget = targetUrl.lowercase(Locale.US).substringBefore("?")
+            val noMediaExt = !cleanTarget.endsWith(".mp4") && !cleanTarget.endsWith(".mkv") && !cleanTarget.endsWith(".ts") &&
+                !cleanTarget.endsWith(".m4s") && !cleanTarget.endsWith(".aac") && !cleanTarget.endsWith(".key") && !cleanTarget.endsWith(".bin")
+            val mightBeHlsPlaylist = !convertSrtToVtt && method != "HEAD" && noMediaExt && (
+                upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl") ||
+                    headers["X-Is-Hls"] == "1" || upstreamType.contains("text/plain") ||
+                    upstreamType.contains("application/octet-stream") || upstreamType.isBlank()
+                )
             if (mightBeHlsPlaylist) {
                 val peekText = if (upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl")) {
                     "#EXTM3U"
                 } else {
-                    runCatching { resp.peekBody(96).string().trimStart() }.getOrNull().orEmpty()
+                    runCatching { resp.peekBody(96).string().removePrefix("\uFEFF").trimStart() }.getOrNull().orEmpty()
                 }
                 if (peekText.startsWith("#EXTM3U") || peekText.contains("#EXT-X-")) {
                     resp.close()
@@ -2055,16 +2057,44 @@ object StreamProxyServer {
                 }
             }
 
+            val reqStartByte = rangeHeader?.trim()
+                ?.takeIf { it.startsWith("bytes=", ignoreCase = true) }
+                ?.substringAfter("=")
+                ?.substringBefore("-")
+                ?.trim()
+                ?.toLongOrNull() ?: 0L
+            val contentLengthRaw = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+            val contentRangeHdr = resp.header("Content-Range").orEmpty()
+            val derivedRangeLength = Regex("""bytes\s+(\d+)-(\d+)/""", RegexOption.IGNORE_CASE)
+                .find(contentRangeHdr)
+                ?.let { mr ->
+                    val s = mr.groupValues[1].toLongOrNull()
+                    val e = mr.groupValues[2].toLongOrNull()
+                    if (s != null && e != null && e >= s) (e - s + 1L) else null
+                } ?: -1L
+            val contentLength = if (contentLengthRaw > 0L) contentLengthRaw else derivedRangeLength
+
+            if (code == 200 && reqStartByte > 0L) {
+                // Upstream ignored our non-zero Range seek and started from byte 0; fail fast with 416 rather than feeding byte 0 for an EOF/mid seek
+                resp.close()
+                sendRangeNotSatisfiable(output, contentLength.coerceAtLeast(0L))
+                return
+            }
+
             val statusMsg = when (code) {
                 200 -> "OK"
                 206 -> "Partial Content"
                 else -> resp.message.ifBlank { "OK" }
             }
 
+            val upstreamAcceptRanges = resp.header("Accept-Ranges").orEmpty().lowercase(Locale.US)
+            val supportsRanges = code == 206 || upstreamAcceptRanges == "bytes" ||
+                (upstreamAcceptRanges != "none" && contentLength > 0L)
+
             val headerSb = java.lang.StringBuilder()
             headerSb.append("HTTP/1.1 $code $statusMsg\r\n")
             appendCommonCorsHeaders(headerSb)
-            headerSb.append("Accept-Ranges: bytes\r\n")
+            headerSb.append("Accept-Ranges: ${if (supportsRanges) "bytes" else "none"}\r\n")
 
             val low = targetUrl.lowercase(Locale.US)
             val isHlsMedia = headers["X-Is-Hls"] == "1" || low.contains("is_hls=1") || low.contains("is_segment=1")
@@ -2103,12 +2133,13 @@ object StreamProxyServer {
             }
             headerSb.append("Content-Type: $finalContentType\r\n")
 
-            val contentLength = resp.header("Content-Length")?.toLongOrNull() ?: -1L
             if (contentLength > 0) {
                 headerSb.append("Content-Length: $contentLength\r\n")
             }
 
-            resp.header("Content-Range")?.let { headerSb.append("Content-Range: $it\r\n") }
+            if (contentRangeHdr.isNotBlank()) {
+                headerSb.append("Content-Range: $contentRangeHdr\r\n")
+            }
             resp.header("ETag")?.let { headerSb.append("ETag: $it\r\n") }
             resp.header("Last-Modified")?.let { headerSb.append("Last-Modified: $it\r\n") }
             headerSb.append("Connection: close\r\n\r\n")
@@ -2169,6 +2200,7 @@ object StreamProxyServer {
             builder.header("Accept-Language", "en-US,en;q=0.9")
         }
         builder.header("Accept", "*/*")
+        builder.header("Accept-Encoding", "identity")
 
         val effReferer = if (useOverride) {
             overrideReferer

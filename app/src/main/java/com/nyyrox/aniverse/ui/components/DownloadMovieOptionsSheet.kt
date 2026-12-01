@@ -241,6 +241,7 @@ fun DownloadMovieOptionsSheet(
     availableDubs: List<MovieDub>? = null,
     availableStreams: List<MovieStream>? = null,
     onDismiss: () -> Unit,
+    onSelectionHint: ((com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint) -> Unit)? = null,
     onStartDownload: (quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit,
     onStartBatchDownload: ((season: Int, episodes: List<Int>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null,
     onStartAllSeasonsDownload: ((seasons: List<MovieSeason>, quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null
@@ -312,6 +313,7 @@ fun DownloadMovieOptionsSheet(
         buildMovieQualityOptions(currentStreams, streamInspection)
     }
 
+    val savedAudio = remember { storage.getLastDownloadAudio() }
     val savedQuality = remember { storage.getLastDownloadQuality() }
     var hasUserPickedQuality by remember(selectedServerId, movieId, activeBatchSeason, scanEpisode) {
         mutableStateOf(false)
@@ -462,7 +464,10 @@ fun DownloadMovieOptionsSheet(
         if (inspected.hlsAudioTracks.isNotEmpty()) {
             val hlsIds = inspected.hlsAudioTracks.map { it.id }.toSet()
             if (selectedDub != DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN && selectedDub !in hlsIds) {
-                selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                selectedDub = DownloadAudioInspector.selectDefaultSingleHlsTrack(
+                    inspected.hlsAudioTracks,
+                    selectedDub ?: initialDubId ?: savedAudio
+                )?.id ?: DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
             }
         }
         isInspectingAudio = false
@@ -700,7 +705,7 @@ fun DownloadMovieOptionsSheet(
                     if (hlsAudioTracks.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "HLS stream · choose specific audio or All Audio (${hlsAudioTracks.size} tracks)",
+                                text = "HLS Audio (${hlsAudioTracks.size} tracks) · single track selected by default",
                                 color = MonoSilver,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
@@ -709,27 +714,6 @@ fun DownloadMovieOptionsSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                item(key = "hls_all") {
-                                    val isSel = selectedDub == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
-                                    MonoChip(
-                                        selected = isSel,
-                                        onClick = { selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN }
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = "All Audio",
-                                                color = if (isSel) Color.Black else MonoSilver,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "All ${hlsAudioTracks.size} tracks",
-                                                color = if (isSel) Color(0xFF474750) else MonoMuted,
-                                                fontSize = 10.5.sp
-                                            )
-                                        }
-                                    }
-                                }
                                 items(hlsAudioTracks, key = { it.id }) { track ->
                                     val isSel = selectedDub == track.id
                                     val subMeta = listOfNotNull(
@@ -750,6 +734,27 @@ fun DownloadMovieOptionsSheet(
                                             )
                                             Text(
                                                 text = subMeta,
+                                                color = if (isSel) Color(0xFF474750) else MonoMuted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                item(key = "hls_all") {
+                                    val isSel = selectedDub == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                                    MonoChip(
+                                        selected = isSel,
+                                        onClick = { selectedDub = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN }
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "All Audio",
+                                                color = if (isSel) Color.Black else MonoSilver,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "All ${hlsAudioTracks.size} tracks",
                                                 color = if (isSel) Color(0xFF474750) else MonoMuted,
                                                 fontSize = 10.5.sp
                                             )
@@ -1216,16 +1221,47 @@ fun DownloadMovieOptionsSheet(
                                     return@clickable
                                 }
                                 val dispatch: (Uri?) -> Unit = { chosenTree ->
-                                    storage.saveDownloadSettings(selectedDubLabel, selectedQuality, selectedServerId)
+                                    val inspectedContainerTracks = streamInspection?.containerAudioTracks.orEmpty()
+                                    val inspectedHlsTracks = streamInspection?.hlsAudioTracks.orEmpty()
+                                    val expectsMultiAudio = (streamInspection?.multiAudioDetected == true) ||
+                                        inspectedContainerTracks.size > 1 ||
+                                        inspectedHlsTracks.size > 1 ||
+                                        targetStream?.quality?.contains("multi", ignoreCase = true) == true ||
+                                        targetStream?.downloadFileName?.contains("multi", ignoreCase = true) == true
+                                    val effectiveDub = when {
+                                        !selectedDub.isNullOrBlank() -> selectedDub
+                                        inspectedHlsTracks.isNotEmpty() ->
+                                            DownloadAudioInspector.selectDefaultSingleHlsTrack(
+                                                inspectedHlsTracks,
+                                                initialDubId ?: savedAudio ?: "Original"
+                                            )?.id ?: DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                                        inspectedContainerTracks.size > 1 -> DownloadAudioInspector.encodeContainerMultiAudio(inspectedContainerTracks.size)
+                                        else -> selectedDub
+                                    }
+                                    val effectiveAudioSaveLabel = DownloadAudioInspector.formatDownloadAudioDisplay(effectiveDub)
+                                        .takeIf { it.isNotBlank() && it != "Original Audio" }
+                                        ?: selectedDubLabel
+                                    storage.saveDownloadSettings(effectiveAudioSaveLabel, selectedQuality, selectedServerId)
+                                    onSelectionHint?.invoke(
+                                        com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint(
+                                            season = activeBatchSeason,
+                                            episode = scanEpisode,
+                                            streamUrl = resolvedDirectUrl,
+                                            headers = resolvedDirectHeaders,
+                                            format = targetStream?.format,
+                                            expectsMultiAudio = expectsMultiAudio,
+                                            preferredHostTag = targetStream?.quality
+                                        )
+                                    )
                                     when {
                                         downloadAllSeasons && onStartAllSeasonsDownload != null -> {
-                                            onStartAllSeasonsDownload(availableSeasons, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                            onStartAllSeasonsDownload(availableSeasons, selectedQuality, effectiveDub, selectedCaptionLangs, chosenTree)
                                         }
                                         episodesRange != null && onStartBatchDownload != null -> {
-                                            onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                            onStartBatchDownload(activeBatchSeason, activeSeasonEpList, selectedQuality, effectiveDub, selectedCaptionLangs, chosenTree)
                                         }
                                         else -> {
-                                            onStartDownload(selectedQuality, selectedDub, selectedCaptionLangs, chosenTree)
+                                            onStartDownload(selectedQuality, effectiveDub, selectedCaptionLangs, chosenTree)
                                         }
                                     }
                                 }

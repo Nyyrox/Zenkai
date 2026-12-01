@@ -30,10 +30,66 @@ import java.util.concurrent.TimeUnit
 object StremioAddonAdapter {
 
     private val httpClient = ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    internal data class AnimeExternalIds(
+        val malId: Int? = null,
+        val kitsuId: Int? = null,
+        val imdbId: String? = null
+    )
+
+    private val animeExternalIdsCache = java.util.concurrent.ConcurrentHashMap<Int, AnimeExternalIds>()
+
+    internal fun encodeStremioPathId(mediaId: String): String =
+        mediaId.split(":").joinToString(":") { segment ->
+            URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        }
+
+    internal suspend fun lookupAnimeExternalIds(anilistId: Int, title: String? = null): AnimeExternalIds = withContext(Dispatchers.IO) {
+        if (anilistId > 0) {
+            animeExternalIdsCache[anilistId]?.let { return@withContext it }
+        }
+        var mal: Int? = null
+        var kitsu: Int? = null
+        var imdb: String? = null
+
+        if (anilistId > 0) {
+            val armRaw = withTimeoutOrNull(5_000L) {
+                CloudStreamLinkExtractor.httpGet("https://arm.haglund.dev/api/v2/ids?source=anilist&id=$anilistId")
+            }
+            if (!armRaw.isNullOrBlank()) {
+                runCatching {
+                    val obj = JSONObject(armRaw)
+                    mal = obj.optInt("myanimelist", 0).takeIf { it > 0 }
+                    kitsu = obj.optInt("kitsu", 0).takeIf { it > 0 }
+                    imdb = obj.optString("imdb").trim().takeIf { it.startsWith("tt") }
+                }
+            }
+        }
+        if (kitsu == null && !title.isNullOrBlank()) {
+            val cleanT = title.replace(Regex("""\s*\(\d{4}\)\s*$"""), "").trim()
+            if (cleanT.length >= 2) {
+                val kitsuRaw = withTimeoutOrNull(5_000L) {
+                    CloudStreamLinkExtractor.httpGet(
+                        "https://kitsu.io/api/edge/anime?filter[text]=${URLEncoder.encode(cleanT, "UTF-8")}&page[limit]=1"
+                    )
+                }
+                if (!kitsuRaw.isNullOrBlank()) {
+                    runCatching {
+                        kitsu = JSONObject(kitsuRaw).optJSONArray("data")?.optJSONObject(0)?.optString("id")?.toIntOrNull()
+                    }
+                }
+            }
+        }
+        AnimeExternalIds(malId = mal, kitsuId = kitsu, imdbId = imdb).also { res ->
+            if (anilistId > 0 && (mal != null || kitsu != null || imdb != null)) {
+                animeExternalIdsCache[anilistId] = res
+            }
+        }
+    }
 
     internal data class ParsedStremioStream(
         val url: String,
@@ -207,21 +263,41 @@ object StremioAddonAdapter {
         type: String,
         season: Int,
         episode: Int,
-        imdbId: String?
+        imdbId: String?,
+        anilistId: Int? = null,
+        malId: Int? = null,
+        kitsuId: Int? = null,
+        animeEpisode: Int? = null
     ): List<String> {
         val isTv = type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)
-        val prefixes = addon.idPrefixes.map { it.lowercase() }
-        val allowImdb = prefixes.isEmpty() || prefixes.any { it == "tt" || it == "imdb" || it == "tt:" }
+        val isMovie = type.equals("movie", ignoreCase = true) || type.equals("anime_movie", ignoreCase = true)
+        val isAnime = type.equals("anime", ignoreCase = true) || (anilistId ?: 0) > 0 || (kitsuId ?: 0) > 0 || (malId ?: 0) > 0
+        val isEpisodicSeries = isTv || (isAnime && !isMovie)
+        val animeEp = animeEpisode ?: episode
+        val prefixes = addon.idPrefixes.map { it.lowercase().trimEnd(':') }
+        val allowImdb = prefixes.isEmpty() || prefixes.any { it == "tt" || it == "imdb" }
         val allowTmdb = prefixes.isEmpty() || prefixes.any { it.startsWith("tmdb") }
+        val allowKitsu = prefixes.isEmpty() || prefixes.any { it == "kitsu" }
+        val allowMal = prefixes.any { it == "mal" }
+        val allowAnilist = prefixes.any { it == "anilist" }
 
         val out = mutableListOf<String>()
+        if (allowKitsu && kitsuId != null && kitsuId > 0) {
+            out += if (isEpisodicSeries) "kitsu:$kitsuId:$animeEp" else "kitsu:$kitsuId"
+        }
+        if (allowMal && malId != null && malId > 0) {
+            out += if (isEpisodicSeries) "mal:$malId:$animeEp" else "mal:$malId"
+        }
+        if (allowAnilist && anilistId != null && anilistId > 0) {
+            out += if (isEpisodicSeries) "anilist:$anilistId:$animeEp" else "anilist:$anilistId"
+        }
         val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt") }
         if (allowImdb && cleanImdb != null) {
-            out += if (isTv) "$cleanImdb:$season:$episode" else cleanImdb
+            out += if (isEpisodicSeries) "$cleanImdb:$season:$episode" else cleanImdb
         }
         if ((allowTmdb || out.isEmpty()) && tmdbId > 0) {
             val tBase = "tmdb:$tmdbId"
-            out += if (isTv) "$tBase:$season:$episode" else tBase
+            out += if (isEpisodicSeries) "$tBase:$season:$episode" else tBase
         }
         return out.distinct()
     }
@@ -427,7 +503,7 @@ object StremioAddonAdapter {
         // For series, check /meta/{type}/{id}.json for matching season+episode video id before fallback
         val seriesOut = mutableListOf<String>()
         for (metaId in topIds) {
-            val encMetaId = URLEncoder.encode(metaId, "UTF-8").replace("+", "%20")
+            val encMetaId = encodeStremioPathId(metaId)
             val metaRaw = withTimeoutOrNull(6_000L) {
                 val req = Request.Builder()
                     .url("$baseUrl/meta/$stremioType/$encMetaId.json$queryTail")
@@ -483,7 +559,11 @@ object StremioAddonAdapter {
         episode: Int = 1,
         title: String? = null,
         imdbId: String? = null,
-        onPartialResult: ((MovieStreamResult) -> Unit)? = null
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null,
+        anilistId: Int? = null,
+        malId: Int? = null,
+        kitsuId: Int? = null,
+        animeEpisode: Int? = null
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
         // Check if this addon actually supports streaming
         val hasStreamSupport = addon.types.contains("stream_supported") ||
@@ -500,17 +580,36 @@ object StremioAddonAdapter {
             )
         }
 
-        val stremioType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) {
-            "series"
-        } else {
-            "movie"
+        val stremioType = when {
+            type.equals("movie", ignoreCase = true) || type.equals("anime_movie", ignoreCase = true) -> "movie"
+            type.equals("anime", ignoreCase = true) && addon.types.any { it.equals("anime", ignoreCase = true) } -> "anime"
+            type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true) || type.equals("anime", ignoreCase = true) -> "series"
+            else -> "movie"
         }
         val baseUrl = addon.sourceUrl.ifBlank { addonBaseOriginUrl(addon.manifestUrl) }.trimEnd('/')
         if (!baseUrl.startsWith("http")) return@withContext null
 
+        val animeIds = if ((anilistId ?: 0) > 0 && (malId == null || kitsuId == null)) {
+            lookupAnimeExternalIds(anilistId ?: 0, title)
+        } else null
+        val effMalId = malId ?: animeIds?.malId
+        val effKitsuId = kitsuId ?: animeIds?.kitsuId
+
         val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") }
-            ?: CloudStreamMovieProviders.lookupImdbId(tmdbId, if (stremioType == "series") "tv" else "movie")
-        val mediaIds = buildCandidateMediaIds(addon, tmdbId, type, season, episode, resolvedImdb)
+            ?: animeIds?.imdbId
+            ?: if (tmdbId > 0) CloudStreamMovieProviders.lookupImdbId(tmdbId, if (stremioType == "movie") "movie" else "tv") else null
+        val mediaIds = buildCandidateMediaIds(
+            addon = addon,
+            tmdbId = tmdbId,
+            type = type,
+            season = season,
+            episode = episode,
+            imdbId = resolvedImdb,
+            anilistId = anilistId,
+            malId = effMalId,
+            kitsuId = effKitsuId,
+            animeEpisode = animeEpisode
+        )
         if (mediaIds.isEmpty() && title.isNullOrBlank()) return@withContext null
 
         val queryTail = addon.manifestUrl.substringAfter("?", "").takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
@@ -520,20 +619,21 @@ object StremioAddonAdapter {
         var totalYtCount = 0
         val triedIds = mutableListOf<String>()
 
-        suspend fun queryMediaIds(candidateIds: List<String>) {
+        suspend fun queryMediaIds(candidateIds: List<String>, targetType: String = stremioType) {
             for (mediaId in candidateIds) {
-                if (mediaId in triedIds) continue
-                triedIds += mediaId
-                val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
-                val streamEndpoint = "$baseUrl/stream/$stremioType/$encodedId.json$queryTail"
+                val traceKey = "$targetType:$mediaId"
+                if (traceKey in triedIds) continue
+                triedIds += traceKey
+                val encodedId = encodeStremioPathId(mediaId)
+                val streamEndpoint = "$baseUrl/stream/$targetType/$encodedId.json$queryTail"
                 val subEndpoint = if (addon.types.contains("subtitles_supported")) {
-                    "$baseUrl/subtitles/$stremioType/$encodedId.json$queryTail"
+                    "$baseUrl/subtitles/$targetType/$encodedId.json$queryTail"
                 } else null
 
                 var outcome = ParsedStreamsOutcome(emptyList())
                 coroutineScope {
                     val streamsJob = async {
-                        withTimeoutOrNull(14_000L) {
+                        withTimeoutOrNull(26_000L) {
                             val req = Request.Builder()
                                 .url(streamEndpoint)
                                 .header("Accept", "application/json")
@@ -571,21 +671,34 @@ object StremioAddonAdapter {
             }
         }
 
-        queryMediaIds(mediaIds)
+        queryMediaIds(mediaIds, stremioType)
+        if (parsedStreams.isEmpty() && stremioType == "anime" &&
+            (addon.types.isEmpty() || addon.types.any { it.equals("series", ignoreCase = true) || it.equals("tv", ignoreCase = true) })
+        ) {
+            queryMediaIds(mediaIds, "series")
+        } else if (parsedStreams.isEmpty() && stremioType != "anime" &&
+            addon.types.any { it.equals("anime", ignoreCase = true) } && (anilistId ?: 0) > 0
+        ) {
+            queryMediaIds(mediaIds, "anime")
+        }
 
         // Automatic Catalog Search Fallback (handles Public Domain Movies & custom-ID Stremio addons)
         if (parsedStreams.isEmpty() && !title.isNullOrBlank()) {
-            val catalogCandidateIds = searchCatalogForCandidateIds(
-                baseUrl = baseUrl,
-                queryTail = queryTail,
-                addon = addon,
-                stremioType = stremioType,
-                title = title,
-                season = season,
-                episode = episode
-            )
-            if (catalogCandidateIds.isNotEmpty()) {
-                queryMediaIds(catalogCandidateIds)
+            val catalogTypes = if (stremioType == "anime") listOf("anime", "series") else listOf(stremioType)
+            for (catType in catalogTypes) {
+                val catalogCandidateIds = searchCatalogForCandidateIds(
+                    baseUrl = baseUrl,
+                    queryTail = queryTail,
+                    addon = addon,
+                    stremioType = catType,
+                    title = title,
+                    season = season,
+                    episode = episode
+                )
+                if (catalogCandidateIds.isNotEmpty()) {
+                    queryMediaIds(catalogCandidateIds, catType)
+                    if (parsedStreams.isNotEmpty()) break
+                }
             }
         }
 

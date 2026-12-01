@@ -212,7 +212,7 @@ fun ServersSheet(
                 OutlinedTextField(
                     value = addonUrlInput,
                     onValueChange = { addonUrlInput = it },
-                    placeholder = { Text("Add Stremio / .js / repo URL...", fontSize = 12.sp) },
+                    placeholder = { Text("Add Stremio / .cs3 / .js / repo URL...", fontSize = 12.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.White,

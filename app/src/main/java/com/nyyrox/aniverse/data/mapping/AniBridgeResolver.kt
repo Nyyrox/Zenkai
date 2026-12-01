@@ -16,6 +16,9 @@ import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class AniBridgeTargetRange(
     val sourceStart: Int,
@@ -92,6 +95,8 @@ object AniBridgeResolver {
     private val tmdbToAnilistIndex = ConcurrentHashMap<String, Int>()
     private val resolvedSeriesCache = ConcurrentHashMap<Int, AniBridgeResult?>()
     private val resolvedEpisodeCache = ConcurrentHashMap<String, ResolvedEpisodeMapping>()
+    private val _mappingVersion = MutableStateFlow(0)
+    val mappingVersion: StateFlow<Int> = _mappingVersion.asStateFlow()
 
     private val BUILTIN_OVERRIDES = mapOf(
         // Black Clover Season 2 (AniList 195604 -> TMDB 73223 Season 2)
@@ -124,6 +129,7 @@ object AniBridgeResolver {
                 tmdbToAnilistIndex["${entry.tmdbMovieId}"] = id
             }
         }
+        _mappingVersion.value += 1
     }
 
     fun init(context: Context) {
@@ -147,10 +153,39 @@ object AniBridgeResolver {
     }
 
     /**
-     * Reverse lookup: finds the AniList anime ID corresponding to a TMDB Show ID and season number.
+     * Reverse lookup: finds the AniList anime ID corresponding to a TMDB ID, type, and season number.
      */
-    fun findAnilistIdForTmdb(tmdbId: Int, season: Int = 1): Int? {
-        return tmdbToAnilistIndex["$tmdbId:$season"] ?: tmdbToAnilistIndex["$tmdbId:1"] ?: tmdbToAnilistIndex["$tmdbId:movie"]
+    fun findAnilistIdForTmdb(tmdbId: Int, season: Int = 1, type: String? = null): Int? {
+        if (tmdbId <= 0) return null
+        return when {
+            type.equals("movie", ignoreCase = true) -> tmdbToAnilistIndex["$tmdbId:movie"]
+            type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true) ->
+                tmdbToAnilistIndex["$tmdbId:$season"] ?: tmdbToAnilistIndex["$tmdbId:1"]
+            else -> tmdbToAnilistIndex["$tmdbId:$season"]
+                ?: tmdbToAnilistIndex["$tmdbId:1"]
+                ?: tmdbToAnilistIndex["$tmdbId:movie"]
+        }
+    }
+
+    /**
+     * Reverse lookup: maps a TMDB title/season/episode back to (anilistId, anilistEpisode).
+     */
+    fun findAnilistEpisodeForTmdb(
+        tmdbId: Int,
+        season: Int = 1,
+        episode: Int = 1,
+        type: String = "tv"
+    ): Pair<Int, Int>? {
+        val aniId = findAnilistIdForTmdb(tmdbId, season, type) ?: return null
+        if (type.equals("movie", ignoreCase = true)) return aniId to 1
+        val entry = anilistIndex[aniId] ?: BUILTIN_OVERRIDES[aniId]
+        val matchingTarget = entry?.tmdbShowTargets?.firstOrNull { it.id == tmdbId && it.season == season }
+        val mappedEp = matchingTarget?.ranges?.firstNotNullOfOrNull { range ->
+            if (episode in range.targetStart..range.targetEnd) {
+                range.sourceStart + (episode - range.targetStart)
+            } else null
+        } ?: episode.coerceAtLeast(1)
+        return aniId to mappedEp.coerceAtLeast(1)
     }
 
     private suspend fun ensureLoaded() = withContext(Dispatchers.IO) {

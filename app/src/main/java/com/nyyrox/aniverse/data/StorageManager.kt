@@ -56,6 +56,16 @@ class StorageManager(context: Context) {
         private const val KEY_SHOW_STREAM_INFO_HUD = "key_show_stream_info_hud"
         private const val KEY_BETA_UPDATES_ENABLED = "key_beta_updates_enabled"
         private const val KEY_LAST_SEEN_INSTALL_STAMP = "key_last_seen_install_stamp"
+        private const val KEY_UPDATE_REMIND_SNOOZED_AT_MS = "key_update_remind_snoozed_at_ms"
+        internal const val UPDATE_REMINDER_SNOOZE_DURATION_MS = 24L * 60L * 60L * 1000L
+
+        internal fun isUpdateSnoozeActive(
+            snoozedAtMs: Long,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (snoozedAtMs <= 0L) return false
+            return nowMs >= snoozedAtMs && (nowMs - snoozedAtMs) < UPDATE_REMINDER_SNOOZE_DURATION_MS
+        }
     }
 
     fun isBetaUpdatesEnabled(): Boolean {
@@ -77,6 +87,20 @@ class StorageManager(context: Context) {
 
     fun setLastSeenAppInstallStamp(stamp: String) {
         prefs.edit().putString(KEY_LAST_SEEN_INSTALL_STAMP, stamp).apply()
+    }
+
+    fun snoozeUpdateReminderForOneDay(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong(KEY_UPDATE_REMIND_SNOOZED_AT_MS, nowMs).apply()
+    }
+
+    fun isUpdateReminderSnoozed(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val snoozedAtMs = prefs.getLong(KEY_UPDATE_REMIND_SNOOZED_AT_MS, 0L)
+        if (snoozedAtMs <= 0L) return false
+        val active = isUpdateSnoozeActive(snoozedAtMs, nowMs)
+        if (!active) {
+            prefs.edit().remove(KEY_UPDATE_REMIND_SNOOZED_AT_MS).apply()
+        }
+        return active
     }
 
     fun isPreferBestQuality(): Boolean = prefs.getBoolean(KEY_PREFER_BEST_QUALITY, true)
@@ -629,12 +653,13 @@ class StorageManager(context: Context) {
         totalEpisodes: Int?,
         positionMs: Long,
         durationMs: Long,
-        episodeStill: String? = null
+        episodeStill: String? = null,
+        timestamp: Long = System.currentTimeMillis()
     ) {
         unmarkHistoryDeleted(animeId)
         val history = getHistory().toMutableList()
         val index = history.indexOfFirst { it.animeId == animeId }
-        val existingItem = if (index >= 0) history[index] else null
+        val existingItem = if (index >= 0) history.removeAt(index) else null
         val finalStill = episodeStill?.takeIf { it.isNotBlank() }
             ?: if (existingItem != null && existingItem.lastEpisode == lastEpisode) existingItem.episodeStill else null
         val item = WatchHistoryItem(
@@ -645,19 +670,35 @@ class StorageManager(context: Context) {
             episodeStill = finalStill,
             lastEpisode = lastEpisode,
             totalEpisodes = totalEpisodes,
-            timestamp = System.currentTimeMillis(),
+            timestamp = timestamp.takeIf { it > 0L } ?: System.currentTimeMillis(),
             positionMs = positionMs,
             durationMs = durationMs
         )
-        if (index >= 0) {
-            history[index] = item
-        } else {
-            history.add(0, item)
-        }
-        saveHistoryList(history.take(30))
+        history.add(0, item)
+        val sorted = history.sortedByDescending { it.timestamp }.take(30)
+        saveHistoryList(sorted)
         if (positionMs > 0L) {
             saveEpisodePosition(animeId, lastEpisode, positionMs, durationMs)
         }
+    }
+
+    /** Clears all local Continue Watching entries (anime + movie/TV) and resume positions on logout. */
+    fun clearContinueWatching() {
+        val editor = prefs.edit()
+        editor.remove(KEY_HISTORY)
+        editor.remove(KEY_MOVIE_HISTORY)
+        editor.remove(KEY_DELETED_HISTORY_IDS)
+        for (key in prefs.all.keys) {
+            if (
+                key.startsWith("pos_") ||
+                key.startsWith("dur_") ||
+                key.startsWith("pos_movie_") ||
+                key.startsWith("dur_movie_")
+            ) {
+                editor.remove(key)
+            }
+        }
+        editor.commit()
     }
 
     // --- Manga Bookmarks (Series, Chapter, Page) ---
@@ -1312,6 +1353,196 @@ class StorageManager(context: Context) {
             array.put(obj)
         }
         prefs.edit().putString(KEY_MOVIE_HISTORY, array.toString()).apply()
+    }
+
+    /** Merges cloud movie/TV continue-watching history into local storage and playback position keys. */
+    fun mergeMovieHistoryFromCloud(items: List<MovieHistoryItem>) {
+        if (items.isEmpty()) return
+        val existing = getMovieHistory().toMutableList()
+        for (cloudItem in items) {
+            if (cloudItem.id <= 0 || cloudItem.title.isBlank()) continue
+            val idx = existing.indexOfFirst {
+                it.id == cloudItem.id && it.type.equals(cloudItem.type, ignoreCase = true)
+            }
+            if (idx >= 0) {
+                val loc = existing[idx]
+                val useCloud = cloudItem.timestamp >= loc.timestamp || loc.positionMs <= 0L
+                existing[idx] = if (useCloud) {
+                    cloudItem.copy(
+                        poster = cloudItem.poster ?: loc.poster,
+                        backdrop = cloudItem.backdrop ?: loc.backdrop
+                    )
+                } else {
+                    loc
+                }
+            } else {
+                existing.add(cloudItem)
+            }
+            if (cloudItem.positionMs > 0L) {
+                prefs.edit()
+                    .putLong("pos_movie_${cloudItem.id}_${cloudItem.season}_${cloudItem.episode}", cloudItem.positionMs)
+                    .putLong("dur_movie_${cloudItem.id}_${cloudItem.season}_${cloudItem.episode}", cloudItem.durationMs)
+                    .apply()
+            }
+        }
+        val sorted = existing.sortedByDescending { it.timestamp }.take(30)
+        val array = JSONArray()
+        for (item in sorted) {
+            array.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("type", item.type)
+                    put("title", item.title)
+                    put("poster", item.poster.orEmpty())
+                    put("backdrop", item.backdrop.orEmpty())
+                    put("season", item.season)
+                    put("episode", item.episode)
+                    put("positionMs", item.positionMs)
+                    put("durationMs", item.durationMs)
+                    put("timestamp", item.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_MOVIE_HISTORY, array.toString()).apply()
+    }
+
+    /** Merges cloud movie/TV bookmarks into local storage. */
+    fun mergeMovieBookmarksFromCloud(items: List<MovieHistoryItem>) {
+        if (items.isEmpty()) return
+        val list = getMovieBookmarks().toMutableList()
+        for (cloudItem in items) {
+            if (cloudItem.id <= 0 || cloudItem.title.isBlank()) continue
+            val exists = list.any { it.id == cloudItem.id && it.type.equals(cloudItem.type, ignoreCase = true) }
+            if (!exists) {
+                list.add(cloudItem)
+            }
+        }
+        val array = JSONArray()
+        for (item in list.sortedByDescending { it.timestamp }) {
+            array.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("type", item.type)
+                    put("title", item.title)
+                    put("poster", item.poster.orEmpty())
+                    put("backdrop", item.backdrop.orEmpty())
+                    put("season", item.season)
+                    put("episode", item.episode)
+                    put("timestamp", item.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString("key_movie_bookmarks", array.toString()).apply()
+    }
+
+    /** Merges cloud manga reading history into local storage and chapter page progress keys. */
+    fun mergeMangaHistoryFromCloud(items: List<MangaHistoryItem>) {
+        if (items.isEmpty()) return
+        val existing = getMangaHistory().toMutableList()
+        for (cloudItem in items) {
+            if (cloudItem.mangaId.isBlank() || cloudItem.title.isBlank()) continue
+            val cleanCloud = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(cloudItem.mangaId)
+            if (isMangaHistoryDeleted(cloudItem.mangaId) || (cleanCloud.isNotBlank() && isMangaHistoryDeleted(cleanCloud))) {
+                continue
+            }
+            val idx = existing.indexOfFirst {
+                it.mangaId == cloudItem.mangaId ||
+                    (cleanCloud.isNotBlank() && com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(it.mangaId) == cleanCloud)
+            }
+            if (idx >= 0) {
+                val loc = existing[idx]
+                if (cloudItem.updatedAt >= loc.updatedAt) {
+                    existing[idx] = cloudItem.copy(poster = cloudItem.poster ?: loc.poster)
+                }
+            } else {
+                existing.add(cloudItem)
+            }
+            val effectiveId = cleanCloud.ifBlank { cloudItem.mangaId }
+            val cleanCh = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(cloudItem.chapterId)
+            if (cloudItem.chapterId.isNotBlank() && cloudItem.pageIndex >= 0) {
+                prefs.edit()
+                    .putInt("manga_page_${effectiveId}_${cloudItem.chapterId}", cloudItem.pageIndex)
+                    .putInt("manga_page_${effectiveId}_${cleanCh}", cloudItem.pageIndex)
+                    .putInt("manga_page_${cloudItem.mangaId}_${cloudItem.chapterId}", cloudItem.pageIndex)
+                    .apply()
+            }
+        }
+        val sorted = existing.sortedByDescending { it.updatedAt }.take(40)
+        val array = JSONArray()
+        for (item in sorted) {
+            array.put(
+                JSONObject().apply {
+                    put("mangaId", item.mangaId)
+                    put("title", item.title)
+                    put("poster", item.poster ?: JSONObject.NULL)
+                    put("type", item.type ?: "Manga")
+                    put("chapterId", item.chapterId)
+                    put("chapterNumber", item.chapterNumber)
+                    put("chapterTitle", item.chapterTitle ?: JSONObject.NULL)
+                    put("pageIndex", item.pageIndex)
+                    put("pageCount", item.pageCount)
+                    put("updatedAt", item.updatedAt)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_MANGA_HISTORY, array.toString()).apply()
+    }
+
+    /** Merges cloud manga bookmarks into local storage. */
+    fun mergeMangaBookmarksFromCloud(items: List<MangaBookmarkItem>) {
+        if (items.isEmpty()) return
+        val existing = getMangaBookmarks().toMutableList()
+        for (cloudItem in items) {
+            if (cloudItem.mangaId.isBlank() || cloudItem.title.isBlank()) continue
+            val cleanCloud = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(cloudItem.mangaId)
+            val alreadyExists = existing.any { loc ->
+                val cleanLoc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(loc.mangaId)
+                val sameManga = loc.mangaId == cloudItem.mangaId ||
+                    (cleanCloud.isNotBlank() && cleanLoc == cleanCloud)
+                sameManga &&
+                    loc.bookmarkType == cloudItem.bookmarkType &&
+                    loc.chapterId == cloudItem.chapterId &&
+                    loc.pageIndex == cloudItem.pageIndex
+            }
+            if (!alreadyExists) {
+                existing.add(cloudItem)
+            }
+        }
+        saveMangaBookmarks(existing.sortedByDescending { it.updatedAt })
+    }
+
+    /** Merges cloud light-novel reading history into local storage. */
+    fun mergeNovelHistoryFromCloud(items: List<NovelHistoryItem>) {
+        if (items.isEmpty()) return
+        val existing = getNovelHistory().toMutableList()
+        for (cloudItem in items) {
+            val cleanSlug = cloudItem.slug.trim().removePrefix("/book/").removePrefix("/").removeSuffix("/")
+            if (cleanSlug.isBlank() || cloudItem.lastChapterSlug.isBlank() || isNovelHistoryDeleted(cleanSlug)) continue
+            val normalized = cloudItem.copy(slug = cleanSlug)
+            val idx = existing.indexOfFirst { it.slug == cleanSlug }
+            if (idx >= 0) {
+                if (normalized.timestamp >= existing[idx].timestamp) {
+                    existing[idx] = normalized
+                }
+            } else {
+                existing.add(normalized)
+            }
+        }
+        val sorted = existing.sortedByDescending { it.timestamp }.take(30)
+        val array = JSONArray()
+        for (item in sorted) {
+            array.put(
+                JSONObject().apply {
+                    put("slug", item.slug)
+                    put("title", item.title)
+                    put("cover", item.cover)
+                    put("lastChapterSlug", item.lastChapterSlug)
+                    put("lastChapterTitle", item.lastChapterTitle)
+                    put("timestamp", item.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_NOVEL_HISTORY, array.toString()).apply()
     }
 
     // --- User Profile ---

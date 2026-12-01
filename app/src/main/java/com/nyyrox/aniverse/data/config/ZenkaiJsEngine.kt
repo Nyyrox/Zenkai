@@ -58,10 +58,13 @@ object ZenkaiJsEngine {
 
     private val jsCookieStore = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
 
+    private val cloudflareKiller by lazy { com.lagradost.cloudstream3.network.CloudflareKiller() }
+
     private val jsHttpClient = ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
+        .addInterceptor(cloudflareKiller)
         .cookieJar(object : okhttp3.CookieJar {
             override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
                 val existing = jsCookieStore.computeIfAbsent(url.host) { java.util.Collections.synchronizedList(mutableListOf()) }
@@ -88,7 +91,8 @@ object ZenkaiJsEngine {
         val name: String,
         val version: String,
         val kind: ExtensionKind,
-        val description: String = ""
+        val description: String = "",
+        val supportedTypes: List<String> = listOf("movie", "series", "anime")
     )
 
     fun inferJsPluginMetadata(scriptCode: String, sourceUrl: String = ""): InferredJsMetadata {
@@ -113,19 +117,30 @@ object ZenkaiJsEngine {
         val isNovel = explicitKind.contains("novel") ||
             Regex("""\b(?:popularNovels|searchNovels|parseNovel|parseChapter)\b""").containsMatchIn(scriptCode)
         val kind = if (isNovel) ExtensionKind.JS_NOVEL_PLUGIN else ExtensionKind.JS_MOVIE_PROVIDER
+        val parsedTypes = (metaTag("types") ?: metaTag("tvTypes"))
+            ?.split(Regex("""[,|/\s]+"""))
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotBlank() }
+            ?.map { if (it == "tv") "series" else it }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: if (kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series", "anime")
 
         return InferredJsMetadata(
             id = rawId,
             name = rawName,
             version = version,
             kind = kind,
-            description = description
+            description = description,
+            supportedTypes = parsedTypes
         )
     }
 
-    private fun normalizeEsModuleSyntax(scriptCode: String): String {
+    internal fun normalizeEsModuleSyntax(scriptCode: String): String {
         var s = scriptCode.trim()
         // Support simple & compiled ESM syntax inside classic script evaluation
+        s = s.replace(Regex("""(?m)^\s*import\s+\*\s+as\s+([A-Za-z0-9_$]+)\s+from\s+["']([^"']+)["'];?\s*$"""), "var $1 = require(\"$2\");")
+        s = s.replace(Regex("""(?m)^\s*import\s+([A-Za-z0-9_$]+)\s+from\s+["']([^"']+)["'];?\s*$"""), "var $1 = require(\"$2\");")
         s = s.replace(Regex("""(?m)^\s*import\s+cheerio\s+from\s+["']cheerio["'];?\s*$"""), "")
         s = s.replace(Regex("""(?m)^\s*import\s+\*\s+as\s+cheerio\s+from\s+["']cheerio["'];?\s*$"""), "")
         s = s.replace(Regex("""(?m)^\s*export\s+default\s+"""), "module.exports = ")
@@ -156,8 +171,61 @@ object ZenkaiJsEngine {
         if (typeof console === 'undefined') {
             var console = { log: function(){}, warn: function(){}, error: function(){} };
         }
+        var __axiosShim = (function() {
+            function buildAxios(defaults) {
+                var defHeaders = (defaults && defaults.headers) || {};
+                var baseURL = (defaults && defaults.baseURL) || "";
+                function runReq(method, url, data, cfg) {
+                    var c = cfg || {};
+                    var rawUrl = String(url || c.url || "");
+                    var fullUrl = (baseURL && !/^https?:\/\//i.test(rawUrl))
+                        ? (baseURL.replace(/\/+$/, "") + "/" + rawUrl.replace(/^\/+/, ""))
+                        : rawUrl;
+                    var mergedHdrs = Object.assign({}, defHeaders, c.headers || {});
+                    var bodyStr = data === undefined ? (c.data === undefined ? "" : c.data) : data;
+                    if (typeof bodyStr !== "string") bodyStr = JSON.stringify(bodyStr || {});
+                    return zenkaiHost.httpRequest(String(method || "GET").toUpperCase(), fullUrl, bodyStr, JSON.stringify(mergedHdrs))
+                        .then(function(raw) {
+                            var res = JSON.parse(raw || "{}");
+                            var bodyTxt = String(res.body || "");
+                            var parsedData = bodyTxt;
+                            try { parsedData = JSON.parse(bodyTxt); } catch (_) {}
+                            return { data: parsedData, status: Number(res.status || 0), url: String(res.url || fullUrl) };
+                        });
+                }
+                var fn = function(cfgOrUrl, optCfg) {
+                    if (typeof cfgOrUrl === "string") return runReq((optCfg && optCfg.method) || "GET", cfgOrUrl, optCfg && optCfg.data, optCfg);
+                    var cfg = cfgOrUrl || {};
+                    return runReq(cfg.method || "GET", cfg.url || "", cfg.data, cfg);
+                };
+                fn.get = function(u, cfg) { return runReq("GET", u, "", cfg); };
+                fn.post = function(u, d, cfg) { return runReq("POST", u, d, cfg); };
+                fn.create = function(defs) { return buildAxios(defs); };
+                fn.default = fn;
+                return fn;
+            }
+            return buildAxios({});
+        })();
+        var __cryptoJsShim = {
+            SHA256: function(v) { return { toString: function() { return zenkaiHost.sha256(String(v || "")); } }; },
+            enc: {
+                Utf8: { parse: function(s) { return String(s || ""); }, stringify: function(w) { return String(w || ""); } },
+                Base64: { parse: function(s) { return zenkaiHost.b64Decode(String(s || "")); }, stringify: function(w) { return zenkaiHost.b64Encode(String(w || "")); } }
+            },
+            AES: {
+                decrypt: function(cipherB64, key, cfg) {
+                    var iv = (cfg && cfg.iv) ? String(cfg.iv) : "";
+                    var pt = zenkaiHost.aesDecryptCbc(String(cipherB64 || ""), String(key || ""), iv);
+                    return { toString: function() { return pt; } };
+                }
+            }
+        };
         function require(mod) {
-            if (String(mod || '').indexOf('cheerio') !== -1) return cheerio;
+            var m = String(mod || '').toLowerCase();
+            if (m.indexOf('cheerio') !== -1) return cheerio;
+            if (m.indexOf('axios') !== -1) return __axiosShim;
+            if (m.indexOf('node-fetch') !== -1 || m === 'fetch') return fetch;
+            if (m.indexOf('crypto') !== -1) return __cryptoJsShim;
             return {};
         }
         function __zenkaiResolveTarget() {
@@ -219,6 +287,31 @@ object ZenkaiJsEngine {
         var cheerio = {
             load: function(htmlStr) {
                 var docHtml = String(htmlStr || "");
+                function pathsOf(list) {
+                    var out = [];
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i] && typeof list[i].path === "string") out.push(list[i].path);
+                    }
+                    return out;
+                }
+                function traverse(list, op, subSel) {
+                    var paths = pathsOf(list);
+                    if (paths.length) {
+                        return wrap(JSON.parse(zenkaiHost.jsoupTraverse(docHtml, JSON.stringify(paths), op, String(subSel || ""))));
+                    }
+                    if (op === "find" || op === "filter") {
+                        var subHtml = list.map(function(x) { return x.outerHtml || x.html || ""; }).join("\n");
+                        return wrap(JSON.parse(zenkaiHost.jsoupSelect(subHtml, String(subSel || (op === "filter" ? "*" : "")), "")));
+                    }
+                    if (op === "children") {
+                        var innerHtml = list.map(function(x) { return x.html || ""; }).join("\n");
+                        var sel = subSel
+                            ? String(subSel).split(",").map(function(p) { return "body > " + p.trim(); }).filter(Boolean).join(", ")
+                            : "body > *";
+                        return wrap(JSON.parse(zenkaiHost.jsoupSelect(innerHtml, sel || "body > *", "")));
+                    }
+                    return wrap([]);
+                }
                 function wrap(items) {
                     var arr = Array.isArray(items) ? items : [];
                     var api = {
@@ -246,33 +339,13 @@ object ZenkaiJsEngine {
                             }
                             return api;
                         },
-                        find: function(subSel) {
-                            var subHtml = arr.map(function(x) { return x.outerHtml || x.html || ""; }).join("\n");
-                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(subHtml, String(subSel || ""), "")));
-                        },
-                        children: function(subSel) {
-                            var innerHtml = arr.map(function(x) { return x.html || ""; }).join("\n");
-                            var sel = subSel
-                                ? String(subSel).split(",").map(function(p) { return "body > " + p.trim(); }).filter(Boolean).join(", ")
-                                : "body > *";
-                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(innerHtml, sel || "body > *", "")));
-                        },
-                        filter: function(subSel) {
-                            var subHtml = arr.map(function(x) { return x.outerHtml || ""; }).join("\n");
-                            return wrap(JSON.parse(zenkaiHost.jsoupSelect(subHtml, String(subSel || "*"), "")));
-                        },
-                        next: function() {
-                            return wrap([]);
-                        },
-                        prev: function() {
-                            return wrap([]);
-                        },
-                        siblings: function() {
-                            return wrap([]);
-                        },
-                        parent: function() {
-                            return api;
-                        },
+                        find: function(subSel) { return traverse(arr, "find", subSel); },
+                        children: function(subSel) { return traverse(arr, "children", subSel); },
+                        filter: function(subSel) { return traverse(arr, "filter", subSel); },
+                        next: function(subSel) { return traverse(arr, "next", subSel); },
+                        prev: function(subSel) { return traverse(arr, "prev", subSel); },
+                        siblings: function(subSel) { return traverse(arr, "siblings", subSel); },
+                        parent: function(subSel) { return traverse(arr, "parent", subSel); },
                         each: function(cb) {
                             for (var i = 0; i < arr.length; i++) cb.call(arr[i], i, arr[i]);
                             return api;
@@ -320,13 +393,25 @@ object ZenkaiJsEngine {
                                 runCatching {
                                     val hObj = runCatching { JSONObject(hdrRaw) }.getOrDefault(JSONObject())
                                     val builder = Request.Builder().url(url).header("User-Agent", CHROME_UA)
+                                    var explicitContentType = ""
                                     val keys = hObj.keys()
                                     while (keys.hasNext()) {
                                         val k = keys.next()
-                                        builder.header(k, hObj.optString(k))
+                                        val v = hObj.optString(k)
+                                        builder.header(k, v)
+                                        if (k.equals("content-type", ignoreCase = true)) {
+                                            explicitContentType = v
+                                        }
                                     }
-                                    if (method == "POST" || method == "PUT") {
-                                        val cType = hObj.optString("Content-Type").ifBlank { "application/json; charset=utf-8" }
+                                    if (method == "POST" || method == "PUT" || method == "PATCH") {
+                                        val cType = explicitContentType.ifBlank {
+                                            val trimBody = body.trimStart()
+                                            if (trimBody.startsWith("{") || trimBody.startsWith("[")) {
+                                                "application/json; charset=utf-8"
+                                            } else {
+                                                "application/x-www-form-urlencoded; charset=utf-8"
+                                            }
+                                        }
                                         builder.method(method, body.toRequestBody(cType.toMediaType()))
                                     }
                                     jsHttpClient.newCall(builder.build()).execute().use { resp ->
@@ -354,26 +439,15 @@ object ZenkaiJsEngine {
                             val html = args.getOrNull(0) as? String ?: ""
                             val selector = args.getOrNull(1) as? String ?: ""
                             val attrName = args.getOrNull(2) as? String ?: ""
-                            val arr = JSONArray()
-                            if (html.isNotBlank() && selector.isNotBlank()) {
-                                runCatching {
-                                    val doc = Jsoup.parse(html)
-                                    doc.select(selector).forEach { el ->
-                                        val attrsObj = JSONObject()
-                                        el.attributes().forEach { a -> attrsObj.put(a.key, a.value) }
-                                        arr.put(JSONObject().apply {
-                                            put("text", el.text())
-                                            put("html", el.html())
-                                            put("outerHtml", el.outerHtml())
-                                            put("attrs", attrsObj)
-                                            if (attrName.isNotBlank()) {
-                                                put("attr", el.attr(attrName))
-                                            }
-                                        })
-                                    }
-                                }
-                            }
-                            arr.toString()
+                            jsoupSelectJson(html, selector, attrName)
+                        }
+
+                        function("jsoupTraverse") { args ->
+                            val html = args.getOrNull(0) as? String ?: ""
+                            val pathsJson = args.getOrNull(1) as? String ?: "[]"
+                            val op = args.getOrNull(2) as? String ?: ""
+                            val selector = args.getOrNull(3) as? String ?: ""
+                            jsoupTraverseJson(html, pathsJson, op, selector)
                         }
 
                         function("b64Encode") { args ->
@@ -513,9 +587,17 @@ object ZenkaiJsEngine {
         episode: Int = 1,
         imdbId: String? = null,
         title: String? = null,
-        pluginId: String = ""
+        pluginId: String = "",
+        anilistId: Int? = null,
+        malId: Int? = null,
+        kitsuId: Int? = null,
+        audio: String? = null
     ): Pair<List<ExtractedVideoLink>, List<MovieSubtitle>> {
-        val normType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) "tv" else "movie"
+        val normType = when {
+            type.equals("anime", ignoreCase = true) -> "anime"
+            type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true) -> "tv"
+            else -> "movie"
+        }
         val argsJson = JSONObject().apply {
             put("tmdbId", tmdbId)
             put("mediaType", normType)
@@ -524,11 +606,16 @@ object ZenkaiJsEngine {
             put("episode", episode)
             put("imdbId", imdbId.orEmpty())
             put("title", title.orEmpty())
+            put("anilistId", anilistId ?: 0)
+            put("malId", malId ?: 0)
+            put("kitsuId", kitsuId ?: 0)
+            put("audio", (audio ?: "sub").lowercase())
         }.toString()
 
         val callJs = """
             (async function() {
                 var ctx = $argsJson;
+                var target = __zenkaiResolveTarget();
                 var expDef = (module.exports && module.exports.default) || exports.default || null;
                 var fn = (typeof module.exports === 'function' ? module.exports : null)
                     || (module.exports && typeof module.exports.getStreams === 'function' ? module.exports.getStreams : null)
@@ -536,10 +623,45 @@ object ZenkaiJsEngine {
                     || (typeof expDef === 'function' ? expDef : null)
                     || (expDef && typeof expDef.getStreams === 'function' ? expDef.getStreams : null)
                     || (typeof getStreams === 'function' ? getStreams : null);
-                if (!fn) return JSON.stringify({ streams: [], subtitles: [] });
-                var res = fn.length <= 1
-                    ? await fn(ctx)
-                    : await fn(ctx.tmdbId, ctx.mediaType, ctx.season, ctx.episode, ctx.imdbId, ctx.title);
+                var res = null;
+                if (fn) {
+                    res = fn.length <= 1
+                        ? await fn(ctx)
+                        : await fn(ctx.tmdbId, ctx.mediaType, ctx.season, ctx.episode, ctx.imdbId, ctx.title);
+                }
+                var noDirect = !res || (Array.isArray(res) && res.length === 0) || (res.streams && res.streams.length === 0);
+                // Catalog / search contract fallback (search(query) -> load/getEpisodes -> getLinks/loadLinks)
+                if (noDirect && ctx.title) {
+                    var searchFn = (target && typeof target.search === 'function' ? target.search.bind(target) : null)
+                        || (typeof search === 'function' ? search : null);
+                    var loadFn = (target && typeof target.load === 'function' ? target.load.bind(target) : null)
+                        || (typeof load === 'function' ? load : null);
+                    var linksFn = (target && typeof target.getLinks === 'function' ? target.getLinks.bind(target) : null)
+                        || (target && typeof target.loadLinks === 'function' ? target.loadLinks.bind(target) : null)
+                        || (typeof getLinks === 'function' ? getLinks : (typeof loadLinks === 'function' ? loadLinks : null));
+                    if (searchFn) {
+                        var sRes = await searchFn(ctx.title, ctx);
+                        var hits = Array.isArray(sRes) ? sRes : (sRes && sRes.items) || [];
+                        if (hits.length > 0) {
+                            var hit = hits[0];
+                            var dataTarget = (hit && (hit.url || hit.path || hit.id)) || "";
+                            if (loadFn && dataTarget) {
+                                var detail = await loadFn(dataTarget, ctx);
+                                if (detail && Array.isArray(detail.episodes) && detail.episodes.length > 0) {
+                                    var epMatch = detail.episodes.find(function(e) {
+                                        return Number(e.episode) === Number(ctx.episode) && (!e.season || Number(e.season) === Number(ctx.season));
+                                    }) || detail.episodes.find(function(e) { return Number(e.episode) === Number(ctx.episode); }) || detail.episodes[0];
+                                    dataTarget = (epMatch && (epMatch.url || epMatch.data || epMatch.id)) || dataTarget;
+                                } else if (detail && (detail.dataUrl || detail.url)) {
+                                    dataTarget = detail.dataUrl || detail.url;
+                                }
+                            }
+                            if (linksFn && dataTarget) {
+                                res = await linksFn(dataTarget, ctx);
+                            }
+                        }
+                    }
+                }
                 if (Array.isArray(res)) return JSON.stringify({ streams: res, subtitles: [] });
                 if (res && typeof res === 'object') return JSON.stringify({ streams: res.streams || (res.url ? [res] : []), subtitles: res.subtitles || [] });
                 return JSON.stringify({ streams: [], subtitles: [] });
@@ -607,7 +729,7 @@ object ZenkaiJsEngine {
 
             val lowNoQ = u.lowercase().substringBefore("?")
             val isDirectMedia = lowNoQ.endsWith(".m3u8") || lowNoQ.endsWith(".mp4") || lowNoQ.endsWith(".mkv")
-            if (!isDirectMedia && CloudStreamMovieProviders.isSupportedHostUrl(u)) {
+            if (!isDirectMedia && (CloudStreamMovieProviders.isSupportedHostUrl(u) || CloudStreamLinkExtractor.canHandleUrl(u.lowercase()))) {
                 hostCandidates += Triple(u, resNum, spec)
             } else {
                 val fmt = when {
@@ -654,9 +776,16 @@ object ZenkaiJsEngine {
         episode: Int = 1,
         title: String? = null,
         imdbId: String? = null,
-        onPartialResult: ((MovieStreamResult) -> Unit)? = null
+        onPartialResult: ((MovieStreamResult) -> Unit)? = null,
+        anilistId: Int? = null,
+        malId: Int? = null,
+        kitsuId: Int? = null,
+        audio: String? = null
     ): MovieStreamResult? {
         if (plugin.scriptCode.isBlank()) return null
+        val ids = if ((anilistId ?: 0) > 0 && (malId == null || kitsuId == null)) {
+            com.nyyrox.aniverse.data.movie.StremioAddonAdapter.lookupAnimeExternalIds(anilistId ?: 0, title)
+        } else null
         val (links, subs) = evaluateJsMovieStreams(
             scriptCode = plugin.scriptCode,
             pluginName = plugin.name,
@@ -664,9 +793,13 @@ object ZenkaiJsEngine {
             type = type,
             season = season,
             episode = episode,
-            imdbId = imdbId,
+            imdbId = imdbId ?: ids?.imdbId,
             title = title,
-            pluginId = plugin.id
+            pluginId = plugin.id,
+            anilistId = anilistId,
+            malId = malId ?: ids?.malId,
+            kitsuId = kitsuId ?: ids?.kitsuId,
+            audio = audio
         )
         if (links.isEmpty()) return null
         val targetType = if (type.equals("tv", ignoreCase = true)) "tv" else "movie"
@@ -847,5 +980,120 @@ object ZenkaiJsEngine {
             title = cleanPath.substringAfterLast("/").replace("-", " ").ifBlank { "Chapter" },
             paragraphs = paragraphs
         )
+    }
+
+    private val jsoupDocCache = object : java.util.LinkedHashMap<String, org.jsoup.nodes.Document>(6, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, org.jsoup.nodes.Document>?): Boolean = size > 4
+    }
+
+    private fun getCachedJsoupDoc(html: String): org.jsoup.nodes.Document {
+        if (html.length > 2 * 1024 * 1024) return Jsoup.parse(html)
+        synchronized(jsoupDocCache) {
+            jsoupDocCache[html]?.let { return it }
+            val parsed = Jsoup.parse(html)
+            jsoupDocCache[html] = parsed
+            return parsed
+        }
+    }
+
+    private fun elementToDomPath(el: org.jsoup.nodes.Element): String {
+        val indices = ArrayList<Int>()
+        var cur: org.jsoup.nodes.Element? = el
+        while (cur?.parent() != null) {
+            indices += cur.elementSiblingIndex()
+            cur = cur.parent()
+        }
+        return indices.reversed().joinToString(".")
+    }
+
+    private fun resolveDomPath(doc: org.jsoup.nodes.Document, path: String): org.jsoup.nodes.Element? {
+        if (path.isBlank()) return null
+        var cur: org.jsoup.nodes.Element = doc
+        for (part in path.split('.')) {
+            val idx = part.toIntOrNull() ?: return null
+            val children = cur.children()
+            if (idx < 0 || idx >= children.size) return null
+            cur = children[idx]
+        }
+        return cur
+    }
+
+    private fun serializeJsoupElements(
+        elements: List<org.jsoup.nodes.Element>,
+        attrName: String = ""
+    ): String {
+        val arr = JSONArray()
+        val seenPaths = HashSet<String>()
+        for (el in elements) {
+            val path = elementToDomPath(el)
+            if (!seenPaths.add(path)) continue
+            val attrsObj = JSONObject()
+            el.attributes().forEach { a -> attrsObj.put(a.key, a.value) }
+            arr.put(JSONObject().apply {
+                put("text", el.text())
+                put("html", el.html())
+                put("outerHtml", el.outerHtml())
+                put("attrs", attrsObj)
+                put("path", path)
+                if (attrName.isNotBlank()) {
+                    put("attr", el.attr(attrName))
+                }
+            })
+        }
+        return arr.toString()
+    }
+
+    internal fun jsoupSelectJson(html: String, selector: String, attrName: String = ""): String {
+        if (html.isBlank() || selector.isBlank()) return "[]"
+        return runCatching {
+            val doc = getCachedJsoupDoc(html)
+            serializeJsoupElements(doc.select(selector), attrName)
+        }.getOrDefault("[]")
+    }
+
+    internal fun jsoupTraverseJson(html: String, pathsJson: String, op: String, selector: String = ""): String {
+        if (html.isBlank()) return "[]"
+        return runCatching {
+            val doc = getCachedJsoupDoc(html)
+            val pathArr = JSONArray(pathsJson)
+            val baseEls = ArrayList<org.jsoup.nodes.Element>(pathArr.length())
+            for (i in 0 until pathArr.length()) {
+                resolveDomPath(doc, pathArr.optString(i))?.let { baseEls += it }
+            }
+            if (baseEls.isEmpty()) return@runCatching "[]"
+            val cleanSel = selector.trim()
+            val out = mutableListOf<org.jsoup.nodes.Element>()
+            for (el in baseEls) {
+                when (op) {
+                    "find" -> if (cleanSel.isNotBlank()) out.addAll(el.select(cleanSel))
+                    "children" -> {
+                        for (c in el.children()) {
+                            if (cleanSel.isBlank() || c.`is`(cleanSel)) out.add(c)
+                        }
+                    }
+                    "filter" -> if (cleanSel.isBlank() || el.`is`(cleanSel)) out.add(el)
+                    "parent" -> {
+                        val p = el.parent()
+                        if (p != null && p !is org.jsoup.nodes.Document && (cleanSel.isBlank() || p.`is`(cleanSel))) {
+                            out.add(p)
+                        }
+                    }
+                    "next" -> {
+                        val n = el.nextElementSibling()
+                        if (n != null && (cleanSel.isBlank() || n.`is`(cleanSel))) out.add(n)
+                    }
+                    "prev" -> {
+                        val p = el.previousElementSibling()
+                        if (p != null && (cleanSel.isBlank() || p.`is`(cleanSel))) out.add(p)
+                    }
+                    "siblings" -> {
+                        for (s in el.siblingElements()) {
+                            if (cleanSel.isBlank() || s.`is`(cleanSel)) out.add(s)
+                        }
+                    }
+                }
+            }
+            serializeJsoupElements(out)
+        }.getOrDefault("[]")
     }
 }

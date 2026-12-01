@@ -1753,45 +1753,33 @@ fun GlassSliderRow(
 }
 
 // ==========================================
-// 8. STAGED STREAM LOADER (4 animated scenes + progress + step counter)
+// 8. REAL-STATUS STREAM LOADER
 // ==========================================
 
-private const val STAGE_MS = 2200L
-private const val SLOW_AFTER_S = 12
-
+private const val SLOW_AFTER_S = 15
 
 @Composable
 fun CineStreamLoader(
     modifier: Modifier = Modifier,
     accentColor: Color = Color.White,
-    subtitle: String? = null,
-    stages: List<String> = listOf(
-        "Connecting to server",
-        "Loading your stream",
-        "Preparing the player",
-        "Starting playback"
-    )
+    statusTitle: String = "Searching sources...",
+    subtitle: String? = null
 ) {
-    val n = stages.size.coerceAtLeast(1)
-
-    var stage by remember(stages) { mutableStateOf(0) }
     var secs by remember { mutableStateOf(0) }
-    LaunchedEffect(stages) { while (stage < stages.lastIndex) { delay(STAGE_MS); stage++ } }
     LaunchedEffect(Unit) { while (true) { delay(1000); secs++ } }
 
-    val last = stage >= n - 1
-    val progress = animateFloatAsState(
-        targetValue = if (last) 0.98f else (stage + 1f) / n * 0.9f,
-        animationSpec = tween(if (last) 10000 else 1600, easing = FastOutSlowInEasing),
-        label = "progress"
+    val inf = rememberInfiniteTransition(label = "streamSweep")
+    val sweep by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweepFrac"
     )
 
-    val currentDetail = when (stage) {
-        0 -> "Connecting to server"
-        1 -> subtitle?.let { "$it · Loading stream segments" } ?: "Loading stream segments"
-        2 -> "Synchronizing playback buffers"
-        else -> "Buffering high quality video"
-    }
+    val detailText = subtitle?.takeIf { it.isNotBlank() } ?: "Waiting for server response"
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -1802,7 +1790,6 @@ fun CineStreamLoader(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(horizontal = 24.dp)
         ) {
-            // Basic clean circular loading animation
             CircularProgressIndicator(
                 modifier = Modifier.size(46.dp),
                 color = accentColor,
@@ -1810,35 +1797,33 @@ fun CineStreamLoader(
                 strokeWidth = 3.5.dp
             )
 
-            // Smooth Primary Text Transformation
             AnimatedContent(
-                targetState = stages[stage.coerceAtMost(stages.lastIndex)],
+                targetState = statusTitle,
                 transitionSpec = {
-                    (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 3 }) togetherWith
-                        (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 3 })
+                    (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 4 }) togetherWith
+                        (fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 4 })
                 },
-                label = "stageText"
+                label = "statusTitleText"
             ) { text ->
                 Text(
                     text = text,
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.4.sp,
+                    letterSpacing = 0.3.sp,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // Smooth Detail Transformation Info
             AnimatedContent(
-                targetState = currentDetail,
+                targetState = detailText,
                 transitionSpec = {
-                    fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(160))
                 },
                 label = "detailText"
-            ) { detailText ->
+            ) { dText ->
                 Text(
-                    text = detailText,
+                    text = dText,
                     color = Color(0x99FFFFFF),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Normal,
@@ -1846,42 +1831,36 @@ fun CineStreamLoader(
                 )
             }
 
-            // Minimalist hairline progress track
-            Canvas(Modifier.width(160.dp).height(2.dp)) {
+            // Active indeterminate hairline sweep track
+            Canvas(Modifier.width(160.dp).height(2.5.dp)) {
                 val r = CornerRadius(size.height / 2f)
-                drawRoundRect(Color.White.copy(alpha = 0.12f), cornerRadius = r)
-                drawRoundRect(
-                    Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.35f), accentColor)),
-                    size = Size(size.width * progress.value, size.height),
-                    cornerRadius = r
-                )
+                drawRoundRect(Color.White.copy(alpha = 0.14f), cornerRadius = r)
+                val segW = size.width * 0.36f
+                val travel = size.width + segW
+                val left = (sweep * travel) - segW
+                val clampedLeft = left.coerceIn(0f, size.width)
+                val clampedRight = (left + segW).coerceIn(0f, size.width)
+                if (clampedRight > clampedLeft) {
+                    drawRoundRect(
+                        Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.35f), accentColor)),
+                        topLeft = androidx.compose.ui.geometry.Offset(clampedLeft, 0f),
+                        size = Size(clampedRight - clampedLeft, size.height),
+                        cornerRadius = r
+                    )
+                }
             }
 
-            // Step & Time info pill
-            Row(
-                modifier = Modifier.width(160.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "STEP ${stage + 1}/$n",
-                    color = Color(0x70FFFFFF),
-                    fontSize = 10.sp,
-                    letterSpacing = 0.8.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "${secs}s",
-                    color = Color(0x70FFFFFF),
-                    fontSize = 10.sp,
-                    letterSpacing = 0.8.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            Text(
+                text = "ELAPSED · ${secs}s",
+                color = Color(0x70FFFFFF),
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                fontWeight = FontWeight.Medium
+            )
 
             if (secs >= SLOW_AFTER_S) {
                 Text(
-                    text = "Taking longer than usual — optimizing connection",
+                    text = "Taking longer than usual — you can switch server or search match",
                     color = Color(0xB3FFD27A),
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center

@@ -629,6 +629,11 @@ fun DownloadsScreen(
             mutableStateOf(target.providerId?.takeIf { it.isNotBlank() } ?: "moviebox")
         }
 
+        val hintHolder = remember {
+            object {
+                var value: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
+            }
+        }
         com.nyyrox.aniverse.ui.components.DownloadMovieOptionsSheet(
             movieId = movieId,
             title = target.itemTitle.ifBlank { target.title },
@@ -642,6 +647,7 @@ fun DownloadsScreen(
             initialServerId = retryServerId,
             onServerChange = { retryServerId = it },
             onDismiss = { movieChangeServerTarget = null },
+            onSelectionHint = { hintHolder.value = it },
             onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                 val prev = movieChangeServerTarget
                 val chosenServer = retryServerId
@@ -660,7 +666,8 @@ fun DownloadsScreen(
                         dubId = dubId,
                         selectedSubtitleLanguages = selectedSubLangs,
                         serverId = chosenServer,
-                        exportTo = exportTo
+                        exportTo = exportTo,
+                        selectionHint = hintHolder.value
                     )
                     android.widget.Toast.makeText(context, "Retrying download on $chosenServer...", android.widget.Toast.LENGTH_SHORT).show()
                 }

@@ -52,15 +52,21 @@ data class ParsedHlsAudioSelection(
 object DownloadAudioInspector {
 
     const val HLS_ALL_AUDIO_TOKEN = "ALL_AUDIO"
+    private const val CONTAINER_MULTI_PREFIX = "CONTAINER_MULTI::"
     private const val HLS_AUDIO_PREFIX = "HLS_AUDIO::"
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
 
     private val inspectClient = OkHttpClient.Builder()
+        .dns(com.nyyrox.aniverse.player.ZenkaiPlayerEngine.dohDns)
+        .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(7, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    fun encodeContainerMultiAudio(trackCount: Int): String =
+        "$CONTAINER_MULTI_PREFIX${trackCount.coerceAtLeast(2)}"
 
     fun encodeHlsAudioSelection(opt: HlsAudioOption, basePrefix: String? = null): String =
         encodeHlsAudioSelection(opt.name, opt.language, opt.uri, basePrefix)
@@ -81,9 +87,111 @@ object DownloadAudioInspector {
         return if (!basePrefix.isNullOrBlank()) "$basePrefix::$HLS_ALL_AUDIO_TOKEN" else HLS_ALL_AUDIO_TOKEN
     }
 
+    /**
+     * Picks the single best matching HLS audio track for a requested mode (`SUB`, `DUB`, language, or
+     * explicit `HLS_AUDIO::...` selection), or `null` ONLY when caller explicitly asked for All/Multi audio.
+     */
+    fun selectBestSingleTrackIndex(
+        tracks: List<Triple<String, String?, Boolean>>, // (name, language, isDefault)
+        preferredAudio: String?
+    ): Int? {
+        if (tracks.isEmpty()) return null
+        val parsed = parseHlsAudioSelection(preferredAudio)
+        if (parsed?.isAllAudio == true) return null
+        val prefTrim = preferredAudio?.trim().orEmpty()
+        if (prefTrim.equals("MULTI", ignoreCase = true) ||
+            prefTrim.contains("MULTI-AUDIO", ignoreCase = true) ||
+            prefTrim.equals(HLS_ALL_AUDIO_TOKEN, ignoreCase = true) ||
+            prefTrim.endsWith("::$HLS_ALL_AUDIO_TOKEN", ignoreCase = true)
+        ) {
+            return null
+        }
+
+        if (parsed != null) {
+            parsed.name?.let { wantName ->
+                val idx = tracks.indexOfFirst { it.first.equals(wantName, ignoreCase = true) }
+                if (idx >= 0) return idx
+            }
+            parsed.language?.let { wantLang ->
+                val idx = tracks.indexOfFirst { it.second.equals(wantLang, ignoreCase = true) }
+                if (idx >= 0) return idx
+            }
+        }
+
+        fun isDubNameOrLang(name: String, lang: String?): Boolean {
+            val nl = name.lowercase(Locale.US)
+            val ll = lang?.lowercase(Locale.US).orEmpty()
+            return nl.contains("dub") || nl.contains("english") || nl.contains("hindi") ||
+                nl.contains("spanish") || nl.contains("french") || nl.contains("german") ||
+                ll == "en" || ll == "eng" || ll.startsWith("en-") || ll.startsWith("en_") ||
+                ll == "hi" || ll == "hin" || ll == "es" || ll == "spa"
+        }
+
+        fun isSubOrNativeNameOrLang(name: String, lang: String?): Boolean {
+            val nl = name.lowercase(Locale.US)
+            val ll = lang?.lowercase(Locale.US).orEmpty()
+            return nl.contains("native") || nl.contains("japanese") || nl.contains("japan") ||
+                nl.contains("sub") || nl.contains("original") || nl.contains("orig") ||
+                nl.contains("raw") || ll == "ja" || ll == "jpn" || ll == "jp" ||
+                ll.startsWith("ja-") || ll.startsWith("ja_") ||
+                normalizeAudioLangName(lang).equals("Japanese", ignoreCase = true)
+        }
+
+        val cleanMode = prefTrim.substringBefore("::").trim()
+        val wantsDub = cleanMode.contains("DUB", ignoreCase = true) ||
+            cleanMode.contains("English", ignoreCase = true) ||
+            cleanMode.equals("en", ignoreCase = true)
+        val wantsSub = cleanMode.contains("SUB", ignoreCase = true) ||
+            cleanMode.contains("Japanese", ignoreCase = true) ||
+            cleanMode.contains("Native", ignoreCase = true) ||
+            cleanMode.equals("ja", ignoreCase = true) ||
+            cleanMode.equals("jpn", ignoreCase = true)
+
+        if (wantsDub) {
+            tracks.indexOfFirst { isDubNameOrLang(it.first, it.second) }.takeIf { it >= 0 }?.let { return it }
+            tracks.indexOfFirst { !isSubOrNativeNameOrLang(it.first, it.second) }.takeIf { it >= 0 }?.let { return it }
+        } else if (wantsSub) {
+            tracks.indexOfFirst { isSubOrNativeNameOrLang(it.first, it.second) }.takeIf { it >= 0 }?.let { return it }
+            tracks.indexOfFirst { it.third && !isDubNameOrLang(it.first, it.second) }.takeIf { it >= 0 }?.let { return it }
+            tracks.indexOfFirst { !isDubNameOrLang(it.first, it.second) }.takeIf { it >= 0 }?.let { return it }
+        } else if (cleanMode.isNotBlank() &&
+            !cleanMode.equals("Original", ignoreCase = true) &&
+            !cleanMode.equals("Default", ignoreCase = true)
+        ) {
+            val wantNorm = normalizeAudioLangName(cleanMode)
+            tracks.indexOfFirst { (n, l, _) ->
+                n.equals(cleanMode, ignoreCase = true) ||
+                    n.contains(cleanMode, ignoreCase = true) ||
+                    l.equals(cleanMode, ignoreCase = true) ||
+                    (wantNorm.isNotBlank() && normalizeAudioLangName(l).equals(wantNorm, ignoreCase = true))
+            }.takeIf { it >= 0 }?.let { return it }
+        }
+
+        return tracks.indexOfFirst { it.third }.takeIf { it >= 0 } ?: 0
+    }
+
+    fun selectDefaultSingleHlsTrack(
+        tracks: List<HlsAudioOption>,
+        preferredAudio: String?
+    ): HlsAudioOption? {
+        if (tracks.isEmpty()) return null
+        val parsed = parseHlsAudioSelection(preferredAudio)
+        if (parsed?.uri != null) {
+            tracks.firstOrNull { it.uri == parsed.uri }?.let { return it }
+        }
+        val idx = selectBestSingleTrackIndex(
+            tracks.map { Triple(it.name, it.language, it.isDefault) },
+            preferredAudio
+        ) ?: return null
+        return tracks.getOrNull(idx)
+    }
+
     fun parseHlsAudioSelection(raw: String?): ParsedHlsAudioSelection? {
         val s = raw?.trim().orEmpty()
         if (s.isBlank()) return null
+        if (s.startsWith(CONTAINER_MULTI_PREFIX, true) || s.contains("MULTI-AUDIO", true)) {
+            return ParsedHlsAudioSelection(isAllAudio = true)
+        }
         if (s.equals(HLS_ALL_AUDIO_TOKEN, true) ||
             s.equals("MULTI", true) ||
             s.endsWith("::$HLS_ALL_AUDIO_TOKEN", true) ||
@@ -106,6 +214,7 @@ object DownloadAudioInspector {
     fun stripHlsAudioTokenForMovieBox(raw: String?): String? {
         val s = raw?.trim().orEmpty()
         if (s.isBlank()) return null
+        if (s.startsWith(CONTAINER_MULTI_PREFIX, true)) return null
         if (parseHlsAudioSelection(s) != null) return null
         if (s.equals("Original", true) || s.equals("Default", true) ||
             s.equals("Multi-Audio", true) || s.equals("SUB", true) ||
@@ -119,6 +228,10 @@ object DownloadAudioInspector {
     fun formatDownloadAudioDisplay(raw: String?): String {
         val s = raw?.trim().orEmpty()
         if (s.isBlank()) return "Original Audio"
+        if (s.startsWith(CONTAINER_MULTI_PREFIX, true)) {
+            val cnt = s.removePrefix(CONTAINER_MULTI_PREFIX).toIntOrNull()
+            return if (cnt != null && cnt > 1) "Multi-Audio ($cnt tracks)" else "Multi-Audio"
+        }
         val parsed = parseHlsAudioSelection(s)
         if (parsed != null) {
             if (parsed.isAllAudio) return "All Audio"
@@ -130,10 +243,11 @@ object DownloadAudioInspector {
     internal fun normalizeAudioLangName(raw: String?): String {
         val clean = raw?.trim().orEmpty()
         if (clean.isBlank()) return ""
+        val isoPre = clean.substringBefore("-").substringBefore("_").lowercase(Locale.US)
+        if (isoPre == "und" || isoPre == "unknown") return "Default"
         val norm = SubtitleRepository.normalizeLanguage(clean)
-        if (norm.isNotBlank() && !norm.equals("Unknown", true)) return norm
-        val iso = clean.substringBefore("-").substringBefore("_").lowercase(Locale.US)
-        return when (iso) {
+        if (norm.isNotBlank() && !norm.equals("Unknown", true) && !norm.equals("Und", true)) return norm
+        return when (isoPre) {
             "en", "eng" -> "English"
             "hi", "hin" -> "Hindi"
             "ja", "jpn" -> "Japanese"
@@ -357,46 +471,64 @@ object DownloadAudioInspector {
         else -> mime?.substringAfter("/")?.uppercase(Locale.US).orEmpty()
     }
 
+    fun probeLocalContainerAudioTracks(filePath: String): List<ContainerAudioInfo> {
+        val clean = filePath.removePrefix("file://").trim()
+        if (clean.isBlank() || !java.io.File(clean).exists()) return emptyList()
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(clean)
+            extractAudioTracksFromExtractor(ex)
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
+    private fun extractAudioTracksFromExtractor(ex: MediaExtractor): List<ContainerAudioInfo> {
+        val tracks = mutableListOf<ContainerAudioInfo>()
+        var audioIdx = 0
+        for (i in 0 until ex.trackCount) {
+            val fmt = ex.getTrackFormat(i)
+            val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (!mime.startsWith("audio/", ignoreCase = true)) continue
+            audioIdx++
+            val langRaw = runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
+            val langName = normalizeAudioLangName(langRaw).ifBlank { "Track $audioIdx" }
+            val chCount = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(0)
+            val chLabel = when {
+                chCount >= 8 -> "7.1"
+                chCount >= 6 -> "5.1"
+                chCount == 2 -> "2.0"
+                chCount == 1 -> "1.0"
+                chCount > 0 -> "${chCount}ch"
+                else -> ""
+            }
+            val codec = mimeToCodecName(mime)
+            val tech = listOf(codec, chLabel).filter { it.isNotBlank() }.joinToString(" ")
+            val label = if (tech.isNotBlank()) "$langName ($tech)" else langName
+            tracks += ContainerAudioInfo(
+                trackIndex = audioIdx,
+                label = label,
+                language = langName,
+                codec = codec,
+                channels = chLabel
+            )
+        }
+        return tracks
+    }
+
     suspend fun probeRemoteContainerAudioTracks(
         streamUrl: String,
         headers: Map<String, String> = emptyMap()
     ): List<ContainerAudioInfo> = withContext(Dispatchers.IO) {
         if (!streamUrl.startsWith("http", ignoreCase = true)) return@withContext emptyList()
-        withTimeoutOrNull(4200L) {
+        withTimeoutOrNull(6500L) {
             val ex = MediaExtractor()
             try {
-                val probeHeaders = headers.ifEmpty { mapOf("User-Agent" to "ExoPlayerLib/2.19.1") }
+                val probeHeaders = headers.ifEmpty { mapOf("User-Agent" to UA) }
                 ex.setDataSource(streamUrl, probeHeaders)
-                val tracks = mutableListOf<ContainerAudioInfo>()
-                var audioIdx = 0
-                for (i in 0 until ex.trackCount) {
-                    val fmt = ex.getTrackFormat(i)
-                    val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (!mime.startsWith("audio/", ignoreCase = true)) continue
-                    audioIdx++
-                    val langRaw = runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
-                    val langName = normalizeAudioLangName(langRaw).ifBlank { "Track $audioIdx" }
-                    val chCount = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(0)
-                    val chLabel = when {
-                        chCount >= 8 -> "7.1"
-                        chCount >= 6 -> "5.1"
-                        chCount == 2 -> "2.0"
-                        chCount == 1 -> "1.0"
-                        chCount > 0 -> "${chCount}ch"
-                        else -> ""
-                    }
-                    val codec = mimeToCodecName(mime)
-                    val tech = listOf(codec, chLabel).filter { it.isNotBlank() }.joinToString(" ")
-                    val label = if (tech.isNotBlank()) "$langName ($tech)" else langName
-                    tracks += ContainerAudioInfo(
-                        trackIndex = audioIdx,
-                        label = label,
-                        language = langName,
-                        codec = codec,
-                        channels = chLabel
-                    )
-                }
-                tracks
+                extractAudioTracksFromExtractor(ex)
             } catch (_: Throwable) {
                 emptyList()
             } finally {
@@ -421,21 +553,43 @@ object DownloadAudioInspector {
             clean.contains("type=m3u8", true)
 
         if (likelyHls && clean.startsWith("http")) {
-            val body = withTimeoutOrNull(6500L) {
-                runCatching {
-                    val req = Request.Builder()
-                        .url(clean)
-                        .header("User-Agent", headers["User-Agent"] ?: UA)
-                        .apply {
-                            headers.forEach { (k, v) ->
-                                if (!k.equals("User-Agent", true)) header(k, v)
-                            }
-                        }
-                        .build()
-                    inspectClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body.string() else null
+            val urlsToTry = buildList {
+                add(clean to headers)
+                if (clean.startsWith("http://127.0.0.1") || clean.startsWith("http://localhost")) {
+                    val qMap = clean.substringAfter("?", "").split("&").associate { kv ->
+                        kv.substringBefore("=") to runCatching { URLDecoder.decode(kv.substringAfter("=", ""), "UTF-8") }.getOrDefault("")
                     }
-                }.getOrNull()
+                    val orig = qMap["url"]?.takeIf { it.startsWith("http") }
+                    if (!orig.isNullOrBlank()) {
+                        val extraHdrs = qMap["headers"]?.takeIf { it.isNotBlank() }?.let { rawH ->
+                            runCatching {
+                                val obj = org.json.JSONObject(rawH)
+                                buildMap { obj.keys().forEach { k -> put(k, obj.optString(k)) } }
+                            }.getOrNull()
+                        }.orEmpty()
+                        add(orig to (headers + extraHdrs))
+                    }
+                }
+            }
+            var body: String? = null
+            for ((u, hdrs) in urlsToTry) {
+                body = withTimeoutOrNull(6500L) {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url(u)
+                            .header("User-Agent", hdrs["User-Agent"] ?: UA)
+                            .apply {
+                                hdrs.forEach { (k, v) ->
+                                    if (!k.equals("User-Agent", true) && !k.equals("Range", true) && v.isNotBlank()) header(k, v)
+                                }
+                            }
+                            .build()
+                        inspectClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) resp.body.string() else null
+                        }
+                    }.getOrNull()
+                }
+                if (!body.isNullOrBlank() && body.trimStart().startsWith("#EXTM3U")) break
             }
             if (!body.isNullOrBlank() && body.trimStart().startsWith("#EXTM3U")) {
                 val (hlsQualities, hlsAudios) = parseHlsMasterContent(clean, body)

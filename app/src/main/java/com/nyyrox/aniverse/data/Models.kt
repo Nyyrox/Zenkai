@@ -233,46 +233,7 @@ val DEFAULT_STATIC_PROVIDERS = listOf(
     Provider("flixcloud-dub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true),
     Provider("megaplay-direct-dub", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true),
     Provider("vidstream-direct-dub", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true),
-    Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true),
-
-    // === EMBED SERVERS (SUB) ===
-    Provider("animesalt-embed-sub", "ACDN Sub", "https://animesalt.cx/episode/{slug}/", "Embed HD", isEmbedOnly = true),
-    Provider("zokoanime-sub", "ZokoAnime", "https://zokoanime.video/stream/mal/{mal_id}/{episode}/sub?color=35d5bf", "Embed HD", isEmbedOnly = true),
-    Provider("tryembed-sub", "TryEmbed", "https://tryembed.us.cc/embed/anime/mal/{mal_id}/{episode}/sub?skin=silicon&autoSkip=true", "Embed HD", isEmbedOnly = true),
-    Provider("megaplay-sub", "Megaplay", "https://megaplay.buzz/stream/mal/{mal_id}/{episode}/sub?autonext=1&autoskip=1", "Embed HD", isEmbedOnly = true),
-    Provider("megaplay-s2-sub", "Vidstream", "https://megaplay.buzz/stream/mal/{mal_id}/{episode}/sub?server=vidstream&autonext=1&autoskip=1", "Megaplay S2", isEmbedOnly = true),
-    Provider("vidnest-anime-sub", "Vidnest", "https://vidnest.fun/anime/{id}/{e}/sub", "Embed HD", isEmbedOnly = true),
-    Provider("recloud-sub", "ReCloud", "https://cdn.4animo.xyz/embed/hd-2/ani/{anilist_id}/{episode}/sub?k=1", "Embed HD", isEmbedOnly = true),
-    Provider("yumezone-megaplay-sub", "YumeZone", "https://yumezone.qzz.io/embed/megaplay/ani/{anilist_id}/{episode}/sub", "Embed HD", isEmbedOnly = true),
-    // TMDB-based embed servers (anime via TV/Movie TMDB ID)
-    Provider("vidzee-sub", "Captain America", "https://player.vidzee.wtf/embed/tv/{tmdb_id}/1/{episode}?lang=en", "TMDB Embed", isEmbedOnly = true),
-    Provider("vidlove-sub", "Hawkeye", "https://player.vidlove.cc/embed/tv/{tmdb_id}/1/{episode}", "TMDB Embed", isEmbedOnly = true),
-    Provider("1embed-sub", "Spider-Man", "https://1embed.cc/embed/tv/{tmdb_id}/1/{episode}", "TMDB Embed", isEmbedOnly = true),
-    Provider("cinemaos-sub", "Scarlet Witch", "https://cinemaos.tech/player/{tmdb_id}/1/{episode}?lang=en", "TMDB Embed", isEmbedOnly = true),
-    Provider("2embed-sub", "2Embed", "https://www.2embed.stream/embed/tv/{tmdb_id}/1/{episode}", "TMDB Embed", isEmbedOnly = true),
-
-    // === EMBED SERVERS (DUB) ===
-    Provider("animesalt-embed-dub", "ACDN Dub", "https://animesalt.cx/episode/{slug}/", "Embed HD", isEmbedOnly = true),
-    Provider("zokoanime-dub", "ZokoAnime Dub", "https://zokoanime.video/stream/mal/{mal_id}/{episode}/dub?color=35d5bf", "Embed HD", isEmbedOnly = true),
-    Provider("tryembed-dub", "TryEmbed Dub", "https://tryembed.us.cc/embed/anime/mal/{mal_id}/{episode}/dub?skin=silicon&autoSkip=true", "Embed HD", isEmbedOnly = true),
-    Provider("megaplay-dub", "Megaplay Dub", "https://megaplay.buzz/stream/mal/{mal_id}/{episode}/dub?autonext=1&autoskip=1", "Embed HD", isEmbedOnly = true),
-    Provider("megaplay-s2-dub", "Vidstream Dub", "https://megaplay.buzz/stream/mal/{mal_id}/{episode}/dub?server=vidstream&autonext=1&autoskip=1", "Megaplay S2", isEmbedOnly = true),
-    Provider("vidnest-anime-dub", "Vidnest Dub", "https://vidnest.fun/anime/{id}/{e}/dub", "Embed HD", isEmbedOnly = true),
-    Provider("recloud-dub", "ReCloud Dub", "https://cdn.4animo.xyz/embed/hd-2/ani/{anilist_id}/{episode}/dub?k=1", "Embed HD", isEmbedOnly = true),
-    Provider("yumezone-megaplay-dub", "YumeZone Dub", "https://yumezone.qzz.io/embed/megaplay/ani/{anilist_id}/{episode}/dub", "Embed HD", isEmbedOnly = true),
-    // TMDB-based embed servers (anime via TV/Movie TMDB ID)
-    Provider("vidzee-dub", "Captain America Dub", "https://player.vidzee.wtf/embed/tv/{tmdb_id}/1/{episode}?lang=en", "TMDB Dub", isEmbedOnly = true),
-    Provider("cinemaos-dub", "Scarlet Witch Dub", "https://cinemaos.tech/player/{tmdb_id}/1/{episode}?lang=en", "TMDB Dub", isEmbedOnly = true),
-    Provider("2embed-dub", "2Embed Dub", "https://www.2embed.stream/embed/tv/{tmdb_id}/1/{episode}", "TMDB Embed", isEmbedOnly = true),
-
-    // === EMBED SERVERS (MULTI-AUDIO) ===
-    Provider("animesalt-embed-multi", "ACDN Multi", "https://animesalt.cx/episode/{slug}/", "Multi-Audio", isEmbedOnly = true, isMultiAudio = true),
-    Provider("animesalt-mystream-multi", "HD-1", "https://animesalt.cx/episode/{slug}/?server=mystream", "Multi-Audio", isEmbedOnly = true, isMultiAudio = true),
-    // TMDB-based multi-audio embed servers
-    Provider("vidzee-multi", "Captain America", "https://player.vidzee.wtf/embed/tv/{tmdb_id}/1/{episode}?lang=en", "TMDB Multi", isEmbedOnly = true, isMultiAudio = true),
-    Provider("vidlove-multi", "Hawkeye", "https://player.vidlove.cc/embed/tv/{tmdb_id}/1/{episode}", "TMDB Multi", isEmbedOnly = true, isMultiAudio = true),
-    Provider("1embed-multi", "Spider-Man", "https://1embed.cc/embed/tv/{tmdb_id}/1/{episode}", "TMDB Multi", isEmbedOnly = true, isMultiAudio = true),
-    Provider("cinemaos-multi", "Scarlet Witch", "https://cinemaos.tech/player/{tmdb_id}/1/{episode}?lang=en", "TMDB Multi", isEmbedOnly = true, isMultiAudio = true)
+    Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
 )
 
 val ALL_PROVIDERS: List<Provider>

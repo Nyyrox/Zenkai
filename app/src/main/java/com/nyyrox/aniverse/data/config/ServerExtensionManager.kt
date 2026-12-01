@@ -216,6 +216,10 @@ object ServerExtensionManager {
         return "p=${activeProv?.pattern.orEmpty()}"
     }
 
+    private suspend fun fetchLatestUrlsJson(): JSONObject? {
+        return CloudStreamLinkExtractor.fetchUrlsConfigJson()
+    }
+
     suspend fun checkForUpdates(
         context: Context,
         onFetchRemoteConfig: (suspend () -> Unit)? = null
@@ -225,12 +229,7 @@ object ServerExtensionManager {
         _isChecking.value = true
         try {
             runCatching { onFetchRemoteConfig?.invoke() }
-            val urlsJson = runCatching {
-                val req = Request.Builder().url(URLS_CONFIG_ENDPOINT).build()
-                ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) JSONObject(resp.body.string()) else null
-                }
-            }.getOrNull()
+            val urlsJson = fetchLatestUrlsJson()
             if (urlsJson != null) latestUrlsJson = urlsJson
 
             val p = appPrefs
@@ -261,12 +260,7 @@ object ServerExtensionManager {
         _items.value = _items.value.map { if (it.id == id) it.copy(isUpdating = true) else it }
         try {
             if (spec.urlKeys.isNotEmpty() && latestUrlsJson == null) {
-                runCatching {
-                    val req = Request.Builder().url(URLS_CONFIG_ENDPOINT).build()
-                    ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) latestUrlsJson = JSONObject(resp.body.string())
-                    }
-                }
+                latestUrlsJson = fetchLatestUrlsJson()
             }
             val urlsJson = latestUrlsJson
             val editor = appPrefs?.edit()

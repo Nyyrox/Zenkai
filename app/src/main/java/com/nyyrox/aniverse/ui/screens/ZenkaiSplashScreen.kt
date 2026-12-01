@@ -393,6 +393,7 @@ private fun ReleaseNotesMarkdownView(
 @Composable
 fun ZenkaiUpdateDialog(
     release: ZenkaiRelease,
+    onDontRemindToday: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -493,6 +494,7 @@ fun ZenkaiUpdateDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
                     // ── Header Row ──
@@ -805,51 +807,58 @@ fun ZenkaiUpdateDialog(
 
                         Spacer(Modifier.height(8.dp))
 
-                        // ── Secondary Row: Download via Web & Later ──
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        // ── Secondary Actions: Download via Web & Don't remind today ──
+                        OutlinedButton(
+                            onClick = {
+                                GithubReleaseExtractor.openWebDownload(context, release)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MonoSurface,
+                                contentColor = Color.White
+                            )
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    GithubReleaseExtractor.openWebDownload(context, release)
-                                },
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MonoSurface,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Language,
-                                    contentDescription = null,
-                                    tint = MonoSilver,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Download via Web",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = MonoSilver,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Download via Web",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
 
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .weight(0.7f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorderSubtle),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MonoMuted)
-                            ) {
-                                Text("Later", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            }
+                        Spacer(Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                com.nyyrox.aniverse.data.StorageManager(context).snoozeUpdateReminderForOneDay()
+                                Toast.makeText(context, "Update reminder paused for 24 hours", Toast.LENGTH_SHORT).show()
+                                onDontRemindToday?.invoke()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorderSubtle),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MonoMuted)
+                        ) {
+                            Text(
+                                text = "Don't remind today",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -897,6 +906,7 @@ fun ZenkaiWhatsNewDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
                     Row(

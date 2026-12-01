@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +24,7 @@ import org.json.JSONObject
 enum class ExtensionKind(val serverPrefix: String, val badge: String) {
     STREMIO_ADDON("stremio_", "Stremio"),
     JS_MOVIE_PROVIDER("js_", "JS Video"),
+    CS3_PLUGIN("cs3_", "CS3 Plugin"),
     JS_NOVEL_PLUGIN("jsnov_", "JS Novel")
 }
 
@@ -34,6 +36,8 @@ data class InstalledExtensionPlugin(
     val manifestUrl: String = "",
     val sourceUrl: String = "",
     val scriptCode: String = "",
+    val pluginFilePath: String = "",
+    val entryClassName: String = "",
     val iconUrl: String = "",
     val author: String = "",
     val description: String = "",
@@ -48,6 +52,31 @@ data class InstalledExtensionPlugin(
 
     val hasUpdate: Boolean
         get() = ZenkaiPluginManager.isRemoteExtensionNewer(remoteVersion, version)
+
+    fun supportsMediaType(mediaType: String?): Boolean {
+        if (mediaType.isNullOrBlank()) return true
+        if (kind == ExtensionKind.JS_NOVEL_PLUGIN) return false
+        val normReq = when (mediaType.trim().lowercase()) {
+            "tv", "series", "show" -> "series"
+            "anime", "ova" -> "anime"
+            else -> "movie"
+        }
+        val normalized = types.map { it.trim().lowercase() }
+        if (normalized.isEmpty()) return true
+        if ("no_stream" in normalized && "stream_supported" !in normalized) return false
+        return when (normReq) {
+            "anime" -> "anime" in normalized ||
+                "animemovie" in normalized ||
+                "ova" in normalized ||
+                idPrefixes.any {
+                    it.startsWith("kitsu", ignoreCase = true) ||
+                        it.startsWith("mal", ignoreCase = true) ||
+                        it.startsWith("anilist", ignoreCase = true)
+                }
+            "series" -> "series" in normalized || "tv" in normalized || "asiandrama" in normalized || "cartoon" in normalized
+            else -> "movie" in normalized || "animemovie" in normalized || "documentary" in normalized
+        }
+    }
 }
 
 enum class PluginCategory(val label: String) {
@@ -67,6 +96,7 @@ data class ZenkaiPluginSpec(
     val defaultArticleSelector: String = "",
     val defaultLinkSelector: String = "",
     val tags: List<String> = emptyList(),
+    val supportedTypes: Set<String> = setOf("movie", "series"),
     val isDirectServer: Boolean = true,
     val supportsDirectDecrypt: Boolean = false,
     val supportsFallbackSniffer: Boolean = false,
@@ -138,15 +168,17 @@ data class ExternalRepoPluginEntry(
     val scriptUrl: String? = null,
     val versionText: String = version.toString(),
     val lang: String = "",
-    val repoUrl: String = ""
+    val repoUrl: String = "",
+    val tvTypes: List<String> = emptyList()
 )
 
 /**
- * Hot-swappable Plugin & Extension Rule Engine for Zenkai (3-Layer Hybrid Architecture):
+ * Hot-swappable Plugin & Extension Rule Engine for Zenkai (4-Layer Hybrid Architecture):
  *
  * - Layer 1: Native core providers + remotely syncable domain/selector overrides (`urls.json`)
  * - Layer 2: Sandboxed QuickJS JavaScript plugins (Nuvio-style video/series + LNReader-style novel plugins)
  * - Layer 3: Universal Stremio HTTP Addons (`/manifest.json` -> `/stream/{type}/{id}.json`)
+ * - Layer 4: CloudStream `.cs3` Android DEX Compatibility Runtime (`DexClassLoader` + `com.lagradost.*` shim)
  */
 object ZenkaiPluginManager {
     private const val PREFS_NAME = "zenkai_plugins_registry"
@@ -157,15 +189,16 @@ object ZenkaiPluginManager {
     private const val KEY_REMOTE_PREFIX = "remote_"
     private const val KEY_DIRECT_DECRYPT_FIRST = "direct_decrypt_first"
     private const val KEY_UNVERIFIED_CDN_FALLBACK = "unverified_cdn_fallback"
+    private const val KEY_DOH_ENABLED = "doh_enabled"
+    private const val KEY_WORKER_PROXY_FALLBACK = "worker_proxy_fallback"
     private const val KEY_MULTI_DECRYPT_API = "multi_decrypt_api"
     private const val KEY_SHOWBOX_TOKEN = "showbox_token"
     private const val KEY_WYZIE_SUBS_KEY = "wyzie_subs_key"
     private const val KEY_EXTERNAL_ENTRIES = "external_entries_json"
-    private const val KEY_SELECTED_CATALOG_KEYS = "selected_catalog_keys_json"
 
-    const val CSX_URLS_MANIFEST = "https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json"
-    const val CSX_REPO_MANIFEST = "https://raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/plugins.json"
-    const val PHISHER_REPO_MANIFEST = "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/plugins.json"
+    const val CSX_URLS_MANIFEST = "https://cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils@main/urls.json"
+    const val CSX_REPO_MANIFEST = "https://cdn.jsdelivr.net/gh/SaurabhKaperwan/CSX@builds/plugins.json"
+    const val PHISHER_REPO_MANIFEST = "https://cdn.jsdelivr.net/gh/phisher98/cloudstream-extensions-phisher@builds/plugins.json"
     const val DEFAULT_MULTI_DECRYPT_API = "https://enc-dec.app/api"
 
     val builtinSpecs: List<ZenkaiPluginSpec> = listOf(
@@ -352,8 +385,15 @@ object ZenkaiPluginManager {
 
     private val defaultRepos = listOf(
         PluginRepoSource(
+            id = "zenkai_urls",
+            name = "Zenkai Config Gateway Mirrors",
+            url = "https://zenkai-stream-proxy.ammhfoo.workers.dev/api/config/urls.json",
+            kind = "csx_urls",
+            isBuiltin = true
+        ),
+        PluginRepoSource(
             id = "csx_urls",
-            name = "CSX Live Domain Mirrors",
+            name = "CSX Live Domain Mirrors (jsDelivr)",
             url = CSX_URLS_MANIFEST,
             kind = "csx_urls",
             isBuiltin = true
@@ -418,6 +458,12 @@ object ZenkaiPluginManager {
     private val _unverifiedCdnFallback = MutableStateFlow(true)
     val unverifiedCdnFallback: StateFlow<Boolean> = _unverifiedCdnFallback.asStateFlow()
 
+    private val _dohEnabled = MutableStateFlow(true)
+    val dohEnabled: StateFlow<Boolean> = _dohEnabled.asStateFlow()
+
+    private val _workerProxyFallback = MutableStateFlow(true)
+    val workerProxyFallback: StateFlow<Boolean> = _workerProxyFallback.asStateFlow()
+
     private val _multiDecryptApiBase = MutableStateFlow(DEFAULT_MULTI_DECRYPT_API)
     val multiDecryptApiBase: StateFlow<String> = _multiDecryptApiBase.asStateFlow()
 
@@ -426,40 +472,6 @@ object ZenkaiPluginManager {
 
     private val _wyzieSubsKey = MutableStateFlow("")
     val wyzieSubsKey: StateFlow<String> = _wyzieSubsKey.asStateFlow()
-
-    private val _selectedCatalogKeys = MutableStateFlow<Set<String>>(emptySet())
-    val selectedCatalogKeys: StateFlow<Set<String>> = _selectedCatalogKeys.asStateFlow()
-
-    fun catalogEntryKey(entry: ExternalRepoPluginEntry): String =
-        "${entry.repoUrl}|${entry.internalName}|${entry.name}".lowercase()
-
-    fun isCatalogEntrySelected(entry: ExternalRepoPluginEntry): Boolean =
-        _selectedCatalogKeys.value.contains(catalogEntryKey(entry))
-
-    fun toggleCatalogEntrySelected(entry: ExternalRepoPluginEntry) {
-        val key = catalogEntryKey(entry)
-        val current = _selectedCatalogKeys.value.toMutableSet()
-        if (current.contains(key)) current.remove(key) else current.add(key)
-        _selectedCatalogKeys.value = current
-        persistSelectedCatalogKeys()
-    }
-
-    private fun loadSelectedCatalogKeysFromPrefs(p: SharedPreferences) {
-        val raw = p.getString(KEY_SELECTED_CATALOG_KEYS, null) ?: return
-        runCatching {
-            val arr = JSONArray(raw)
-            val set = mutableSetOf<String>()
-            for (i in 0 until arr.length()) set.add(arr.optString(i))
-            _selectedCatalogKeys.value = set
-        }
-    }
-
-    private fun persistSelectedCatalogKeys() {
-        val p = prefs ?: return
-        val arr = JSONArray()
-        _selectedCatalogKeys.value.forEach { arr.put(it) }
-        p.edit().putString(KEY_SELECTED_CATALOG_KEYS, arr.toString()).apply()
-    }
 
     private fun loadExternalEntriesFromPrefs(p: SharedPreferences) {
         val raw = p.getString(KEY_EXTERNAL_ENTRIES, null) ?: return
@@ -485,7 +497,10 @@ object ZenkaiPluginManager {
                     scriptUrl = o.optString("scriptUrl").takeIf { it.isNotBlank() },
                     versionText = o.optString("versionText", "1"),
                     lang = o.optString("lang"),
-                    repoUrl = o.optString("repoUrl")
+                    repoUrl = o.optString("repoUrl"),
+                    tvTypes = (0 until (o.optJSONArray("tvTypes")?.length() ?: 0)).mapNotNull { idx ->
+                        o.optJSONArray("tvTypes")?.optString(idx)?.takeIf { it.isNotBlank() }
+                    }
                 )
             }
             if (list.isNotEmpty()) _externalEntries.value = list
@@ -510,6 +525,7 @@ object ZenkaiPluginManager {
                 put("versionText", e.versionText)
                 put("lang", e.lang)
                 put("repoUrl", e.repoUrl)
+                if (e.tvTypes.isNotEmpty()) put("tvTypes", JSONArray(e.tvTypes))
             })
         }
         p.edit().putString(KEY_EXTERNAL_ENTRIES, arr.toString()).apply()
@@ -532,24 +548,35 @@ object ZenkaiPluginManager {
             if (prefs != null) return
             val appCtx = context.applicationContext
             pluginScriptsDir = java.io.File(appCtx.filesDir, "zenkai_plugins").apply { mkdirs() }
+            CloudStreamCs3Runtime.init(appCtx)
             val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = p
             _directDecryptFirst.value = p.getBoolean(KEY_DIRECT_DECRYPT_FIRST, true)
             _unverifiedCdnFallback.value = p.getBoolean(KEY_UNVERIFIED_CDN_FALLBACK, true)
+            val dohPref = p.getBoolean(KEY_DOH_ENABLED, true)
+            _dohEnabled.value = dohPref
+            ZenkaiPlayerEngine.isDohEnabled = dohPref
+            val proxyPref = p.getBoolean(KEY_WORKER_PROXY_FALLBACK, true)
+            _workerProxyFallback.value = proxyPref
+            com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.workerProxyFallbackEnabled = proxyPref
             _multiDecryptApiBase.value = p.getString(KEY_MULTI_DECRYPT_API, DEFAULT_MULTI_DECRYPT_API)
                 ?.trim()?.trimEnd('/')?.takeIf { it.startsWith("http") } ?: DEFAULT_MULTI_DECRYPT_API
             _showboxToken.value = p.getString(KEY_SHOWBOX_TOKEN, "").orEmpty().trim()
             _wyzieSubsKey.value = p.getString(KEY_WYZIE_SUBS_KEY, "").orEmpty().trim()
             loadReposFromPrefs(p)
-            loadInstalledExtensionsFromPrefs(p)
+            val needsCs3Preload = loadInstalledExtensionsFromPrefs(p, appCtx)
             loadExternalEntriesFromPrefs(p)
-            loadSelectedCatalogKeysFromPrefs(p)
             rebuildPluginStates()
+            if (needsCs3Preload) {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    preloadEnabledCs3Plugins(appCtx)
+                }
+            }
         }
     }
 
-    private fun loadInstalledExtensionsFromPrefs(p: SharedPreferences) {
-        val raw = p.getString(KEY_INSTALLED_EXTENSIONS, null) ?: return
+    private fun loadInstalledExtensionsFromPrefs(p: SharedPreferences, appCtx: Context): Boolean {
+        val raw = p.getString(KEY_INSTALLED_EXTENSIONS, null) ?: return false
         val list = runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { idx ->
@@ -578,6 +605,8 @@ object ZenkaiPluginManager {
                     manifestUrl = o.optString("manifestUrl"),
                     sourceUrl = o.optString("sourceUrl"),
                     scriptCode = scriptCode,
+                    pluginFilePath = o.optString("pluginFilePath"),
+                    entryClassName = o.optString("entryClassName"),
                     iconUrl = o.optString("iconUrl"),
                     author = o.optString("author"),
                     description = o.optString("description"),
@@ -590,6 +619,27 @@ object ZenkaiPluginManager {
             }
         }.getOrDefault(emptyList())
         _installedExtensions.value = list
+        return list.any { it.kind == ExtensionKind.CS3_PLUGIN && it.enabled && it.pluginFilePath.isNotBlank() }
+    }
+
+    private fun preloadEnabledCs3Plugins(appCtx: Context) {
+        val current = _installedExtensions.value
+        var typesChanged = false
+        val updated = current.map { ext ->
+            if (ext.kind == ExtensionKind.CS3_PLUGIN && ext.enabled && ext.pluginFilePath.isNotBlank()) {
+                val resolvedTypes = runCatching {
+                    CloudStreamCs3Runtime.loadPlugin(appCtx, ext).getOrNull()
+                }.getOrNull()
+                if (!resolvedTypes.isNullOrEmpty() && resolvedTypes != ext.types) {
+                    typesChanged = true
+                    ext.copy(types = resolvedTypes)
+                } else ext
+            } else ext
+        }
+        if (typesChanged) {
+            _installedExtensions.value = updated
+            persistInstalledExtensions()
+        }
     }
 
     private fun persistInstalledExtensions() {
@@ -613,6 +663,8 @@ object ZenkaiPluginManager {
                 if (!savedOnDisk && ext.scriptCode.isNotBlank()) {
                     put("scriptCode", ext.scriptCode)
                 }
+                if (ext.pluginFilePath.isNotBlank()) put("pluginFilePath", ext.pluginFilePath)
+                if (ext.entryClassName.isNotBlank()) put("entryClassName", ext.entryClassName)
                 put("iconUrl", ext.iconUrl)
                 put("author", ext.author)
                 put("description", ext.description)
@@ -626,9 +678,13 @@ object ZenkaiPluginManager {
         p.edit().putString(KEY_INSTALLED_EXTENSIONS, arr.toString()).apply()
     }
 
-    fun getInstalledMovieProviders(): List<InstalledExtensionPlugin> =
+    fun getInstalledMovieProviders(mediaType: String? = null): List<InstalledExtensionPlugin> =
         _installedExtensions.value.filter {
-            it.enabled && (it.kind == ExtensionKind.STREMIO_ADDON || it.kind == ExtensionKind.JS_MOVIE_PROVIDER)
+            it.enabled &&
+                (it.kind == ExtensionKind.STREMIO_ADDON ||
+                    it.kind == ExtensionKind.JS_MOVIE_PROVIDER ||
+                    it.kind == ExtensionKind.CS3_PLUGIN) &&
+                it.supportsMediaType(mediaType)
         }
 
     fun getInstalledNovelPlugins(): List<InstalledExtensionPlugin> =
@@ -643,7 +699,11 @@ object ZenkaiPluginManager {
         }
     }
 
-    fun upsertInstalledExtension(context: Context?, plugin: InstalledExtensionPlugin) {
+    fun upsertInstalledExtension(
+        context: Context?,
+        plugin: InstalledExtensionPlugin,
+        preserveEnabled: Boolean = true
+    ) {
         if (context != null) init(context)
         val normalized = plugin.copy(
             id = plugin.id.lowercase().replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
@@ -652,7 +712,8 @@ object ZenkaiPluginManager {
         val current = _installedExtensions.value.toMutableList()
         val existingIdx = current.indexOfFirst { it.id == normalized.id && it.kind == normalized.kind }
         if (existingIdx >= 0) {
-            current[existingIdx] = normalized.copy(enabled = current[existingIdx].enabled)
+            val effEnabled = if (preserveEnabled) current[existingIdx].enabled else normalized.enabled
+            current[existingIdx] = normalized.copy(enabled = effEnabled)
         } else {
             current += normalized
         }
@@ -665,7 +726,13 @@ object ZenkaiPluginManager {
         val hasServerMatch = _installedExtensions.value.any { it.serverId.equals(pluginId, ignoreCase = true) }
         _installedExtensions.value = _installedExtensions.value.map { ext ->
             val hit = if (hasServerMatch) ext.serverId.equals(pluginId, ignoreCase = true) else ext.id.equals(pluginId, ignoreCase = true)
-            if (hit) ext.copy(enabled = enabled) else ext
+            if (hit) {
+                if (ext.kind == ExtensionKind.CS3_PLUGIN && context != null) {
+                    if (enabled) CloudStreamCs3Runtime.loadPlugin(context, ext)
+                    else CloudStreamCs3Runtime.unloadPlugin(ext.serverId)
+                }
+                ext.copy(enabled = enabled)
+            } else ext
         }
         persistInstalledExtensions()
     }
@@ -677,6 +744,12 @@ object ZenkaiPluginManager {
         _installedExtensions.value.forEach { ext ->
             val hit = if (hasServerMatch) ext.serverId.equals(pluginId, ignoreCase = true) else ext.id.equals(pluginId, ignoreCase = true)
             if (hit) {
+                if (ext.kind == ExtensionKind.CS3_PLUGIN) {
+                    CloudStreamCs3Runtime.unloadPlugin(ext.serverId)
+                    runCatching {
+                        if (ext.pluginFilePath.isNotBlank()) java.io.File(ext.pluginFilePath).delete()
+                    }
+                }
                 runCatching {
                     val dir = pluginScriptsDir ?: return@runCatching
                     java.io.File(dir, "${ext.serverId}.js").delete()
@@ -718,8 +791,14 @@ object ZenkaiPluginManager {
             }
         }.getOrDefault(emptyList())
         val merged = (defaultRepos.map { def ->
-            custom.firstOrNull { it.url.equals(def.url, true) }?.copy(isBuiltin = true) ?: def
-        } + custom.filter { c -> defaultRepos.none { it.url.equals(c.url, true) } })
+            custom.firstOrNull { it.url.equals(def.url, true) || it.id == def.id }?.let { saved ->
+                def.copy(
+                    lastSyncedAtMs = saved.lastSyncedAtMs,
+                    discoveredCount = saved.discoveredCount,
+                    lastError = saved.lastError
+                )
+            } ?: def
+        } + custom.filter { c -> defaultRepos.none { it.url.equals(c.url, true) || it.id == c.id } })
         _repos.value = merged
     }
 
@@ -805,6 +884,23 @@ object ZenkaiPluginManager {
         return _plugins.value.firstOrNull { it.spec.id == norm }?.enabled ?: true
     }
 
+    fun isPluginEnabledForType(pluginId: String, mediaType: String? = null): Boolean {
+        val norm = pluginId.lowercase().trim()
+        val spec = builtinSpecs.firstOrNull { it.id == norm }
+        if (spec != null) {
+            if (!isPluginEnabled(norm)) return false
+            if (mediaType.isNullOrBlank()) return true
+            val normType = when (mediaType.lowercase().trim()) {
+                "tv", "series", "show" -> "series"
+                "anime", "ova" -> "anime"
+                else -> "movie"
+            }
+            return normType in spec.supportedTypes
+        }
+        val installed = findInstalledByServerId(norm) ?: return true
+        return installed.enabled && installed.supportsMediaType(mediaType)
+    }
+
     fun setPluginEnabled(context: Context, pluginId: String, enabled: Boolean) {
         init(context)
         val norm = pluginId.lowercase().trim()
@@ -857,6 +953,24 @@ object ZenkaiPluginManager {
         init(context)
         _unverifiedCdnFallback.value = enabled
         prefs?.edit()?.putBoolean(KEY_UNVERIFIED_CDN_FALLBACK, enabled)?.apply()
+    }
+
+    fun isDohEnabled(): Boolean = _dohEnabled.value
+
+    fun setDohEnabled(context: Context, enabled: Boolean) {
+        init(context)
+        _dohEnabled.value = enabled
+        ZenkaiPlayerEngine.isDohEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_DOH_ENABLED, enabled)?.apply()
+    }
+
+    fun isWorkerProxyFallbackEnabled(): Boolean = _workerProxyFallback.value
+
+    fun setWorkerProxyFallback(context: Context, enabled: Boolean) {
+        init(context)
+        _workerProxyFallback.value = enabled
+        com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.workerProxyFallbackEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_WORKER_PROXY_FALLBACK, enabled)?.apply()
     }
 
     fun getMultiDecryptApiBase(): String = _multiDecryptApiBase.value
@@ -926,17 +1040,112 @@ object ZenkaiPluginManager {
         val httpUrl = clean.replaceFirst(Regex("""^stremio://""", RegexOption.IGNORE_CASE), "https://")
         val noQuery = httpUrl.substringBefore("?").lowercase()
 
+        // 0. CloudStream DEX Plugin (.cs3)
+        if (noQuery.endsWith(".cs3")) {
+            val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+                ?: return@withContext Result.failure(IllegalStateException("Context unavailable to install .cs3 plugin"))
+            val res = installCs3FromUrl(ctx, httpUrl, customName = customName)
+            return@withContext res.map { ext ->
+                "Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})"
+            }
+        }
+
         // 1. Direct JavaScript Plugin (.js)
         if (noQuery.endsWith(".js")) {
             val code = fetchTextUrl(httpUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Could not download JS plugin"))
             val ext = buildJsPluginFromCode(code, httpUrl, customName)
-            upsertInstalledExtension(context, ext)
+            upsertInstalledExtension(context, ext, preserveEnabled = false)
             return@withContext Result.success("Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})")
         }
 
+        // 1b. Extensionless / shortlink URL single-pass probe (never downloads .cs3 twice or HTML pages as .cs3)
+        var probedCs3File: java.io.File? = null
+        var probeTextBody: String? = null
+        var probeIsHtml = false
+        val ctxForProbe = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+        if (!noQuery.endsWith(".json") && !noQuery.endsWith("/manifest.json")) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(httpUrl)
+                    .header("User-Agent", "Mozilla/5.0 ZenkaiPluginInstall/1.0")
+                    .build()
+                ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val cType = resp.header("Content-Type").orEmpty().lowercase()
+                        val cDisp = resp.header("Content-Disposition").orEmpty().lowercase()
+                        val maxCs3Bytes = 50L * 1024L * 1024L
+                        val declaredLen = resp.body.contentLength()
+                        if (cType.contains("text/html")) {
+                            probeIsHtml = true
+                        } else if (declaredLen <= maxCs3Bytes) {
+                            val source = resp.body.source()
+                            source.request(16)
+                            val availHead = minOf(16L, source.buffer.size)
+                            val headBytes = source.buffer.clone().readByteArray(availHead)
+                            val isZipMagic = headBytes.size >= 2 &&
+                                headBytes[0] == 'P'.code.toByte() && headBytes[1] == 'K'.code.toByte()
+                            val looksBinaryZip = isZipMagic || cDisp.contains(".cs3") ||
+                                cType.contains("application/zip") || cType.contains("application/x-zip")
+                            if (looksBinaryZip && ctxForProbe != null) {
+                                val tempDir = CloudStreamCs3Runtime.cs3StorageDir(ctxForProbe)
+                                val tmp = java.io.File(tempDir, "probe_${System.currentTimeMillis()}.tmp")
+                                val validArchive = runCatching {
+                                    source.inputStream().use { input ->
+                                        tmp.outputStream().use { out ->
+                                            val buf = ByteArray(16 * 1024)
+                                            var total = 0L
+                                            var read: Int
+                                            while (input.read(buf).also { read = it } != -1) {
+                                                total += read
+                                                if (total > maxCs3Bytes) throw IllegalStateException(".cs3 exceeds 50 MB")
+                                                out.write(buf, 0, read)
+                                            }
+                                        }
+                                    }
+                                    tmp.length() >= 64L && java.util.zip.ZipFile(tmp).use { z -> z.getEntry("classes.dex") != null }
+                                }.getOrDefault(false)
+                                if (validArchive) {
+                                    probedCs3File = tmp
+                                } else {
+                                    runCatching { tmp.delete() }
+                                }
+                            } else {
+                                val maxTextBytes = 4L * 1024L * 1024L
+                                source.request(maxTextBytes)
+                                val avail = minOf(source.buffer.size, maxTextBytes)
+                                val text = source.buffer.clone().readString(avail, Charsets.UTF_8)
+                                if (text.trimStart().startsWith("<")) {
+                                    probeIsHtml = true
+                                } else if (text.isNotBlank()) {
+                                    probeTextBody = text
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val downloadedCs3 = probedCs3File
+            if (downloadedCs3 != null) {
+                val ctx = ctxForProbe ?: run {
+                    runCatching { downloadedCs3.delete() }
+                    return@withContext Result.failure(IllegalStateException("Context unavailable to install .cs3 plugin"))
+                }
+                val res = installValidatedCs3File(
+                    context = ctx,
+                    tempArchiveFile = downloadedCs3,
+                    sourceUrl = httpUrl,
+                    fallbackName = customName ?: httpUrl.substringAfterLast("/").substringBefore("?"),
+                    customName = customName
+                )
+                return@withContext res.map { ext ->
+                    "Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})"
+                }
+            }
+        }
+
         // 2. Fetch JSON payload (either direct URL or Stremio /manifest.json)
-        val directBody = fetchTextUrl(httpUrl)
+        val directBody = if (probeIsHtml) null else (probeTextBody ?: fetchTextUrl(httpUrl))
         val looksLikeJson = directBody?.trimStart()?.let { it.startsWith("{") || it.startsWith("[") } == true
 
         // 2a. Check Stremio Addon Manifest directly or at {baseUrl}/manifest.json
@@ -948,7 +1157,7 @@ object ZenkaiPluginManager {
 
         if (stremioCandidate != null) {
             val finalAddon = if (!customName.isNullOrBlank()) stremioCandidate.copy(name = customName.trim()) else stremioCandidate
-            upsertInstalledExtension(context, finalAddon)
+            upsertInstalledExtension(context, finalAddon, preserveEnabled = false)
             return@withContext Result.success("Installed Stremio Addon: ${finalAddon.name} (v${finalAddon.version})")
         }
 
@@ -963,7 +1172,7 @@ object ZenkaiPluginManager {
                 val code = fetchTextUrl(singleJsUrl)
                     ?: return@withContext Result.failure(IllegalStateException("Could not download JS script"))
                 val ext = buildJsPluginFromCode(code, singleJsUrl, customName, manifestObjRaw = directBody, manifestUrl = httpUrl)
-                upsertInstalledExtension(context, ext)
+                upsertInstalledExtension(context, ext, preserveEnabled = false)
                 return@withContext Result.success("Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})")
             }
         }
@@ -981,7 +1190,261 @@ object ZenkaiPluginManager {
             return@withContext Result.success(msg)
         }
 
+        // 4. Extensionless JavaScript body detection
+        if (!directBody.isNullOrBlank() && !looksLikeJson && !directBody.trimStart().startsWith("<")) {
+            val looksJs = directBody.contains("module.exports") ||
+                directBody.contains("export default") ||
+                directBody.contains("function getStreams") ||
+                directBody.contains("@name")
+            if (looksJs) {
+                val ext = buildJsPluginFromCode(directBody, httpUrl, customName)
+                upsertInstalledExtension(context, ext, preserveEnabled = false)
+                return@withContext Result.success("Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})")
+            }
+        }
+
         Result.failure(IllegalStateException("Unrecognized plugin/repo URL"))
+    }
+
+    suspend fun installFromLocalUri(
+        context: Context,
+        uri: android.net.Uri,
+        customName: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        init(context)
+        val cr = context.contentResolver
+        val displayName = runCatching {
+            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull().orEmpty().trim()
+        val maxBytes = 50L * 1024L * 1024L
+        val tempDir = CloudStreamCs3Runtime.cs3StorageDir(context)
+        val tmpFile = java.io.File(tempDir, "local_import_${System.currentTimeMillis()}.tmp")
+        runCatching {
+            cr.openInputStream(uri)?.use { input ->
+                tmpFile.outputStream().use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        total += read
+                        if (total > maxBytes) throw IllegalStateException("File exceeds 50 MB size limit")
+                        out.write(buf, 0, read)
+                    }
+                }
+            } ?: throw IllegalStateException("Could not open selected file")
+
+            if (tmpFile.length() < 8L) throw IllegalStateException("Selected file is empty")
+            val magic = ByteArray(2)
+            tmpFile.inputStream().use { it.read(magic) }
+            val isZip = magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte()
+
+            if (isZip || displayName.endsWith(".cs3", ignoreCase = true)) {
+                val finalPlugin = installValidatedCs3File(
+                    context = context,
+                    tempArchiveFile = tmpFile,
+                    sourceUrl = uri.toString(),
+                    fallbackName = customName ?: displayName.substringBeforeLast("."),
+                    customName = customName
+                ).getOrElse { throw it }
+                return@runCatching "Installed ${finalPlugin.kind.badge}: ${finalPlugin.name} (v${finalPlugin.version})"
+            }
+
+            val text = tmpFile.readText(Charsets.UTF_8)
+            tmpFile.delete()
+            val trimmed = text.trimStart()
+            val looksLikeJson = trimmed.startsWith("{") || trimmed.startsWith("[") ||
+                displayName.endsWith(".json", ignoreCase = true)
+            if (looksLikeJson) {
+                val stremio = StremioAddonAdapter.parseManifest(text, uri.toString())
+                if (stremio != null) {
+                    val finalAddon = if (!customName.isNullOrBlank()) stremio.copy(name = customName.trim()) else stremio
+                    upsertInstalledExtension(context, finalAddon, preserveEnabled = false)
+                    return@runCatching "Installed Stremio Addon: ${finalAddon.name} (v${finalAddon.version})"
+                }
+                val parsed = parseHotSwappableManifestJson(text, displayName.ifBlank { "Local JSON" }, uri.toString())
+                var appliedRules = 0
+                if (!parsed.multiDecryptApiBase.isNullOrBlank()) {
+                    setMultiDecryptApiBase(context, parsed.multiDecryptApiBase)
+                    appliedRules++
+                }
+                val p = prefs
+                if (p != null && parsed.ruleOverrides.isNotEmpty()) {
+                    parsed.ruleOverrides.forEach { (id, ov) ->
+                        writeOverride(p, KEY_REMOTE_PREFIX + id, ov)
+                        appliedRules++
+                    }
+                    ServerExtensionManager.init(context)
+                    rebuildPluginStates()
+                }
+                if (parsed.repoPlugins.isNotEmpty()) {
+                    _externalEntries.value = (parsed.repoPlugins + _externalEntries.value)
+                        .distinctBy { "${it.repoName}:${it.internalName}:${it.name}" }
+                    persistExternalEntries()
+                }
+                if (parsed.repoPlugins.isNotEmpty() || appliedRules > 0) {
+                    return@runCatching "Imported ${parsed.repoPlugins.size} catalog entry(s) & $appliedRules rule(s)"
+                }
+                throw IllegalStateException("Unrecognized JSON file (expected Stremio manifest, repo catalog, or rule config)")
+            }
+            val jsExt = buildJsPluginFromCode(text, displayName.ifBlank { "local.js" }, customName)
+            upsertInstalledExtension(context, jsExt, preserveEnabled = false)
+            "Installed ${jsExt.kind.badge}: ${jsExt.name} (v${jsExt.version})"
+        }.onFailure {
+            runCatching { tmpFile.delete() }
+        }
+    }
+
+    private fun installValidatedCs3File(
+        context: Context,
+        tempArchiveFile: java.io.File,
+        sourceUrl: String,
+        fallbackName: String,
+        customName: String? = null,
+        entry: ExternalRepoPluginEntry? = null,
+        targetIdOverride: String? = null,
+        preserveEnabled: Boolean = false,
+        loadIntoRuntime: Boolean = true,
+        extraRepoUrl: String = ""
+    ): Result<InstalledExtensionPlugin> {
+        val meta = CloudStreamCs3Runtime.inspectCs3Archive(
+            file = tempArchiveFile,
+            fallbackName = customName ?: entry?.name ?: fallbackName,
+            sourceUrl = sourceUrl
+        ).getOrElse { err ->
+            runCatching {
+                tempArchiveFile.setWritable(true, true)
+                tempArchiveFile.delete()
+            }
+            return Result.failure(err)
+        }
+
+        val dir = CloudStreamCs3Runtime.cs3StorageDir(context)
+        val finalId = targetIdOverride?.trim()?.takeIf { it.isNotBlank() } ?: meta.id
+        val finalServerId = ExtensionKind.CS3_PLUGIN.serverPrefix + finalId
+        val finalFile = java.io.File(dir, "$finalServerId.cs3")
+        val backupFile = java.io.File(dir, "$finalServerId.cs3.bak")
+
+        runCatching {
+            if (backupFile.exists()) {
+                backupFile.setWritable(true, true)
+                backupFile.delete()
+            }
+            if (finalFile.exists() && finalFile.canonicalPath != tempArchiveFile.canonicalPath) {
+                finalFile.setWritable(true, true)
+                finalFile.renameTo(backupFile)
+            }
+            tempArchiveFile.setWritable(true, true)
+            if (finalFile.canonicalPath != tempArchiveFile.canonicalPath && !tempArchiveFile.renameTo(finalFile)) {
+                tempArchiveFile.copyTo(finalFile, overwrite = true)
+                tempArchiveFile.delete()
+            }
+            finalFile.setReadable(true, true)
+            finalFile.setReadOnly()
+        }.getOrElse { err ->
+            if (backupFile.exists() && !finalFile.exists()) {
+                runCatching {
+                    backupFile.renameTo(finalFile)
+                    finalFile.setReadable(true, true)
+                    finalFile.setReadOnly()
+                }
+            }
+            runCatching { tempArchiveFile.delete() }
+            return Result.failure(err)
+        }
+
+        val initialTypes = if (meta.types.isNotEmpty()) {
+            meta.types
+        } else if (!entry?.tvTypes.isNullOrEmpty()) {
+            CloudStreamCs3Runtime.mapTvTypesToZenkaiTypes(entry?.tvTypes.orEmpty())
+        } else {
+            emptyList()
+        }
+
+        val existingEnabled = if (preserveEnabled) {
+            _installedExtensions.value.firstOrNull {
+                it.id.equals(finalId, ignoreCase = true) && it.kind == ExtensionKind.CS3_PLUGIN
+            }?.enabled ?: true
+        } else {
+            true
+        }
+
+        val basePlugin = InstalledExtensionPlugin(
+            id = finalId,
+            name = customName?.trim()?.takeIf { it.isNotBlank() } ?: entry?.name?.takeIf { it.isNotBlank() } ?: meta.name,
+            kind = ExtensionKind.CS3_PLUGIN,
+            version = entry?.versionText?.takeIf { it.isNotBlank() } ?: meta.version,
+            sourceUrl = sourceUrl,
+            pluginFilePath = finalFile.absolutePath,
+            entryClassName = meta.entryClassName,
+            iconUrl = meta.iconUrl.ifBlank { entry?.iconUrl.orEmpty() },
+            author = meta.authors.joinToString(", ").ifBlank { entry?.authors?.joinToString(", ").orEmpty() },
+            description = meta.description.ifBlank { entry?.description.orEmpty() },
+            types = initialTypes.ifEmpty { listOf("movie", "series") },
+            enabled = existingEnabled,
+            repoUrl = extraRepoUrl.ifBlank { entry?.repoUrl.orEmpty() }
+        )
+
+        val finalTypes = if (loadIntoRuntime && existingEnabled) {
+            val loadedTypes = CloudStreamCs3Runtime.loadPlugin(context, basePlugin).getOrElse { err ->
+                runCatching {
+                    finalFile.setWritable(true, true)
+                    finalFile.delete()
+                    if (backupFile.exists()) {
+                        backupFile.renameTo(finalFile)
+                        finalFile.setReadable(true, true)
+                        finalFile.setReadOnly()
+                    }
+                }
+                return Result.failure(
+                    IllegalStateException("Failed to initialize ${basePlugin.name}: ${err.message ?: err.javaClass.simpleName}")
+                )
+            }
+            loadedTypes.ifEmpty { initialTypes }.ifEmpty { listOf("movie", "series") }
+        } else {
+            CloudStreamCs3Runtime.unloadPlugin(finalServerId)
+            initialTypes.ifEmpty { listOf("movie", "series") }
+        }
+
+        runCatching {
+            if (backupFile.exists()) {
+                backupFile.setWritable(true, true)
+                backupFile.delete()
+            }
+        }
+        val finalPlugin = basePlugin.copy(types = finalTypes)
+        upsertInstalledExtension(context, finalPlugin, preserveEnabled = preserveEnabled)
+        return Result.success(finalPlugin)
+    }
+
+    private suspend fun installCs3FromUrl(
+        context: Context,
+        cs3Url: String,
+        customName: String? = null,
+        entry: ExternalRepoPluginEntry? = null,
+        targetIdOverride: String? = null,
+        preserveEnabled: Boolean = false,
+        loadIntoRuntime: Boolean = true,
+        extraRepoUrl: String = ""
+    ): Result<InstalledExtensionPlugin> {
+        // Download into an isolated staging name so existing installed .cs3 files are never overwritten prematurely
+        val tempServerId = "dl_${System.currentTimeMillis()}"
+        val dlFile = CloudStreamCs3Runtime.downloadCs3ToPrivateFile(context, cs3Url, tempServerId)
+            .getOrElse { return Result.failure(it) }
+        val fallbackName = customName ?: entry?.name.orEmpty().ifBlank { cs3Url.substringAfterLast("/").substringBefore(".cs3") }
+        return installValidatedCs3File(
+            context = context,
+            tempArchiveFile = dlFile,
+            sourceUrl = cs3Url,
+            fallbackName = fallbackName,
+            customName = customName,
+            entry = entry,
+            targetIdOverride = targetIdOverride,
+            preserveEnabled = preserveEnabled,
+            loadIntoRuntime = loadIntoRuntime,
+            extraRepoUrl = extraRepoUrl
+        )
     }
 
     suspend fun installCatalogEntry(
@@ -994,17 +1457,27 @@ object ZenkaiPluginManager {
             return@withContext Result.failure(IllegalArgumentException("Plugin entry has no remote URL"))
         }
         val noQuery = targetUrl.substringBefore("?").lowercase()
+        if (noQuery.endsWith(".cs3") || entry.pluginKind == ExtensionKind.CS3_PLUGIN) {
+            val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+                ?: return@withContext Result.failure(IllegalStateException("Context unavailable to install .cs3 plugin"))
+            return@withContext installCs3FromUrl(ctx, targetUrl, entry = entry)
+        }
         if (noQuery.endsWith("/manifest.json") || entry.pluginKind == ExtensionKind.STREMIO_ADDON) {
             val addon = StremioAddonAdapter.fetchManifest(targetUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Failed to load Stremio manifest"))
             val updated = addon.copy(repoUrl = entry.repoUrl, iconUrl = addon.iconUrl.ifBlank { entry.iconUrl })
-            upsertInstalledExtension(context, updated)
+            upsertInstalledExtension(context, updated, preserveEnabled = false)
             return@withContext Result.success(updated)
         }
         if (noQuery.endsWith(".js") || entry.pluginKind == ExtensionKind.JS_MOVIE_PROVIDER || entry.pluginKind == ExtensionKind.JS_NOVEL_PLUGIN) {
             val code = fetchTextUrl(targetUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Failed to download JS plugin"))
             val basePlugin = buildJsPluginFromCode(code, targetUrl, entry.name)
+            val mappedEntryTypes = if (entry.tvTypes.isNotEmpty()) {
+                CloudStreamCs3Runtime.mapTvTypesToZenkaiTypes(entry.tvTypes)
+            } else {
+                emptyList()
+            }
             val merged = basePlugin.copy(
                 id = entry.internalName.ifBlank { basePlugin.id },
                 kind = entry.pluginKind ?: basePlugin.kind,
@@ -1012,12 +1485,13 @@ object ZenkaiPluginManager {
                 iconUrl = entry.iconUrl.ifBlank { basePlugin.iconUrl },
                 author = entry.authors.joinToString(", ").ifBlank { basePlugin.author },
                 description = entry.description.ifBlank { basePlugin.description },
+                types = (basePlugin.types + mappedEntryTypes).distinct().ifEmpty { listOf("movie", "series") },
                 repoUrl = entry.repoUrl
             )
-            upsertInstalledExtension(context, merged)
+            upsertInstalledExtension(context, merged, preserveEnabled = false)
             return@withContext Result.success(merged)
         }
-        Result.failure(IllegalStateException("This entry already maps to built-in servers; install a Stremio addon or .js plugin URL instead."))
+        Result.failure(IllegalStateException("Entry format is not standalone runnable (.cs3, .js, or Stremio manifest.json required)."))
     }
 
     suspend fun updateInstalledExtension(
@@ -1028,6 +1502,28 @@ object ZenkaiPluginManager {
         val existing = _installedExtensions.value.firstOrNull { it.serverId.equals(pluginId, ignoreCase = true) }
             ?: _installedExtensions.value.firstOrNull { it.id.equals(pluginId, ignoreCase = true) }
             ?: return@withContext Result.failure(IllegalArgumentException("Extension not found"))
+
+        if (existing.kind == ExtensionKind.CS3_PLUGIN) {
+            val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+                ?: return@withContext Result.failure(IllegalStateException("Context unavailable to update .cs3 plugin"))
+            val cs3Url = existing.sourceUrl
+            if (!cs3Url.startsWith("http", ignoreCase = true)) {
+                return@withContext Result.failure(IllegalStateException("No update URL saved for ${existing.name}"))
+            }
+            return@withContext installCs3FromUrl(
+                context = ctx,
+                cs3Url = cs3Url,
+                customName = existing.name,
+                targetIdOverride = existing.id,
+                preserveEnabled = true,
+                loadIntoRuntime = existing.enabled,
+                extraRepoUrl = existing.repoUrl
+            ).map { updated ->
+                val clearedRemote = updated.copy(remoteVersion = null)
+                upsertInstalledExtension(ctx, clearedRemote, preserveEnabled = true)
+                clearedRemote
+            }
+        }
 
         if (existing.kind == ExtensionKind.STREMIO_ADDON) {
             val fresh = StremioAddonAdapter.fetchManifest(existing.manifestUrl.ifBlank { existing.sourceUrl })
@@ -1052,6 +1548,7 @@ object ZenkaiPluginManager {
         val next = existing.copy(
             version = parsed.version,
             scriptCode = parsed.scriptCode,
+            types = parsed.types,
             description = parsed.description.ifBlank { existing.description },
             remoteVersion = null
         )
@@ -1066,6 +1563,7 @@ object ZenkaiPluginManager {
         val refreshed = current.map { ext ->
             val remoteVer = when (ext.kind) {
                 ExtensionKind.STREMIO_ADDON -> StremioAddonAdapter.fetchManifest(ext.manifestUrl.ifBlank { ext.sourceUrl })?.version
+                ExtensionKind.CS3_PLUGIN -> ext.remoteVersion
                 ExtensionKind.JS_MOVIE_PROVIDER, ExtensionKind.JS_NOVEL_PLUGIN -> {
                     val code = ext.sourceUrl.takeIf { it.startsWith("http") }?.let { fetchTextUrl(it) }
                     if (!code.isNullOrBlank()) ZenkaiJsEngine.inferJsPluginMetadata(code, ext.sourceUrl).version else null
@@ -1081,15 +1579,35 @@ object ZenkaiPluginManager {
         updates
     }
 
-    private fun fetchTextUrl(url: String): String? = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 ZenkaiPluginSync/1.0")
-            .build()
-        ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
-            if (resp.isSuccessful) resp.body.string() else null
+    private fun fetchTextUrl(url: String): String? {
+        val candidates = linkedSetOf(url.trim()).apply {
+            val rawMatch = Regex("""^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$""", RegexOption.IGNORE_CASE)
+                .find(url.trim())
+            if (rawMatch != null) {
+                val (owner, repo, branch, path) = rawMatch.destructured
+                add("https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path")
+            }
+            val jsdMatch = Regex("""^https?://cdn\.jsdelivr\.net/gh/([^/]+)/([^/@]+)@([^/]+)/(.+)$""", RegexOption.IGNORE_CASE)
+                .find(url.trim())
+            if (jsdMatch != null) {
+                val (owner, repo, branch, path) = jsdMatch.destructured
+                add("https://raw.githubusercontent.com/$owner/$repo/$branch/$path")
+            }
         }
-    }.getOrNull()
+        for (candidate in candidates) {
+            val body = runCatching {
+                val req = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", "Mozilla/5.0 ZenkaiPluginSync/1.0")
+                    .build()
+                ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }.getOrNull()
+            if (!body.isNullOrBlank()) return body
+        }
+        return null
+    }
 
     private fun buildJsPluginFromCode(
         code: String,
@@ -1115,7 +1633,9 @@ object ZenkaiPluginManager {
             sourceUrl = sourceUrl,
             scriptCode = code,
             description = finalDesc,
-            types = if (meta.kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series"),
+            types = meta.supportedTypes.ifEmpty {
+                if (meta.kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series")
+            },
             enabled = true
         )
     }
@@ -1130,21 +1650,51 @@ object ZenkaiPluginManager {
         try {
             val p = prefs
             // --- Recursive sub-fetch helper for MegaRepo JSONs ---
-            val visited = mutableSetOf<String>()
-            val maxSubFetches = 55
+            val ignoredAssetExts = listOf(
+                ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".bmp", ".avif",
+                ".mp4", ".mkv", ".webm", ".m3u8", ".ts", ".avi", ".mov", ".mp3", ".wav", ".flac",
+                ".css", ".js", ".cs3", ".zip", ".rar", ".7z", ".apk", ".ipa", ".exe",
+                ".pdf", ".html", ".htm", ".md", ".txt"
+            )
+            val ignoredSocialHosts = setOf(
+                "youtube.com", "www.youtube.com", "youtu.be",
+                "discord.gg", "discord.com", "t.me", "twitter.com", "x.com",
+                "reddit.com", "www.reddit.com", "patreon.com", "ko-fi.com",
+                "buymeacoffee.com", "paypal.me", "imgur.com", "i.imgur.com"
+            )
+            val repoListKeys = setOf("pluginLists", "repositories", "repos", "lists", "repoUrls", "manifestUrls")
 
-            fun processJsonPayload(raw: String, repoName: String, repoUrl: String, depth: Int = 0) {
+            fun isLikelyNestedRepoUrl(url: String, requireJsonExtension: Boolean = false): Boolean {
+                val clean = url.trim().substringBefore("?").substringBefore("#").lowercase()
+                if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false
+                if (clean.endsWith("/manifest.json")) return false
+                if (ignoredAssetExts.any { clean.endsWith(it) }) return false
+                val host = runCatching { java.net.URI(clean).host?.lowercase().orEmpty() }.getOrDefault("")
+                if (host in ignoredSocialHosts) return false
+                return !requireJsonExtension || clean.endsWith(".json")
+            }
+
+            fun processJsonPayload(
+                raw: String,
+                repoName: String,
+                repoUrl: String,
+                visited: MutableSet<String>,
+                maxSubFetches: Int = 30,
+                depth: Int = 0
+            ) {
                 if (depth > 3) return
                 val trimmed = raw.trimStart()
-                fun followUrlIfNeeded(candidateUrl: String, labelHint: String = "") {
+                fun followUrlIfNeeded(candidateUrl: String, labelHint: String = "", requireJsonExtension: Boolean = false) {
                     val normalized = normalizeRemoteUrl(candidateUrl)
                     val lower = normalized.lowercase()
-                    if (!lower.startsWith("http") || visited.contains(lower) || visited.size >= maxSubFetches) return
+                    if (!isLikelyNestedRepoUrl(normalized, requireJsonExtension) || visited.contains(lower) || visited.size >= maxSubFetches) return
                     visited.add(lower)
                     val body = fetchTextUrl(normalized) ?: return
+                    val subTrimmed = body.trimStart()
+                    if (!subTrimmed.startsWith("[") && !subTrimmed.startsWith("{")) return
                     val subLabel = labelHint.ifBlank { normalized.substringAfterLast("/").substringBefore("?").take(30) }
                     val subName = "$repoName > $subLabel"
-                    processJsonPayload(body, subName, normalized, depth + 1)
+                    processJsonPayload(body, subName, normalized, visited, maxSubFetches, depth + 1)
                 }
 
                 if (trimmed.startsWith("[")) {
@@ -1153,15 +1703,15 @@ object ZenkaiPluginManager {
                         for (el in arr) {
                             if (el is JsonPrimitive && el !is JsonNull) {
                                 val u = el.content.trim()
-                                if (u.startsWith("http")) followUrlIfNeeded(u)
+                                if (isLikelyNestedRepoUrl(u, requireJsonExtension = false)) followUrlIfNeeded(u)
                             } else if (el is JsonObject) {
                                 // MegaRepo arrays of repo descriptors: { "name": "...", "url": "https://.../repo.json" }
                                 val nestedUrl = listOf("url", "repoUrl", "manifestUrl", "listUrl")
                                     .firstNotNullOfOrNull { k -> (el[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.startsWith("http") } }
-                                val hasPluginFile = listOf("scriptUrl", "filename", "internalName")
-                                    .any { k -> (el[k] as? JsonPrimitive)?.content?.isNotBlank() == true }
+                                val hasPluginFile = listOf("scriptUrl", "script", "filename", "internalName", "apiVersion", "tvTypes")
+                                    .any { k -> el[k] != null && (el[k] !is JsonPrimitive || (el[k] as JsonPrimitive).content.isNotBlank()) }
                                 val subLabel = (el["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
-                                if (nestedUrl != null && !hasPluginFile && nestedUrl.substringBefore("?").lowercase().let { it.endsWith(".json") && !it.endsWith("/manifest.json") }) {
+                                if (nestedUrl != null && !hasPluginFile && isLikelyNestedRepoUrl(nestedUrl)) {
                                     followUrlIfNeeded(nestedUrl, subLabel)
                                 }
                             }
@@ -1190,17 +1740,23 @@ object ZenkaiPluginManager {
                             if (objDepth > 3 || visited.size >= maxSubFetches) return
                             val listKeys = listOf("pluginLists", "repositories", "repos", "lists", "repoUrls", "manifestUrls", "addons", "extensions", "data", "items")
                             for (key in listKeys) {
+                                val strictJsonKey = key !in repoListKeys
                                 val arr = node[key] as? JsonArray ?: continue
                                 for (el in arr) {
                                     if (visited.size >= maxSubFetches) break
                                     when (el) {
                                         is JsonPrimitive -> {
-                                            followUrlIfNeeded(el.content.trim())
+                                            val u = el.content.trim()
+                                            if (isLikelyNestedRepoUrl(u, requireJsonExtension = strictJsonKey)) {
+                                                followUrlIfNeeded(u, requireJsonExtension = strictJsonKey)
+                                            }
                                         }
                                         is JsonObject -> {
                                             // Could be Stremio addon object: { "transportUrl": "...", "manifest": { ... } }
                                             val transportUrl = (el["transportUrl"] as? JsonPrimitive)?.content?.trim()
                                             val manifestObj = el["manifest"] as? JsonObject
+                                            val hasPluginFile = listOf("scriptUrl", "script", "filename", "internalName", "apiVersion", "tvTypes")
+                                                .any { k -> el[k] != null && (el[k] !is JsonPrimitive || (el[k] as JsonPrimitive).content.isNotBlank()) }
                                             if (transportUrl != null && manifestObj != null) {
                                                 val mName = (manifestObj["name"] as? JsonPrimitive)?.content ?: (manifestObj["id"] as? JsonPrimitive)?.content ?: "Stremio Addon"
                                                 val mId = (manifestObj["id"] as? JsonPrimitive)?.content ?: mName.lowercase().replace(Regex("[^a-z0-9]+"), "_")
@@ -1218,13 +1774,13 @@ object ZenkaiPluginManager {
                                                     versionText = mVer,
                                                     repoUrl = repoUrl
                                                 )
-                                            } else {
+                                            } else if (!hasPluginFile) {
                                                 // Sub-repo object: { "name": "...", "url": "https://.../plugins.json" }
                                                 val objUrl = listOf("url", "repoUrl", "manifestUrl", "listUrl")
                                                     .firstNotNullOfOrNull { k -> (el[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.startsWith("http") } }
                                                 val subNameHint = (el["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
-                                                if (objUrl != null && !objUrl.substringBefore("?").lowercase().endsWith("/manifest.json")) {
-                                                    followUrlIfNeeded(objUrl, subNameHint)
+                                                if (objUrl != null && isLikelyNestedRepoUrl(objUrl, requireJsonExtension = strictJsonKey)) {
+                                                    followUrlIfNeeded(objUrl, subNameHint, requireJsonExtension = strictJsonKey)
                                                 } else if (objUrl != null && objUrl.substringBefore("?").lowercase().endsWith("/manifest.json")) {
                                                     val sName = subNameHint.ifBlank { objUrl.substringAfter("//").substringBefore("/") }
                                                     collectedEntries += ExternalRepoPluginEntry(
@@ -1258,23 +1814,16 @@ object ZenkaiPluginManager {
                 var count = repo.discoveredCount
                 val normalizedUrl = normalizeRemoteUrl(repo.url)
                 val raw = runCatching {
-                    val req = Request.Builder()
-                        .url(normalizedUrl)
-                        .header("User-Agent", "Mozilla/5.0 ZenkaiPluginSync/1.0")
-                        .build()
-                    ZenkaiPlayerEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            errMsg = "HTTP ${resp.code}"
-                            null
-                        } else {
-                            resp.body.string()
-                        }
-                    }
+                    fetchTextUrl(normalizedUrl)
                 }.onFailure { errMsg = it.message ?: "Network error" }.getOrNull()
+                if (raw.isNullOrBlank() && errMsg == null) {
+                    errMsg = "Failed to fetch repo manifest"
+                }
 
                 if (!raw.isNullOrBlank()) {
                     val entriesBefore = collectedEntries.size
-                    processJsonPayload(raw, repo.name, normalizedUrl)
+                    val repoVisited = mutableSetOf<String>()
+                    processJsonPayload(raw, repo.name, normalizedUrl, repoVisited, maxSubFetches = 30)
                     count = collectedEntries.size - entriesBefore
                     if (count == 0 && errMsg == null) {
                         // Might still have applied rule overrides without entries
@@ -1357,6 +1906,10 @@ object ZenkaiPluginManager {
         if (providersSection is JsonArray) {
             extraEntries += parseCloudStreamPluginsArray(providersSection, repoName, repoUrl)
         }
+        val scrapersSection = obj["scrapers"]
+        if (scrapersSection is JsonArray) {
+            extraEntries += parseCloudStreamPluginsArray(scrapersSection, repoName, repoUrl)
+        }
 
         // Format B: Flat key->url manifest (top-level or nested inside "urls" / "domains")
         fun ingestFlatUrlMap(mapObj: JsonObject) {
@@ -1417,48 +1970,46 @@ object ZenkaiPluginManager {
             val absUrl = if (rawUrl.isNotBlank() && !rawUrl.startsWith("http") && !rawUrl.startsWith("stremio://") && repoBase.isNotBlank()) {
                 "$repoBase/${rawUrl.trimStart('/')}"
             } else rawUrl
-            val icon = str("iconUrl").let { ic ->
+            val icon = str("iconUrl").ifBlank { str("logo") }.let { ic ->
                 if (ic.isNotBlank() && !ic.startsWith("http") && repoBase.isNotBlank()) "$repoBase/${ic.trimStart('/')}" else ic
             }
             val lang = str("lang")
             val authors = (o["authors"] as? JsonArray)?.mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()
             }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(str("author").takeIf { it.isNotBlank() })
+            val tvTypes = ((o["tvTypes"] as? JsonArray) ?: (o["supportedTypes"] as? JsonArray))?.mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()?.takeIf { t -> t.isNotBlank() }
+            }.orEmpty()
 
             val kindStr = str("kind").ifBlank { str("pluginType") }.lowercase()
             val cleanLower = absUrl.substringBefore("?").lowercase()
             val detectedKind = when {
+                kindStr == "cs3" || cleanLower.endsWith(".cs3") -> ExtensionKind.CS3_PLUGIN
                 kindStr == "stremio" || cleanLower.endsWith("/manifest.json") -> ExtensionKind.STREMIO_ADDON
                 kindStr.contains("novel") || kindStr.contains("lnreader") || (cleanLower.endsWith(".js") && (lang.isNotBlank() && o.containsKey("site"))) -> ExtensionKind.JS_NOVEL_PLUGIN
                 kindStr == "js" || kindStr.contains("movie") || kindStr.contains("video") || cleanLower.endsWith(".js") -> ExtensionKind.JS_MOVIE_PROVIDER
                 else -> null
             }
 
-            val norm = (name + " " + internalName).lowercase()
+            // Only map exact 1:1 built-in native implementations so users aren't tricked into
+            // re-downloading already pre-installed sources; keep distinct plugins like VegaMovies,
+            // CineStream, or similarly named third-party scrapers installable independently.
+            val cleanId = internalName.lowercase().replace(Regex("[^a-z0-9]"), "")
+            val cleanName = name.lowercase().replace(Regex("[^a-z0-9]"), "")
+            val keys = setOf(cleanId, cleanName)
             val mapped = when {
-                norm.contains("uhdmovies") -> "uhdmovies"
-                norm.contains("4khdhub") -> "4khdhub"
-                norm.contains("streamplay") -> "streamplay"
-                norm.contains("vaplayer") -> "vaplayer"
-                norm.contains("hdhub4u") -> "hdhub4u"
-                norm.contains("moviesdrive") -> "moviesdrive"
-                norm.contains("moviesmod") -> "moviesmod"
-                norm.contains("dudefilms") -> "dudefilms"
-                norm.contains("bollyflix") -> "bollyflix"
-                norm.contains("rogmovies") -> "rogmovies"
-                norm.contains("showbox") || norm.contains("febbox") -> "showbox"
-                norm.contains("moviebox") -> "moviebox"
-                norm.contains("cinestream") -> "streamplay"
-                norm.contains("sorastream") || norm.contains("sora") -> "streamplay"
-                norm.contains("superstream") -> "moviebox"
-                norm.contains("cinevez") || norm.contains("cineflex") -> "streamplay"
-                norm.contains("vegamovies") || norm.contains("vegaflix") -> "uhdmovies"
-                norm.contains("filmyfly") -> "bollyflix"
-                norm.contains("multimovies") -> "moviesdrive"
-                norm.contains("hdmovie2") -> "hdhub4u"
-                norm.contains("katmovie") -> "moviesmod"
-                norm.contains("desiremovies") -> "moviesmod"
-                norm.contains("netmirror") -> "streamplay"
+                keys.any { it in setOf("uhdmovies", "uhdmoviesprovider") } -> "uhdmovies"
+                keys.any { it in setOf("4khdhub", "4khdhubprovider") } -> "4khdhub"
+                keys.any { it in setOf("streamplay", "streamplayprovider") } -> "streamplay"
+                keys.any { it in setOf("vaplayer", "vaplayerprovider") } -> "vaplayer"
+                keys.any { it in setOf("hdhub4u", "hdhub4uprovider") } -> "hdhub4u"
+                keys.any { it in setOf("moviesdrive", "moviesdriveprovider") } -> "moviesdrive"
+                keys.any { it in setOf("moviesmod", "moviesmodprovider") } -> "moviesmod"
+                keys.any { it in setOf("dudefilms", "dudefilmsprovider") } -> "dudefilms"
+                keys.any { it in setOf("bollyflix", "bollyflixprovider") } -> "bollyflix"
+                keys.any { it in setOf("rogmovies", "rogmoviesprovider") } -> "rogmovies"
+                keys.any { it in setOf("showbox", "showboxprovider", "febbox", "febboxprovider") } -> "showbox"
+                keys.any { it in setOf("moviebox", "movieboxprovider") } -> "moviebox"
                 else -> null
             }
             out += ExternalRepoPluginEntry(
@@ -1473,10 +2024,13 @@ object ZenkaiPluginManager {
                 repoName = repoName,
                 mappedBuiltinId = mapped,
                 pluginKind = detectedKind,
-                scriptUrl = absUrl.takeIf { cleanLower.endsWith(".js") || detectedKind == ExtensionKind.STREMIO_ADDON },
+                scriptUrl = absUrl.takeIf {
+                    cleanLower.endsWith(".cs3") || cleanLower.endsWith(".js") || detectedKind == ExtensionKind.STREMIO_ADDON || detectedKind == ExtensionKind.CS3_PLUGIN
+                },
                 versionText = verText,
                 lang = lang,
-                repoUrl = repoUrl
+                repoUrl = repoUrl,
+                tvTypes = tvTypes
             )
         }
         return out

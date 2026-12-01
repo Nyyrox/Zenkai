@@ -1,6 +1,8 @@
 package com.nyyrox.aniverse.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,6 +84,20 @@ private val MonoBorderSubtle = Color(0x16FFFFFF)
 private val MonoMuted = Color(0xFF8E8E98)
 private val MonoSilver = Color(0xFFD4D4DC)
 
+internal fun isCatalogEntryInstalled(
+    ext: com.nyyrox.aniverse.data.config.ExternalRepoPluginEntry,
+    installed: List<com.nyyrox.aniverse.data.config.InstalledExtensionPlugin>
+): Boolean {
+    val normInternal = ext.internalName.lowercase().replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
+    val dl = ext.downloadUrl.trim()
+    return installed.any { item ->
+        val kindMatches = ext.pluginKind == null || item.kind == ext.pluginKind
+        val urlMatches = dl.isNotBlank() && (item.sourceUrl.equals(dl, ignoreCase = true) || item.manifestUrl.equals(dl, ignoreCase = true))
+        val idMatches = normInternal.isNotBlank() && item.id.equals(normInternal, ignoreCase = true)
+        kindMatches && (urlMatches || idMatches)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PluginsSheet(
@@ -94,10 +110,11 @@ fun PluginsSheet(
     val installedExtensions by ZenkaiPluginManager.installedExtensions.collectAsState()
     val repos by ZenkaiPluginManager.repos.collectAsState()
     val externalEntries by ZenkaiPluginManager.externalEntries.collectAsState()
-    val selectedCatalogKeys by ZenkaiPluginManager.selectedCatalogKeys.collectAsState()
     val isSyncing by ZenkaiPluginManager.isSyncing.collectAsState()
     val directDecryptFirst by ZenkaiPluginManager.directDecryptFirst.collectAsState()
     val unverifiedCdnFallback by ZenkaiPluginManager.unverifiedCdnFallback.collectAsState()
+    val dohEnabled by ZenkaiPluginManager.dohEnabled.collectAsState()
+    val workerProxyFallback by ZenkaiPluginManager.workerProxyFallback.collectAsState()
     val multiDecryptApiBase by ZenkaiPluginManager.multiDecryptApiBase.collectAsState()
     val showboxToken by ZenkaiPluginManager.showboxToken.collectAsState()
     val wyzieSubsKey by ZenkaiPluginManager.wyzieSubsKey.collectAsState()
@@ -105,10 +122,10 @@ fun PluginsSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var editingPlugin by remember { mutableStateOf<ZenkaiPluginState?>(null) }
     var catalogSearchQuery by remember { mutableStateOf("") }
-    var catalogFilterMode by remember { mutableStateOf("all") } // "all", "ready", "selected"
+    var catalogFilterMode by remember { mutableStateOf("all") } // "all", "ready", "active"
     var showExtensionsGuide by remember { mutableStateOf(false) }
 
-    val filteredCatalogEntries = remember(externalEntries, catalogSearchQuery, catalogFilterMode, installedExtensions, plugins, selectedCatalogKeys) {
+    val filteredCatalogEntries = remember(externalEntries, catalogSearchQuery, catalogFilterMode, installedExtensions, plugins) {
         val q = catalogSearchQuery.trim().lowercase()
         externalEntries.filter { ext ->
             val matchesQuery = q.isBlank() ||
@@ -117,13 +134,13 @@ fun PluginsSheet(
                 ext.description.lowercase().contains(q) ||
                 ext.repoName.lowercase().contains(q)
             if (!matchesQuery) return@filter false
+            val isRunnable = ext.pluginKind != null ||
+                ext.downloadUrl.endsWith(".cs3", true) ||
+                ext.downloadUrl.endsWith(".js", true) ||
+                ext.downloadUrl.endsWith("/manifest.json", true)
             when (catalogFilterMode) {
-                "ready" -> ext.pluginKind != null ||
-                    ext.mappedBuiltinId != null ||
-                    ext.downloadUrl.endsWith(".js", true) ||
-                    ext.downloadUrl.endsWith("/manifest.json", true)
-                "selected" -> ZenkaiPluginManager.isCatalogEntrySelected(ext) ||
-                    installedExtensions.any { it.id.equals(ext.internalName, true) || it.name.equals(ext.name, true) } ||
+                "ready" -> isRunnable || ext.mappedBuiltinId != null
+                "active" -> isCatalogEntryInstalled(ext, installedExtensions) ||
                     (ext.mappedBuiltinId != null && (plugins.firstOrNull { it.spec.id == ext.mappedBuiltinId }?.enabled == true))
                 else -> true
             }
@@ -317,7 +334,7 @@ fun PluginsSheet(
                         if (installedExtensions.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "INSTALLED ADDONS & JS PLUGINS (${installedExtensions.size})",
+                                    text = "INSTALLED EXTENSIONS (${installedExtensions.size})",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MonoMuted,
@@ -362,6 +379,23 @@ fun PluginsSheet(
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = MonoSilver
                                                     )
+                                                }
+                                                val displayTypes = ext.types.filter {
+                                                    it !in setOf("no_stream", "subtitles_supported")
+                                                }
+                                                if (displayTypes.isNotEmpty()) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(Color(0x10FFFFFF))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = displayTypes.joinToString(" · "),
+                                                            fontSize = 9.5.sp,
+                                                            color = MonoMuted
+                                                        )
+                                                    }
                                                 }
                                                 // Metadata-only warning for Stremio addons without stream support
                                                 if (ext.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON && ext.types.contains("no_stream")) {
@@ -657,21 +691,21 @@ fun PluginsSheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Add Stremio Addon, JS Plugin or Repo URL",
+                                    text = "Add Stremio Addon, .cs3 / .js Plugin or Repo URL",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Paste an addon manifest URL, .js plugin URL, or provider repo JSON.",
+                                    text = "Paste an addon manifest URL, CloudStream .cs3 / .js plugin URL, or repo plugins.json.",
                                     fontSize = 11.5.sp,
                                     color = MonoMuted
                                 )
                                 OutlinedTextField(
                                     value = repoUrlInput,
                                     onValueChange = { repoUrlInput = it },
-                                    label = { Text("Addon / Plugin / Repo URL") },
-                                    placeholder = { Text("https://.../manifest.json or .js") },
+                                    label = { Text("Addon / .cs3 / .js / Repo URL") },
+                                    placeholder = { Text("https://.../manifest.json, .cs3 or .js") },
                                     singleLine = true,
                                     colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
@@ -684,8 +718,31 @@ fun PluginsSheet(
                                     colors = monoFieldColors,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                var isImportingFile by remember { mutableStateOf(false) }
+                                val localFileLauncher = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.OpenDocument()
+                                ) { uri ->
+                                    if (uri != null) {
+                                        isImportingFile = true
+                                        scope.launch {
+                                            val result = ZenkaiPluginManager.installFromLocalUri(context, uri, repoNameInput)
+                                            isImportingFile = false
+                                            Toast.makeText(
+                                                context,
+                                                result.fold(
+                                                    onSuccess = {
+                                                        repoNameInput = ""
+                                                        it
+                                                    },
+                                                    onFailure = { it.message ?: "Failed to import file" }
+                                                ),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                }
                                 Button(
-                                    enabled = !isInstallingUrl,
+                                    enabled = !isInstallingUrl && !isImportingFile,
                                     onClick = {
                                         isInstallingUrl = true
                                         scope.launch {
@@ -714,6 +771,23 @@ fun PluginsSheet(
                                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Add & Sync / Install", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    enabled = !isInstallingUrl && !isImportingFile,
+                                    onClick = { localFileLauncher.launch(arrayOf("*/*")) },
+                                    border = BorderStroke(1.dp, MonoBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (isImportingFile) {
+                                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = Color.White)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Importing file...", fontWeight = FontWeight.SemiBold)
+                                    } else {
+                                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Import Local .cs3 / .js / .json File", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -801,7 +875,7 @@ fun PluginsSheet(
                                     listOf(
                                         "all" to "All (${externalEntries.size})",
                                         "ready" to "Runnable / Mapped",
-                                        "selected" to "Active"
+                                        "active" to "Active"
                                     ).forEach { (modeId, label) ->
                                         val active = catalogFilterMode == modeId
                                         Box(
@@ -823,52 +897,53 @@ fun PluginsSheet(
                                 }
                             }
                             items(filteredEntries, key = { "${it.repoName}:${it.internalName}:${it.name}:${it.downloadUrl}" }) { ext ->
-                                val alreadyInstalled = installedExtensions.any {
-                                    it.id.equals(ext.internalName, true) || it.name.equals(ext.name, true)
-                                }
-                                val isSelected = ZenkaiPluginManager.isCatalogEntrySelected(ext)
+                                val alreadyInstalled = isCatalogEntryInstalled(ext, installedExtensions)
                                 val canStandaloneInstall = ext.pluginKind != null ||
+                                    ext.downloadUrl.endsWith(".cs3", true) ||
                                     ext.downloadUrl.endsWith(".js", true) ||
                                     ext.downloadUrl.endsWith("/manifest.json", true)
+                                val isHighlighted = alreadyInstalled
+                                var isInstallingItem by remember(ext.downloadUrl, ext.internalName) { mutableStateOf(false) }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSelected) Color(0x20FFFFFF) else MonoSurface)
+                                        .background(if (isHighlighted) Color(0x20FFFFFF) else MonoSurface)
                                         .border(
-                                            if (isSelected) 1.dp else 0.7.dp,
-                                            if (isSelected) Color.White else MonoBorderSubtle,
+                                            if (isHighlighted) 1.dp else 0.7.dp,
+                                            if (isHighlighted) Color.White else MonoBorderSubtle,
                                             RoundedCornerShape(10.dp)
                                         )
                                         .zenkaiFocus(shape = RoundedCornerShape(10.dp))
                                         .clickable {
-                                            if (canStandaloneInstall && !alreadyInstalled) {
+                                            if (alreadyInstalled) {
+                                                Toast.makeText(context, "${ext.name} is already installed in Plugins tab", Toast.LENGTH_SHORT).show()
+                                            } else if (ext.mappedBuiltinId != null) {
+                                                val curEnabled = ZenkaiPluginManager.isPluginEnabled(ext.mappedBuiltinId)
+                                                ZenkaiPluginManager.setPluginEnabled(context, ext.mappedBuiltinId, !curEnabled)
+                                                Toast.makeText(
+                                                    context,
+                                                    "${ext.name} (pre-installed ${ext.mappedBuiltinId}) ${if (!curEnabled) "enabled" else "disabled"}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else if (canStandaloneInstall && !isInstallingItem) {
+                                                isInstallingItem = true
                                                 scope.launch {
                                                     val res = ZenkaiPluginManager.installCatalogEntry(context, ext)
+                                                    isInstallingItem = false
                                                     Toast.makeText(
                                                         context,
                                                         res.fold(
-                                                            onSuccess = { "Installed ${it.name}" },
+                                                            onSuccess = { "Installed ${it.name} (${it.kind.badge})" },
                                                             onFailure = { it.message ?: "Install failed" }
                                                         ),
                                                         Toast.LENGTH_SHORT
                                                     ).show()
                                                 }
-                                            } else if (ext.mappedBuiltinId != null) {
-                                                // Toggle built-in plugin
-                                                val curEnabled = ZenkaiPluginManager.isPluginEnabled(ext.mappedBuiltinId)
-                                                ZenkaiPluginManager.setPluginEnabled(context, ext.mappedBuiltinId, !curEnabled)
-                                                Toast.makeText(
-                                                    context,
-                                                    "${ext.name} → ${ext.mappedBuiltinId} ${if (!curEnabled) "enabled" else "disabled"}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
                                             } else {
-                                                // Generic selection toggle for unrecognized entries
-                                                ZenkaiPluginManager.toggleCatalogEntrySelected(ext)
                                                 Toast.makeText(
                                                     context,
-                                                    if (ZenkaiPluginManager.isCatalogEntrySelected(ext)) "${ext.name} selected" else "${ext.name} deselected",
+                                                    "${ext.name} has an unsupported format; only .cs3, .js & Stremio addons can run.",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -892,14 +967,26 @@ fun PluginsSheet(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        val typeHint = ext.tvTypes.takeIf { it.isNotEmpty() }?.joinToString("/")
                                         Text(
-                                            text = ext.repoName + if (ext.mappedBuiltinId != null) " · Built-in ${ext.mappedBuiltinId}" else if (ext.pluginKind != null) " · ${ext.pluginKind.badge}" else "",
+                                            text = buildString {
+                                                append(ext.repoName)
+                                                if (ext.mappedBuiltinId != null) append(" · Pre-installed (${ext.mappedBuiltinId})")
+                                                else if (ext.pluginKind != null) append(" · ${ext.pluginKind.badge}")
+                                                if (!typeHint.isNullOrBlank()) append(" · $typeHint")
+                                            },
                                             fontSize = 10.5.sp,
                                             color = MonoSilver
                                         )
                                     }
-                                    // Action pill
                                     when {
+                                        isInstallingItem -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White
+                                            )
+                                        }
                                         alreadyInstalled -> {
                                             Box(
                                                 modifier = Modifier
@@ -922,7 +1009,7 @@ fun PluginsSheet(
                                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                                             ) {
                                                 Text(
-                                                    if (builtinEnabled) "Enabled" else "Enable",
+                                                    if (builtinEnabled) "Pre-installed" else "Enable",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = if (builtinEnabled) MonoObsidian else Color.White
@@ -949,14 +1036,14 @@ fun PluginsSheet(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .background(if (isSelected) Color.White else Color(0x20FFFFFF))
+                                                    .background(Color(0x18FFFFFF))
                                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                                             ) {
                                                 Text(
-                                                    if (isSelected) "Selected" else "Select",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isSelected) MonoObsidian else Color.White
+                                                    "Unsupported",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MonoMuted
                                                 )
                                             }
                                         }
@@ -1023,6 +1110,46 @@ fun PluginsSheet(
                                     Switch(
                                         checked = unverifiedCdnFallback,
                                         onCheckedChange = { ZenkaiPluginManager.setUnverifiedCdnFallback(context, it) },
+                                        colors = monoSwitchColors
+                                    )
+                                }
+                                HorizontalDivider(color = MonoBorderSubtle)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text("DNS-over-HTTPS (Cloudflare & Quad9)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text(
+                                            "Bypasses ISP DNS blocks on streaming mirrors and .cs3 extractors.",
+                                            fontSize = 11.5.sp,
+                                            color = MonoMuted
+                                        )
+                                    }
+                                    Switch(
+                                        checked = dohEnabled,
+                                        onCheckedChange = { ZenkaiPluginManager.setDohEnabled(context, it) },
+                                        colors = monoSwitchColors
+                                    )
+                                }
+                                HorizontalDivider(color = MonoBorderSubtle)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text("Worker Proxy Fallback", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text(
+                                            "Retries direct HTTP fetches via Zenkai Cloudflare edge proxy if blocked.",
+                                            fontSize = 11.5.sp,
+                                            color = MonoMuted
+                                        )
+                                    }
+                                    Switch(
+                                        checked = workerProxyFallback,
+                                        onCheckedChange = { ZenkaiPluginManager.setWorkerProxyFallback(context, it) },
                                         colors = monoSwitchColors
                                     )
                                 }

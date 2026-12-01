@@ -384,7 +384,11 @@ fun DownloadAnimeOptionsSheet(
                         }
                         streamInspection = inspected
                         if (inspected != null && inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
-                            selectedHlsAudioToken = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            selectedHlsAudioToken = if (selectedAudio.equals("MULTI", ignoreCase = true)) {
+                                DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            } else {
+                                DownloadAudioInspector.selectDefaultSingleHlsTrack(inspected.hlsAudioTracks, selectedAudio)?.id
+                            }
                         }
                         activeResolvedUrl = res?.streams?.firstOrNull()?.let { it.downloadUrl?.takeIf { u -> u.startsWith("http") } ?: it.streamUrl.takeIf { u -> u.startsWith("http") } }
                         activeResolvedHeaders = res?.streams?.firstOrNull()?.headers?.ifEmpty { res.headers }.orEmpty()
@@ -449,7 +453,11 @@ fun DownloadAnimeOptionsSheet(
                         activeResolvedUrl = streamUrl
                         activeResolvedHeaders = streamHeaders
                         if (inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
-                            selectedHlsAudioToken = DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            selectedHlsAudioToken = if (selectedAudio.equals("MULTI", ignoreCase = true)) {
+                                DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            } else {
+                                DownloadAudioInspector.selectDefaultSingleHlsTrack(inspected.hlsAudioTracks, selectedAudio)?.id
+                            }
                         }
                         if (scanned.isNotEmpty()) {
                             scannedQualities = scanned.map {
@@ -717,12 +725,30 @@ fun DownloadAnimeOptionsSheet(
                 val animeHlsTracks = streamInspection?.hlsAudioTracks.orEmpty()
                 if (animeHlsTracks.isNotEmpty()) {
                     Text(
-                        text = "HLS tracks (${animeHlsTracks.size}) · click a track or All Audio",
+                        text = "HLS Audio (${animeHlsTracks.size} tracks) · single track selected by default",
                         color = Soft,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
                     LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(animeHlsTracks, key = { it.id }) { track ->
+                            val sel = selectedHlsAudioToken == track.id
+                            GlassOption(
+                                selected = sel,
+                                onClick = { selectedHlsAudioToken = track.id },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(track.name, color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                                    Text(
+                                        text = listOfNotNull(track.language, track.channels, if (track.isDefault) "Default" else null)
+                                            .joinToString(" · ").ifBlank { "Single track" },
+                                        color = if (sel) Soft else Muted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
                         item(key = "anime_hls_all") {
                             val sel = selectedHlsAudioToken == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
                             GlassOption(
@@ -736,26 +762,21 @@ fun DownloadAnimeOptionsSheet(
                                 }
                             }
                         }
-                        items(animeHlsTracks, key = { it.id }) { track ->
-                            val sel = selectedHlsAudioToken == track.id
-                            GlassOption(
-                                selected = sel,
-                                onClick = { selectedHlsAudioToken = track.id },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(track.name, color = if (sel) Color.White else Soft, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
-                                    Text(
-                                        text = listOfNotNull(track.language, track.channels, if (track.isDefault) "Default" else null)
-                                            .joinToString(" · ").ifBlank { "Track" },
-                                        color = if (sel) Soft else Muted,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                        }
                     }
                 } else {
+                    if (isScanningQualities) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Color.White
+                            )
+                            Text("Scanning HLS audio tracks...", color = Muted, fontSize = 11.sp)
+                        }
+                    }
                     val containerTracks = streamInspection?.containerAudioTracks.orEmpty()
                     if (!com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(selectedProvider.id) && containerTracks.size > 1) {
                         Text(

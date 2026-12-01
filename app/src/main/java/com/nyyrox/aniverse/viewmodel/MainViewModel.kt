@@ -733,7 +733,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (lastBootCloudSyncUid != uid || (now - lastBootCloudSyncMs) > 60_000L) {
                                 lastBootCloudSyncUid = uid
                                 lastBootCloudSyncMs = now
-                                loadCloudProfile(uid)
+                                loadCloudProfile(uid, forceRefresh = true)
                                 syncFromCloud(uid)
                                 loadNotifications(isSilent = true)
                             }
@@ -2886,6 +2886,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeMovieHistory(id: Int, type: String) {
         storage.removeMovieHistory(id, type)
         loadMovieHistory()
+        if (authState is AuthState.LoggedIn) {
+            pushToCloud()
+        }
     }
 
     fun getNovelHistoryItem(slug: String): com.nyyrox.aniverse.data.novel.NovelHistoryItem? {
@@ -3846,7 +3849,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
         imdbId: String? = null,
-        exportTo: android.net.Uri? = null
+        exportTo: android.net.Uri? = null,
+        selectionHint: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
     ) {
         downloadManager.downloadMovie(
             id = id,
@@ -3864,7 +3868,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedSubtitleLanguages = selectedSubtitleLanguages,
             serverId = serverId,
             imdbId = imdbId,
-            exportTo = exportTo
+            exportTo = exportTo,
+            selectionHint = selectionHint
         )
     }
 
@@ -4074,7 +4079,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (userId.isNotBlank()) {
 
-                    loadCloudProfile(userId)
+                    loadCloudProfile(userId, forceRefresh = true)
 
                     userProfile = userProfile.copy(
 
@@ -4168,7 +4173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     }
 
-                    loadCloudProfile(userId)
+                    loadCloudProfile(userId, forceRefresh = true)
 
                     isUsernameSetupRequired = userProfile.username.isBlank()
 
@@ -4438,7 +4443,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 }
 
-                loadCloudProfile(finalUserId)
+                loadCloudProfile(finalUserId, forceRefresh = true)
 
                 isUsernameSetupRequired = userProfile.username.isBlank()
 
@@ -4566,7 +4571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (state is AuthState.LoggedIn) {
 
-                    loadCloudProfile(state.userId)
+                    loadCloudProfile(state.userId, forceRefresh = true)
 
                     isUsernameSetupRequired = userProfile.username.isBlank()
 
@@ -4605,6 +4610,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
 
         val currentUid = (authState as? AuthState.LoggedIn)?.userId
+            ?: supabaseRepo.getCurrentUserId()
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
 
         viewModelScope.launch {
 
@@ -4612,7 +4619,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 try {
 
-                    syncTimeSpentAndReadingToCloud()
+                    kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                        withContext(Dispatchers.IO) {
+                            pushAllUserDataBlocking(currentUid)
+                        }
+                    }
 
                 } catch (_: Exception) {}
 
@@ -4631,6 +4642,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userProfile = UserProfile() // Reset to default guest profile
 
             storage.saveUserProfile(userProfile)
+
+            // Clear local Continue Watching (anime + movies/TV) on logout so new session starts clean
+            storage.clearContinueWatching()
+            history = emptyList()
+            movieHistory = emptyList()
 
             // Switch in-memory and UI state to clean Guest record so previous user's time is not shown
 
@@ -7030,6 +7046,175 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    private suspend fun pushAllUserDataBlocking(uid: String): Boolean {
+        return try {
+            val currentHistory = storage.getHistory()
+            val currentWatchlist = storage.getWatchlist()
+            val currentMangaHistory = storage.getMangaHistory()
+            val currentNovelHistory = storage.getNovelHistory()
+            val currentMovieHistory = storage.getMovieHistory()
+            val currentMovieBookmarks = storage.getMovieBookmarks()
+
+            val webHistory = currentHistory.map { item ->
+                com.nyyrox.aniverse.data.supabase.WebHistoryItem(
+                    id = item.animeId,
+                    ep = item.lastEpisode,
+                    dur = (item.durationMs / 1000L).coerceAtLeast(0L),
+                    pos = (item.positionMs / 1000L).coerceAtLeast(0L),
+                    image = item.cover,
+                    title = item.title,
+                    banner = item.banner,
+                    episodes = item.totalEpisodes,
+                    t = item.timestamp
+                )
+            }
+
+            val webWatchlist = currentWatchlist.map { item ->
+                com.nyyrox.aniverse.data.supabase.WebWatchlistItem(
+                    id = item.animeId,
+                    title = item.title,
+                    image = item.cover,
+                    banner = item.banner,
+                    status = item.status,
+                    progress = item.progressEpisode,
+                    score = item.score,
+                    episodes = item.episodes,
+                    addedAt = item.addedAt,
+                    updatedAt = item.updatedAt
+                )
+            }
+
+            val webReading = mutableListOf<com.nyyrox.aniverse.data.supabase.WebReadingItem>()
+            currentMangaHistory.forEach { m ->
+                webReading.add(
+                    com.nyyrox.aniverse.data.supabase.WebReadingItem(
+                        id = m.mangaId,
+                        title = m.title,
+                        cover = m.poster ?: "",
+                        kind = "manga",
+                        label = "Chapter ${m.chapterNumber}",
+                        resume = m.chapterId,
+                        progress = m.pageIndex,
+                        t = m.updatedAt
+                    )
+                )
+            }
+            currentNovelHistory.forEach { n ->
+                webReading.add(
+                    com.nyyrox.aniverse.data.supabase.WebReadingItem(
+                        id = n.slug,
+                        title = n.title,
+                        cover = n.cover ?: "",
+                        kind = "novel",
+                        label = n.lastChapterTitle.ifBlank { "Chapter ${n.lastChapterSlug}" },
+                        resume = n.lastChapterSlug,
+                        progress = 0,
+                        t = n.timestamp
+                    )
+                )
+            }
+
+            val basePrefsJson = try {
+                val existingRaw = supabaseRepo.fetchUserSync(uid, forceRefresh = false)?.prefs?.toString()
+                if (!existingRaw.isNullOrBlank() && existingRaw.trim().startsWith("{")) {
+                    org.json.JSONObject(existingRaw)
+                } else {
+                    org.json.JSONObject()
+                }
+            } catch (_: Exception) {
+                org.json.JSONObject()
+            }
+            val movieHistArr = org.json.JSONArray().apply {
+                currentMovieHistory.take(30).forEach { m ->
+                    put(
+                        org.json.JSONObject().apply {
+                            put("id", m.id)
+                            put("type", m.type)
+                            put("title", m.title)
+                            put("poster", m.poster.orEmpty())
+                            put("backdrop", m.backdrop.orEmpty())
+                            put("season", m.season)
+                            put("episode", m.episode)
+                            put("positionMs", m.positionMs)
+                            put("durationMs", m.durationMs)
+                            put("timestamp", m.timestamp)
+                        }
+                    )
+                }
+            }
+            val movieBookmarksArr = org.json.JSONArray().apply {
+                currentMovieBookmarks.take(50).forEach { b ->
+                    put(
+                        org.json.JSONObject().apply {
+                            put("id", b.id)
+                            put("type", b.type)
+                            put("title", b.title)
+                            put("poster", b.poster.orEmpty())
+                            put("backdrop", b.backdrop.orEmpty())
+                            put("season", b.season)
+                            put("episode", b.episode)
+                            put("timestamp", b.timestamp)
+                        }
+                    )
+                }
+            }
+            basePrefsJson.put("movieHistory", movieHistArr)
+            basePrefsJson.put("movieBookmarks", movieBookmarksArr)
+            val syncPrefsElement = try {
+                com.nyyrox.aniverse.data.supabase.SupabaseManager.json.parseToJsonElement(basePrefsJson.toString())
+            } catch (_: Exception) {
+                null
+            }
+
+            val syncProfile = com.nyyrox.aniverse.data.supabase.UserSyncProfile(
+                name = userProfile.displayName,
+                avatar = userProfile.avatarUrl.takeIf { it.isNotBlank() },
+                banner = userProfile.bannerUrl.takeIf { it.isNotBlank() },
+                frame = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
+                bio = userProfile.bio
+            )
+
+            val ok = supabaseRepo.pushUserSync(
+                userId = uid,
+                username = userProfile.username.takeIf { it.isNotBlank() },
+                profile = syncProfile,
+                history = webHistory,
+                watchlist = webWatchlist,
+                reading = webReading,
+                syncPrefs = syncPrefsElement
+            )
+
+            try {
+                performSyncTimeSpentAndReadingToCloud(uid)
+            } catch (_: Exception) {}
+
+            try {
+                supabaseRepo.updateProfile(
+                    userId = uid,
+                    displayName = userProfile.displayName,
+                    username = userProfile.username.takeIf { it.isNotBlank() },
+                    bio = userProfile.bio,
+                    avatarUrl = userProfile.avatarUrl.takeIf { it.isNotBlank() },
+                    bannerUrl = userProfile.bannerUrl.takeIf { it.isNotBlank() },
+                    avatarDecoration = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
+                    nameColor = userProfile.nameColor,
+                    equippedTextEffect = userProfile.textEffectId,
+                    equippedFontStyle = userProfile.equippedFontStyle,
+                    equippedTitle = userProfile.equippedTitle,
+                    totalXp = userProfile.totalXp
+                )
+            } catch (_: Exception) {}
+
+            if (ok) {
+                lastCloudSyncTime = System.currentTimeMillis()
+            }
+            ok
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
     fun pushToCloud(onComplete: ((Boolean) -> Unit)? = null) {
 
         val uid = (authState as? AuthState.LoggedIn)?.userId ?: run {
@@ -7045,184 +7230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isCloudSyncing = true
 
             val success = withContext(Dispatchers.IO) {
-
-                try {
-
-                    val webHistory = history.map { item ->
-
-                        com.nyyrox.aniverse.data.supabase.WebHistoryItem(
-
-                            id = item.animeId,
-
-                            ep = item.lastEpisode,
-
-                            dur = (item.durationMs / 1000L).coerceAtLeast(0L),
-
-                            pos = (item.positionMs / 1000L).coerceAtLeast(0L),
-
-                            image = item.cover,
-
-                            title = item.title,
-
-                            banner = item.banner,
-
-                            episodes = item.totalEpisodes,
-
-                            t = item.timestamp
-
-                        )
-
-                    }
-
-                    val webWatchlist = watchlist.map { item ->
-
-                        com.nyyrox.aniverse.data.supabase.WebWatchlistItem(
-
-                            id = item.animeId,
-
-                            title = item.title,
-
-                            image = item.cover,
-
-                            banner = item.banner,
-
-                            status = item.status,
-
-                            progress = item.progressEpisode,
-
-                            score = item.score,
-
-                            episodes = item.episodes,
-
-                            addedAt = item.addedAt,
-
-                            updatedAt = item.updatedAt
-
-                        )
-
-                    }
-
-                    val webReading = mutableListOf<com.nyyrox.aniverse.data.supabase.WebReadingItem>()
-
-                    mangaHistory.forEach { m ->
-
-                        webReading.add(
-
-                            com.nyyrox.aniverse.data.supabase.WebReadingItem(
-
-                                id = m.mangaId,
-
-                                title = m.title,
-
-                                cover = m.poster ?: "",
-
-                                kind = "manga",
-
-                                label = "Chapter ${m.chapterNumber}",
-
-                                resume = m.chapterId,
-
-                                progress = m.pageIndex,
-
-                                t = m.updatedAt
-
-                            )
-
-                        )
-
-                    }
-
-                    novelHistoryList.forEach { n ->
-
-                        webReading.add(
-
-                            com.nyyrox.aniverse.data.supabase.WebReadingItem(
-
-                                id = n.slug,
-
-                                title = n.title,
-
-                                cover = n.cover ?: "",
-
-                                kind = "novel",
-
-                                label = n.lastChapterTitle.ifBlank { "Chapter ${n.lastChapterSlug}" },
-
-                                resume = n.lastChapterSlug,
-
-                                progress = 0,
-
-                                t = n.timestamp
-
-                            )
-
-                        )
-
-                    }
-
-                    val syncProfile = com.nyyrox.aniverse.data.supabase.UserSyncProfile(
-
-                        name = userProfile.displayName,
-
-                        avatar = userProfile.avatarUrl.takeIf { it.isNotBlank() },
-
-                        banner = userProfile.bannerUrl.takeIf { it.isNotBlank() },
-
-                        frame = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
-
-                        bio = userProfile.bio
-
-                    )
-
-                    val ok = supabaseRepo.pushUserSync(
-
-                        userId = uid,
-
-                        username = userProfile.username.takeIf { it.isNotBlank() },
-
-                        profile = syncProfile,
-
-                        history = webHistory,
-
-                        watchlist = webWatchlist,
-
-                        reading = webReading
-
-                    )
-
-                    try {
-                        supabaseRepo.updateProfile(
-                            userId = uid,
-                            displayName = userProfile.displayName,
-                            username = userProfile.username.takeIf { it.isNotBlank() },
-                            bio = userProfile.bio,
-                            avatarUrl = userProfile.avatarUrl.takeIf { it.isNotBlank() },
-                            bannerUrl = userProfile.bannerUrl.takeIf { it.isNotBlank() },
-                            avatarDecoration = userProfile.avatarDecorationId ?: userProfile.avatarFrameId,
-                            nameColor = userProfile.nameColor,
-                            equippedTextEffect = userProfile.textEffectId,
-                            equippedFontStyle = userProfile.equippedFontStyle,
-                            equippedTitle = userProfile.equippedTitle,
-                            totalXp = userProfile.totalXp
-                        )
-                    } catch (_: Exception) {}
-
-                    if (ok) {
-
-                        lastCloudSyncTime = System.currentTimeMillis()
-
-                    }
-
-                    ok
-
-                } catch (e: Exception) {
-
-                    e.printStackTrace()
-
-                    false
-
-                }
-
+                pushAllUserDataBlocking(uid)
             }
 
             isCloudSyncing = false
@@ -7231,6 +7239,291 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         }
 
+    }
+
+    private suspend fun pullFromCloudInternal(uid: String, forceRefresh: Boolean = true): Boolean {
+        return try {
+            android.util.Log.d("MainViewModel", "pullFromCloud: pulling user_sync for uid=$uid force=$forceRefresh")
+            val row = supabaseRepo.fetchUserSync(uid, forceRefresh = forceRefresh)
+            val freshProfile = try {
+                supabaseRepo.getProfile(uid, forceRefresh = forceRefresh)
+            } catch (_: Exception) {
+                null
+            } ?: cloudProfile
+
+            var pulledAny = false
+
+            if (row != null) {
+                pulledAny = true
+                android.util.Log.d(
+                    "MainViewModel",
+                    "pullFromCloud: got row with ${row.history?.size} history, ${row.watchlist?.size} watchlist, ${row.reading?.size} reading"
+                )
+
+                // 1. Anime Watchlist
+                row.watchlist?.forEach { item ->
+                    if (!storage.isWatchlistDeleted(item.id)) {
+                        storage.addToWatchlistFromCloud(
+                            animeId = item.id,
+                            title = item.title,
+                            cover = item.image,
+                            banner = item.banner,
+                            score = item.score,
+                            genres = emptyList(),
+                            episodes = item.episodes,
+                            status = item.status,
+                            progressEpisode = item.progress,
+                            releaseYear = item.year?.toString(),
+                            customTags = emptyList()
+                        )
+                    }
+                }
+
+                // 2. Anime Continue Watching (reverse so index 0 ends up newest when added in order)
+                row.history.orEmpty().reversed().forEach { item ->
+                    if (!storage.isHistoryDeleted(item.id)) {
+                        val local = storage.getHistory().firstOrNull { it.animeId == item.id }
+                        val cloudPosMs = item.pos * 1000L
+                        val shouldUpdate = local == null ||
+                            item.ep > local.lastEpisode ||
+                            (item.ep == local.lastEpisode && (cloudPosMs > local.positionMs || item.t >= local.timestamp))
+                        if (shouldUpdate) {
+                            storage.addToHistoryFromCloud(
+                                animeId = item.id,
+                                title = item.title,
+                                cover = item.image ?: "",
+                                banner = item.banner,
+                                lastEpisode = item.ep,
+                                totalEpisodes = item.episodes,
+                                positionMs = cloudPosMs,
+                                durationMs = item.dur * 1000L,
+                                timestamp = item.t
+                            )
+                        }
+                    }
+                }
+
+                // 3. Manga & Novel Reading History from user_sync.reading
+                val mangaFromSync = mutableListOf<MangaHistoryItem>()
+                val novelFromSync = mutableListOf<com.nyyrox.aniverse.data.novel.NovelHistoryItem>()
+                row.reading.orEmpty().forEach { r ->
+                    if (r.id.isBlank() || r.title.isBlank()) return@forEach
+                    val ts = r.t.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    if (r.kind.equals("novel", ignoreCase = true)) {
+                        val chSlug = r.resume.trim()
+                        if (chSlug.isNotBlank()) {
+                            novelFromSync.add(
+                                com.nyyrox.aniverse.data.novel.NovelHistoryItem(
+                                    slug = r.id,
+                                    title = r.title,
+                                    cover = r.cover,
+                                    lastChapterSlug = chSlug,
+                                    lastChapterTitle = r.label.ifBlank { chSlug },
+                                    timestamp = ts
+                                )
+                            )
+                        }
+                    } else {
+                        val chNum = r.label.removePrefix("Chapter ").trim().ifBlank { "1" }
+                        mangaFromSync.add(
+                            MangaHistoryItem(
+                                mangaId = r.id,
+                                title = r.title,
+                                poster = r.cover.takeIf { it.isNotBlank() },
+                                type = "Manga",
+                                chapterId = r.resume,
+                                chapterNumber = chNum,
+                                chapterTitle = r.label.takeIf { it.isNotBlank() },
+                                pageIndex = r.progress.coerceAtLeast(0),
+                                pageCount = 0,
+                                updatedAt = ts
+                            )
+                        )
+                    }
+                }
+                if (mangaFromSync.isNotEmpty()) storage.mergeMangaHistoryFromCloud(mangaFromSync)
+                if (novelFromSync.isNotEmpty()) storage.mergeNovelHistoryFromCloud(novelFromSync)
+
+                // 4. Movie & TV Continue Watching + Bookmarks from user_sync.prefs
+                val prefsRaw = row.prefs?.toString()
+                if (!prefsRaw.isNullOrBlank() && prefsRaw.trim().startsWith("{")) {
+                    try {
+                        val prefsObj = org.json.JSONObject(prefsRaw)
+                        val movieArr = prefsObj.optJSONArray("movieHistory")
+                        if (movieArr != null && movieArr.length() > 0) {
+                            val movieList = mutableListOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem>()
+                            for (i in 0 until movieArr.length()) {
+                                val obj = movieArr.optJSONObject(i) ?: continue
+                                val mId = obj.optInt("id", 0)
+                                val mTitle = obj.optString("title", "")
+                                if (mId > 0 && mTitle.isNotBlank()) {
+                                    movieList.add(
+                                        com.nyyrox.aniverse.data.movie.MovieHistoryItem(
+                                            id = mId,
+                                            type = obj.optString("type", "movie"),
+                                            title = mTitle,
+                                            poster = obj.optString("poster").takeIf { it.isNotBlank() },
+                                            backdrop = obj.optString("backdrop").takeIf { it.isNotBlank() },
+                                            season = obj.optInt("season", 1),
+                                            episode = obj.optInt("episode", 1),
+                                            positionMs = obj.optLong("positionMs", 0L),
+                                            durationMs = obj.optLong("durationMs", 0L),
+                                            timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                                        )
+                                    )
+                                }
+                            }
+                            if (movieList.isNotEmpty()) {
+                                storage.mergeMovieHistoryFromCloud(movieList)
+                            }
+                        }
+                        val movieBookmarksArr = prefsObj.optJSONArray("movieBookmarks")
+                        if (movieBookmarksArr != null && movieBookmarksArr.length() > 0) {
+                            val bmList = mutableListOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem>()
+                            for (i in 0 until movieBookmarksArr.length()) {
+                                val obj = movieBookmarksArr.optJSONObject(i) ?: continue
+                                val bId = obj.optInt("id", 0)
+                                val bTitle = obj.optString("title", "")
+                                if (bId > 0 && bTitle.isNotBlank()) {
+                                    bmList.add(
+                                        com.nyyrox.aniverse.data.movie.MovieHistoryItem(
+                                            id = bId,
+                                            type = obj.optString("type", "movie"),
+                                            title = bTitle,
+                                            poster = obj.optString("poster").takeIf { it.isNotBlank() },
+                                            backdrop = obj.optString("backdrop").takeIf { it.isNotBlank() },
+                                            season = obj.optInt("season", 1),
+                                            episode = obj.optInt("episode", 1),
+                                            timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                                        )
+                                    )
+                                }
+                            }
+                            if (bmList.isNotEmpty()) {
+                                storage.mergeMovieBookmarksFromCloud(bmList)
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+
+            // 5. Restore rich Manga History, Manga Bookmarks & Novel History from CloudProfile JSON columns
+            freshProfile?.let { cp ->
+                if (!cp.mangaHistoryJson.isNullOrBlank()) {
+                    pulledAny = true
+                    try {
+                        val arr = org.json.JSONArray(cp.mangaHistoryJson)
+                        val list = mutableListOf<MangaHistoryItem>()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val mId = obj.optString("mangaId", "")
+                            val mTitle = obj.optString("title", "")
+                            if (mId.isNotBlank() && mTitle.isNotBlank()) {
+                                list.add(
+                                    MangaHistoryItem(
+                                        mangaId = mId,
+                                        title = mTitle,
+                                        poster = obj.optString("poster").takeIf { it.isNotBlank() },
+                                        type = obj.optString("type", "Manga"),
+                                        chapterId = obj.optString("chapterId", ""),
+                                        chapterNumber = obj.optString("chapterNumber", ""),
+                                        chapterTitle = obj.optString("chapterTitle").takeIf { it.isNotBlank() },
+                                        pageIndex = obj.optInt("pageIndex", 0),
+                                        pageCount = obj.optInt("pageCount", 0),
+                                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                        }
+                        if (list.isNotEmpty()) storage.mergeMangaHistoryFromCloud(list)
+                    } catch (_: Exception) {}
+                }
+
+                if (!cp.mangaBookmarksJson.isNullOrBlank()) {
+                    pulledAny = true
+                    try {
+                        val arr = org.json.JSONArray(cp.mangaBookmarksJson)
+                        val list = mutableListOf<MangaBookmarkItem>()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val mId = obj.optString("mangaId", "")
+                            val mTitle = obj.optString("title", "")
+                            if (mId.isNotBlank() && mTitle.isNotBlank()) {
+                                val bTypeStr = obj.optString("bookmarkType", "SERIES")
+                                val bType = runCatching {
+                                    com.nyyrox.aniverse.data.manga.MangaBookmarkType.valueOf(bTypeStr)
+                                }.getOrDefault(com.nyyrox.aniverse.data.manga.MangaBookmarkType.SERIES)
+                                list.add(
+                                    MangaBookmarkItem(
+                                        mangaId = mId,
+                                        title = mTitle,
+                                        poster = obj.optString("poster").takeIf { it.isNotBlank() },
+                                        type = obj.optString("type", "Manga"),
+                                        bookmarkType = bType,
+                                        chapterId = obj.optString("chapterId").takeIf { it.isNotBlank() },
+                                        chapterNumber = obj.optString("chapterNumber").takeIf { it.isNotBlank() },
+                                        pageIndex = obj.optInt("pageIndex", 0),
+                                        pageCount = obj.optInt("pageCount", 0),
+                                        latestChapter = obj.optString("latestChapter").takeIf { it.isNotBlank() },
+                                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                        }
+                        if (list.isNotEmpty()) storage.mergeMangaBookmarksFromCloud(list)
+                    } catch (_: Exception) {}
+                }
+
+                if (!cp.novelHistoryJson.isNullOrBlank()) {
+                    pulledAny = true
+                    try {
+                        val arr = org.json.JSONArray(cp.novelHistoryJson)
+                        val list = mutableListOf<com.nyyrox.aniverse.data.novel.NovelHistoryItem>()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val slug = obj.optString("slug", "").trim()
+                            val lastCh = obj.optString("lastChapterSlug", "").trim()
+                            if (slug.isNotBlank() && lastCh.isNotBlank()) {
+                                list.add(
+                                    com.nyyrox.aniverse.data.novel.NovelHistoryItem(
+                                        slug = slug,
+                                        title = obj.optString("title", slug),
+                                        cover = obj.optString("cover", ""),
+                                        lastChapterSlug = lastCh,
+                                        lastChapterTitle = obj.optString("lastChapterTitle", lastCh),
+                                        timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                        }
+                        if (list.isNotEmpty()) storage.mergeNovelHistoryFromCloud(list)
+                    } catch (_: Exception) {}
+                }
+            }
+
+            // 6. Profile metadata
+            var updated = userProfile
+            row?.profile?.let { prof ->
+                if (!prof.name.isNullOrBlank()) updated = updated.copy(displayName = prof.name)
+                if (!prof.avatar.isNullOrBlank()) updated = updated.copy(avatarUrl = prof.avatar)
+                if (!prof.banner.isNullOrBlank()) updated = updated.copy(bannerUrl = prof.banner)
+                if (!prof.frame.isNullOrBlank()) updated = updated.copy(avatarDecorationId = prof.frame, avatarFrameId = prof.frame)
+                if (prof.bio != null) updated = updated.copy(bio = prof.bio)
+                if (!row.username.isNullOrBlank()) updated = updated.copy(username = row.username)
+                storage.saveUserProfile(updated)
+            }
+
+            withContext(Dispatchers.Main) {
+                userProfile = updated
+                if (pulledAny) lastCloudSyncTime = System.currentTimeMillis()
+                refreshStorageData()
+            }
+            pulledAny
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "pullFromCloud failed", e)
+            e.printStackTrace()
+            false
+        }
     }
 
     fun pullFromCloud(onComplete: ((Boolean) -> Unit)? = null) {
@@ -7268,141 +7561,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isCloudSyncing = true
 
             val success = withContext(Dispatchers.IO) {
-
-                try {
-
-                    android.util.Log.d("MainViewModel", "pullFromCloud: pulling user_sync for uid=$uid")
-
-                    val row = supabaseRepo.fetchUserSync(uid)
-
-                    if (row != null) {
-
-                        android.util.Log.d("MainViewModel", "pullFromCloud: got row with ${row.history?.size} history items, ${row.watchlist?.size} watchlist items")
-
-                        // Watchlist
-
-                        row.watchlist?.forEach { item ->
-                            if (!storage.isWatchlistDeleted(item.id)) {
-
-                            storage.addToWatchlistFromCloud(
-
-                                animeId = item.id,
-
-                                title = item.title,
-
-                                cover = item.image,
-
-                                banner = item.banner,
-
-                                score = item.score,
-
-                                genres = emptyList(),
-
-                                episodes = item.episodes,
-
-                                status = item.status,
-
-                                progressEpisode = item.progress,
-
-                                releaseYear = item.year?.toString(),
-
-                                customTags = emptyList()
-
-                            )
-                            }
-
-                        }
-
-                        // History: iterate in reverse order so that item 0 (newest watched) ends up at index 0 in local history
-
-                        val cloudHistory = row.history.orEmpty()
-
-                        cloudHistory.reversed().forEach { item ->
-
-                            if (!storage.isHistoryDeleted(item.id)) {
-
-                                val local = storage.getHistory().firstOrNull { it.animeId == item.id }
-
-                                if (local == null || item.ep >= local.lastEpisode) {
-
-                                    storage.addToHistoryFromCloud(
-
-                                        animeId = item.id,
-
-                                        title = item.title,
-
-                                        cover = item.image ?: "",
-
-                                        banner = item.banner,
-
-                                        lastEpisode = item.ep,
-
-                                        totalEpisodes = item.episodes,
-
-                                        positionMs = item.pos * 1000L,
-
-                                        durationMs = item.dur * 1000L
-
-                                    )
-
-                                }
-
-                            }
-
-                        }
-
-                        // Profile
-
-                        var updated = userProfile
-
-                        row.profile?.let { prof ->
-
-                            if (!prof.name.isNullOrBlank()) updated = updated.copy(displayName = prof.name)
-
-                            if (!prof.avatar.isNullOrBlank()) updated = updated.copy(avatarUrl = prof.avatar)
-
-                            if (!prof.banner.isNullOrBlank()) updated = updated.copy(bannerUrl = prof.banner)
-
-                            if (!prof.frame.isNullOrBlank()) updated = updated.copy(avatarDecorationId = prof.frame, avatarFrameId = prof.frame)
-
-                            if (prof.bio != null) updated = updated.copy(bio = prof.bio)
-
-                            if (!row.username.isNullOrBlank()) updated = updated.copy(username = row.username)
-
-                            storage.saveUserProfile(updated)
-
-                        }
-
-                        withContext(Dispatchers.Main) {
-
-                            userProfile = updated
-
-                            lastCloudSyncTime = System.currentTimeMillis()
-
-                            refreshStorageData()
-
-                        }
-
-                        true
-
-                    } else {
-
-                        android.util.Log.w("MainViewModel", "pullFromCloud: fetchUserSync returned null for uid=$uid")
-
-                        false
-
-                    }
-
-                } catch (e: Exception) {
-
-                    android.util.Log.e("MainViewModel", "pullFromCloud failed", e)
-
-                    e.printStackTrace()
-
-                    false
-
-                }
-
+                pullFromCloudInternal(uid, forceRefresh = true)
             }
 
             isCloudSyncing = false
@@ -7421,13 +7580,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun syncToCloud(userId: String) {
 
-        pushToCloud()
+        pushAllUserDataBlocking(userId)
 
     }
 
     private suspend fun syncFromCloud(userId: String) {
 
-        pullFromCloud()
+        isCloudSyncing = true
+        try {
+            withContext(Dispatchers.IO) {
+                pullFromCloudInternal(userId, forceRefresh = true)
+            }
+        } finally {
+            isCloudSyncing = false
+        }
 
     }
 
@@ -7626,6 +7792,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         put("poster", item.poster ?: "")
 
                         put("type", item.type ?: "Manga")
+
+                        put("bookmarkType", item.bookmarkType.name)
+
+                        put("chapterId", item.chapterId ?: "")
+
+                        put("chapterNumber", item.chapterNumber ?: "")
+
+                        put("pageIndex", item.pageIndex)
+
+                        put("pageCount", item.pageCount)
 
                         put("latestChapter", item.latestChapter ?: "")
 
