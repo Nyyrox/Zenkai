@@ -77,6 +77,7 @@ import com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Notifications
@@ -353,7 +354,8 @@ fun ProfileScreen(
     onOpenNotifications: (() -> Unit)? = null,
     onOpenRankings: (() -> Unit)? = null,
     onOpenUserProfile: ((String) -> Unit)? = null,
-    onNavigate: ((String) -> Unit)? = null
+    onNavigate: ((String) -> Unit)? = null,
+    onBrowseExtension: ((com.nyyrox.aniverse.data.config.InstalledExtensionPlugin) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1296,6 +1298,12 @@ fun ProfileScreen(
                             Icons.Default.Build,
                             "plugins"
                         ),
+                        ProfileFeatureEntry(
+                            "Zenka Setup & Tour",
+                            "Name, country, languages, theme, servers & recommended repos",
+                            Icons.Default.AutoAwesome,
+                            "zenka_setup"
+                        ),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
 
@@ -1312,6 +1320,7 @@ fun ProfileScreen(
                                             "wifi_proxy" -> showWifiProxySheet = true
                                             "servers" -> showServersSheet = true
                                             "plugins" -> showPluginsSheet = true
+                                            "zenka_setup" -> vm.openOnboardingSetup()
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }
@@ -1501,6 +1510,37 @@ fun ProfileScreen(
                                     }
                                 }
                             }
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
+                        // Theme Color Presets & Custom Color Combinations
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Theme Color & Custom Combos",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Applies across Player controls, Zenkai Lounge, Ascension, Extensions & UI highlights",
+                                    fontSize = 12.sp,
+                                    color = textMuted
+                                )
+                            }
+                            com.nyyrox.aniverse.ui.components.ZenkaiThemeColorPicker(
+                                settings = vm.themeSettings,
+                                onSelectPreset = { themeOption ->
+                                    vm.setTheme(themeOption)
+                                },
+                                onSelectCustomColors = { primary, secondary ->
+                                    vm.setCustomThemeColors(primary, secondary)
+                                }
+                            )
                         }
 
                         HorizontalDivider(color = borderColor, thickness = 1.dp)
@@ -3772,7 +3812,13 @@ fun ProfileScreen(
         // In-App Hot-Swappable Plugin & CloudStream Repo Manager Sheet
         if (showPluginsSheet) {
             com.nyyrox.aniverse.ui.components.PluginsSheet(
-                onDismiss = { showPluginsSheet = false }
+                onDismiss = { showPluginsSheet = false },
+                onBrowseExtension = onBrowseExtension?.let { cb ->
+                    { ext ->
+                        showPluginsSheet = false
+                        cb(ext)
+                    }
+                }
             )
         }
 

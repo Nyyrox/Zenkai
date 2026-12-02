@@ -10,6 +10,9 @@ import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
 import com.nyyrox.aniverse.data.movie.ExtractedVideoLink
 import com.nyyrox.aniverse.data.movie.MovieStreamResult
 import com.nyyrox.aniverse.data.movie.MovieSubtitle
+import com.nyyrox.aniverse.data.manga.MangaCard
+import com.nyyrox.aniverse.data.manga.MangaChapter
+import com.nyyrox.aniverse.data.manga.MangaInfo
 import com.nyyrox.aniverse.data.novel.NovelChapter
 import com.nyyrox.aniverse.data.novel.NovelChapterContent
 import com.nyyrox.aniverse.data.novel.NovelDetail
@@ -114,9 +117,15 @@ object ZenkaiJsEngine {
         val description = metaTag("description") ?: propStr("site") ?: ""
 
         val explicitKind = metaTag("kind")?.lowercase().orEmpty()
-        val isNovel = explicitKind.contains("novel") ||
-            Regex("""\b(?:popularNovels|searchNovels|parseNovel|parseChapter)\b""").containsMatchIn(scriptCode)
-        val kind = if (isNovel) ExtensionKind.JS_NOVEL_PLUGIN else ExtensionKind.JS_MOVIE_PROVIDER
+        val isManga = explicitKind.contains("manga") || explicitKind.contains("tachiyomi") || explicitKind.contains("mangayomi") ||
+            Regex("""\b(?:popularManga|getPopularManga|searchManga|getMangaDetail|getChapterList|getPageList)\b""").containsMatchIn(scriptCode)
+        val isNovel = !isManga && (explicitKind.contains("novel") ||
+            Regex("""\b(?:popularNovels|searchNovels|parseNovel|parseChapter)\b""").containsMatchIn(scriptCode))
+        val kind = when {
+            isManga -> ExtensionKind.JS_MANGA_PLUGIN
+            isNovel -> ExtensionKind.JS_NOVEL_PLUGIN
+            else -> ExtensionKind.JS_MOVIE_PROVIDER
+        }
         val parsedTypes = (metaTag("types") ?: metaTag("tvTypes"))
             ?.split(Regex("""[,|/\s]+"""))
             ?.map { it.trim().lowercase() }
@@ -124,7 +133,11 @@ object ZenkaiJsEngine {
             ?.map { if (it == "tv") "series" else it }
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
-            ?: if (kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series", "anime")
+            ?: when (kind) {
+                ExtensionKind.JS_MANGA_PLUGIN -> listOf("manga")
+                ExtensionKind.JS_NOVEL_PLUGIN -> listOf("novel")
+                else -> listOf("movie", "series", "anime")
+            }
 
         return InferredJsMetadata(
             id = rawId,
@@ -980,6 +993,188 @@ object ZenkaiJsEngine {
             title = cleanPath.substringAfterLast("/").replace("-", " ").ifBlank { "Chapter" },
             paragraphs = paragraphs
         )
+    }
+
+    // ── Manga JS Plugin Execution ──────────────────────────────────────────────
+
+    private fun prefixMangaPath(pluginId: String, rawPath: String): String =
+        if (rawPath.startsWith("jsmanga:")) rawPath else "jsmanga:$pluginId::$rawPath"
+
+    fun parsePrefixedMangaPath(prefixed: String): Pair<String, String>? {
+        if (!prefixed.startsWith("jsmanga:")) return null
+        val body = prefixed.removePrefix("jsmanga:")
+        val idx = body.indexOf("::")
+        if (idx <= 0) return null
+        return body.substring(0, idx) to body.substring(idx + 2)
+    }
+
+    private fun mapJsMangaList(rawJson: String?, pluginId: String, sourceId: String): List<MangaCard> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        val objOrArr = runCatching {
+            val trimmed = rawJson.trimStart()
+            if (trimmed.startsWith("{")) JSONObject(trimmed).optJSONArray("list") ?: JSONObject(trimmed).optJSONArray("items")
+            else JSONArray(trimmed)
+        }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<MangaCard>()
+        for (i in 0 until objOrArr.length()) {
+            val o = objOrArr.optJSONObject(i) ?: continue
+            val name = o.optString("name").ifBlank { o.optString("title") }.trim()
+            val path = o.optString("url").ifBlank { o.optString("path") }.ifBlank { o.optString("id") }.trim()
+            if (name.isBlank() || path.isBlank()) continue
+            out += MangaCard(
+                id = prefixMangaPath(pluginId, path),
+                title = name,
+                poster = o.optString("imageUrl").ifBlank { o.optString("cover") }.ifBlank { o.optString("poster") }.takeIf { it.isNotBlank() },
+                type = o.optString("type").ifBlank { "Manga" },
+                chapter = o.optString("latestChapter").takeIf { it.isNotBlank() },
+                source = sourceId,
+                description = o.optString("description").takeIf { it.isNotBlank() }
+            )
+        }
+        return out
+    }
+
+    suspend fun fetchPopularManga(plugin: InstalledExtensionPlugin, page: Int = 1): List<MangaCard> {
+        if (plugin.scriptCode.isBlank()) return emptyList()
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.popularManga === 'function' ? target.popularManga.bind(target) : null)
+                    || (target && typeof target.getPopularManga === 'function' ? target.getPopularManga.bind(target) : null)
+                    || (target && typeof target.latestUpdates === 'function' ? target.latestUpdates.bind(target) : null)
+                    || (typeof popularManga === 'function' ? popularManga : null)
+                    || (typeof getPopular === 'function' ? getPopular : null);
+                if (!fn) return '[]';
+                var list = await fn($page);
+                return JSON.stringify(list || []);
+            })();
+        """.trimIndent()
+        val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
+        return mapJsMangaList(res, plugin.id, plugin.serverId)
+    }
+
+    suspend fun searchManga(plugin: InstalledExtensionPlugin, query: String, page: Int = 1): List<MangaCard> {
+        if (plugin.scriptCode.isBlank()) return emptyList()
+        val qJson = JSONObject.quote(query)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.searchManga === 'function' ? target.searchManga.bind(target) : null)
+                    || (target && typeof target.search === 'function' ? target.search.bind(target) : null)
+                    || (typeof searchManga === 'function' ? searchManga : null)
+                    || (typeof search === 'function' ? search : null);
+                if (!fn) return '[]';
+                var list = await fn($qJson, $page);
+                return JSON.stringify(list || []);
+            })();
+        """.trimIndent()
+        val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
+        return mapJsMangaList(res, plugin.id, plugin.serverId)
+    }
+
+    suspend fun fetchMangaDetailAndChapters(
+        plugin: InstalledExtensionPlugin,
+        mangaId: String
+    ): Pair<MangaInfo, List<MangaChapter>>? {
+        if (plugin.scriptCode.isBlank()) return null
+        val cleanPath = parsePrefixedMangaPath(mangaId)?.second ?: mangaId
+        val pJson = JSONObject.quote(cleanPath)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var dFn = (target && typeof target.getMangaDetail === 'function' ? target.getMangaDetail.bind(target) : null)
+                    || (target && typeof target.getDetail === 'function' ? target.getDetail.bind(target) : null)
+                    || (target && typeof target.parseManga === 'function' ? target.parseManga.bind(target) : null)
+                    || (typeof getMangaDetail === 'function' ? getMangaDetail : null)
+                    || (typeof parseManga === 'function' ? parseManga : null);
+                if (!dFn) return '';
+                var detail = await dFn($pJson);
+                if (!detail) return '';
+                var chFn = (target && typeof target.getChapterList === 'function' ? target.getChapterList.bind(target) : null)
+                    || (typeof getChapterList === 'function' ? getChapterList : null);
+                if (chFn && (!Array.isArray(detail.chapters) || detail.chapters.length === 0)) {
+                    detail.chapters = await chFn($pJson);
+                }
+                return JSON.stringify(detail);
+            })();
+        """.trimIndent()
+        val raw = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val title = o.optString("name").ifBlank { o.optString("title") }.trim()
+        if (title.isBlank()) return null
+
+        val genres = mutableListOf<String>()
+        when (val gVal = o.opt("genre") ?: o.opt("genres")) {
+            is JSONArray -> for (i in 0 until gVal.length()) gVal.optString(i).takeIf { it.isNotBlank() }?.let { genres += it }
+            is String -> gVal.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { genres += it }
+        }
+        val authors = o.optString("author").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
+        val chs = mutableListOf<MangaChapter>()
+        o.optJSONArray("chapters")?.let { chArr ->
+            for (i in 0 until chArr.length()) {
+                val co = chArr.optJSONObject(i) ?: continue
+                val cTitle = co.optString("name").ifBlank { co.optString("title") }.trim().ifBlank { null }
+                val cUrl = co.optString("url").ifBlank { co.optString("path") }.ifBlank { co.optString("id") }.trim()
+                if (cUrl.isBlank()) continue
+                val num = co.optString("chapterNumber").ifBlank { co.optString("number") }.trim()
+                    .ifBlank { Regex("""\d+(?:\.\d+)?""").find(cTitle.orEmpty())?.value ?: "${i + 1}" }
+                chs += MangaChapter(
+                    number = num,
+                    title = cTitle,
+                    chapterId = prefixMangaPath(plugin.id, cUrl),
+                    releaseDate = co.optString("dateUpload").ifBlank { co.optString("releaseDate") }.takeIf { it.isNotBlank() },
+                    url = cUrl,
+                    source = plugin.serverId
+                )
+            }
+        }
+        val info = MangaInfo(
+            id = prefixMangaPath(plugin.id, cleanPath),
+            title = title,
+            poster = o.optString("imageUrl").ifBlank { o.optString("cover") }.ifBlank { o.optString("poster") }.takeIf { it.isNotBlank() },
+            description = o.optString("description").ifBlank { o.optString("summary") },
+            type = "Manga",
+            status = o.optString("status").takeIf { it.isNotBlank() },
+            genres = genres,
+            source = plugin.serverId,
+            totalChapters = chs.size,
+            authors = authors
+        )
+        return info to chs
+    }
+
+    suspend fun fetchMangaChapterPages(
+        plugin: InstalledExtensionPlugin,
+        chapterId: String
+    ): List<String> {
+        if (plugin.scriptCode.isBlank()) return emptyList()
+        val cleanPath = parsePrefixedMangaPath(chapterId)?.second ?: chapterId
+        val pJson = JSONObject.quote(cleanPath)
+        val callJs = """
+            (async function() {
+                var target = __zenkaiResolveTarget();
+                var fn = (target && typeof target.getPageList === 'function' ? target.getPageList.bind(target) : null)
+                    || (target && typeof target.getChapterPages === 'function' ? target.getChapterPages.bind(target) : null)
+                    || (typeof getPageList === 'function' ? getPageList : null)
+                    || (typeof getChapterPages === 'function' ? getChapterPages : null);
+                if (!fn) return '[]';
+                var pages = await fn($pJson);
+                return JSON.stringify(Array.isArray(pages) ? pages : []);
+            })();
+        """.trimIndent()
+        val raw = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val pages = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val el = arr.opt(i)
+            val u = when (el) {
+                is String -> el.trim()
+                is JSONObject -> el.optString("url").ifBlank { el.optString("imageUrl") }.ifBlank { el.optString("src") }.trim()
+                else -> ""
+            }
+            if (u.startsWith("http", ignoreCase = true)) pages += u
+        }
+        return pages
     }
 
     private val jsoupDocCache = object : java.util.LinkedHashMap<String, org.jsoup.nodes.Document>(6, 0.75f, true) {

@@ -63,10 +63,26 @@ private val MonoTextPrimary = Color(0xFFF4F4F5)
 private val MonoTextSecondary = Color(0xFFD4D4D8)
 private val MonoTextMuted = Color(0xFF71717A)
 
-// Zenkai Brand Red for signature highlights
-private val BrandRed = Color(0xFFE50914)
-private val BrandRedSubtle = Color(0x28E50914)
-private val BrandRedBorder = Color(0x66E50914)
+// Live App Theme accent tokens (follows preset AnimeTheme or Custom Dual-Color combination)
+private val BrandRed: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+private val BrandRedSubtle: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = BrandRed.copy(alpha = 0.16f)
+
+private val BrandRedBorder: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = BrandRed.copy(alpha = 0.40f)
+
+private val BrandOnAccent: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.components.contrastOnAccent(BrandRed)
 
 // ============================================================================
 // ASCENSION SCREEN (MINIMAL & MONOCHROME WITH RED BRANDING)
@@ -452,7 +468,7 @@ fun AscensionScreen(
                             text = title,
                             fontSize = 11.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else MonoTextMuted,
+                            color = if (isSelected) BrandOnAccent else MonoTextMuted,
                             maxLines = 1
                         )
                     }
@@ -549,7 +565,7 @@ fun AscensionScreen(
                                         fontSize = 9.5.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Black,
-                                        color = Color.White
+                                        color = BrandOnAccent
                                     )
                                 }
                             } else if (isUnlocked) {
@@ -652,13 +668,13 @@ fun AscensionScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Palette, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Palette, null, tint = BrandOnAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "OPEN FULL PROFILE CUSTOMIZER",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White,
+                                color = BrandOnAccent,
                                 letterSpacing = 0.5.sp
                             )
                         }
@@ -1101,7 +1117,7 @@ private fun MinimalQuestRow(
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Black,
-                            color = Color.White
+                            color = BrandOnAccent
                         )
                     }
                 } else {

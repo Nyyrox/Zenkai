@@ -156,5 +156,10 @@ data class NovelReaderSettings(
     val customTextColor: NovelTextColor = NovelTextColor.DEFAULT,
     val brightness: Float = 1.0f,
     val isContinuousScroll: Boolean = true,
-    val indentParagraphs: Boolean = true
+    val indentParagraphs: Boolean = true,
+    val ttsSpeed: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val ttsVoiceName: String? = null,
+    val ttsAutoNextChapter: Boolean = true,
+    val ttsSpeakChapterTitle: Boolean = true
 )

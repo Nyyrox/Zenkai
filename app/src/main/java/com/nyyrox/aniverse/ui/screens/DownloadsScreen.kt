@@ -1,6 +1,8 @@
 package com.nyyrox.aniverse.ui.screens
 
 import android.os.Build
+import com.nyyrox.aniverse.ui.components.ZenkaCharacterPortrait
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -1483,27 +1485,26 @@ private fun FailedDownloadTaskRow(
 
 @Composable
 private fun EmptyDownloadsView(type: String, glass: Boolean) {
-    val (icon, accent, hint) = when (type) {
-        "anime" -> Triple(Icons.Default.Movie, AnimeAccent, "Episodes you save offline will appear here and play without an internet connection.")
-        "movies" -> Triple(Icons.Default.Movie, MovieAccent, "Movies and series you save offline will appear here and play without an internet connection.")
-        "manga" -> Triple(Icons.Default.Book, MangaAccent, "Chapters you save offline will appear here and open without an internet connection.")
-        else -> Triple(Icons.Default.MenuBook, NovelAccent, "Chapters you save offline will appear here and read without an internet connection.")
+    val (accent, hint) = when (type) {
+        "anime" -> AnimeAccent to "Episodes you save offline will appear here and play without an internet connection."
+        "movies" -> MovieAccent to "Movies and series you save offline will appear here and play without an internet connection."
+        "manga" -> MangaAccent to "Chapters you save offline will appear here and open without an internet connection."
+        else -> NovelAccent to "Chapters you save offline will appear here and read without an internet connection."
     }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 16.dp)
             .fillMaxWidth()
             .surface(glass, RoundedCornerShape(24.dp))
-            .padding(horizontal = 24.dp, vertical = 36.dp)
+            .padding(horizontal = 24.dp, vertical = 28.dp)
     ) {
-        Box(
-            Modifier.size(68.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)).border(1.dp, accent.copy(alpha = 0.35f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(32.dp))
-        }
+        ZenkaCharacterPortrait(
+            expression = ZenkaExpression.EMPTY_NOT_FOUND,
+            accentColor = accent,
+            size = 112.dp
+        )
         Text("No Downloaded ${type.replaceFirstChar { it.uppercase() }}", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Text(hint, color = OttTextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
     }

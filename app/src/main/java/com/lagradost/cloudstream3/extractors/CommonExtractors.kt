@@ -28,7 +28,8 @@ open class ZenkaiDelegatedExtractor(
                 sourceName = name,
                 rawUrl = url,
                 referer = referer.orEmpty(),
-                depth = 0
+                depth = 0,
+                extractorHint = name
             )
         }.getOrDefault(emptyList())
 

@@ -447,12 +447,14 @@ private fun RailNavButton(
                 tint = fg,
                 modifier = Modifier.size(20.dp)
             )
+            val railBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+            val railOnBrand = com.nyyrox.aniverse.ui.components.contrastOnAccent(railBrand)
             if (collapsed && entry.badgeCount > 0) {
                 Box(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE50914))
+                        .background(railBrand)
                 )
             }
         }
@@ -461,6 +463,8 @@ private fun RailNavButton(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            val expandedBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+            val expandedOnBrand = com.nyyrox.aniverse.ui.components.contrastOnAccent(expandedBrand)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -480,12 +484,12 @@ private fun RailNavButton(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFFE50914))
+                            .background(expandedBrand)
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = if (entry.badgeCount > 99) "99+" else "${entry.badgeCount}",
-                            color = Color.White,
+                            color = expandedOnBrand,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )

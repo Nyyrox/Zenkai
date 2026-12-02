@@ -2,6 +2,8 @@ package com.nyyrox.aniverse
 
 import androidx.media3.common.MimeTypes
 import com.lagradost.cloudstream3.amapIndexed
+import com.lagradost.cloudstream3.fixUrlNull
+import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.utils.fixUrl
 import com.nyyrox.aniverse.data.config.ExtensionKind
 import com.nyyrox.aniverse.data.config.ZenkaiJsEngine
@@ -529,6 +531,7 @@ class ExtractorAndServerUnitTest {
         assertTrue(isNewerVersion("v1.7.5-beta.1", "1.7.4"))
         assertTrue(isNewerVersion("v1.7.5-beta.2", "1.7.5-beta.1"))
         assertTrue(isNewerVersion("v1.7.5", "1.7.5-beta.1"))
+        assertTrue(isNewerVersion("v1.7.5", "1.7.5-beta.7"))
         assertFalse(isNewerVersion("v1.7.5-beta.1", "1.7.5"))
         assertFalse(isNewerVersion("v1.7.5-beta.1", "1.7.5-beta.1"))
         assertTrue(GithubReleaseExtractor.isBetaVersionTag("v1.7.5-beta.1"))
@@ -2005,6 +2008,797 @@ class ExtractorAndServerUnitTest {
         } finally {
             tmpChunks.delete()
         }
+    }
+
+    @Test
+    fun `urls config parser rejects Anivexa API metadata and normalizes Phisher domain keys`() {
+        val anivexaPayload = """{"name":"Anivexa API 2.2.1","status":"ok","version":"2.2.1","endpoints":{"health":"/health"}}"""
+        assertNull(CloudStreamLinkExtractor.parseNormalizedDomainMap(anivexaPayload))
+
+        val repoParsed = ZenkaiPluginManager.parseHotSwappableManifestJson(anivexaPayload, "Zenkai Config Gateway Mirrors")
+        assertTrue(repoParsed.ruleOverrides.isEmpty())
+
+        val phisherDomains = """{"UHDMovies":"https://uhdmovies.ceo/","HDHUB4u":"https://new17.hdhub4u.cl/","vegamovies":"https://vegamovies.latino"}"""
+        val normalized = CloudStreamLinkExtractor.parseNormalizedDomainMap(phisherDomains)
+        assertNotNull(normalized)
+        assertEquals("https://uhdmovies.ceo", normalized!!.optString("uhdmovies"))
+        assertEquals("https://new17.hdhub4u.cl", normalized.optString("hdhub4u"))
+        assertEquals("https://vegamovies.latino", normalized.optString("vegamovies"))
+    }
+
+    @Test
+    fun `HubCloud search-recover params and resolution hits extract accurately`() {
+        val sampleHtml = """
+            <html><body><script>
+            const Q_INITIAL = "Aavesham 2024";
+            const FROM_AC_TOKEN = "tok_abc_123";
+            </script></body></html>
+        """.trimIndent()
+        val params = CloudStreamLinkExtractor.parseHubCloudSearchRecoverParams(
+            html = sampleHtml,
+            targetUrl = "https://hubcloud.mov/drive/search-recover.php?from_ac=old&q=ignored"
+        )
+        assertNotNull(params)
+        assertEquals("Aavesham 2024", params!!.first)
+        assertEquals("tok_abc_123", params.second)
+
+        val recoverJson = """
+            {
+              "hits": [
+                {"file_name": "Aavesham.2024.480p.mkv", "url": "https://hubcloud.mov/drive/hit480"},
+                {"file_name": "Aavesham.2024.1080p.mkv", "url": "https://hubcloud.mov/drive/hit1080"},
+                {"file_name": "Self", "url": "https://hubcloud.mov/drive/search-recover.php?q=x"}
+              ]
+            }
+        """.trimIndent()
+        val matching1080 = CloudStreamLinkExtractor.parseHubCloudSearchRecoverHits(recoverJson, 1080)
+        assertEquals(1, matching1080.size)
+        assertEquals("https://hubcloud.mov/drive/hit1080", matching1080.first().url)
+    }
+
+    @Test
+    fun `ExtractedVideoLink defaults isSeekable true and MoveNerds rejects mismatched movie titles`() {
+        val defaultLink = com.nyyrox.aniverse.data.movie.ExtractedVideoLink(
+            source = "CS3",
+            label = "1080p",
+            url = "https://cdn.example.com/movie.mkv",
+            qualityLabel = "1080p",
+            resolutionNum = 1080
+        )
+        assertTrue(defaultLink.isSeekable)
+
+        val mismatchedJson = """
+            {
+              "success": true,
+              "activeProvider": "vidrock",
+              "title": "Mercy",
+              "year": 2026,
+              "streams": [
+                {"url": "https://cdn.example.com/mercy.m3u8", "name": "VidRock", "quality": "1080p", "language": "English"}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(
+            CloudStreamMovieProviders.parseMoveNerdsResponseJson(
+                rawJson = mismatchedJson,
+                expectedTitle = "Aavesham",
+                expectedYear = 2024,
+                isTv = false
+            ).isEmpty()
+        )
+
+        val validJson = """
+            {
+              "success": true,
+              "title": "Aavesham",
+              "year": 2024,
+              "streams": [
+                {"url": "https://cdn.example.com/aavesham.m3u8", "name": "Server1", "quality": "1080p", "language": "Malayalam"}
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            1,
+            CloudStreamMovieProviders.parseMoveNerdsResponseJson(
+                rawJson = validJson,
+                expectedTitle = "Aavesham",
+                expectedYear = 2024,
+                isTv = false
+            ).size
+        )
+    }
+
+    @Test
+    fun `CS3 search matcher distinguishes sequel numbers and matches compound titles`() {
+        val duneCandidates = listOf(
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "Dune (2021)",
+                url = "https://example.com/dune-1",
+                apiName = "TestProvider",
+                year = 2021
+            ),
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "Dune: Part 2 (2024)",
+                url = "https://example.com/dune-2",
+                apiName = "TestProvider",
+                year = 2024
+            )
+        )
+        val rankedSequel = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectRankedSearchResponses(
+            results = duneCandidates,
+            targetTitle = "Dune: Part Two",
+            targetType = "movie",
+            targetYear = "2024"
+        )
+        assertEquals("https://example.com/dune-2", rankedSequel.firstOrNull()?.url)
+
+        val compoundCandidates = listOf(
+            com.lagradost.cloudstream3.MovieSearchResponse(
+                name = "Spiderman (2002)",
+                url = "https://example.com/spiderman-2002",
+                apiName = "TestProvider",
+                year = 2002
+            )
+        )
+        val rankedCompound = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.selectRankedSearchResponses(
+            results = compoundCandidates,
+            targetTitle = "Spider-Man",
+            targetType = "movie",
+            targetYear = "2002"
+        )
+        assertEquals(1, rankedCompound.size)
+    }
+
+    @Test
+    fun `ZenkaiPluginManager parses cloudstream repo metadata shortcodes sizes and languages`() {
+        val (hiFlag, hiLabel) = ZenkaiPluginManager.languageDisplay("hi")
+        assertTrue(hiFlag.isNotBlank())
+        assertEquals("Hindi", hiLabel)
+        assertEquals("English", ZenkaiPluginManager.languageDisplay("en").second)
+
+        assertEquals("123 kB", ZenkaiPluginManager.formatFileSizeCompact(126_000L))
+        assertEquals("1.5 MB", ZenkaiPluginManager.formatFileSizeCompact(1_572_864L))
+        assertEquals("", ZenkaiPluginManager.formatFileSizeCompact(0L))
+
+        val phisherResolved = ZenkaiPluginManager.resolveRepoShortcodeOrUrl("phisher")
+        assertTrue(phisherResolved.contains("phisher98", ignoreCase = true))
+        val csxResolved = ZenkaiPluginManager.resolveRepoShortcodeOrUrl("csx")
+        assertTrue(csxResolved.startsWith("https://"))
+
+        val samplePluginsJson = """
+            [
+              {
+                "name": "AllMovieLand",
+                "internalName": "AllMovieLand",
+                "url": "https://cdn.example.com/AllMovieLand.cs3",
+                "version": 25,
+                "language": "hi",
+                "fileSize": 126000,
+                "repositoryUrl": "https://github.com/phisher98/cloudstream-extensions-phisher",
+                "authors": ["phisher98"],
+                "tvTypes": ["Movie", "TvSeries"],
+                "status": 1,
+                "description": "Indian MultiLanguage Provider"
+              }
+            ]
+        """.trimIndent()
+        val parsed = ZenkaiPluginManager.parseCloudStreamPluginsRepoJson(
+            rawJson = samplePluginsJson,
+            repoName = "phisher",
+            repoUrl = phisherResolved
+        )
+        assertEquals(1, parsed.size)
+        val entry = parsed.first()
+        assertEquals(126_000L, entry.fileSizeBytes)
+        assertEquals("https://github.com/phisher98/cloudstream-extensions-phisher", entry.repositoryUrl)
+        assertEquals("hi", entry.lang)
+        assertEquals(25, entry.version)
+    }
+
+    @Test
+    fun `ExtensionBrowseRepository registers launch tokens produces negative synthetic ids and collects filters`() {
+        val item = com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+            serverId = "ext_anikoto",
+            pluginName = "AniKoto",
+            title = "Naruto",
+            url = "https://anikoto.example/naruto",
+            type = "anime"
+        )
+        val token = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(
+            item = item,
+            season = 1,
+            episode = 12,
+            audio = "Sub",
+            episodeDataUrl = "https://anikoto.example/ep12"
+        )
+        val restored = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(token)
+        assertNotNull(restored)
+        assertEquals("Naruto", restored?.item?.title)
+        assertEquals("ext_anikoto", restored?.item?.serverId)
+        assertEquals(12, restored?.episode)
+        assertEquals("Sub", restored?.audio)
+        assertEquals("https://anikoto.example/ep12", restored?.episodeDataUrl)
+
+        val syntheticId1 = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.stableSyntheticMovieId(
+            serverId = "ext_anikoto",
+            itemUrl = "https://anikoto.example/naruto",
+            title = "Naruto"
+        )
+        val syntheticId2 = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.stableSyntheticMovieId(
+            serverId = "ext_anikoto",
+            itemUrl = "https://anikoto.example/naruto",
+            title = "Naruto"
+        )
+        assertTrue(syntheticId1 < 0)
+        assertEquals(syntheticId1, syntheticId2)
+
+        val categories = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.availableCategoryFilters(
+            listOf(
+                com.nyyrox.aniverse.data.movie.ExtensionSourceInfo(
+                    serverId = "ext_1",
+                    name = "Ext1",
+                    iconUrl = "",
+                    kindLabel = "CloudStream",
+                    langCode = "en",
+                    supportedCategories = listOf("Anime", "Movies"),
+                    isInstalledExternal = true,
+                    isCs3 = true,
+                    isStremio = false,
+                    supportsMainPageBrowse = true
+                ),
+                com.nyyrox.aniverse.data.movie.ExtensionSourceInfo(
+                    serverId = "ext_2",
+                    name = "Ext2",
+                    iconUrl = "",
+                    kindLabel = "Stremio",
+                    langCode = "hi",
+                    supportedCategories = listOf("TV Series", "Movies"),
+                    isInstalledExternal = true,
+                    isCs3 = false,
+                    isStremio = true,
+                    supportsMainPageBrowse = true
+                )
+            )
+        )
+        assertTrue(categories.contains("Anime"))
+        assertTrue(categories.contains("Movies"))
+        assertTrue(categories.contains("TV Series"))
+    }
+
+    @Test
+    fun `ExtensionBrowseRepository buildLockedServerOption stays pinned to originating extension`() {
+        val req = com.nyyrox.aniverse.data.movie.ExtensionLaunchRequest(
+            token = "ext_lock_test",
+            item = com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+                serverId = "cs3_anikoto",
+                pluginName = "AniKoto",
+                title = "Naruto",
+                url = "https://anikoto.example/naruto",
+                type = "anime"
+            )
+        )
+        val locked = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.buildLockedServerOption(req)
+        assertEquals("cs3_anikoto", locked.id)
+        assertEquals("AniKoto", locked.label)
+        assertTrue(locked.isDirect)
+
+        val animeOnlyPlugin = com.nyyrox.aniverse.data.config.InstalledExtensionPlugin(
+            id = "anikoto",
+            name = "AniKoto",
+            kind = com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN,
+            types = listOf("anime")
+        )
+        assertTrue(animeOnlyPlugin.supportsMediaType("anime"))
+        assertFalse(animeOnlyPlugin.supportsMediaType("movie"))
+        assertTrue(animeOnlyPlugin.copy(types = listOf("live")).supportsMediaType("live"))
+        assertTrue(animeOnlyPlugin.copy(types = listOf("torrent")).supportsMediaType("torrent"))
+    }
+
+    @Test
+    fun `Extension types map Live Torrent Manga Novel strictly without built-in fallback`() {
+        val mapped = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.mapTvTypesToZenkaiTypes(
+            listOf("Anime", "AnimeMovie", "Movie", "TvSeries", "Live", "Torrent", "Manga", "Novel", "AsianDrama", "Cartoon")
+        )
+        assertTrue("anime" in mapped)
+        assertTrue("movie" in mapped)
+        assertTrue("series" in mapped)
+        assertTrue("live" in mapped)
+        assertTrue("torrent" in mapped)
+        assertTrue("manga" in mapped)
+        assertTrue("novel" in mapped)
+
+        val defaultSources = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getActiveExtensionSources()
+        assertFalse(defaultSources.any { !it.isInstalledExternal })
+
+        val mangaMeta = com.nyyrox.aniverse.data.config.ZenkaiJsEngine.inferJsPluginMetadata(
+            scriptCode = """
+                // @name MangaTest
+                async function popularManga(page) { return []; }
+                async function getPageList(url) { return []; }
+            """.trimIndent(),
+            sourceUrl = "https://example.com/mangatest.js"
+        )
+        assertEquals(com.nyyrox.aniverse.data.config.ExtensionKind.JS_MANGA_PLUGIN, mangaMeta.kind)
+        assertTrue("manga" in mangaMeta.supportedTypes)
+        val rawMangaId = "jsmanga:mangatest::https://example.com/series/one-piece"
+        assertEquals(rawMangaId, com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(rawMangaId))
+        assertEquals("mangatest" to "https://example.com/series/one-piece", com.nyyrox.aniverse.data.config.ZenkaiJsEngine.parsePrefixedMangaPath(rawMangaId))
+
+        val stremioTorrentRaw = """
+            {
+              "streams": [
+                {
+                  "name": "Torrentio",
+                  "title": "Sample.Movie.2024.1080p.mkv",
+                  "infoHash": "0123456789abcdef0123456789abcdef01234567",
+                  "sources": ["tracker:udp://tracker.opentrackr.org:1337/announce"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedTorrents = com.nyyrox.aniverse.data.movie.StremioAddonAdapter.parseStreamsResponseDetailed(stremioTorrentRaw, "Torrentio", "Sample Movie")
+        assertEquals(1, parsedTorrents.torrentInfoHashCount)
+        assertTrue(parsedTorrents.torrentUris.firstOrNull()?.startsWith("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567") == true)
+    }
+
+    @Test
+    fun `CloudStreamLinkExtractor recognizes HydraX NeoCDN VidSrc and modern hosters`() {
+        val hosts = listOf(
+            "https://hydrax.net/watch?v=abc123",
+            "https://abysscdn.com/?v=xyz789",
+            "https://iamcdn.net/embed/test",
+            "https://neocdn.xyz/v/12345",
+            "https://vidsrc.to/embed/movie/123",
+            "https://cloudnestra.com/rcp/abc",
+            "https://filelions.to/f/abc",
+            "https://byse.sx/e/abc",
+            "https://vidara.so/e/abc",
+            "https://ok.ru/videoembed/12345",
+            "https://megacloud.tv/embed-2/e-1/abc",
+            "https://rpmshare.com/#abc"
+        )
+        hosts.forEach { u ->
+            assertTrue("Expected canHandleUrl true for $u", CloudStreamLinkExtractor.canHandleUrl(u.lowercase()))
+        }
+    }
+
+    @Test
+    fun `CS3 streamAndExtractLinks wires getVideoInterceptor and Live HLS proxy flags`() = runBlocking {
+        val customInterceptor = okhttp3.Interceptor { chain -> chain.proceed(chain.request()) }
+        val dummyLiveApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "LiveTest"
+            override var mainUrl = "https://livetest.example"
+            override val supportedTypes = setOf(com.lagradost.cloudstream3.TvType.Live)
+
+            override fun getVideoInterceptor(extractorLink: com.lagradost.cloudstream3.utils.ExtractorLink): okhttp3.Interceptor =
+                customInterceptor
+
+            override suspend fun loadLinks(
+                data: String,
+                isCasting: Boolean,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ): Boolean {
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = name,
+                        name = "Live Feed 1080p",
+                        url = "https://cdn.example.com/live/stream.m3u8",
+                        referer = "https://livetest.example/",
+                        quality = com.lagradost.cloudstream3.utils.Qualities.P1080.value,
+                        type = com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8
+                    )
+                )
+                return true
+            }
+        }
+        val result = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.streamAndExtractLinks(
+            api = dummyLiveApi,
+            dataUrls = listOf("https://livetest.example/match/1"),
+            pluginName = "LiveTest",
+            resolvedTitle = "Live Match",
+            isLive = true
+        )
+        assertTrue(result.success)
+        assertTrue(result.isLive)
+        assertEquals(1, result.streams.size)
+        val st = result.streams.first()
+        assertEquals("hls", st.format)
+        assertTrue(st.useProxy)
+        assertFalse(st.isSeekable)
+        assertTrue(st.headers.containsKey("X-Cs3-Int"))
+        assertEquals("1", st.headers["X-Cs3-Stream"])
+    }
+
+    @Test
+    fun `StreamProxyServer rewriteM3u8Playlist separates segment vs playlist lines`() {
+        val raw = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1280000
+            variant/720p/playlist
+            #EXTINF:4.0,
+            segment_001.jpg
+            #EXTINF:4.0,
+            segment_002
+        """.trimIndent()
+        val rewritten = com.nyyrox.aniverse.player.StreamProxyServer.rewriteM3u8Playlist(
+            rawText = raw,
+            baseUrl = java.net.URL("https://cdn.example.com/master/index.m3u8"),
+            proxyBaseOrigin = "http://127.0.0.1:8765",
+            headersJson = "",
+            castMode = false
+        )
+        val lines = rewritten.lines()
+        val variantLine = lines.first { it.contains("variant") }
+        val segLine1 = lines.first { it.contains("segment_001.jpg") }
+        val segLine2 = lines.first { it.contains("segment_002") }
+        assertTrue(variantLine.contains("&is_hls=1"))
+        assertFalse(variantLine.contains("&is_segment=1"))
+        assertTrue(segLine1.contains("&is_hls=1"))
+        assertTrue(segLine1.contains("&is_segment=1"))
+        assertTrue(segLine2.contains("&is_hls=1"))
+        assertTrue(segLine2.contains("&is_segment=1"))
+    }
+
+    @Test
+    fun `MainAPI fixUrlNull preserves JSON arrays, objects, and stream schemes while fixing relative paths`() {
+        val dummyApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var mainUrl = "https://www.animedubhindi.link"
+            override var name = "Animedubhindi"
+        }
+        val jsonArr = """[{"name":"HubCloud [720p]","url":"https://hubcloud.foo/drive/abc"}]"""
+        val jsonObj = """ { "title": "Channel 1", "url": "https://iptv.foo/live.mpd" } """
+        val magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+        val rtsp = "rtsp://live.example.com:554/stream"
+
+        assertEquals(jsonArr, dummyApi.fixUrlNull(jsonArr))
+        assertEquals(jsonObj.trim(), dummyApi.fixUrlNull(jsonObj))
+        assertEquals(magnet, dummyApi.fixUrlNull(magnet))
+        assertEquals(rtsp, dummyApi.fixUrlNull(rtsp))
+        assertEquals("https://www.animedubhindi.link/episode/1", dummyApi.fixUrlNull("/episode/1"))
+        assertEquals("https://cdn.example.com/v.mp4", dummyApi.fixUrlNull("//cdn.example.com/v.mp4"))
+    }
+
+    @Test
+    fun `MainAPI newEpisode with serialized JSON array preserves raw JSON for loadLinks parsing`() {
+        val dummyApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var mainUrl = "https://www.animedubhindi.link"
+            override var name = "Animedubhindi"
+        }
+        val links = listOf(
+            mapOf("name" to "HubCloud [Pixeldrain]", "url" to "https://hubcloud.foo/drive/xyz123"),
+            mapOf("name" to "GDFlix", "url" to "https://gdflix.foo/file/abc456")
+        )
+        val serialized = com.lagradost.cloudstream3.utils.AppUtils.toJson(links)
+        val ep = dummyApi.newEpisode(serialized) {
+            this.name = "Episode 373"
+            this.episode = 373
+        }
+        assertTrue("Episode data must stay raw JSON array, was: ${ep.data}", ep.data.startsWith("["))
+        val parsed = com.lagradost.cloudstream3.utils.AppUtils.tryParseJson<List<Map<String, String>>>(ep.data)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.size)
+        assertEquals("https://hubcloud.foo/drive/xyz123", parsed[0]["url"])
+    }
+
+    @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+    @Test
+    fun `CloudStreamCs3Runtime preserves DrmExtractorLink ClearKey metadata and keeps DASH off local proxy`() = kotlinx.coroutines.runBlocking {
+        val dummyIptvApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var mainUrl = "https://iptv.example.com"
+            override var name = "IPTVPlayer"
+            override val supportedTypes = setOf(com.lagradost.cloudstream3.TvType.Live)
+
+            override suspend fun loadLinks(
+                data: String,
+                isCasting: Boolean,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ): Boolean {
+                val drmLink = com.lagradost.cloudstream3.utils.newDrmExtractorLink(
+                    source = name,
+                    name = "Sports HD",
+                    url = "https://cdn.iptv.example/live/manifest.mpd",
+                    type = com.lagradost.cloudstream3.utils.INFER_TYPE,
+                    uuid = java.util.UUID.randomUUID()
+                ) {
+                    quality = com.lagradost.cloudstream3.utils.Qualities.Unknown.value
+                    kid = "00112233445566778899aabbccddeeff"
+                    key = "ffeeddccbbaa99887766554433221100"
+                    headers = mapOf("user-agent" to "CustomIPTV/2.0", "referer" to "https://iptv.example.com/")
+                }
+                callback(drmLink)
+                return true
+            }
+        }
+        val result = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.streamAndExtractLinks(
+            api = dummyIptvApi,
+            dataUrls = listOf("""{"title":"Sports HD","url":"https://cdn.iptv.example/live/manifest.mpd"}"""),
+            pluginName = "IPTVPlayer",
+            resolvedTitle = "Sports HD",
+            isLive = true
+        )
+        assertTrue(result.success)
+        assertTrue(result.isLive)
+        val st = result.streams.first()
+        assertEquals("dash", st.format)
+        assertEquals("clearkey", st.drmScheme)
+        assertEquals("00112233445566778899aabbccddeeff", st.drmKeyId)
+        assertEquals("ffeeddccbbaa99887766554433221100", st.drmKey)
+        assertFalse("DASH DRM manifests must not be proxied via 127.0.0.1", st.useProxy)
+        assertFalse(st.isSeekable)
+    }
+
+    @Test
+    fun `ZenkaiPlayerEngine buildClearKeyJwkJson encodes hex KID and Key to unpadded base64url`() {
+        val jwk = com.nyyrox.aniverse.player.ZenkaiPlayerEngine.buildClearKeyJwkJson(
+            kid = "00112233445566778899aabbccddeeff",
+            key = "ffeeddccbbaa99887766554433221100"
+        )
+        assertTrue(jwk.contains(""""kty":"oct""""))
+        assertTrue(jwk.contains(""""type":"temporary""""))
+        assertTrue(jwk.contains(""""kid":"ABEiM0RVZneImaq7zN3u_w""""))
+        assertTrue(jwk.contains(""""k":"_-7dzLuqmYh3ZlVEMyIRAA""""))
+        assertFalse(jwk.contains("="))
+    }
+
+    @Test
+    fun `CloudStreamLinkExtractor recognizes Animekhor and BasketballReplays host domains`() {
+        listOf(
+            "https://animekhor.p2pstream.vip/#abc123",
+            "https://swhoi.com/e/xyz",
+            "https://embedwish.com/e/xyz",
+            "https://player.donghuaplanet.com/embed/12345",
+            "https://player.donghuaworld.in/embed/67890",
+            "https://filelions.live/v/abc",
+            "https://vidhidevip.com/v/abc",
+            "https://bysedikamoum.com/e/xyz",
+            "https://f75s.com/e/xyz",
+            "https://vidstack.io/#demo",
+            "https://abysscdn.com/?v=test",
+            "https://ok.ru/videoembed/123456"
+        ).forEach { hostUrl ->
+            assertTrue("Expected supported host: $hostUrl", com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.canHandleUrl(hostUrl))
+        }
+    }
+
+    @Test
+    fun `CloudStreamLinkExtractor handles GoFile CDN bypass, GoFlix mirror parsing, and locker rejection`() {
+        val cdnUrl = "https://store-eu-par-24.gofile.io/download/web/9911-uuid/Classroom.S04E01.mkv"
+        assertFalse("GoFile direct CDN file should not route back to extractor", CloudStreamLinkExtractor.canHandleUrl(cdnUrl))
+        assertTrue("GoFile folder URL should be extracted", CloudStreamLinkExtractor.canHandleUrl("https://gofile.io/d/cstH57fk"))
+
+        val goflixHtml = """
+            <div class="row">
+              <div class="row">
+                <a class="btn" href="https://gofile.io/d/cstH57fk" link="https://gofile.io/d/cstH57fk">Download</a>
+              </div>
+            </div>
+        """.trimIndent()
+        assertEquals(
+            "https://gofile.io/d/cstH57fk",
+            CloudStreamLinkExtractor.extractGoFileUrlFromMirrorHtml(goflixHtml, "https://goflix.sbs/en/mirror/123")
+        )
+
+        val linkAttrHtml = """<button data-link="https://gofile.io/d/AltCode99">GoFile</button>"""
+        assertEquals(
+            "https://gofile.io/d/AltCode99",
+            CloudStreamLinkExtractor.extractGoFileUrlFromMirrorHtml(linkAttrHtml, "https://multiup.example/")
+        )
+
+        assertTrue(CloudStreamLinkExtractor.isNonVideoLockerUrl("https://transfer.it/t/DYLQPCg1WTBK"))
+        assertTrue(CloudStreamLinkExtractor.isNonVideoLockerUrl("https://new10.gdflix.io/login"))
+        assertFalse(CloudStreamLinkExtractor.isNonVideoLockerUrl("https://pub-1234.r2.dev/video.mkv"))
+    }
+
+    @Test
+    fun `CloudStreamCs3Runtime serves GoFile CDN MKV directly without proxy and rejects locker links`() = runBlocking {
+        val dummyApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "Animedubhindi"
+            override var mainUrl = "https://adh.example.com"
+            override suspend fun loadLinks(
+                data: String,
+                isCasting: Boolean,
+                subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+            ): Boolean {
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "GoFile",
+                        name = "GoFile 1080p",
+                        url = "https://store-eu-par-24.gofile.io/download/web/abc/ep1.mkv",
+                        referer = "https://gofile.io/",
+                        quality = 1080,
+                        headers = mapOf("Cookie" to "accountToken=tok123", "Referer" to "https://gofile.io/")
+                    )
+                )
+                callback(
+                    com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "GDFlix",
+                        name = "GDFlix Direct",
+                        url = "https://transfer.it/t/DYLQPCg1WTBK",
+                        referer = "https://new10.gdflix.io/",
+                        quality = 1080
+                    )
+                )
+                return true
+            }
+        }
+        val res = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.streamAndExtractLinks(
+            api = dummyApi,
+            dataUrls = listOf("https://adh.example.com/ep/1"),
+            pluginName = "Animedubhindi",
+            resolvedTitle = "Classroom of the Elite S4",
+            isLive = false
+        )
+        assertTrue(res.success)
+        assertEquals(1, res.streams.size)
+        val stream = res.streams.first()
+        assertEquals("https://store-eu-par-24.gofile.io/download/web/abc/ep1.mkv", stream.streamUrl)
+        assertFalse("GoFile direct progressive MKV must stream directly via OkHttpDataSource", stream.useProxy)
+        assertTrue(stream.isSeekable)
+    }
+
+    @Test
+    fun `ExtensionBrowseRepository filterItemsByCategories keeps specialty extension results on generic types`() {
+        val animePluginMovieTypedItems = listOf(
+            com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+                serverId = "adh",
+                pluginName = "Animedubhindi",
+                title = "Classroom of the Elite S4",
+                url = "https://adh.example/cote-s4",
+                type = "tv"
+            )
+        )
+        val filteredAnime = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.filterItemsByCategories(
+            items = animePluginMovieTypedItems,
+            categories = setOf("Anime"),
+            sourceSupportedCategories = listOf("Anime", "Movies")
+        )
+        assertEquals(1, filteredAnime.size)
+
+        val livePluginItems = listOf(
+            com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+                serverId = "damitv",
+                pluginName = "Dami TV",
+                title = "The Simpsons Live",
+                url = "https://dami.example/simpsons",
+                type = "movie"
+            )
+        )
+        val filteredLive = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.filterItemsByCategories(
+            items = livePluginItems,
+            categories = setOf("Live TV"),
+            sourceSupportedCategories = listOf("Live TV")
+        )
+        assertEquals(1, filteredLive.size)
+
+        val mixedStremio = listOf(
+            com.nyyrox.aniverse.data.movie.ExtensionCatalogItem("str", "Cinemeta", "Film A", "u1", type = "movie"),
+            com.nyyrox.aniverse.data.movie.ExtensionCatalogItem("str", "Cinemeta", "Series B", "u2", type = "tv")
+        )
+        val strictMovies = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.filterItemsByCategories(
+            items = mixedStremio,
+            categories = setOf("Movies"),
+            sourceSupportedCategories = listOf("Movies", "TV Series")
+        )
+        assertEquals(listOf("u1"), strictMovies.map { it.url })
+    }
+
+    @Test
+    fun `ZenkaiPluginManager curated recommender prioritizes user language region and needs`() {
+        val hindiAnimeRecs = ZenkaiPluginManager.getRecommendedRepos(
+            primaryLang = "hi",
+            secondaryLang = "en",
+            countryCode = "IN",
+            interests = setOf("Anime", "Movies", "Torrents")
+        )
+        assertTrue(hindiAnimeRecs.isNotEmpty())
+        val top3Ids = hindiAnimeRecs.take(4).map { it.id }.toSet()
+        assertTrue("Hindi/India should include Phisher or CSX in top recommendations", "curated_phisher" in top3Ids || "curated_csx" in top3Ids)
+        assertTrue(hindiAnimeRecs.all { it.url.startsWith("https://") })
+
+        val animeOnlyRecs = ZenkaiPluginManager.getRecommendedRepos(
+            primaryLang = "ja",
+            secondaryLang = "en",
+            countryCode = "JP",
+            interests = setOf("Anime")
+        )
+        assertTrue(animeOnlyRecs.any { "Anime" in it.categories })
+    }
+
+    @Test
+    fun `ZenkaiPluginManager shortcode resolver and community repo directory parser work`() {
+        assertEquals(
+            ZenkaiPluginManager.PHISHER_RAW_REPO_JSON,
+            ZenkaiPluginManager.resolveRepoShortcodeOrUrl("phisher")
+        )
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/self-similarity/MegaRepo@builds/repo.json",
+            ZenkaiPluginManager.resolveRepoShortcodeOrUrl("megarepo")
+        )
+        assertEquals(
+            "https://torrentio.strem.fun/manifest.json",
+            ZenkaiPluginManager.resolveRepoShortcodeOrUrl("torrentio")
+        )
+        assertEquals(
+            "https://anime-kitsu.strem.fun/manifest.json",
+            ZenkaiPluginManager.resolveRepoShortcodeOrUrl("kitsu")
+        )
+
+        val sampleDb = """
+            [
+              {"url":"https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json","verified":true},
+              "https://raw.githubusercontent.com/recloudstream/extensions/master/repo.json",
+              {"url":"https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json","verified":true},
+              "not-a-valid-url"
+            ]
+        """.trimIndent()
+        val parsed = ZenkaiPluginManager.parseCommunityReposDbJson(sampleDb)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed[0].verified)
+        assertEquals("cloudstream-extensions-phisher (phisher98)", parsed[0].name)
+        assertFalse(parsed[1].verified)
+    }
+
+    @Test
+    fun `Zenka error expression classifier separates offline vs 404 errors`() {
+        assertEquals(
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.NO_INTERNET,
+            com.nyyrox.aniverse.ui.components.classifyZenkaErrorExpression("Unable to resolve host \"api.themoviedb.org\"")
+        )
+        assertEquals(
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.NO_INTERNET,
+            com.nyyrox.aniverse.ui.components.classifyZenkaErrorExpression("SocketTimeoutException: timed out")
+        )
+        assertEquals(
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.ERROR_404,
+            com.nyyrox.aniverse.ui.components.classifyZenkaErrorExpression("HTTP 404 Not Found")
+        )
+        assertEquals(
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.ERROR_404,
+            com.nyyrox.aniverse.ui.components.classifyZenkaErrorExpression("No active stream sources returned")
+        )
+    }
+
+    @Test
+    fun `custom dual-color theme settings propagate primary secondary and contrast ink`() {
+        val presetSettings = com.nyyrox.aniverse.ui.theme.ThemeSettings(
+            theme = com.nyyrox.aniverse.ui.theme.AnimeTheme.GOJO_LIMITLESS,
+            useCustomColors = false
+        )
+        assertEquals(
+            com.nyyrox.aniverse.ui.theme.AnimeTheme.GOJO_LIMITLESS.previewPrimary,
+            presetSettings.activePrimary
+        )
+        val presetColors = com.nyyrox.aniverse.ui.theme.appColorsFor(presetSettings, dark = true)
+        assertEquals(presetSettings.activePrimary, presetColors.brand)
+        assertEquals(presetSettings.activeSecondary, presetColors.brandSecondary)
+
+        val customSettings = com.nyyrox.aniverse.ui.theme.ThemeSettings(
+            useCustomColors = true,
+            customPrimaryArgb = 0xFF14B8A6L,
+            customSecondaryArgb = 0xFFF472B6L
+        )
+        val customAppColors = com.nyyrox.aniverse.ui.theme.appColorsFor(customSettings, dark = true)
+        val customLegacy = com.nyyrox.aniverse.ui.theme.getThemeColors(customSettings, dark = true)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF14B8A6L), customAppColors.brand)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF472B6L), customAppColors.brandSecondary)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF14B8A6L), customLegacy.primary)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF472B6L), customLegacy.secondary)
+
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF0A0C12),
+            com.nyyrox.aniverse.ui.components.contrastOnAccent(androidx.compose.ui.graphics.Color(0xFFE2E8F0L))
+        )
+        assertEquals(
+            androidx.compose.ui.graphics.Color.White,
+            com.nyyrox.aniverse.ui.components.contrastOnAccent(androidx.compose.ui.graphics.Color(0xFFFF1E27L))
+        )
+        assertEquals(
+            com.nyyrox.aniverse.player.PlayerAccentColor.THEME_SYNC,
+            com.nyyrox.aniverse.player.CinePlayerCustomizationSettings().accentColor
+        )
     }
 }
 

@@ -118,8 +118,17 @@ data class ThemeSettings(
     val isPowerSavingEnabled: Boolean = false,
     val preferredRefreshRate: Int = 90,
     val isGlassmorphismEnabled: Boolean = true,
-    val mode: ThemeMode = ThemeMode.DARK
-)
+    val mode: ThemeMode = ThemeMode.DARK,
+    val useCustomColors: Boolean = false,
+    val customPrimaryArgb: Long = 0xFF38BDF8L,
+    val customSecondaryArgb: Long = 0xFFA855F7L
+) {
+    val activePrimary: Color
+        get() = if (useCustomColors) Color(customPrimaryArgb) else theme.previewPrimary
+
+    val activeSecondary: Color
+        get() = if (useCustomColors) Color(customSecondaryArgb) else theme.previewSecondary
+}
 
 /**
  * Single source of truth for the light/dark choice. The root theme reads THIS, so it works even if a call site
@@ -141,7 +150,8 @@ data class AppColors(
     val textMuted: Color,
     val accent: Color,      // neutral: white (dark) / near-black (light)
     val onAccent: Color,
-    val brand: Color,       // the ~1% red: logo, splash, LIVE dot only
+    val brand: Color,       // selected anime theme or custom combo primary
+    val brandSecondary: Color = Color(0xFF8A0303),
     val error: Color,
     val skeleton: Color,
     val skeletonHighlight: Color,
@@ -197,13 +207,50 @@ val LightColors = AppColors(
     glass = GlassTokens(tint = Color(0x66FFFFFF), border = Color(0x1A000000))
 )
 
-/** Hybrid rule: neutral accent + base surfaces stay as designed; the chosen AnimeTheme tints `brand`. */
+/** Hybrid rule: neutral accent + base surfaces stay as designed; the chosen AnimeTheme or custom combo tints `brand` + `brandSecondary`. */
 fun appColorsFor(theme: AnimeTheme, dark: Boolean): AppColors =
-    (if (dark) DarkColors else LightColors).copy(brand = theme.previewPrimary)
+    (if (dark) DarkColors else LightColors).copy(
+        brand = theme.previewPrimary,
+        brandSecondary = theme.previewSecondary
+    )
 
-// ---------------- OLD: getThemeColors (now mode-aware, default = old dark behaviour) ----------------
+fun appColorsFor(settings: ThemeSettings, dark: Boolean): AppColors =
+    (if (dark) DarkColors else LightColors).copy(
+        brand = settings.activePrimary,
+        brandSecondary = settings.activeSecondary
+    )
+
+// ---------------- OLD: getThemeColors (now mode-aware + custom color combo aware) ----------------
 fun getThemeColors(theme: AnimeTheme, dark: Boolean = true): ThemeColors =
     if (dark) darkThemeColors(theme) else lightThemeColors(theme)
+
+fun getThemeColors(settings: ThemeSettings, dark: Boolean = true): ThemeColors {
+    if (!settings.useCustomColors) return getThemeColors(settings.theme, dark)
+    val p = settings.activePrimary
+    val s = settings.activeSecondary
+    if (!dark) {
+        return ThemeColors(
+            bg = LightColors.bg,
+            surface = LightColors.surface,
+            surfaceElevated = LightColors.surfaceElevated,
+            primary = p,
+            secondary = s,
+            accentGlow = p.copy(alpha = 0.25f),
+            borderGlow = LightColors.glass.border,
+            gradient = listOf(LightColors.bg, LightColors.bg, LightColors.bg)
+        )
+    }
+    return ThemeColors(
+        bg = Color(0xFF06070B),
+        surface = Color(0xFF0F111A),
+        surfaceElevated = Color(0xFF171A26),
+        primary = p,
+        secondary = s,
+        accentGlow = p.copy(alpha = 0.40f),
+        borderGlow = p.copy(alpha = 0.24f),
+        gradient = listOf(Color(0xFF06070B), Color(0xFF101320), Color(0xFF06070B))
+    )
+}
 
 private fun lightThemeColors(theme: AnimeTheme) = ThemeColors(
     bg = LightColors.bg,
@@ -320,8 +367,20 @@ fun ThemeEngineProvider(settings: ThemeSettings, content: @Composable () -> Unit
         ThemeMode.SYSTEM -> isSystemInDarkTheme() // auto-switches on system change
     }
     val effective = remember(settings, activeMode) { settings.copy(mode = activeMode) }
-    val colors = remember(settings.theme, dark) { appColorsFor(settings.theme, dark) }
-    val legacy = remember(settings.theme, dark) { getThemeColors(settings.theme, dark) }
+    val colors = remember(
+        settings.theme,
+        settings.useCustomColors,
+        settings.customPrimaryArgb,
+        settings.customSecondaryArgb,
+        dark
+    ) { appColorsFor(settings, dark) }
+    val legacy = remember(
+        settings.theme,
+        settings.useCustomColors,
+        settings.customPrimaryArgb,
+        settings.customSecondaryArgb,
+        dark
+    ) { getThemeColors(settings, dark) }
     // keep OttInk() and other ThemeRuntime readers in sync with the real mode
     SideEffect { ThemeRuntime.isLight = !dark }
     CompositionLocalProvider(

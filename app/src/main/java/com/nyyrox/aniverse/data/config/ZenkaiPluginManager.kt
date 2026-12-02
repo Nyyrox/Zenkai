@@ -25,7 +25,8 @@ enum class ExtensionKind(val serverPrefix: String, val badge: String) {
     STREMIO_ADDON("stremio_", "Stremio"),
     JS_MOVIE_PROVIDER("js_", "JS Video"),
     CS3_PLUGIN("cs3_", "CS3 Plugin"),
-    JS_NOVEL_PLUGIN("jsnov_", "JS Novel")
+    JS_NOVEL_PLUGIN("jsnov_", "JS Novel"),
+    JS_MANGA_PLUGIN("jsmanga_", "JS Manga")
 }
 
 data class InstalledExtensionPlugin(
@@ -45,7 +46,10 @@ data class InstalledExtensionPlugin(
     val idPrefixes: List<String> = emptyList(),
     val enabled: Boolean = true,
     val repoUrl: String = "",
-    val remoteVersion: String? = null
+    val remoteVersion: String? = null,
+    val lang: String = "",
+    val fileSizeBytes: Long = 0L,
+    val repositoryUrl: String = ""
 ) {
     val serverId: String
         get() = kind.serverPrefix + id
@@ -55,10 +59,12 @@ data class InstalledExtensionPlugin(
 
     fun supportsMediaType(mediaType: String?): Boolean {
         if (mediaType.isNullOrBlank()) return true
-        if (kind == ExtensionKind.JS_NOVEL_PLUGIN) return false
+        if (kind == ExtensionKind.JS_NOVEL_PLUGIN || kind == ExtensionKind.JS_MANGA_PLUGIN) return false
         val normReq = when (mediaType.trim().lowercase()) {
             "tv", "series", "show" -> "series"
             "anime", "ova" -> "anime"
+            "live", "livetv", "iptv", "channel" -> "live"
+            "torrent" -> "torrent"
             else -> "movie"
         }
         val normalized = types.map { it.trim().lowercase() }
@@ -74,7 +80,9 @@ data class InstalledExtensionPlugin(
                         it.startsWith("anilist", ignoreCase = true)
                 }
             "series" -> "series" in normalized || "tv" in normalized || "asiandrama" in normalized || "cartoon" in normalized
-            else -> "movie" in normalized || "animemovie" in normalized || "documentary" in normalized
+            "live" -> "live" in normalized || "stremio_cat:tv" in normalized.joinToString(",")
+            "torrent" -> "torrent" in normalized || "movie" in normalized || "series" in normalized
+            else -> "movie" in normalized || "animemovie" in normalized || "documentary" in normalized || "torrent" in normalized
         }
     }
 }
@@ -153,6 +161,26 @@ data class PluginRepoSource(
     val lastError: String? = null
 )
 
+data class CuratedRepoRecommendation(
+    val id: String,
+    val name: String,
+    val description: String,
+    val url: String,
+    val kind: String = "cs_repo", // "cs_repo", "stremio_addon"
+    val shortcode: String = "",
+    val languages: Set<String> = setOf("en"),
+    val categories: Set<String> = setOf("Movies", "TV Series"),
+    val regions: Set<String> = setOf("GLOBAL"),
+    val badge: String = "Popular"
+)
+
+data class CommunityDirectoryRepo(
+    val name: String,
+    val url: String,
+    val verified: Boolean = false,
+    val hostLabel: String = "GitHub"
+)
+
 data class ExternalRepoPluginEntry(
     val name: String,
     val internalName: String,
@@ -169,7 +197,9 @@ data class ExternalRepoPluginEntry(
     val versionText: String = version.toString(),
     val lang: String = "",
     val repoUrl: String = "",
-    val tvTypes: List<String> = emptyList()
+    val tvTypes: List<String> = emptyList(),
+    val fileSizeBytes: Long = 0L,
+    val repositoryUrl: String = ""
 )
 
 /**
@@ -195,11 +225,200 @@ object ZenkaiPluginManager {
     private const val KEY_SHOWBOX_TOKEN = "showbox_token"
     private const val KEY_WYZIE_SUBS_KEY = "wyzie_subs_key"
     private const val KEY_EXTERNAL_ENTRIES = "external_entries_json"
+    private const val KEY_PRIMARY_LANG = "pref_primary_lang"
+    private const val KEY_SECONDARY_LANG = "pref_secondary_lang"
+    private const val KEY_USER_INTERESTS = "pref_user_interests_csv"
 
     const val CSX_URLS_MANIFEST = "https://cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils@main/urls.json"
+    const val PHISHER_URLS_MANIFEST = "https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json"
     const val CSX_REPO_MANIFEST = "https://cdn.jsdelivr.net/gh/SaurabhKaperwan/CSX@builds/plugins.json"
     const val PHISHER_REPO_MANIFEST = "https://cdn.jsdelivr.net/gh/phisher98/cloudstream-extensions-phisher@builds/plugins.json"
+    const val PHISHER_RAW_REPO_JSON = "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json"
+    const val MEGAREP_REPO_URL = "https://cdn.jsdelivr.net/gh/self-similarity/MegaRepo@builds/repo.json"
+    const val OFFICIAL_CS_REPO_URL = "https://cdn.jsdelivr.net/gh/recloudstream/extensions@master/repo.json"
+    const val INDOSTREAM_REPO_URL = "https://cdn.jsdelivr.net/gh/TeKuma25/IndoStream@builds/repo.json"
+    const val PLAVIOHD_REPO_URL = "https://cdn.jsdelivr.net/gh/kotlinsyd/plaviohd@builds/repo.json"
+    const val CS_REPOS_DIRECTORY_URL = "https://cdn.jsdelivr.net/gh/recloudstream/cs-repos@master/repos-db.json"
     const val DEFAULT_MULTI_DECRYPT_API = "https://enc-dec.app/api"
+
+    internal fun languageDisplay(rawLang: String?): Pair<String, String> {
+        val code = rawLang?.trim()?.lowercase()?.substringBefore("-")?.substringBefore("_").orEmpty()
+        return when (code) {
+            "", "universal", "all", "none", "multi" -> "🌐" to "Universal"
+            "en", "eng", "english" -> "🇬🇧" to "English"
+            "hi", "hin", "hindi", "in" -> "🇮🇳" to "Hindi"
+            "ja", "jp", "jpn", "japanese" -> "🇯🇵" to "Japanese"
+            "ko", "kr", "kor", "korean" -> "🇰🇷" to "Korean"
+            "zh", "cn", "chi", "zho", "chinese" -> "🇨🇳" to "Chinese"
+            "es", "spa", "spanish" -> "🇪🇸" to "Spanish"
+            "de", "ger", "deu", "german" -> "🇩🇪" to "German"
+            "fr", "fra", "fre", "french" -> "🇫🇷" to "French"
+            "bn", "ben", "bangla", "bengali" -> "🇧🇩" to "Bangla"
+            "ta", "tam", "tamil" -> "🇮🇳" to "Tamil"
+            "te", "tel", "telugu" -> "🇮🇳" to "Telugu"
+            "ml", "mal", "malayalam" -> "🇮🇳" to "Malayalam"
+            "pt", "br", "por", "portuguese" -> "🇧🇷" to "Portuguese"
+            "id", "ind", "indonesian" -> "🇮🇩" to "Indonesian"
+            "ar", "ara", "arabic" -> "🇸🇦" to "Arabic"
+            "tr", "tur", "turkish" -> "🇹🇷" to "Turkish"
+            "ru", "rus", "russian" -> "🇷🇺" to "Russian"
+            "it", "ita", "italian" -> "🇮🇹" to "Italian"
+            "vi", "vie", "vietnamese" -> "🇻🇳" to "Vietnamese"
+            "th", "tha", "thai" -> "🇹🇭" to "Thai"
+            "pl", "pol", "polish" -> "🇵🇱" to "Polish"
+            "tl", "fil", "tagalog" -> "🇵🇭" to "Filipino"
+            else -> "🏳️" to code.replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    internal fun formatFileSizeCompact(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        return when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> "${(bytes / 1024.0).toInt().coerceAtLeast(1)} kB"
+            else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        }
+    }
+
+    internal fun resolveRepoShortcodeOrUrl(input: String): String {
+        val raw = input.trim()
+        return when (raw.lowercase()) {
+            "phisher", "phisher98", "phisherrepo" -> PHISHER_RAW_REPO_JSON
+            "csx", "saurabh", "saurabhkaperwan" -> CSX_REPO_MANIFEST
+            "megarepo", "mega", "3737" -> MEGAREP_REPO_URL
+            "cspr", "official", "cloudstream", "0094" -> OFFICIAL_CS_REPO_URL
+            "indostream" -> INDOSTREAM_REPO_URL
+            "plavio", "plaviohd" -> PLAVIOHD_REPO_URL
+            "torrentio" -> "https://torrentio.strem.fun/manifest.json"
+            "mediafusion" -> "https://mediafusion.elfhosted.com/manifest.json"
+            "comet" -> "https://comet.elfhosted.com/manifest.json"
+            "kitsu", "animekitsu" -> "https://anime-kitsu.strem.fun/manifest.json"
+            else -> normalizeRemoteUrl(raw)
+        }
+    }
+
+    val curatedReposCatalog: List<CuratedRepoRecommendation> = listOf(
+        CuratedRepoRecommendation(
+            id = "curated_phisher",
+            name = "Phisher98 Extensions Repo",
+            description = "Huge multi-language CloudStream hub with Anime, Hindi/Regional dubs, Live TV & HD streaming providers.",
+            url = PHISHER_REPO_MANIFEST,
+            kind = "cs_repo",
+            shortcode = "phisher",
+            languages = setOf("en", "hi", "bn", "ta", "te", "ml", "ja", "ko", "zh", "id", "all"),
+            categories = setOf("Anime", "Movies", "TV Series", "Live TV"),
+            regions = setOf("IN", "US", "GB", "BD", "PK", "GLOBAL"),
+            badge = "Most Popular"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_csx",
+            name = "CSX (SaurabhKaperwan) Repo",
+            description = "Curated Hindi dual-audio & 4K HDR Bollywood/Hollywood providers (BollyFlix, UHDMovies, Drives, Vega).",
+            url = CSX_REPO_MANIFEST,
+            kind = "cs_repo",
+            shortcode = "csx",
+            languages = setOf("hi", "en"),
+            categories = setOf("Movies", "TV Series", "Anime"),
+            regions = setOf("IN", "PK", "GLOBAL"),
+            badge = "Hindi + 4K"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_megarepo",
+            name = "MegaRepo Community Pack",
+            description = "Multi-repo community loader aggregating active repositories across English, Anime, Asian Drama, European & Arabic sources.",
+            url = MEGAREP_REPO_URL,
+            kind = "cs_repo",
+            shortcode = "megarepo",
+            languages = setOf("en", "ja", "es", "fr", "de", "ar", "tr", "pt", "id", "all"),
+            categories = setOf("Anime", "Movies", "TV Series", "Live TV"),
+            regions = setOf("GLOBAL"),
+            badge = "All-in-One"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_plavio",
+            name = "PlavioHD Multi-Language",
+            description = "International & European provider bundle covering English, Spanish, French, German, Portuguese, and Anime.",
+            url = PLAVIOHD_REPO_URL,
+            kind = "cs_repo",
+            shortcode = "plavio",
+            languages = setOf("en", "es", "fr", "de", "pt", "all"),
+            categories = setOf("Anime", "Movies", "TV Series"),
+            regions = setOf("US", "GB", "ES", "MX", "BR", "FR", "DE", "GLOBAL"),
+            badge = "Multilingual"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_indostream",
+            name = "IndoStream Extensions",
+            description = "Indonesian subbed Anime, Donghua, K-Drama and Southeast Asian streaming extensions.",
+            url = INDOSTREAM_REPO_URL,
+            kind = "cs_repo",
+            shortcode = "indostream",
+            languages = setOf("id", "en", "ja", "ko"),
+            categories = setOf("Anime", "Movies", "TV Series"),
+            regions = setOf("ID", "MY"),
+            badge = "Indonesia / SEA"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_official_cs",
+            name = "Official CloudStream Core",
+            description = "First-party lightweight base tools including Twitch, Dailymotion, and open video resolvers.",
+            url = OFFICIAL_CS_REPO_URL,
+            kind = "cs_repo",
+            shortcode = "cspr",
+            languages = setOf("en", "all"),
+            categories = setOf("Movies", "Live TV"),
+            regions = setOf("GLOBAL"),
+            badge = "Verified Core"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_torrentio",
+            name = "Torrentio (Stremio Addon)",
+            description = "High-speed Stremio torrent & debrid indexer (4K/1080p remuxes for Movies, Series, and Anime).",
+            url = "https://torrentio.strem.fun/manifest.json",
+            kind = "stremio_addon",
+            shortcode = "torrentio",
+            languages = setOf("en", "hi", "ja", "es", "fr", "de", "all"),
+            categories = setOf("Torrents", "Movies", "TV Series", "Anime"),
+            regions = setOf("GLOBAL"),
+            badge = "Torrents"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_mediafusion",
+            name = "MediaFusion Universal",
+            description = "Multi-language Stremio addon combining Live TV/Sports feeds, regional Indian/Global movies & torrents.",
+            url = "https://mediafusion.elfhosted.com/manifest.json",
+            kind = "stremio_addon",
+            shortcode = "mediafusion",
+            languages = setOf("en", "hi", "ta", "te", "ml", "all"),
+            categories = setOf("Live TV", "Torrents", "Movies", "TV Series"),
+            regions = setOf("IN", "GLOBAL"),
+            badge = "Live + Torrents"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_anime_kitsu",
+            name = "Anime Kitsu Addon",
+            description = "Dedicated Anime & OVA catalog/stream bridge using Kitsu & MAL matching inside Extensions.",
+            url = "https://anime-kitsu.strem.fun/manifest.json",
+            kind = "stremio_addon",
+            shortcode = "kitsu",
+            languages = setOf("ja", "en", "all"),
+            categories = setOf("Anime"),
+            regions = setOf("JP", "GLOBAL"),
+            badge = "Anime"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_comet",
+            name = "Comet Fast Indexer",
+            description = "Clean Stremio/Debrid scraper for high-bitrate 4K movies & shows.",
+            url = "https://comet.elfhosted.com/manifest.json",
+            kind = "stremio_addon",
+            shortcode = "comet",
+            languages = setOf("en", "all"),
+            categories = setOf("Torrents", "Movies", "TV Series"),
+            regions = setOf("GLOBAL"),
+            badge = "4K Indexer"
+        )
+    )
 
     val builtinSpecs: List<ZenkaiPluginSpec> = listOf(
         ZenkaiPluginSpec(
@@ -399,6 +618,13 @@ object ZenkaiPluginManager {
             isBuiltin = true
         ),
         PluginRepoSource(
+            id = "phisher_urls",
+            name = "Phisher98 Live Domain Mirrors",
+            url = PHISHER_URLS_MANIFEST,
+            kind = "csx_urls",
+            isBuiltin = true
+        ),
+        PluginRepoSource(
             id = "csx_repo",
             name = "SaurabhKaperwan CSX Repo",
             url = CSX_REPO_MANIFEST,
@@ -473,6 +699,18 @@ object ZenkaiPluginManager {
     private val _wyzieSubsKey = MutableStateFlow("")
     val wyzieSubsKey: StateFlow<String> = _wyzieSubsKey.asStateFlow()
 
+    private val _primaryLanguage = MutableStateFlow("en")
+    val primaryLanguage: StateFlow<String> = _primaryLanguage.asStateFlow()
+
+    private val _secondaryLanguage = MutableStateFlow("")
+    val secondaryLanguage: StateFlow<String> = _secondaryLanguage.asStateFlow()
+
+    private val _preferredCategories = MutableStateFlow<Set<String>>(emptySet())
+    val preferredCategories: StateFlow<Set<String>> = _preferredCategories.asStateFlow()
+
+    @Volatile
+    private var cachedCommunityRepos: List<CommunityDirectoryRepo> = emptyList()
+
     private fun loadExternalEntriesFromPrefs(p: SharedPreferences) {
         val raw = p.getString(KEY_EXTERNAL_ENTRIES, null) ?: return
         runCatching {
@@ -500,7 +738,13 @@ object ZenkaiPluginManager {
                     repoUrl = o.optString("repoUrl"),
                     tvTypes = (0 until (o.optJSONArray("tvTypes")?.length() ?: 0)).mapNotNull { idx ->
                         o.optJSONArray("tvTypes")?.optString(idx)?.takeIf { it.isNotBlank() }
-                    }
+                    },
+                    fileSizeBytes = o.optLong("fileSizeBytes", 0L),
+                    repositoryUrl = o.optString("repositoryUrl"),
+                    authors = (0 until (o.optJSONArray("authors")?.length() ?: 0)).mapNotNull { idx ->
+                        o.optJSONArray("authors")?.optString(idx)?.takeIf { it.isNotBlank() }
+                    },
+                    status = o.optInt("status", 1)
                 )
             }
             if (list.isNotEmpty()) _externalEntries.value = list
@@ -526,6 +770,10 @@ object ZenkaiPluginManager {
                 put("lang", e.lang)
                 put("repoUrl", e.repoUrl)
                 if (e.tvTypes.isNotEmpty()) put("tvTypes", JSONArray(e.tvTypes))
+                if (e.fileSizeBytes > 0L) put("fileSizeBytes", e.fileSizeBytes)
+                if (e.repositoryUrl.isNotBlank()) put("repositoryUrl", e.repositoryUrl)
+                if (e.authors.isNotEmpty()) put("authors", JSONArray(e.authors))
+                put("status", e.status)
             })
         }
         p.edit().putString(KEY_EXTERNAL_ENTRIES, arr.toString()).apply()
@@ -563,6 +811,10 @@ object ZenkaiPluginManager {
                 ?.trim()?.trimEnd('/')?.takeIf { it.startsWith("http") } ?: DEFAULT_MULTI_DECRYPT_API
             _showboxToken.value = p.getString(KEY_SHOWBOX_TOKEN, "").orEmpty().trim()
             _wyzieSubsKey.value = p.getString(KEY_WYZIE_SUBS_KEY, "").orEmpty().trim()
+            _primaryLanguage.value = p.getString(KEY_PRIMARY_LANG, "en")?.trim()?.lowercase().takeIf { !it.isNullOrBlank() } ?: "en"
+            _secondaryLanguage.value = p.getString(KEY_SECONDARY_LANG, "").orEmpty().trim().lowercase()
+            _preferredCategories.value = p.getString(KEY_USER_INTERESTS, "")
+                .orEmpty().split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
             loadReposFromPrefs(p)
             val needsCs3Preload = loadInstalledExtensionsFromPrefs(p, appCtx)
             loadExternalEntriesFromPrefs(p)
@@ -614,7 +866,10 @@ object ZenkaiPluginManager {
                     idPrefixes = strList("idPrefixes"),
                     enabled = o.optBoolean("enabled", true),
                     repoUrl = o.optString("repoUrl"),
-                    remoteVersion = o.optString("remoteVersion").takeIf { it.isNotBlank() }
+                    remoteVersion = o.optString("remoteVersion").takeIf { it.isNotBlank() },
+                    lang = o.optString("lang"),
+                    fileSizeBytes = o.optLong("fileSizeBytes", 0L),
+                    repositoryUrl = o.optString("repositoryUrl")
                 )
             }
         }.getOrDefault(emptyList())
@@ -673,6 +928,9 @@ object ZenkaiPluginManager {
                 put("enabled", ext.enabled)
                 put("repoUrl", ext.repoUrl)
                 put("remoteVersion", ext.remoteVersion.orEmpty())
+                if (ext.lang.isNotBlank()) put("lang", ext.lang)
+                if (ext.fileSizeBytes > 0L) put("fileSizeBytes", ext.fileSizeBytes)
+                if (ext.repositoryUrl.isNotBlank()) put("repositoryUrl", ext.repositoryUrl)
             })
         }
         p.edit().putString(KEY_INSTALLED_EXTENSIONS, arr.toString()).apply()
@@ -690,6 +948,11 @@ object ZenkaiPluginManager {
     fun getInstalledNovelPlugins(): List<InstalledExtensionPlugin> =
         _installedExtensions.value.filter {
             it.enabled && it.kind == ExtensionKind.JS_NOVEL_PLUGIN
+        }
+
+    fun getInstalledMangaPlugins(): List<InstalledExtensionPlugin> =
+        _installedExtensions.value.filter {
+            it.enabled && it.kind == ExtensionKind.JS_MANGA_PLUGIN
         }
 
     fun findInstalledByServerId(serverId: String): InstalledExtensionPlugin? {
@@ -1003,7 +1266,7 @@ object ZenkaiPluginManager {
 
     fun addCustomRepo(context: Context, url: String, name: String? = null): Boolean {
         init(context)
-        val clean = normalizeRemoteUrl(url)
+        val clean = resolveRepoShortcodeOrUrl(url)
         if (!clean.startsWith("http")) return false
         if (_repos.value.any { it.url.equals(clean, ignoreCase = true) }) return false
         val guessedName = name?.trim()?.takeIf { it.isNotBlank() }
@@ -1012,7 +1275,7 @@ object ZenkaiPluginManager {
             id = "custom_${System.currentTimeMillis()}",
             name = guessedName,
             url = clean,
-            kind = "auto",
+            kind = "cs_plugins",
             isBuiltin = false
         )
         _repos.value = _repos.value + item
@@ -1020,10 +1283,195 @@ object ZenkaiPluginManager {
         return true
     }
 
+    suspend fun addAndSyncRepository(
+        context: Context,
+        rawUrlOrShortcode: String,
+        customName: String? = null
+    ): Result<PluginRepoSource> = withContext(Dispatchers.IO) {
+        init(context)
+        val clean = resolveRepoShortcodeOrUrl(rawUrlOrShortcode)
+        if (!clean.startsWith("http", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid repository URL or shortcode (e.g. phisher, csx)"))
+        }
+        var effectiveName = customName?.trim()?.takeIf { it.isNotBlank() }
+        if (effectiveName == null) {
+            val preview = runCatching { fetchTextUrl(clean) }.getOrNull()
+            if (!preview.isNullOrBlank() && preview.trimStart().startsWith("{")) {
+                effectiveName = runCatching {
+                    JSONObject(preview).optString("name").trim().takeIf { it.isNotBlank() }
+                }.getOrNull()
+            }
+        }
+        val existingIdx = _repos.value.indexOfFirst { it.url.equals(clean, ignoreCase = true) }
+        val repoId = if (existingIdx >= 0) {
+            val existing = _repos.value[existingIdx]
+            if (!effectiveName.isNullOrBlank() && !existing.isBuiltin) {
+                val updatedList = _repos.value.toMutableList()
+                updatedList[existingIdx] = existing.copy(name = effectiveName)
+                _repos.value = updatedList
+                persistRepos()
+            }
+            existing.id
+        } else {
+            val item = PluginRepoSource(
+                id = "custom_${System.currentTimeMillis()}",
+                name = effectiveName ?: clean.substringAfter("//").substringBefore("/").replace("raw.githubusercontent.com", "GitHub Repo"),
+                url = clean,
+                kind = "cs_plugins",
+                isBuiltin = false
+            )
+            _repos.value = _repos.value + item
+            persistRepos()
+            item.id
+        }
+        syncAllRepos(context)
+        val synced = _repos.value.firstOrNull { it.id == repoId }
+            ?: _repos.value.firstOrNull { it.url.equals(clean, ignoreCase = true) }
+        if (synced != null) Result.success(synced)
+        else Result.failure(IllegalStateException("Failed to register repository"))
+    }
+
     fun removeCustomRepo(context: Context, repoId: String) {
         init(context)
         _repos.value = _repos.value.filterNot { it.id == repoId && !it.isBuiltin }
         persistRepos()
+    }
+
+    fun setUserDiscoveryPreferences(
+        context: Context?,
+        primaryLang: String,
+        secondaryLang: String,
+        interests: Set<String>
+    ) {
+        val normPrimary = primaryLang.trim().lowercase().ifBlank { "en" }
+        val normSecondary = secondaryLang.trim().lowercase().takeIf { it != normPrimary }.orEmpty()
+        _primaryLanguage.value = normPrimary
+        _secondaryLanguage.value = normSecondary
+        _preferredCategories.value = interests
+        val p = prefs ?: context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        p?.edit()
+            ?.putString(KEY_PRIMARY_LANG, normPrimary)
+            ?.putString(KEY_SECONDARY_LANG, normSecondary)
+            ?.putString(KEY_USER_INTERESTS, interests.joinToString(","))
+            ?.apply()
+    }
+
+    fun getRecommendedRepos(
+        primaryLang: String = _primaryLanguage.value,
+        secondaryLang: String = _secondaryLanguage.value,
+        countryCode: String = "",
+        interests: Set<String> = _preferredCategories.value
+    ): List<CuratedRepoRecommendation> {
+        val pLow = primaryLang.trim().lowercase()
+        val sLow = secondaryLang.trim().lowercase()
+        val cUp = countryCode.trim().uppercase()
+        return curatedReposCatalog.sortedWith(
+            compareByDescending<CuratedRepoRecommendation> { repo ->
+                var score = 0
+                if (pLow.isNotBlank() && pLow in repo.languages) score += 60
+                if (sLow.isNotBlank() && sLow in repo.languages) score += 35
+                if (cUp.isNotBlank() && cUp in repo.regions) score += 25
+                score += repo.categories.count { it in interests } * 16
+                if ("all" in repo.languages) score += 10
+                if (repo.kind == "cs_repo") score += 8
+                score
+            }.thenBy { it.name }
+        )
+    }
+
+    fun getSuggestedExtensions(
+        primaryLang: String = _primaryLanguage.value,
+        secondaryLang: String = _secondaryLanguage.value,
+        interests: Set<String> = _preferredCategories.value,
+        limit: Int = 18
+    ): List<ExternalRepoPluginEntry> {
+        val pLow = primaryLang.trim().lowercase()
+        val sLow = secondaryLang.trim().lowercase()
+        val entries = _externalEntries.value
+        if (entries.isEmpty()) return emptyList()
+        return entries
+            .filter { it.status == 1 && (it.pluginKind != null || it.downloadUrl.endsWith(".cs3", true) || it.downloadUrl.endsWith(".js", true)) }
+            .distinctBy { it.internalName.lowercase().ifBlank { it.name.lowercase() } }
+            .map { entry ->
+                val eLang = entry.lang.trim().lowercase().substringBefore("-").substringBefore("_")
+                val hay = "${entry.name} ${entry.description} ${entry.tvTypes.joinToString(" ")}".lowercase()
+                var score = 0
+                if (pLow.isNotBlank() && eLang == pLow) score += 70
+                else if (sLow.isNotBlank() && eLang == sLow) score += 45
+                else if (eLang.isBlank() || eLang == "universal" || eLang == "all" || eLang == "en") score += 18
+                if ("Anime" in interests && ("anime" in hay || "ova" in hay || "donghua" in hay)) score += 30
+                if ("Live TV" in interests && ("live" in hay || "tv" in hay || "iptv" in hay || "sport" in hay)) score += 35
+                if ("Movies" in interests && "movie" in hay) score += 16
+                if ("TV Series" in interests && ("tvseries" in hay || "series" in hay || "drama" in hay)) score += 16
+                if ("Torrents" in interests && "torrent" in hay) score += 32
+                if ("Manga" in interests && ("manga" in hay || "manhwa" in hay)) score += 30
+                if ("Novels" in interests && "novel" in hay) score += 30
+                if (entry.mappedBuiltinId == null) score += 6
+                entry to score
+            }
+            .sortedWith(compareByDescending<Pair<ExternalRepoPluginEntry, Int>> { it.second }.thenBy { it.first.name })
+            .take(limit)
+            .map { it.first }
+    }
+
+    suspend fun searchCommunityReposDirectory(query: String = ""): List<CommunityDirectoryRepo> = withContext(Dispatchers.IO) {
+        val list = if (cachedCommunityRepos.isNotEmpty()) {
+            cachedCommunityRepos
+        } else {
+            val raw = fetchTextUrl(CS_REPOS_DIRECTORY_URL)
+            val parsed = parseCommunityReposDbJson(raw.orEmpty())
+            if (parsed.isNotEmpty()) cachedCommunityRepos = parsed
+            parsed
+        }
+        val q = query.trim().lowercase()
+        if (q.isBlank()) list
+        else list.filter {
+            it.name.lowercase().contains(q) ||
+                it.url.lowercase().contains(q) ||
+                it.hostLabel.lowercase().contains(q)
+        }
+    }
+
+    internal fun parseCommunityReposDbJson(rawJson: String): List<CommunityDirectoryRepo> {
+        if (rawJson.isBlank()) return emptyList()
+        val arr = runCatching { Json.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<CommunityDirectoryRepo>()
+        val seen = mutableSetOf<String>()
+        for (el in arr) {
+            var urlStr = ""
+            var verified = false
+            when (el) {
+                is JsonPrimitive -> urlStr = el.content.trim()
+                is JsonObject -> {
+                    urlStr = (el["url"] as? JsonPrimitive)?.content?.trim().orEmpty()
+                    verified = (el["verified"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+                }
+                else -> {}
+            }
+            if (!urlStr.startsWith("http", ignoreCase = true) || !seen.add(urlStr.lowercase())) continue
+            val uri = runCatching { java.net.URI(urlStr) }.getOrNull()
+            val host = uri?.host?.lowercase().orEmpty()
+            val segments = uri?.path?.split('/')?.filter { it.isNotBlank() }.orEmpty()
+            val friendlyName = when {
+                host.contains("githubusercontent.com") && segments.size >= 2 -> "${segments[1]} (${segments[0]})"
+                segments.size >= 2 -> "${segments[0]}/${segments[1]}"
+                else -> host
+            }
+            val hostLabel = when {
+                host.contains("github") -> "GitHub"
+                host.contains("gitlab") -> "GitLab"
+                host.contains("codeberg") -> "Codeberg"
+                host.contains("disroot") -> "Disroot"
+                else -> host.removePrefix("www.")
+            }
+            out += CommunityDirectoryRepo(
+                name = friendlyName,
+                url = urlStr,
+                verified = verified,
+                hostLabel = hostLabel
+            )
+        }
+        return out
     }
 
     suspend fun installFromUrl(
@@ -1383,7 +1831,10 @@ object ZenkaiPluginManager {
             description = meta.description.ifBlank { entry?.description.orEmpty() },
             types = initialTypes.ifEmpty { listOf("movie", "series") },
             enabled = existingEnabled,
-            repoUrl = extraRepoUrl.ifBlank { entry?.repoUrl.orEmpty() }
+            repoUrl = extraRepoUrl.ifBlank { entry?.repoUrl.orEmpty() },
+            lang = entry?.lang.orEmpty(),
+            fileSizeBytes = entry?.fileSizeBytes?.takeIf { it > 0L } ?: finalFile.length(),
+            repositoryUrl = entry?.repositoryUrl.orEmpty()
         )
 
         val finalTypes = if (loadIntoRuntime && existingEnabled) {
@@ -1465,11 +1916,17 @@ object ZenkaiPluginManager {
         if (noQuery.endsWith("/manifest.json") || entry.pluginKind == ExtensionKind.STREMIO_ADDON) {
             val addon = StremioAddonAdapter.fetchManifest(targetUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Failed to load Stremio manifest"))
-            val updated = addon.copy(repoUrl = entry.repoUrl, iconUrl = addon.iconUrl.ifBlank { entry.iconUrl })
+            val updated = addon.copy(
+                repoUrl = entry.repoUrl,
+                iconUrl = addon.iconUrl.ifBlank { entry.iconUrl },
+                lang = entry.lang,
+                fileSizeBytes = entry.fileSizeBytes,
+                repositoryUrl = entry.repositoryUrl
+            )
             upsertInstalledExtension(context, updated, preserveEnabled = false)
             return@withContext Result.success(updated)
         }
-        if (noQuery.endsWith(".js") || entry.pluginKind == ExtensionKind.JS_MOVIE_PROVIDER || entry.pluginKind == ExtensionKind.JS_NOVEL_PLUGIN) {
+        if (noQuery.endsWith(".js") || entry.pluginKind == ExtensionKind.JS_MOVIE_PROVIDER || entry.pluginKind == ExtensionKind.JS_NOVEL_PLUGIN || entry.pluginKind == ExtensionKind.JS_MANGA_PLUGIN) {
             val code = fetchTextUrl(targetUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Failed to download JS plugin"))
             val basePlugin = buildJsPluginFromCode(code, targetUrl, entry.name)
@@ -1486,7 +1943,10 @@ object ZenkaiPluginManager {
                 author = entry.authors.joinToString(", ").ifBlank { basePlugin.author },
                 description = entry.description.ifBlank { basePlugin.description },
                 types = (basePlugin.types + mappedEntryTypes).distinct().ifEmpty { listOf("movie", "series") },
-                repoUrl = entry.repoUrl
+                repoUrl = entry.repoUrl,
+                lang = entry.lang,
+                fileSizeBytes = entry.fileSizeBytes.takeIf { it > 0L } ?: code.toByteArray(Charsets.UTF_8).size.toLong(),
+                repositoryUrl = entry.repositoryUrl
             )
             upsertInstalledExtension(context, merged, preserveEnabled = false)
             return@withContext Result.success(merged)
@@ -1564,7 +2024,7 @@ object ZenkaiPluginManager {
             val remoteVer = when (ext.kind) {
                 ExtensionKind.STREMIO_ADDON -> StremioAddonAdapter.fetchManifest(ext.manifestUrl.ifBlank { ext.sourceUrl })?.version
                 ExtensionKind.CS3_PLUGIN -> ext.remoteVersion
-                ExtensionKind.JS_MOVIE_PROVIDER, ExtensionKind.JS_NOVEL_PLUGIN -> {
+                ExtensionKind.JS_MOVIE_PROVIDER, ExtensionKind.JS_NOVEL_PLUGIN, ExtensionKind.JS_MANGA_PLUGIN -> {
                     val code = ext.sourceUrl.takeIf { it.startsWith("http") }?.let { fetchTextUrl(it) }
                     if (!code.isNullOrBlank()) ZenkaiJsEngine.inferJsPluginMetadata(code, ext.sourceUrl).version else null
                 }
@@ -1634,7 +2094,11 @@ object ZenkaiPluginManager {
             scriptCode = code,
             description = finalDesc,
             types = meta.supportedTypes.ifEmpty {
-                if (meta.kind == ExtensionKind.JS_NOVEL_PLUGIN) listOf("novel") else listOf("movie", "series")
+                when (meta.kind) {
+                    ExtensionKind.JS_NOVEL_PLUGIN -> listOf("novel")
+                    ExtensionKind.JS_MANGA_PLUGIN -> listOf("manga")
+                    else -> listOf("movie", "series")
+                }
             },
             enabled = true
         )
@@ -1933,6 +2397,10 @@ object ZenkaiPluginManager {
                 }
             }
         }
+        // Skip API health/metadata payloads (e.g. Anivexa /api/config/urls.json without url mappings)
+        if (obj.containsKey("endpoints") && obj.containsKey("version") && obj["urls"] == null && obj["domains"] == null) {
+            return ParsedManifestResult(emptyMap(), null, emptyList())
+        }
         (obj["urls"] as? JsonObject)?.let { ingestFlatUrlMap(it) }
         (obj["domains"] as? JsonObject)?.let { ingestFlatUrlMap(it) }
         ingestFlatUrlMap(obj)
@@ -1973,7 +2441,9 @@ object ZenkaiPluginManager {
             val icon = str("iconUrl").ifBlank { str("logo") }.let { ic ->
                 if (ic.isNotBlank() && !ic.startsWith("http") && repoBase.isNotBlank()) "$repoBase/${ic.trimStart('/')}" else ic
             }
-            val lang = str("lang")
+            val lang = str("lang").ifBlank { str("language") }
+            val fileSizeBytes = (o["fileSize"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.toLongOrNull() ?: 0L
+            val repositoryUrl = str("repositoryUrl").ifBlank { str("sourceUrl") }.ifBlank { str("repoUrl") }
             val authors = (o["authors"] as? JsonArray)?.mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()
             }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(str("author").takeIf { it.isNotBlank() })
@@ -1986,6 +2456,7 @@ object ZenkaiPluginManager {
             val detectedKind = when {
                 kindStr == "cs3" || cleanLower.endsWith(".cs3") -> ExtensionKind.CS3_PLUGIN
                 kindStr == "stremio" || cleanLower.endsWith("/manifest.json") -> ExtensionKind.STREMIO_ADDON
+                kindStr.contains("manga") || kindStr.contains("tachiyomi") || kindStr.contains("mangayomi") -> ExtensionKind.JS_MANGA_PLUGIN
                 kindStr.contains("novel") || kindStr.contains("lnreader") || (cleanLower.endsWith(".js") && (lang.isNotBlank() && o.containsKey("site"))) -> ExtensionKind.JS_NOVEL_PLUGIN
                 kindStr == "js" || kindStr.contains("movie") || kindStr.contains("video") || cleanLower.endsWith(".js") -> ExtensionKind.JS_MOVIE_PROVIDER
                 else -> null
@@ -2030,7 +2501,9 @@ object ZenkaiPluginManager {
                 versionText = verText,
                 lang = lang,
                 repoUrl = repoUrl,
-                tvTypes = tvTypes
+                tvTypes = tvTypes,
+                fileSizeBytes = fileSizeBytes,
+                repositoryUrl = repositoryUrl
             )
         }
         return out

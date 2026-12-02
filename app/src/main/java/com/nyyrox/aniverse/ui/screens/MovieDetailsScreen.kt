@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse.ui.screens
 
 import android.content.Intent
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.ZenkaStateView
+import com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -130,13 +133,29 @@ fun MovieDetailsScreen(
     onMovieClick: ((id: Int, type: String, title: String?, poster: String?) -> Unit)? = null,
     cachedTitle: String? = null,
     cachedPoster: String? = null,
-    isCovered: Boolean = false
+    isCovered: Boolean = false,
+    extensionRequestToken: String? = null,
+    onPlayExtension: ((token: String, season: Int, episode: Int, audio: String?) -> Unit)? = null,
+    onExtensionMovieClick: ((com.nyyrox.aniverse.data.movie.ExtensionCatalogItem) -> Unit)? = null
 ) {
     val p = rememberHomePalette()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val isTv = type.equals("tv", ignoreCase = true)
+    val extLaunchReq = remember(extensionRequestToken) {
+        com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(extensionRequestToken)
+    }
+    val isExtensionMode = extLaunchReq != null
+    var extDetailState by remember(extensionRequestToken) {
+        mutableStateOf(
+            com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getCachedDetailState(extensionRequestToken)
+        )
+    }
+    var selectedExtDub by remember(extensionRequestToken) { mutableStateOf(extLaunchReq?.audio) }
+    val effectiveType = extDetailState?.details?.type ?: type
+    val isTv = effectiveType.equals("tv", ignoreCase = true) ||
+        effectiveType.equals("series", ignoreCase = true) ||
+        effectiveType.equals("anime", ignoreCase = true)
 
     val storage = remember { StorageManager(context) }
     val downloadManager = remember { DownloadManager.getInstance(context) }
@@ -146,32 +165,51 @@ fun MovieDetailsScreen(
     val pluginStates by ZenkaiPluginManager.plugins.collectAsState()
     var showSourcePickerSheet by remember { mutableStateOf(false) }
 
-    var details by remember(id, type) { mutableStateOf<MovieDetails?>(null) }
-    var isLoading by remember(id, type) { mutableStateOf(true) }
-    var errorMessage by remember(id, type) { mutableStateOf<String?>(null) }
+    var details by remember(id, type, extensionRequestToken) { mutableStateOf<MovieDetails?>(null) }
+    var isLoading by remember(id, type, extensionRequestToken) { mutableStateOf(true) }
+    var errorMessage by remember(id, type, extensionRequestToken) { mutableStateOf<String?>(null) }
 
-    val savedHistory = remember(id, type) {
-        storage.getMovieHistory().firstOrNull { it.id == id && it.type.equals(type, ignoreCase = true) }
+    val effectiveId = remember(id, extDetailState, extLaunchReq) {
+        extDetailState?.details?.id?.takeIf { it != 0 }
+            ?: id.takeIf { it != 0 }
+            ?: extLaunchReq?.let {
+                com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.stableSyntheticMovieId(
+                    it.item.serverId, it.item.url, it.item.title
+                )
+            }
+            ?: 0
     }
-    val resumeSeason = savedHistory?.season ?: 1
-    val resumeEpisode = savedHistory?.episode ?: 1
+
+    val triggerPlay: (Int, Int) -> Unit = { playSeason, playEpisode ->
+        if (extensionRequestToken != null && onPlayExtension != null) {
+            onPlayExtension(extensionRequestToken, playSeason, playEpisode, selectedExtDub)
+        } else {
+            onPlay(id, type, playSeason, playEpisode)
+        }
+    }
+
+    val savedHistory = remember(effectiveId, effectiveType) {
+        storage.getMovieHistory().firstOrNull { it.id == effectiveId && it.type.equals(effectiveType, ignoreCase = true) }
+    }
+    val resumeSeason = savedHistory?.season ?: (extLaunchReq?.season ?: 1)
+    val resumeEpisode = savedHistory?.episode ?: (extLaunchReq?.episode ?: 1)
     val hasResume = savedHistory != null && savedHistory.positionMs > 2000L
 
-    var selectedSeason by remember(id, type) { mutableIntStateOf(resumeSeason.coerceAtLeast(1)) }
-    var seasonEpisodes by remember(id, type) { mutableStateOf<List<MovieEpisode>>(emptyList()) }
+    var selectedSeason by remember(effectiveId, effectiveType) { mutableIntStateOf(resumeSeason.coerceAtLeast(1)) }
+    var seasonEpisodes by remember(effectiveId, effectiveType) { mutableStateOf<List<MovieEpisode>>(emptyList()) }
     var isLoadingEpisodes by remember { mutableStateOf(false) }
 
-    var selectedTab by remember(id, type) { mutableIntStateOf(0) }
-    var isBookmarked by remember(id, type) { mutableStateOf(storage.isMovieBookmarked(id, type)) }
-    var isSynopsisExpanded by remember(id, type) { mutableStateOf(false) }
-    var episodeSearchQuery by remember(id, type) { mutableStateOf("") }
-    var isOldestFirst by remember(id, type) { mutableStateOf(true) }
-    var isEpisodeGridView by remember(id, type) { mutableStateOf(false) }
-    var selectedEpPage by remember(id, selectedSeason) { mutableIntStateOf(0) }
+    var selectedTab by remember(id, type, extensionRequestToken) { mutableIntStateOf(0) }
+    var isBookmarked by remember(id, type, extensionRequestToken) { mutableStateOf(storage.isMovieBookmarked(id, type)) }
+    var isSynopsisExpanded by remember(id, type, extensionRequestToken) { mutableStateOf(false) }
+    var episodeSearchQuery by remember(id, type, extensionRequestToken) { mutableStateOf("") }
+    var isOldestFirst by remember(id, type, extensionRequestToken) { mutableStateOf(true) }
+    var isEpisodeGridView by remember(id, type, extensionRequestToken) { mutableStateOf(false) }
+    var selectedEpPage by remember(id, selectedSeason, extensionRequestToken) { mutableIntStateOf(0) }
 
-    var activeTrailerVideo by remember(id, type) { mutableStateOf<TrailerOverlayVideo?>(null) }
-    var isHeroTrailerReady by remember(id, type) { mutableStateOf(false) }
-    var isHeroTrailerMuted by remember(id, type) { mutableStateOf(true) }
+    var activeTrailerVideo by remember(id, type, extensionRequestToken) { mutableStateOf<TrailerOverlayVideo?>(null) }
+    var isHeroTrailerReady by remember(id, type, extensionRequestToken) { mutableStateOf(false) }
+    var isHeroTrailerMuted by remember(id, type, extensionRequestToken) { mutableStateOf(true) }
 
     val lazyListState = rememberLazyListState()
     var showDownloadOptionsSheet by remember { mutableStateOf(false) }
@@ -191,9 +229,22 @@ fun MovieDetailsScreen(
             isLoading = true
             errorMessage = null
             try {
-                val d = MovieRepository.getDetails(id, type)
-                details = d
-                if (d == null) errorMessage = "Could not load title information."
+                if (extensionRequestToken != null) {
+                    val state = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.loadExtensionDetails(extensionRequestToken)
+                    if (state != null) {
+                        extDetailState = state
+                        details = state.details
+                        if (selectedExtDub == null && state.dubStatuses.isNotEmpty()) {
+                            selectedExtDub = state.dubStatuses.first()
+                        }
+                    } else {
+                        errorMessage = "Could not load details from extension."
+                    }
+                } else {
+                    val d = MovieRepository.getDetails(id, type)
+                    details = d
+                    if (d == null) errorMessage = "Could not load title information."
+                }
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Failed to load details"
             } finally {
@@ -202,13 +253,20 @@ fun MovieDetailsScreen(
         }
     }
 
-    LaunchedEffect(id, type) { loadDetails() }
+    LaunchedEffect(id, type, extensionRequestToken) { loadDetails() }
 
-    LaunchedEffect(id, isTv, selectedSeason) {
+    LaunchedEffect(id, isTv, selectedSeason, extDetailState, selectedExtDub) {
         if (isTv) {
             isLoadingEpisodes = true
             try {
-                seasonEpisodes = MovieRepository.getEpisodes(id, selectedSeason)
+                val extState = extDetailState
+                if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
+                    val dubKey = selectedExtDub?.takeIf { it in extState.episodesByDubAndSeason }
+                        ?: extState.episodesByDubAndSeason.keys.first()
+                    seasonEpisodes = extState.episodesByDubAndSeason[dubKey]?.get(selectedSeason).orEmpty()
+                } else if (id > 0) {
+                    seasonEpisodes = MovieRepository.getEpisodes(id, selectedSeason)
+                }
             } catch (_: Exception) {}
             isLoadingEpisodes = false
         }
@@ -231,24 +289,18 @@ fun MovieDetailsScreen(
                     coordinator = null
                 )
             } else if (errorMessage != null && details == null) {
+                val errExpr = rememberZenkaErrorExpression(errorMessage)
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(32.dp)
-                    ) {
-                        Text(
-                            text = errorMessage ?: "Failed to load",
-                            color = p.text,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        HeroPlayButton(label = "Retry", p = p, modifier = Modifier.width(160.dp)) {
-                            loadDetails()
-                        }
-                    }
+                    ZenkaStateView(
+                        expression = errExpr,
+                        badgeLabel = if (errExpr == ZenkaExpression.NO_INTERNET) "OFFLINE" else "404 • NOT FOUND",
+                        title = if (errExpr == ZenkaExpression.NO_INTERNET) "No Internet Connection" else "Title Not Found",
+                        subtitle = errorMessage ?: "Failed to load",
+                        accentColor = p.accentA,
+                        primaryActionLabel = "Retry",
+                        onPrimaryAction = { loadDetails() },
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -396,16 +448,32 @@ fun MovieDetailsScreen(
                     ).show()
                 }
 
-                val recPosterItems = remember(d.similar) {
-                    d.similar.map { s ->
-                        AnimeRecommendation(
-                            id = s.id,
-                            title = s.title,
-                            cover = s.posterUrl ?: "",
-                            banner = s.backdropUrl,
-                            score = s.rating?.let { (it * 10).toInt() },
-                            format = if (s.type.equals("tv", true)) "TV" else "MOVIE"
-                        )
+                val extRecommendations = remember(extDetailState) {
+                    extDetailState?.recommendations.orEmpty()
+                }
+                val recPosterItems = remember(d.similar, extRecommendations) {
+                    if (extRecommendations.isNotEmpty()) {
+                        extRecommendations.mapIndexed { idx, rec ->
+                            AnimeRecommendation(
+                                id = idx + 1,
+                                title = rec.title,
+                                cover = rec.posterUrl,
+                                banner = rec.posterUrl.takeIf { it.isNotBlank() },
+                                score = rec.scoreText?.toDoubleOrNull()?.let { (it * 10).toInt() },
+                                format = if (rec.type.equals("tv", true) || rec.type.equals("anime", true)) "TV" else "MOVIE"
+                            )
+                        }
+                    } else {
+                        d.similar.map { s ->
+                            AnimeRecommendation(
+                                id = s.id,
+                                title = s.title,
+                                cover = s.posterUrl ?: "",
+                                banner = s.backdropUrl,
+                                score = s.rating?.let { (it * 10).toInt() },
+                                format = if (s.type.equals("tv", true)) "TV" else "MOVIE"
+                            )
+                        }
                     }
                 }
                 val franchiseItems = remember(d.collection) {
@@ -566,7 +634,14 @@ fun MovieDetailsScreen(
                                 val scorePercent = d.rating?.takeIf { it > 0 }?.let { (it * 10).toInt() }
                                 val infoParts = buildList<Pair<String, Color>> {
                                     d.year?.takeIf { it.isNotBlank() }?.let { add(it.take(4) to p.textSub) }
-                                    add((if (isTv) "TV Series" else "Movie") to p.textSub)
+                                    add(
+                                        when {
+                                            effectiveType.equals("live", true) -> "Live Stream"
+                                            effectiveType.equals("torrent", true) -> "Torrent"
+                                            isTv -> "TV Series"
+                                            else -> "Movie"
+                                        } to p.textSub
+                                    )
                                     if (isTv && totalEpCount > 0) {
                                         add("$totalEpCount episodes" to p.textSub)
                                     } else if (!isTv && d.runtime != null && d.runtime > 0) {
@@ -603,6 +678,7 @@ fun MovieDetailsScreen(
 
                                 // Primary actions row: HeroPlayButton + Bookmark + Download + Share
                                 val playLabel = when {
+                                    effectiveType.equals("live", true) -> "Watch Live"
                                     !isTv && hasResume -> "Continue"
                                     !isTv -> "Play"
                                     hasResume -> "Continue S$resumeSeason E$resumeEpisode"
@@ -620,7 +696,7 @@ fun MovieDetailsScreen(
                                         p = p,
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        onPlay(id, type, resumeSeason, resumeEpisode)
+                                        triggerPlay(resumeSeason, resumeEpisode)
                                     }
 
                                     Box(
@@ -664,60 +740,62 @@ fun MovieDetailsScreen(
                                             downloadManager.isMovieEpisodeDownloaded(id, resumeSeason, resumeEpisode)
                                         }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .pressable(0.86f) {
-                                                when {
-                                                    !isTv && isCurDownloaded -> android.widget.Toast.makeText(context, "Already downloaded", android.widget.Toast.LENGTH_SHORT).show()
-                                                    isCurDownloading -> {
-                                                        val activeTask = if (isTv) {
-                                                            seriesTasks.firstOrNull { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-                                                        } else currentMovieTask
-                                                        val pct = ((activeTask?.progress ?: 0f) * 100f).toInt()
-                                                        android.widget.Toast.makeText(context, "Downloading: $pct%", android.widget.Toast.LENGTH_SHORT).show()
-                                                    }
-                                                    isTv -> {
-                                                        val activeSeasons = validSeasons.ifEmpty {
-                                                            listOf(
-                                                                com.nyyrox.aniverse.data.movie.MovieSeason(
-                                                                    seasonNumber = selectedSeason,
-                                                                    name = "Season $selectedSeason",
-                                                                    episodeCount = seasonEpisodes.size.coerceAtLeast(1)
-                                                                )
-                                                            )
+                                    if (!effectiveType.equals("live", true)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .pressable(0.86f) {
+                                                    when {
+                                                        !isTv && isCurDownloaded -> android.widget.Toast.makeText(context, "Already downloaded", android.widget.Toast.LENGTH_SHORT).show()
+                                                        isCurDownloading -> {
+                                                            val activeTask = if (isTv) {
+                                                                seriesTasks.firstOrNull { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+                                                            } else currentMovieTask
+                                                            val pct = ((activeTask?.progress ?: 0f) * 100f).toInt()
+                                                            android.widget.Toast.makeText(context, "Downloading: $pct%", android.widget.Toast.LENGTH_SHORT).show()
                                                         }
-                                                        val targetSeasonObj = activeSeasons.find { it.seasonNumber == selectedSeason } ?: activeSeasons.first()
-                                                        val maxEp = seasonEpisodes.size.coerceAtLeast(targetSeasonObj.episodeCount).coerceAtLeast(1)
-                                                        downloadTargetSeason = targetSeasonObj.seasonNumber
-                                                        downloadTargetEpisode = 1
-                                                        downloadTargetEpTitle = d.title
-                                                        downloadTargetRange = 1..maxEp
-                                                        downloadTargetSeasons = activeSeasons
-                                                        showDownloadOptionsSheet = true
+                                                        isTv -> {
+                                                            val activeSeasons = validSeasons.ifEmpty {
+                                                                listOf(
+                                                                    com.nyyrox.aniverse.data.movie.MovieSeason(
+                                                                        seasonNumber = selectedSeason,
+                                                                        name = "Season $selectedSeason",
+                                                                        episodeCount = seasonEpisodes.size.coerceAtLeast(1)
+                                                                    )
+                                                                )
+                                                            }
+                                                            val targetSeasonObj = activeSeasons.find { it.seasonNumber == selectedSeason } ?: activeSeasons.first()
+                                                            val maxEp = seasonEpisodes.size.coerceAtLeast(targetSeasonObj.episodeCount).coerceAtLeast(1)
+                                                            downloadTargetSeason = targetSeasonObj.seasonNumber
+                                                            downloadTargetEpisode = 1
+                                                            downloadTargetEpTitle = d.title
+                                                            downloadTargetRange = 1..maxEp
+                                                            downloadTargetSeasons = activeSeasons
+                                                            showDownloadOptionsSheet = true
+                                                        }
+                                                        else -> {
+                                                            downloadTargetSeason = resumeSeason
+                                                            downloadTargetEpisode = resumeEpisode
+                                                            downloadTargetEpTitle = d.title
+                                                            downloadTargetRange = null
+                                                            downloadTargetSeasons = emptyList()
+                                                            showDownloadOptionsSheet = true
+                                                        }
                                                     }
-                                                    else -> {
-                                                        downloadTargetSeason = resumeSeason
-                                                        downloadTargetEpisode = resumeEpisode
-                                                        downloadTargetEpTitle = d.title
-                                                        downloadTargetRange = null
-                                                        downloadTargetSeasons = emptyList()
-                                                        showDownloadOptionsSheet = true
-                                                    }
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                isCurDownloaded -> Icons.Default.DownloadDone
-                                                isCurDownloading -> Icons.Default.Downloading
-                                                else -> Icons.Default.Download
-                                            },
-                                            contentDescription = "Download",
-                                            tint = if (isCurDownloaded) p.rating else p.text,
-                                            modifier = Modifier.size(23.dp)
-                                        )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = when {
+                                                    isCurDownloaded -> Icons.Default.DownloadDone
+                                                    isCurDownloading -> Icons.Default.Downloading
+                                                    else -> Icons.Default.Download
+                                                },
+                                                contentDescription = "Download",
+                                                tint = if (isCurDownloaded) p.rating else p.text,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        }
                                     }
 
                                     Box(
@@ -731,57 +809,107 @@ fun MovieDetailsScreen(
                                 }
 
                                 // Source / Extension Picker Pill (applies to MoviePlayerScreen playback)
-                                val aniBridgeVersion by com.nyyrox.aniverse.data.mapping.AniBridgeResolver.mappingVersion.collectAsState()
-                                val availableSources = remember(id, type, resumeSeason, resumeEpisode, installedExtensions, pluginStates, aniBridgeVersion) {
-                                    MovieRepository.getMovieServers(id, type, resumeSeason, resumeEpisode)
-                                }
-                                var selectedSourceId by remember(id, type, availableSources) {
-                                    val saved = storage.getPreferredMovieServerId(id, type)
-                                    val resolved = saved?.takeIf { s -> s == "auto" || availableSources.any { it.id == s } } ?: "auto"
-                                    mutableStateOf(resolved)
-                                }
-                                val selectedSourceLabel = remember(selectedSourceId, availableSources) {
-                                    if (selectedSourceId == "auto") "Auto (Cascade)"
-                                    else availableSources.firstOrNull { it.id == selectedSourceId }?.label ?: "Auto (Cascade)"
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(p.flatFill)
-                                        .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
-                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                        .pressable(0.98f) { showSourcePickerSheet = true }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
+                                if (isExtensionMode) {
+                                    val lockedExtName = extDetailState?.pluginName?.takeIf { it.isNotBlank() }
+                                        ?: extLaunchReq?.item?.pluginName.orEmpty().ifBlank { "Extension" }
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.flatFill)
+                                            .border(0.75.dp, p.accentA.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Dns,
-                                            contentDescription = "Source",
-                                            tint = p.textSub,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Dns,
+                                                contentDescription = "Extension Source",
+                                                tint = p.accentA,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Source · $lockedExtName",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = p.text,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Text(
-                                            text = "Source · $selectedSourceLabel",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = p.text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = "EXTENSION",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.accentA,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(p.accentA.copy(alpha = 0.14f))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Choose Source",
-                                        tint = p.textMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                } else {
+                                    val aniBridgeVersion by com.nyyrox.aniverse.data.mapping.AniBridgeResolver.mappingVersion.collectAsState()
+                                    val availableSources = remember(id, type, resumeSeason, resumeEpisode, installedExtensions, pluginStates, aniBridgeVersion) {
+                                        MovieRepository.getMovieServers(id, type, resumeSeason, resumeEpisode)
+                                    }
+                                    var selectedSourceId by remember(id, type, availableSources) {
+                                        val saved = storage.getPreferredMovieServerId(id, type)
+                                        val resolved = saved?.takeIf { s -> s == "auto" || availableSources.any { it.id == s } }
+                                            ?: "auto"
+                                        mutableStateOf(resolved)
+                                    }
+                                    val selectedSourceLabel = remember(selectedSourceId, availableSources) {
+                                        if (selectedSourceId == "auto") {
+                                            "Auto (Cascade)"
+                                        } else {
+                                            availableSources.firstOrNull { it.id == selectedSourceId }?.label ?: "Auto (Cascade)"
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.flatFill)
+                                            .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
+                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                            .pressable(0.98f) { showSourcePickerSheet = true }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Dns,
+                                                contentDescription = "Source",
+                                                tint = p.textSub,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Source · $selectedSourceLabel",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = p.text,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = "Choose Source",
+                                            tint = p.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
 
                                 // Synopsis
@@ -895,7 +1023,7 @@ fun MovieDetailsScreen(
                                             isFiller = false,
                                             isMixed = false,
                                             p = p,
-                                            onClick = { onPlay(id, type, 1, 1) },
+                                            onClick = { triggerPlay(1, 1) },
                                             onShare = shareTitle,
                                             onDownload = {
                                                 if (isDl) {
@@ -915,6 +1043,25 @@ fun MovieDetailsScreen(
                             }
 
                             "Episodes" -> {
+                                val extDubs = extDetailState?.dubStatuses.orEmpty()
+                                if (extDubs.size > 1) {
+                                    item(key = "ext_dub_pills") {
+                                        val dIdx = extDubs.indexOfFirst { it == selectedExtDub }.coerceAtLeast(0)
+                                        SlidingPillTabs(
+                                            p = p,
+                                            items = extDubs,
+                                            selectedIndex = dIdx,
+                                            onSelect = { idx ->
+                                                extDubs.getOrNull(idx)?.let { selectedExtDub = it }
+                                            },
+                                            edge = 18.dp,
+                                            vPad = 2.dp,
+                                            tabHeight = 32.dp,
+                                            tabHPad = 14.dp,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
                                 // Season picker row using SlidingPillTabs
                                 if (validSeasons.size > 1) {
                                     item(key = "season_pills") {
@@ -1137,7 +1284,7 @@ fun MovieDetailsScreen(
                                                         .weight(1f)
                                                         .height(46.dp)
                                                         .pressable(0.88f) {
-                                                            onPlay(id, type, selectedSeason, ep.episodeNumber)
+                                                            triggerPlay(selectedSeason, ep.episodeNumber)
                                                         }
                                                         .clip(cellShape)
                                                         .background(if (isCur) p.accentA else p.text.copy(alpha = 0.07f))
@@ -1187,7 +1334,7 @@ fun MovieDetailsScreen(
                                                 isFiller = false,
                                                 isMixed = false,
                                                 p = p,
-                                                onClick = { onPlay(id, type, selectedSeason, epNum) },
+                                                onClick = { triggerPlay(selectedSeason, epNum) },
                                                 onShare = shareTitle,
                                                 onDownload = {
                                                     if (isEpDl) {
@@ -1264,7 +1411,23 @@ fun MovieDetailsScreen(
                                                         .staggerIn(rowIdx * 3 + colIdx, seen, "fr_${rec.id}")
                                                 ) {
                                                     RecommendationPosterItem(rec, p) {
-                                                        onMovieClick?.invoke(rec.id, srcItem?.type ?: "movie", rec.title, rec.cover)
+                                                        val clickType = srcItem?.type ?: "movie"
+                                                        val req = extLaunchReq
+                                                        if (req != null && onExtensionMovieClick != null) {
+                                                            onExtensionMovieClick(
+                                                                com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+                                                                    serverId = req.item.serverId,
+                                                                    pluginName = req.item.pluginName,
+                                                                    title = rec.title,
+                                                                    url = "tmdb:$clickType:${rec.id}",
+                                                                    posterUrl = rec.cover,
+                                                                    type = clickType,
+                                                                    tmdbIdHint = rec.id
+                                                                )
+                                                            )
+                                                        } else {
+                                                            onMovieClick?.invoke(rec.id, clickType, rec.title, rec.cover)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1286,14 +1449,34 @@ fun MovieDetailsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             row.forEachIndexed { colIdx, rec ->
+                                                val recPos = rowIdx * 3 + colIdx
+                                                val extRec = extRecommendations.getOrNull(recPos)
                                                 val srcItem = d.similar.firstOrNull { it.id == rec.id }
                                                 Box(
                                                     Modifier
                                                         .weight(1f)
-                                                        .staggerIn(rowIdx * 3 + colIdx, seen, "mrec_${rec.id}")
+                                                        .staggerIn(recPos, seen, "mrec_${rec.id}_$recPos")
                                                 ) {
                                                     RecommendationPosterItem(rec, p) {
-                                                        onMovieClick?.invoke(rec.id, srcItem?.type ?: type, rec.title, rec.cover)
+                                                        val clickType = srcItem?.type ?: type
+                                                        val req = extLaunchReq
+                                                        if (extRec != null && onExtensionMovieClick != null) {
+                                                            onExtensionMovieClick(extRec)
+                                                        } else if (req != null && onExtensionMovieClick != null) {
+                                                            onExtensionMovieClick(
+                                                                com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+                                                                    serverId = req.item.serverId,
+                                                                    pluginName = req.item.pluginName,
+                                                                    title = rec.title,
+                                                                    url = "tmdb:$clickType:${rec.id}",
+                                                                    posterUrl = rec.cover,
+                                                                    type = clickType,
+                                                                    tmdbIdHint = rec.id
+                                                                )
+                                                            )
+                                                        } else {
+                                                            onMovieClick?.invoke(rec.id, clickType, rec.title, rec.cover)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1388,9 +1571,11 @@ fun MovieDetailsScreen(
                     if (showDownloadOptionsSheet) {
                         val fullPoster = normalizeTmdbImageUrl(d.poster ?: cachedPoster ?: savedHistory?.poster, isBackdrop = false)
                         val fullBackdrop = normalizeTmdbImageUrl(d.backdrop ?: savedHistory?.backdrop ?: d.poster, isBackdrop = true)
-                        var downloadServerId by remember {
+                        var downloadServerId by remember(extensionRequestToken) {
                             mutableStateOf(
-                                com.nyyrox.aniverse.data.StorageManager(context)
+                                extLaunchReq?.item?.serverId?.takeIf {
+                                    com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(it)
+                                } ?: com.nyyrox.aniverse.data.StorageManager(context)
                                     .getLastDownloadServerId()
                                     ?.takeIf { com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(it) }
                                     ?: "moviebox"
@@ -1518,7 +1703,7 @@ fun MovieDetailsScreen(
                         )
                     }
 
-                    if (showSourcePickerSheet) {
+                    if (showSourcePickerSheet && !isExtensionMode) {
                         val sheetAniBridgeVersion by com.nyyrox.aniverse.data.mapping.AniBridgeResolver.mappingVersion.collectAsState()
                         val sheetSources = remember(id, type, resumeSeason, resumeEpisode, installedExtensions, pluginStates, sheetAniBridgeVersion) {
                             MovieRepository.getMovieServers(id, type, resumeSeason, resumeEpisode)

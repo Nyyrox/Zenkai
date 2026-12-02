@@ -40,8 +40,24 @@ class WebViewResolver(
     val timeout: Long = DEFAULT_TIMEOUT
 ) : Interceptor {
 
+    @Volatile
+    private var autoDetectMediaContentType: Boolean = false
+
+    fun withMediaContentTypeDetection(): WebViewResolver = apply {
+        autoDetectMediaContentType = true
+    }
+
     companion object {
         val DEFAULT_TIMEOUT: Long = 60_000L
+        private val AD_HOST_MARKERS = listOf(
+            "doubleclick", "googlesyndication", "google-analytics", "moatads",
+            "scorecardresearch", "popads", "popcash", "clickadu", "propellerads",
+            "adsterra", "monetag", "adnxs", "criteo", "trafficjunky", "exoclick"
+        )
+        private val STATIC_ASSET_EXTS = listOf(
+            ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+            ".woff", ".woff2", ".ttf", ".ico", ".map"
+        )
         var webViewUserAgent: String? = null
 
         @JvmOverloads
@@ -156,11 +172,26 @@ class WebViewResolver(
                                 webReq: WebResourceRequest?
                             ): WebResourceResponse? {
                                 val reqUrl = webReq?.url?.toString()?.takeIf { it.isNotBlank() } ?: return null
+                                val reqLow = reqUrl.lowercase()
+                                if (AD_HOST_MARKERS.any { reqLow.contains(it) }) {
+                                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                }
                                 val reqHdrs = buildMap {
                                     webReq.requestHeaders?.forEach { (k, v) -> put(k, v) }
                                     if (!containsKey("User-Agent") && effUa.isNotBlank()) put("User-Agent", effUa)
                                     val cookieStr = runCatching { cm.getCookie(reqUrl) }.getOrNull()
                                     if (!cookieStr.isNullOrBlank() && !containsKey("Cookie")) put("Cookie", cookieStr)
+                                }
+                                if (useOkhttp && webReq.method.equals("OPTIONS", ignoreCase = true)) {
+                                    val reqOrigin = reqHdrs.entries.firstOrNull { it.key.equals("origin", ignoreCase = true) }?.value
+                                    val preflightHdrs = mapOf(
+                                        "Access-Control-Allow-Origin" to (reqOrigin?.takeIf { it.isNotBlank() } ?: "*"),
+                                        "Access-Control-Allow-Credentials" to "true",
+                                        "Access-Control-Allow-Methods" to "GET, POST, OPTIONS, HEAD",
+                                        "Access-Control-Allow-Headers" to "*",
+                                        "Access-Control-Max-Age" to "86400"
+                                    )
+                                    return WebResourceResponse("text/plain", "utf-8", 200, "OK", preflightHdrs, ByteArrayInputStream(ByteArray(0)))
                                 }
                                 val built = Request.Builder()
                                     .url(reqUrl)
@@ -195,9 +226,51 @@ class WebViewResolver(
                                     }.getOrNull()
                                     if (res != null && res.isSuccessful) {
                                         val contentType = res.header("Content-Type") ?: "application/octet-stream"
+                                        val ctLow = contentType.lowercase()
+                                        val cleanPath = reqLow.substringBefore("?").substringBefore("#")
+                                        val isAssetOrSegment = STATIC_ASSET_EXTS.any { cleanPath.endsWith(it) } ||
+                                            cleanPath.endsWith(".ts") || cleanPath.endsWith(".m4s") ||
+                                            cleanPath.endsWith(".vtt") || cleanPath.endsWith(".srt")
+                                        if (autoDetectMediaContentType && !isAssetOrSegment) {
+                                            val isPlaylistOrMediaMime = ctLow.contains("mpegurl") ||
+                                                ctLow.contains("dash+xml") ||
+                                                (ctLow.startsWith("video/") && !ctLow.contains("mp2t"))
+                                            val isHlsMagic = !isPlaylistOrMediaMime &&
+                                                (ctLow.contains("text/plain") || ctLow.contains("octet-stream") || ctLow.isBlank()) &&
+                                                runCatching { res.peekBody(64).string().trimStart().startsWith("#EXTM3U") }.getOrDefault(false)
+                                            if (isPlaylistOrMediaMime || isHlsMagic) {
+                                                res.close()
+                                                runCatching { requestCallBack(built) }
+                                                if (finished.compareAndSet(false, true)) {
+                                                    doneSignal.complete(built)
+                                                    cleanup()
+                                                }
+                                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                            }
+                                        }
                                         val mime = contentType.substringBefore(";").trim()
                                         val charset = contentType.substringAfter("charset=", "utf-8").substringBefore(";").trim()
-                                        return WebResourceResponse(mime, charset, res.body.byteStream())
+                                        val reqOrigin = reqHdrs.entries.firstOrNull { it.key.equals("origin", ignoreCase = true) }?.value
+                                        val corsHdrs = buildMap<String, String> {
+                                            res.headers.toMultimap().forEach { (k, vals) ->
+                                                if (vals.isNotEmpty() && !k.equals("content-encoding", true) && !k.equals("content-length", true)) {
+                                                    put(k, vals.joinToString(", "))
+                                                }
+                                            }
+                                            put("Access-Control-Allow-Origin", reqOrigin?.takeIf { it.isNotBlank() } ?: "*")
+                                            put("Access-Control-Allow-Credentials", "true")
+                                            put("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD")
+                                            put("Access-Control-Allow-Headers", "*")
+                                            put("Access-Control-Expose-Headers", "*")
+                                        }
+                                        return WebResourceResponse(
+                                            mime,
+                                            charset,
+                                            res.code.coerceIn(200, 599),
+                                            res.message.ifBlank { "OK" },
+                                            corsHdrs,
+                                            res.body.byteStream()
+                                        )
                                     }
                                     res?.close()
                                 }
@@ -217,6 +290,43 @@ class WebViewResolver(
                                         }
                                         if (!clean.isNullOrBlank() && clean != "null") {
                                             scriptCallback?.invoke(clean)
+                                        }
+                                    }
+                                }
+                                if (autoDetectMediaContentType && view != null && !finished.get()) {
+                                    val wakeScript = """
+                                        (function(){
+                                            try {
+                                                var sels = ['.vjs-big-play-button','.plyr__control--overlaid','.jw-icon-display','.art-icon-play','button[aria-label*=Play i]','[class*=play-btn]','[class*=playBtn]','video'];
+                                                sels.forEach(function(s){
+                                                    var el = document.querySelector(s);
+                                                    if (el && typeof el.click === 'function') { try { el.click(); } catch(_){} }
+                                                });
+                                                var v = document.querySelector('video');
+                                                if (v) {
+                                                    try { v.muted = true; if (typeof v.play === 'function') v.play(); } catch(_){}
+                                                    var u = v.currentSrc || v.src || '';
+                                                    if (u.indexOf('http') === 0) return u;
+                                                    var srcEl = v.querySelector('source[src^="http"]');
+                                                    if (srcEl && srcEl.src) return srcEl.src;
+                                                }
+                                            } catch(e) {}
+                                            return '';
+                                        })();
+                                    """.trimIndent()
+                                    view.evaluateJavascript(wakeScript) { resStr ->
+                                        val cleanDomUrl = resStr?.trim()?.trim('"')?.replace("\\/", "/").orEmpty()
+                                        if (cleanDomUrl.startsWith("http", ignoreCase = true) && finished.compareAndSet(false, true)) {
+                                            val ref = finishedUrl?.takeIf { it.startsWith("http") }
+                                                ?: request.url.toString()
+                                            val domReq = buildRequest(cleanDomUrl, ref, reqHeadersFrom(ref, effUa), "GET")
+                                            if (domReq != null) {
+                                                runCatching { requestCallBack(domReq) }
+                                                doneSignal.complete(domReq)
+                                                cleanup()
+                                            } else {
+                                                finished.set(false)
+                                            }
                                         }
                                     }
                                 }
@@ -260,5 +370,10 @@ class WebViewResolver(
             }
             builder.build()
         }.getOrNull()
+    }
+
+    private fun reqHeadersFrom(referer: String, ua: String): Map<String, String> = buildMap {
+        if (referer.isNotBlank()) put("Referer", referer)
+        if (ua.isNotBlank()) put("User-Agent", ua)
     }
 }

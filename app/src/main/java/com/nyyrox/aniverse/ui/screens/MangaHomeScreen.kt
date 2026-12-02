@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse.ui.screens
 
 import androidx.compose.animation.Crossfade
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.ZenkaStateView
+import com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
@@ -868,43 +871,21 @@ private fun MangaFeedError(
     p: HomePalette,
     onRetry: () -> Unit
 ) {
+    val errExpr = rememberZenkaErrorExpression(error)
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 80.dp, horizontal = 24.dp),
+            .padding(vertical = 48.dp, horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                Icons.Default.Refresh,
-                contentDescription = null,
-                tint = p.textMuted,
-                modifier = Modifier.size(36.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = error,
-                color = p.textSub,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(p.chipBg)
-                    .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Retry",
-                    color = p.text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        ZenkaStateView(
+            expression = errExpr,
+            badgeLabel = if (errExpr == ZenkaExpression.NO_INTERNET) "OFFLINE" else "404 • ERROR",
+            title = if (errExpr == ZenkaExpression.NO_INTERNET) "No Internet Connection" else "Unable to Load Manga",
+            subtitle = error,
+            accentColor = p.accentA,
+            primaryActionLabel = "Retry",
+            onPrimaryAction = onRetry
+        )
     }
 }

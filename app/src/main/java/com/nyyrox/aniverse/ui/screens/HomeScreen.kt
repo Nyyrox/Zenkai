@@ -1,6 +1,8 @@
 package com.nyyrox.aniverse.ui.screens
 
 import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.ui.components.ZenkaCharacterPortrait
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animate
@@ -1615,28 +1617,33 @@ fun OfflineHomeScreenContent(
             item(key = "offline_status") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = OfflineMargin)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x22F43F5E)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WifiOff,
-                                contentDescription = null,
-                                tint = Color(0xFFF43F5E),
-                                modifier = Modifier.size(16.dp)
-                            )
+                        ZenkaCharacterPortrait(
+                            expression = ZenkaExpression.NO_INTERNET,
+                            accentColor = Color(0xFFF43F5E),
+                            size = 108.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WifiOff,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF43F5E),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text("OFFLINE MODE", color = Color(0xFFF43F5E), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.3.sp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("No Internet Connection", color = p.text, fontSize = 24.sp, fontWeight = FontWeight.Black, lineHeight = 28.sp)
                         }
-                        Text("OFFLINE MODE", color = Color(0xFFF43F5E), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.3.sp)
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("No Internet Connection", color = p.text, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (totalDownloadsCount > 0) {
                             "Your data or Wi-Fi is currently off. Let's move to your Downloads to watch your saved anime offline!"

@@ -157,7 +157,38 @@ object StreamProxyServer {
     private val activeConnections = AtomicInteger(0)
     private val localMediaRegistry = ConcurrentHashMap<String, LocalMediaEntry>()
     private val localMediaByUri = ConcurrentHashMap<String, String>()
+    private val cs3VideoInterceptors = ConcurrentHashMap<String, okhttp3.Interceptor>()
+    private val cs3InterceptorByUrl = ConcurrentHashMap<String, String>()
     private val anilistRepo by lazy { AniListRepository() }
+
+    private val permissiveProxyClient: okhttp3.OkHttpClient by lazy {
+        val trustAll = arrayOf<javax.net.ssl.TrustManager>(
+            object : javax.net.ssl.X509TrustManager {
+                override fun checkClientTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
+                override fun checkServerTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
+                override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+            }
+        )
+        val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+            init(null, trustAll, java.security.SecureRandom())
+        }
+        ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
+            .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
+            .sslSocketFactory(ssl.socketFactory, trustAll[0] as javax.net.ssl.X509TrustManager)
+            .hostnameVerifier { _, _ -> true }
+            .build()
+    }
+
+    fun registerCs3VideoInterceptor(streamUrl: String, interceptor: okhttp3.Interceptor): String {
+        val key = "cs3_${streamUrl.hashCode().toUInt().toString(16)}"
+        if (cs3VideoInterceptors.size > 64) {
+            cs3VideoInterceptors.clear()
+            cs3InterceptorByUrl.clear()
+        }
+        cs3VideoInterceptors[key] = interceptor
+        cs3InterceptorByUrl[streamUrl] = key
+        return key
+    }
 
     @Volatile
     private var nowPlaying: NowPlayingState? = null
@@ -701,13 +732,17 @@ object StreamProxyServer {
     ): String {
         val sb = java.lang.StringBuilder("$baseOrigin/proxy?url=")
             .append(URLEncoder.encode(targetUrl, "UTF-8"))
+        val hadHlsFlag = headers["X-Is-Hls"] == "1"
         if (headers.isNotEmpty()) {
-            val clean = headers.filterKeys { !it.equals("X-Is-Hls", ignoreCase = true) }
+            val clean = headers.filterKeys {
+                !it.equals("X-Is-Hls", ignoreCase = true) && !it.equals("X-Is-Segment", ignoreCase = true)
+            }
             if (clean.isNotEmpty()) {
                 val json = JSONObject(clean as Map<*, *>).toString()
                 sb.append("&headers=").append(URLEncoder.encode(json, "UTF-8"))
             }
         }
+        if (hadHlsFlag) sb.append("&is_hls=1")
         if (convertSrtToVtt) sb.append("&vtt=1")
         if (castMode) sb.append("&cast=1")
         if (!mimeHint.isNullOrBlank()) sb.append("&mime=").append(URLEncoder.encode(mimeHint, "UTF-8"))
@@ -782,16 +817,35 @@ object StreamProxyServer {
         castMode: Boolean = false
     ): String {
         val uriAttrRegex = Regex("""URI=(?:"([^"]+)"|'([^']+)'|([^,\s]+))""")
-        val extra = buildString {
+        val hlsExtra = buildString {
             append("&is_hls=1")
             if (castMode) append("&cast=1")
             if (headersJson.isNotEmpty()) append("&headers=").append(headersJson)
         }
+        val segmentExtra = buildString {
+            append("&is_hls=1")
+            if (castMode) append("&cast=1")
+            append("&is_segment=1")
+            if (headersJson.isNotEmpty()) append("&headers=").append(headersJson)
+        }
+        var nextIsSegment = false
+        var nextIsVariant = false
         return rawText.lines().joinToString("\n") { line ->
             val trimmed = line.trim()
             when {
                 trimmed.startsWith("#") -> {
+                    if (trimmed.startsWith("#EXTINF", ignoreCase = true)) {
+                        nextIsSegment = true
+                        nextIsVariant = false
+                    } else if (trimmed.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                        nextIsVariant = true
+                        nextIsSegment = false
+                    }
                     if (trimmed.contains("URI=")) {
+                        val attrExtra = if (trimmed.contains("TYPE=SUBTITLES", true) ||
+                            trimmed.contains("TYPE=AUDIO", true) ||
+                            trimmed.contains("TYPE=VIDEO", true)
+                        ) hlsExtra else segmentExtra
                         uriAttrRegex.replace(trimmed) { match ->
                             val subUri = match.groupValues[1].takeIf { it.isNotEmpty() }
                                 ?: match.groupValues[2].takeIf { it.isNotEmpty() }
@@ -801,7 +855,7 @@ object StreamProxyServer {
                             } catch (_: Exception) {
                                 subUri
                             }
-                            val proxiedSub = "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSub, "UTF-8")}$extra"
+                            val proxiedSub = "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSub, "UTF-8")}$attrExtra"
                             """URI="$proxiedSub""""
                         }
                     } else {
@@ -815,7 +869,15 @@ object StreamProxyServer {
                     } catch (_: Exception) {
                         trimmed
                     }
-                    "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSegment, "UTF-8")}$extra"
+                    val lineExtra = when {
+                        nextIsVariant -> hlsExtra
+                        nextIsSegment && !resolvedSegment.contains(".m3u8", ignoreCase = true) -> segmentExtra
+                        resolvedSegment.contains(".m3u8", ignoreCase = true) -> hlsExtra
+                        else -> segmentExtra
+                    }
+                    nextIsSegment = false
+                    nextIsVariant = false
+                    "$proxyBaseOrigin/proxy?url=${URLEncoder.encode(resolvedSegment, "UTF-8")}$lineExtra"
                 }
             }
         }
@@ -954,7 +1016,9 @@ object StreamProxyServer {
                 queryMap["origin"]?.let { customHeaders["Origin"] = it }
                 queryMap["cookie"]?.let { customHeaders["Cookie"] = it }
                 queryMap["ua"]?.let { customHeaders["User-Agent"] = it }
-                if (queryMap["is_hls"] == "1" || queryMap["hls"] == "1" || queryMap["media"] == "video" || queryMap["media"] == "ts") {
+                if (queryMap["is_segment"] == "1") {
+                    customHeaders["X-Is-Segment"] = "1"
+                } else if (queryMap["is_hls"] == "1" || queryMap["hls"] == "1" || queryMap["media"] == "video" || queryMap["media"] == "ts") {
                     customHeaders["X-Is-Hls"] = "1"
                 }
 
@@ -1912,10 +1976,12 @@ object StreamProxyServer {
     ) {
         val lowUrl = targetUrl.lowercase(Locale.US)
         val cleanNoQuery = lowUrl.substringBefore("?")
-        val isM3u8 = !convertSrtToVtt && (headers["X-Is-Hls"] == "1" ||
+        val isSegment = headerIgnoreCase(headers, "X-Is-Segment") == "1"
+        val isM3u8 = !convertSrtToVtt && !isSegment && (headerIgnoreCase(headers, "X-Is-Hls") == "1" ||
                 lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
                 lowUrl.contains("type=m3u8") || lowUrl.contains("format=m3u8") || lowUrl.contains("parse-flixcloud")) &&
                 !cleanNoQuery.endsWith(".mp4") && !cleanNoQuery.endsWith(".ts") && !cleanNoQuery.endsWith(".mkv") && !cleanNoQuery.endsWith(".webm") &&
+                !cleanNoQuery.endsWith(".mpd") && !cleanNoQuery.endsWith(".m4s") &&
                 !cleanNoQuery.endsWith(".jpg") && !cleanNoQuery.endsWith(".jpeg") && !cleanNoQuery.endsWith(".png") && !cleanNoQuery.endsWith(".webp") &&
                 !cleanNoQuery.endsWith(".key") && !cleanNoQuery.endsWith(".bin") && !cleanNoQuery.endsWith(".vtt") && !cleanNoQuery.endsWith(".srt")
 
@@ -1952,11 +2018,18 @@ object StreamProxyServer {
                 return
             }
 
+            val peeked = runCatching { resp.peekBody(256).string().removePrefix("\uFEFF").trimStart() }.getOrNull().orEmpty()
+            if (!peeked.startsWith("#EXTM3U") && !peeked.contains("#EXT-X-")) {
+                resp.close()
+                proxyMediaStream(targetUrl, headers, null, "GET", proxyBaseOrigin, false, castMode, null, output)
+                return
+            }
+
             val finalUrl = resp.request.url.toString()
             val rawText = resp.body.string()
             resp.close()
 
-            val trimmedRaw = rawText.trim()
+            val trimmedRaw = rawText.removePrefix("\uFEFF").trim()
             if (!trimmedRaw.startsWith("#EXTM3U") && !trimmedRaw.contains("#EXT-X-") && !trimmedRaw.contains("#EXTINF")) {
                 proxyMediaStream(targetUrl, headers, null, "GET", proxyBaseOrigin, false, castMode, null, output)
                 return
@@ -1970,7 +2043,9 @@ object StreamProxyServer {
 
             val effectiveBaseUrlStr = embeddedStreamUrl ?: finalUrl
             val baseUrl = try { URL(effectiveBaseUrlStr) } catch (_: Exception) { URL(targetUrl) }
-            val cleanHeaders = headers.filterKeys { !it.equals("X-Is-Hls", ignoreCase = true) }
+            val cleanHeaders = headers.filterKeys {
+                !it.equals("X-Is-Hls", ignoreCase = true) && !it.equals("X-Is-Segment", ignoreCase = true)
+            }
             val headersJson = if (cleanHeaders.isNotEmpty()) {
                 URLEncoder.encode(JSONObject(cleanHeaders as Map<*, *>).toString(), "UTF-8")
             } else ""
@@ -1988,6 +2063,7 @@ object StreamProxyServer {
             headerSb.append("HTTP/1.1 200 OK\r\n")
             appendCommonCorsHeaders(headerSb)
             headerSb.append("Content-Type: application/vnd.apple.mpegurl\r\n")
+            headerSb.append("Cache-Control: no-cache, no-store\r\n")
             headerSb.append("Content-Length: ${contentBytes.size}\r\n")
             headerSb.append("Connection: close\r\n\r\n")
 
@@ -2088,8 +2164,11 @@ object StreamProxyServer {
             }
 
             val upstreamAcceptRanges = resp.header("Accept-Ranges").orEmpty().lowercase(Locale.US)
-            val supportsRanges = code == 206 || upstreamAcceptRanges == "bytes" ||
-                (upstreamAcceptRanges != "none" && contentLength > 0L)
+            val upstreamIgnoredRange = !rangeHeader.isNullOrBlank() && code == 200
+            val supportsRanges = !upstreamIgnoredRange && (
+                code == 206 || upstreamAcceptRanges == "bytes" ||
+                    (upstreamAcceptRanges != "none" && contentLength > 0L)
+                )
 
             val headerSb = java.lang.StringBuilder()
             headerSb.append("HTTP/1.1 $code $statusMsg\r\n")
@@ -2172,6 +2251,9 @@ object StreamProxyServer {
         }
     }
 
+    private fun headerIgnoreCase(headers: Map<String, String>, name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
     private fun buildUpstreamRequest(
         currentUrl: String,
         headers: Map<String, String>,
@@ -2183,6 +2265,10 @@ object StreamProxyServer {
     ): Request {
         val urlObj = URL(currentUrl)
         val host = urlObj.host
+        val explicitReferer = headerIgnoreCase(headers, "Referer")?.trim()?.takeIf { it.isNotBlank() }
+        val explicitOrigin = headerIgnoreCase(headers, "Origin")?.trim()?.takeIf { it.isNotBlank() }
+        val explicitUa = headerIgnoreCase(headers, "User-Agent")?.trim()?.takeIf { it.isNotBlank() }
+        val explicitCookie = headerIgnoreCase(headers, "Cookie")?.trim()?.takeIf { it.isNotBlank() }
         val isAsCdn = host.contains("as-cdn") || currentUrl.contains("as-cdn") || host.contains("acdn.top") || currentUrl.contains("acdn.top") || host.contains("animesalt")
         val isRundownOrFlix = host.contains("rundowncdn") || currentUrl.contains("rundowncdn") || host.contains("flixcloud") || currentUrl.contains("flixcloud") || host.contains("atomic4cdn") || host.contains("vividcdn") || host.contains("fallencdn")
         val isMegaplayCdn = host.contains("eclipseharbor") || host.contains("nexabloom") || host.contains("megaplay") || host.contains("vidstream") || host.contains("stellarfrontier") || host.contains("silentforge") || host.contains("phantomharbor") || host.contains("shadowharbor") || host.contains("hiddenvertex") || host.contains("emeralddrift") || host.contains("shiora") || host.contains("akirax") || host.contains("imgnex") || host.contains("megap")
@@ -2196,7 +2282,7 @@ object StreamProxyServer {
         if (isNativeMb) {
             builder.header("User-Agent", "ExoPlayerLib/2.19.1")
         } else {
-            builder.header("User-Agent", headers["User-Agent"] ?: StreamSniffer.TARGET_UA)
+            builder.header("User-Agent", explicitUa ?: StreamSniffer.TARGET_UA)
             builder.header("Accept-Language", "en-US,en;q=0.9")
         }
         builder.header("Accept", "*/*")
@@ -2206,7 +2292,7 @@ object StreamProxyServer {
             overrideReferer
         } else when {
             isNativeMb -> null
-            !headers["Referer"].isNullOrBlank() -> headers["Referer"]
+            explicitReferer != null -> explicitReferer
             isWebMb -> "https://123moviesfree.club/"
             isAsCdn -> "https://$host/"
             isRundownOrFlix -> "https://flixcloud.cc/"
@@ -2216,7 +2302,7 @@ object StreamProxyServer {
         val effOrigin = if (useOverride) {
             if (isNativeMb) null else overrideOrigin
         } else when {
-            !headers["Origin"].isNullOrBlank() -> headers["Origin"]
+            explicitOrigin != null -> explicitOrigin
             isMovieBoxCdn -> null
             isAsCdn -> "https://$host"
             isRundownOrFlix -> "https://flixcloud.cc"
@@ -2227,11 +2313,16 @@ object StreamProxyServer {
         effReferer?.let { builder.header("Referer", it) }
         effOrigin?.let { builder.header("Origin", it) }
         if (!isMovieBoxCdn && !(useOverride && isWebMb)) {
-            headers["Cookie"]?.let { builder.header("Cookie", it) }
+            val cookieHeader = explicitCookie ?: runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(currentUrl)
+            }.getOrNull()
+            cookieHeader?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
         }
         headers.forEach { (k, v) ->
             val lk = k.lowercase(Locale.US)
-            if (lk != "referer" && lk != "origin" && lk != "cookie" && lk != "user-agent" && lk != "range" && lk != "x-is-hls") {
+            if (lk != "referer" && lk != "origin" && lk != "cookie" && lk != "user-agent" &&
+                lk != "range" && lk != "x-is-hls" && lk != "x-is-segment" && lk != "x-cs3-int" && lk != "x-cs3-stream"
+            ) {
                 if (!isMovieBoxCdn || (!lk.startsWith("sec-") && lk != "accept-language")) {
                     builder.header(k, v)
                 }
@@ -2249,13 +2340,27 @@ object StreamProxyServer {
         rangeHeader: String?,
         method: String
     ): Response {
-        val http = ZenkaiPlayerEngine.sharedOkHttpClient
-        val primaryResp = http.newCall(buildUpstreamRequest(targetUrl, headers, rangeHeader, method)).execute()
+        val cs3IntKey = headerIgnoreCase(headers, "X-Cs3-Int") ?: cs3InterceptorByUrl[targetUrl]
+        val cs3Interceptor = cs3IntKey?.let { cs3VideoInterceptors[it] }
+        val isCs3Stream = headerIgnoreCase(headers, "X-Cs3-Stream") == "1" || cs3Interceptor != null
+        val http = when {
+            cs3Interceptor != null -> permissiveProxyClient.newBuilder().addInterceptor(cs3Interceptor).build()
+            isCs3Stream -> permissiveProxyClient
+            else -> ZenkaiPlayerEngine.sharedOkHttpClient
+        }
+        val primaryResp = try {
+            http.newCall(buildUpstreamRequest(targetUrl, headers, rangeHeader, method)).execute()
+        } catch (sslOrNet: javax.net.ssl.SSLException) {
+            if (http === ZenkaiPlayerEngine.sharedOkHttpClient) {
+                permissiveProxyClient.newCall(buildUpstreamRequest(targetUrl, headers, rangeHeader, method)).execute()
+            } else throw sslOrNet
+        }
         val code = primaryResp.code
         val currentUrl = primaryResp.request.url.toString()
+        val refHeader = headerIgnoreCase(headers, "Referer").orEmpty()
 
         if ((code == 403 || code == 404 || code == 401 || code == 428 || code == 429 || code == 503) &&
-            (headers.containsKey("Referer") || headers.containsKey("Origin") ||
+            (isCs3Stream || refHeader.isNotBlank() || !headerIgnoreCase(headers, "Origin").isNullOrBlank() ||
              currentUrl.contains("hakunaymatata") || currentUrl.contains("aoneroom") ||
              currentUrl.contains("megaplay") || currentUrl.contains("vidnest") ||
              currentUrl.contains("tryembed") || currentUrl.contains("zoko") ||

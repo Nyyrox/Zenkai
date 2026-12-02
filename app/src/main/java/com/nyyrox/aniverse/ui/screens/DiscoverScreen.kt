@@ -47,8 +47,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -65,7 +67,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -97,7 +105,13 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.Anime
 import com.nyyrox.aniverse.data.DiscoverRepository
+import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.manga.MangaRepository
+import com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository
+import com.nyyrox.aniverse.data.movie.ExtensionCatalogItem
+import com.nyyrox.aniverse.data.movie.ExtensionFilterOption
+import com.nyyrox.aniverse.data.movie.ExtensionSearchSection
+import com.nyyrox.aniverse.data.movie.ExtensionSourceInfo
 import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.novel.NovelItem
@@ -125,10 +139,11 @@ enum class DiscoverTab(val label: String, val noun: String) {
     MOVIES("Movies", "Movies"),
     SERIES("Series", "Series"),
     MANGA("Manga", "Manga"),
-    NOVEL("Novel", "Novels")
+    NOVEL("Novel", "Novels"),
+    EXTENSIONS("Extensions", "Extensions")
 }
 
-private data class DiscoverFilters(
+internal data class DiscoverFilters(
     val genre: String? = null,
     val format: String? = null,   // label, mapped per tab (anime format / manga type)
     val status: String? = null,   // label, mapped per tab
@@ -139,9 +154,9 @@ private data class DiscoverFilters(
         get() = listOfNotNull(genre, format, status, year).size
 }
 
-private data class DiscoverManga(val id: String, val title: String, val poster: String?)
+internal data class DiscoverManga(val id: String, val title: String, val poster: String?)
 
-private data class DiscoverItem(
+internal data class DiscoverItem(
     val key: String,
     val title: String,
     val image: String?,
@@ -151,9 +166,9 @@ private data class DiscoverItem(
     val isNovel: Boolean = false
 )
 
-private data class DiscoverPage(val items: List<DiscoverItem>, val hasMore: Boolean)
+internal data class DiscoverPage(val items: List<DiscoverItem>, val hasMore: Boolean)
 
-private data class DiscoverState(
+internal data class DiscoverState(
     val items: List<DiscoverItem> = emptyList(),
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
@@ -162,11 +177,82 @@ private data class DiscoverState(
     val page: Int = 1
 )
 
+/**
+ * ViewModel-retained session state for [DiscoverScreen] so navigating to Detail and back
+ * restores the exact active tab (e.g. Extensions), selected extension, category/filter chips,
+ * search query, loaded items, and grid scroll offset instead of resetting back to Anime.
+ */
+class DiscoverSessionState {
+    internal val initializedState = mutableStateOf(false)
+    internal val lastShortcutKeyState = mutableStateOf("")
+    internal val tabState = mutableStateOf(DiscoverTab.ANIME)
+    internal val queryState = mutableStateOf("")
+    internal val filterMap = mutableStateMapOf<DiscoverTab, DiscoverFilters>()
+    internal val novelSourceState = mutableStateOf<NovelSource?>(null)
+
+    internal val selectedExtIdState = mutableStateOf<String?>(null)
+    internal val extSelectedCategoriesState = mutableStateOf<Set<String>>(emptySet())
+    internal val extAvailableFiltersState = mutableStateOf<List<ExtensionFilterOption>>(emptyList())
+    internal val selectedExtFilterState = mutableStateOf<ExtensionFilterOption?>(null)
+    internal val userPickedExtFilterIdState = mutableStateOf<String?>(null)
+    internal val loadedFiltersExtIdState = mutableStateOf<String?>(null)
+    internal val extGroupedSectionsState = mutableStateOf<List<ExtensionSearchSection>>(emptyList())
+    internal val extSingleItemsState = mutableStateOf<List<ExtensionCatalogItem>>(emptyList())
+    internal val extSingleSectionNameState = mutableStateOf<String?>(null)
+    internal val extLoadingState = mutableStateOf(false)
+    internal val extLoadingMoreState = mutableStateOf(false)
+    internal val extHasMoreState = mutableStateOf(false)
+    internal val extPageState = mutableIntStateOf(1)
+    internal val lastLoadedExtKeyState = mutableStateOf<Any?>(null)
+    internal val lastLoadedStandardKeyState = mutableStateOf<Any?>(null)
+    internal val lastStructureState = mutableStateOf<Any?>(null)
+
+    internal val stateState = mutableStateOf(DiscoverState())
+    internal val scrollIndexState = mutableIntStateOf(0)
+    internal val scrollOffsetState = mutableIntStateOf(0)
+
+    fun reset() {
+        initializedState.value = false
+        lastShortcutKeyState.value = ""
+        tabState.value = DiscoverTab.ANIME
+        queryState.value = ""
+        filterMap.clear()
+        novelSourceState.value = null
+        selectedExtIdState.value = null
+        extSelectedCategoriesState.value = emptySet()
+        extAvailableFiltersState.value = emptyList()
+        selectedExtFilterState.value = null
+        userPickedExtFilterIdState.value = null
+        loadedFiltersExtIdState.value = null
+        extGroupedSectionsState.value = emptyList()
+        extSingleItemsState.value = emptyList()
+        extSingleSectionNameState.value = null
+        extLoadingState.value = false
+        extLoadingMoreState.value = false
+        extHasMoreState.value = false
+        extPageState.intValue = 1
+        lastLoadedExtKeyState.value = null
+        lastLoadedStandardKeyState.value = null
+        lastStructureState.value = null
+        stateState.value = DiscoverState()
+        scrollIndexState.intValue = 0
+        scrollOffsetState.intValue = 0
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  Per-tab configuration
 // ─────────────────────────────────────────────────────────────────────────────
 
-private val DiscoverCrimson = Color(0xFFDC143C)
+private val DiscoverCrimson: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+private val DiscoverCrimsonBright: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
 
 private val DISCOVER_NOVEL_SOURCES = listOf(
     NovelSource.LNORI,
@@ -187,7 +273,7 @@ private fun genresFor(tab: DiscoverTab): List<String> = when (tab) {
     DiscoverTab.ANIME, DiscoverTab.MANGA -> ANIME_MANGA_GENRES
     DiscoverTab.MOVIES -> MovieRepository.MOVIE_GENRES.map { it.name }
     DiscoverTab.SERIES -> MovieRepository.TV_GENRES.map { it.name }
-    DiscoverTab.NOVEL -> emptyList()
+    DiscoverTab.NOVEL, DiscoverTab.EXTENSIONS -> emptyList()
 }
 
 /** label -> API value */
@@ -218,6 +304,7 @@ private fun sortsFor(tab: DiscoverTab): List<String> = when (tab) {
     DiscoverTab.MOVIES, DiscoverTab.SERIES -> listOf("Popularity", "Rating", "Newest")
     DiscoverTab.MANGA -> listOf("Popularity", "Trending", "Rating", "Newest")
     DiscoverTab.NOVEL -> listOf("Popularity", "Latest")
+    DiscoverTab.EXTENSIONS -> listOf("Popularity", "Rating", "Newest")
 }
 
 private fun hasYearFilter(tab: DiscoverTab) = tab != DiscoverTab.NOVEL
@@ -239,6 +326,7 @@ private fun searchHint(tab: DiscoverTab) = when (tab) {
     DiscoverTab.SERIES -> "Search series…"
     DiscoverTab.MANGA -> "Search manga, manhwa, manhua…"
     DiscoverTab.NOVEL -> "Search novels…"
+    DiscoverTab.EXTENSIONS -> "Search across installed extensions…"
 }
 
 private fun tabFromArg(arg: String) = when (arg.lowercase()) {
@@ -246,6 +334,7 @@ private fun tabFromArg(arg: String) = when (arg.lowercase()) {
     "tv", "series" -> DiscoverTab.SERIES
     "manga" -> DiscoverTab.MANGA
     "novel", "novels" -> DiscoverTab.NOVEL
+    "ext", "extension", "extensions" -> DiscoverTab.EXTENSIONS
     else -> DiscoverTab.ANIME
 }
 
@@ -363,6 +452,8 @@ private suspend fun discoverFetch(
             hasMore = list.isNotEmpty() && !latest
         )
     }
+
+    DiscoverTab.EXTENSIONS -> DiscoverPage(emptyList(), false)
 }
 
 private fun Anime.toDiscoverItem(): DiscoverItem {
@@ -445,56 +536,206 @@ private fun rememberDiscoverColors(p: HomePalette): DiscoverColors {
 fun DiscoverScreen(
     vm: MainViewModel,
     initialTab: String = "anime",
+    initialExtensionId: String? = null,
+    session: DiscoverSessionState = remember { DiscoverSessionState() },
     onBack: (() -> Unit)? = null,
     onAnimeClick: (Int) -> Unit,
     onMovieClick: ((Int, String, String?, String?) -> Unit)? = null,
     onMangaClick: ((String, String?, String?) -> Unit)? = null,
     onNovelClick: ((String, String?, String?) -> Unit)? = null,
+    onExtensionItemClick: ((ExtensionCatalogItem) -> Unit)? = null,
+    onOpenPlugins: (() -> Unit)? = null,
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 100.dp,
     handleStatusBar: Boolean = true
 ) {
+    val context = LocalContext.current
     val p = rememberHomePalette()
     val c = rememberDiscoverColors(p)
     val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
     val visibleTabs = remember(isAnimeOnly) {
-        if (isAnimeOnly) listOf(DiscoverTab.ANIME, DiscoverTab.MANGA, DiscoverTab.NOVEL)
+        if (isAnimeOnly) listOf(DiscoverTab.ANIME, DiscoverTab.MANGA, DiscoverTab.NOVEL, DiscoverTab.EXTENSIONS)
         else DiscoverTab.entries
     }
 
-    var tab by remember(initialTab, isAnimeOnly) {
-        val resolved = tabFromArg(initialTab)
-        mutableStateOf(if (isAnimeOnly && resolved !in visibleTabs) DiscoverTab.ANIME else resolved)
+    LaunchedEffect(Unit) {
+        ZenkaiPluginManager.init(context)
     }
+
+    val installedExtList by ZenkaiPluginManager.installedExtensions.collectAsState()
+    val builtinPluginStates by ZenkaiPluginManager.plugins.collectAsState()
+    val extensionSources = remember(installedExtList, isAnimeOnly) {
+        ExtensionBrowseRepository.getActiveExtensionSources(includeBuiltins = false)
+            .let { list ->
+                if (isAnimeOnly) {
+                    list.filter { src ->
+                        src.supportedCategories.any {
+                            it in setOf("Anime", "Manga", "Novels")
+                        }
+                    }
+                } else list
+            }
+    }
+
+    val shortcutKey = remember(initialTab, initialExtensionId) {
+        "${initialTab.lowercase()}|${initialExtensionId.orEmpty()}"
+    }
+    val isExplicitExtShortcut = initialExtensionId != null ||
+        initialTab.lowercase() in setOf("ext", "extension", "extensions")
+    if (!session.initializedState.value) {
+        val resolved = tabFromArg(initialTab)
+        session.tabState.value = if (isAnimeOnly && resolved !in visibleTabs) DiscoverTab.ANIME else resolved
+        session.selectedExtIdState.value = initialExtensionId
+        session.novelSourceState.value = vm.activeNovelSource
+        session.lastShortcutKeyState.value = shortcutKey
+        session.initializedState.value = true
+    } else if (isExplicitExtShortcut && shortcutKey != session.lastShortcutKeyState.value) {
+        session.tabState.value = DiscoverTab.EXTENSIONS
+        session.selectedExtIdState.value = initialExtensionId
+        session.extAvailableFiltersState.value = emptyList()
+        session.selectedExtFilterState.value = null
+        session.userPickedExtFilterIdState.value = null
+        session.loadedFiltersExtIdState.value = null
+        session.extSingleItemsState.value = emptyList()
+        session.extSingleSectionNameState.value = null
+        session.extGroupedSectionsState.value = emptyList()
+        session.lastLoadedExtKeyState.value = null
+        session.scrollIndexState.intValue = 0
+        session.scrollOffsetState.intValue = 0
+        session.lastShortcutKeyState.value = shortcutKey
+    }
+
+    var tab by session.tabState
     LaunchedEffect(isAnimeOnly) {
         if (isAnimeOnly && tab !in visibleTabs) {
             tab = DiscoverTab.ANIME
         }
     }
-    var query by remember { mutableStateOf("") }
-    val filterMap = remember { mutableStateMapOf<DiscoverTab, DiscoverFilters>() }
+    var query by session.queryState
+    val filterMap = session.filterMap
     val filters = filterMap[tab] ?: DiscoverFilters()
-    var novelSource by remember { mutableStateOf(vm.activeNovelSource) }
+    if (session.novelSourceState.value == null) {
+        session.novelSourceState.value = vm.activeNovelSource
+    }
+    val novelSource = session.novelSourceState.value ?: vm.activeNovelSource
 
-    var state by remember { mutableStateOf(DiscoverState()) }
+    // Extensions Tab State (backed by MainViewModel session so Detail -> Back preserves selection, filters & results)
+    var selectedExtId by session.selectedExtIdState
+    var extSelectedCategories by session.extSelectedCategoriesState
+    var extAvailableFilters by session.extAvailableFiltersState
+    var selectedExtFilter by session.selectedExtFilterState
+    var userPickedExtFilterId by session.userPickedExtFilterIdState
+    var loadedFiltersExtId by session.loadedFiltersExtIdState
+    var extGroupedSections by session.extGroupedSectionsState
+    var extSingleItems by session.extSingleItemsState
+    var extSingleSectionName by session.extSingleSectionNameState
+    var extLoading by session.extLoadingState
+    var extLoadingMore by session.extLoadingMoreState
+    var extHasMore by session.extHasMoreState
+    var extPage by session.extPageState
+
+    var state by session.stateState
     var reloadNonce by remember { mutableStateOf(0) }
     var showSheet by remember { mutableStateOf(false) }
     var moreJob by remember { mutableStateOf<Job?>(null) }
-    val lastStructure = remember { arrayOfNulls<Any>(1) }
 
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = session.scrollIndexState.intValue,
+        initialFirstVisibleItemScrollOffset = session.scrollOffsetState.intValue
+    )
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    androidx.compose.runtime.DisposableEffect(session, gridState) {
+        onDispose {
+            session.scrollIndexState.intValue = gridState.firstVisibleItemIndex
+            session.scrollOffsetState.intValue = gridState.firstVisibleItemScrollOffset
+        }
+    }
+
+    fun selectExtension(newExtId: String?) {
+        focusManager.clearFocus()
+        if (newExtId == selectedExtId && tab == DiscoverTab.EXTENSIONS) return
+        val newSrc = newExtId?.let { id -> extensionSources.firstOrNull { it.serverId == id } }
+        if (newSrc != null) {
+            val compat = extSelectedCategories.filter { it in newSrc.supportedCategories }.toSet()
+            if (compat != extSelectedCategories) extSelectedCategories = compat
+        }
+        extAvailableFilters = emptyList()
+        selectedExtFilter = null
+        userPickedExtFilterId = null
+        loadedFiltersExtId = null
+        extSingleItems = emptyList()
+        extSingleSectionName = null
+        if (newExtId == null) {
+            extGroupedSections = emptyList()
+        }
+        extHasMore = false
+        extPage = 1
+        extLoading = true
+        session.lastLoadedExtKeyState.value = null
+        session.scrollIndexState.intValue = 0
+        session.scrollOffsetState.intValue = 0
+        selectedExtId = newExtId
+        scope.launch { runCatching { gridState.scrollToItem(0) } }
+    }
+
+    fun toggleExtCategory(cat: String) {
+        focusManager.clearFocus()
+        val nextCats = when {
+            cat == "All" -> emptySet()
+            cat in extSelectedCategories -> extSelectedCategories - cat
+            else -> extSelectedCategories + cat
+        }
+        if (nextCats == extSelectedCategories) return
+        extSingleItems = emptyList()
+        extSingleSectionName = null
+        extGroupedSections = emptyList()
+        userPickedExtFilterId = null
+        extHasMore = false
+        extPage = 1
+        extLoading = true
+        session.lastLoadedExtKeyState.value = null
+        session.scrollIndexState.intValue = 0
+        session.scrollOffsetState.intValue = 0
+        extSelectedCategories = nextCats
+        scope.launch { runCatching { gridState.scrollToItem(0) } }
+    }
+
+    fun selectExtFilterChip(filt: ExtensionFilterOption) {
+        focusManager.clearFocus()
+        extSingleItems = emptyList()
+        extSingleSectionName = null
+        extHasMore = false
+        extPage = 1
+        extLoading = true
+        session.lastLoadedExtKeyState.value = null
+        session.scrollIndexState.intValue = 0
+        session.scrollOffsetState.intValue = 0
+        selectedExtFilter = filt
+        userPickedExtFilterId = filt.id
+        if (query.isNotBlank()) query = ""
+        scope.launch { runCatching { gridState.scrollToItem(0) } }
+    }
+
     // Initial load / reload whenever tab, filters, source or query changes.
     LaunchedEffect(tab, filters, novelSource, query, reloadNonce) {
+        if (tab == DiscoverTab.EXTENSIONS) return@LaunchedEffect
+        val stdKey = listOf(tab, filters, novelSource, query.trim(), reloadNonce)
+        if (session.lastLoadedStandardKeyState.value == stdKey &&
+            (state.items.isNotEmpty() || state.error == null)
+        ) {
+            return@LaunchedEffect
+        }
         moreJob?.cancel()
         val structure = listOf(tab, filters, novelSource, reloadNonce)
-        if (lastStructure[0] != structure) {
-            lastStructure[0] = structure
+        if (session.lastStructureState.value != structure) {
+            session.lastStructureState.value = structure
             state = DiscoverState(loading = true)
+            session.scrollIndexState.intValue = 0
+            session.scrollOffsetState.intValue = 0
             runCatching { gridState.scrollToItem(0) }
         } else {
             // Only the query changed: keep the old results on screen until new ones arrive.
@@ -504,6 +745,7 @@ fun DiscoverScreen(
             if (query.isNotBlank()) delay(380)
             val page = discoverFetch(vm, tab, query.trim(), filters, novelSource, 1, 0)
             state = DiscoverState(items = page.items, hasMore = page.hasMore && page.items.isNotEmpty(), page = 1)
+            session.lastLoadedStandardKeyState.value = stdKey
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -511,7 +753,159 @@ fun DiscoverScreen(
         }
     }
 
+    val cleanExtQuery = query.trim()
+    val extRequestKey = remember(
+        tab,
+        selectedExtId,
+        extSelectedCategories,
+        userPickedExtFilterId,
+        cleanExtQuery,
+        extensionSources,
+        reloadNonce
+    ) {
+        listOf(
+            tab,
+            selectedExtId,
+            extSelectedCategories,
+            userPickedExtFilterId,
+            cleanExtQuery,
+            extensionSources.map { it.serverId },
+            reloadNonce
+        )
+    }
+
+    // Single sequential effect for Extensions tab: loads the target extension's filters first,
+    // selects a matching filter, then runs browse/search — eliminating stale-filter races.
+    LaunchedEffect(extRequestKey) {
+        if (tab != DiscoverTab.EXTENSIONS) return@LaunchedEffect
+        val eid = selectedExtId
+        if (session.lastLoadedExtKeyState.value == extRequestKey &&
+            (eid == null || loadedFiltersExtId == eid)
+        ) {
+            extLoading = false
+            return@LaunchedEffect
+        }
+        extLoading = true
+        extLoadingMore = false
+        extPage = 1
+        extHasMore = false
+        try {
+            if (eid == null) {
+                extAvailableFilters = emptyList()
+                selectedExtFilter = null
+                loadedFiltersExtId = null
+                extSingleItems = emptyList()
+                extSingleSectionName = null
+                if (cleanExtQuery.isBlank()) {
+                    extGroupedSections = ExtensionBrowseRepository.browseOverviewAcrossExtensions(
+                        sources = extensionSources,
+                        categories = extSelectedCategories
+                    )
+                } else {
+                    delay(340)
+                    extGroupedSections = emptyList()
+                    ExtensionBrowseRepository.searchGroupedExtensionsFlow(
+                        query = cleanExtQuery,
+                        categories = extSelectedCategories,
+                        sources = extensionSources
+                    ).collect { partialSections ->
+                        extGroupedSections = partialSections
+                    }
+                }
+            } else {
+                val src = extensionSources.firstOrNull { it.serverId == eid }
+                if (src == null) {
+                    extAvailableFilters = emptyList()
+                    selectedExtFilter = null
+                    extSingleItems = emptyList()
+                } else {
+                    val loadedFilters = if (loadedFiltersExtId == eid && extAvailableFilters.isNotEmpty()) {
+                        extAvailableFilters
+                    } else {
+                        val f = ExtensionBrowseRepository.getExtensionFilters(eid)
+                        extAvailableFilters = f
+                        loadedFiltersExtId = eid
+                        f
+                    }
+                    val compatCats = extSelectedCategories.filter { it in src.supportedCategories }.toSet()
+                    if (compatCats != extSelectedCategories) {
+                        extSelectedCategories = compatCats
+                    }
+                    val pickedFilter = userPickedExtFilterId?.let { pid ->
+                        loadedFilters.firstOrNull { it.id == pid }
+                    }
+                    val preferred = pickedFilter ?: if (compatCats.isNotEmpty()) {
+                        loadedFilters.firstOrNull { f ->
+                            compatCats.any { cat ->
+                                val cLow = cat.removeSuffix("s").lowercase()
+                                f.name.lowercase().contains(cLow) ||
+                                    (cat == "Movies" && f.categoryType.equals("movie", true)) ||
+                                    (cat == "TV Series" && f.categoryType.equals("series", true)) ||
+                                    (cat == "Live TV" && f.categoryType.equals("tv", true)) ||
+                                    (cat == "Anime" && f.categoryType.equals("anime", true))
+                            }
+                        }
+                    } else null
+                    val effectiveFilter = preferred ?: loadedFilters.firstOrNull()
+                    selectedExtFilter = effectiveFilter
+
+                    if (cleanExtQuery.isNotBlank()) {
+                        delay(340)
+                        extSingleSectionName = "Results in ${src.name}"
+                        extSingleItems = ExtensionBrowseRepository.searchSingleExtension(src, cleanExtQuery, compatCats)
+                        extHasMore = false
+                    } else {
+                        val (sections, hasNext) = ExtensionBrowseRepository.browseExtension(
+                            serverId = eid,
+                            filter = effectiveFilter,
+                            page = 1,
+                            categories = compatCats
+                        )
+                        extSingleSectionName = sections.firstOrNull()?.name ?: effectiveFilter?.name ?: src.name
+                        extSingleItems = sections.flatMap { it.items }.distinctBy { it.url }
+                        extHasMore = hasNext && extSingleItems.isNotEmpty()
+                    }
+                }
+            }
+            session.lastLoadedExtKeyState.value = extRequestKey
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        } finally {
+            extLoading = false
+        }
+    }
+
     fun loadMore() {
+        if (tab == DiscoverTab.EXTENSIONS) {
+            val eid = selectedExtId ?: return
+            if (query.isBlank().not() || extLoading || extLoadingMore || !extHasMore) return
+            extLoadingMore = true
+            moreJob = scope.launch {
+                try {
+                    val next = extPage + 1
+                    val (sections, hasNext) = ExtensionBrowseRepository.browseExtension(
+                        serverId = eid,
+                        filter = selectedExtFilter,
+                        page = next,
+                        categories = extSelectedCategories
+                    )
+                    val fresh = sections.flatMap { it.items }
+                    val known = extSingleItems.map { it.url }.toHashSet()
+                    val filteredFresh = fresh.filter { it.url !in known }
+                    extSingleItems = extSingleItems + filteredFresh
+                    extPage = next
+                    extHasMore = hasNext && filteredFresh.isNotEmpty()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    extHasMore = false
+                } finally {
+                    extLoadingMore = false
+                }
+            }
+            return
+        }
         if (state.loading || state.loadingMore || !state.hasMore || state.items.isEmpty()) return
         val snapshot = state
         state = snapshot.copy(loadingMore = true)
@@ -541,7 +935,7 @@ fun DiscoverScreen(
         snapshotFlow {
             val info = gridState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            Triple(last >= info.totalItemsCount - 7, state.items.size, state.loadingMore)
+            Triple(last >= info.totalItemsCount - 7, state.items.size + extSingleItems.size, state.loadingMore || extLoadingMore)
         }.collect { (nearEnd, _, _) -> if (nearEnd) latestLoadMore() }
     }
 
@@ -549,7 +943,7 @@ fun DiscoverScreen(
         filterMap[tab] = newFilters
     }
 
-    val showFilterUi = tab != DiscoverTab.NOVEL
+    val showFilterUi = tab != DiscoverTab.NOVEL && tab != DiscoverTab.EXTENSIONS
     val profile = LocalZenkaiDeviceProfile.current
 
     Box(modifier = Modifier.fillMaxSize().background(p.pageBrush)) {
@@ -592,20 +986,29 @@ fun DiscoverScreen(
                 ) {
                     Icon(Icons.Default.Search, "Search", tint = c.text, modifier = Modifier.size(22.dp))
                 }
+                if (tab == DiscoverTab.EXTENSIONS && onOpenPlugins != null) {
+                    IconButton(
+                        onClick = onOpenPlugins,
+                        modifier = Modifier.size(44.dp).zenkaiFocus(CircleShape)
+                    ) {
+                        Icon(Icons.Default.Extension, "Manage Extensions", tint = DiscoverCrimsonBright, modifier = Modifier.size(22.dp))
+                    }
+                }
                 if (showFilterUi) {
-                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).zenkaiFocus(CircleShape).clickable { showSheet = true }) {
-                        Icon(
-                            Icons.Default.Tune, "Filters", tint = c.text,
-                            modifier = Modifier.align(Alignment.Center).size(22.dp)
-                        )
-                        if (filters.activeCount > 0) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 10.dp, end = 10.dp)
-                                    .size(8.dp)
-                                    .background(DiscoverCrimson, CircleShape)
-                            )
+                    IconButton(
+                        onClick = { showSheet = true },
+                        modifier = Modifier.size(44.dp).zenkaiFocus(CircleShape)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Tune, "Filters", tint = c.text, modifier = Modifier.size(22.dp))
+                            if (filters.activeCount > 0) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .background(DiscoverCrimsonBright, CircleShape)
+                                )
+                            }
                         }
                     }
                 }
@@ -628,7 +1031,10 @@ fun DiscoverScreen(
                         onClick = {
                             if (t != tab) {
                                 focusManager.clearFocus()
+                                session.scrollIndexState.intValue = 0
+                                session.scrollOffsetState.intValue = 0
                                 tab = t
+                                scope.launch { runCatching { gridState.scrollToItem(0) } }
                             }
                         }
                     )
@@ -656,146 +1062,390 @@ fun DiscoverScreen(
                         hint = searchHint(tab),
                         c = c,
                         focusRequester = focusRequester,
-                        onChange = { query = it },
+                        onChange = { nextQ ->
+                            val switchedBlankness = query.isBlank() != nextQ.isBlank()
+                            if (tab == DiscoverTab.EXTENSIONS && switchedBlankness) {
+                                extSingleItems = emptyList()
+                                extSingleSectionName = null
+                                extGroupedSections = emptyList()
+                                extLoading = true
+                            }
+                            query = nextQ
+                        },
                         onSearch = { focusManager.clearFocus() }
                     )
                 }
 
-                // Explore: genre chips (or source chips for novels)
-                item(key = "hdr_explore", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                if (tab == DiscoverTab.EXTENSIONS) {
+                    fun routeExtensionClick(extItem: ExtensionCatalogItem) {
+                        focusManager.clearFocus()
+                        session.scrollIndexState.intValue = gridState.firstVisibleItemIndex
+                        session.scrollOffsetState.intValue = gridState.firstVisibleItemScrollOffset
+                        when {
+                            extItem.type.equals("novel", ignoreCase = true) ->
+                                onNovelClick?.invoke(extItem.url, extItem.title, extItem.posterUrl)
+                            extItem.type.equals("manga", ignoreCase = true) ->
+                                onMangaClick?.invoke(extItem.url, extItem.title, extItem.posterUrl)
+                            else -> onExtensionItemClick?.invoke(extItem)
+                        }
+                    }
+
+                    item(key = "ext_selectors", span = { GridItemSpan(maxLineSpan) }) {
+                        val activeSource = remember(extensionSources, selectedExtId) {
+                            extensionSources.firstOrNull { it.serverId == selectedExtId }
+                        }
+                        val visibleExtensionSources = remember(extensionSources, extSelectedCategories, selectedExtId) {
+                            val cleanCats = extSelectedCategories.filter { it != "All" }.toSet()
+                            if (cleanCats.isEmpty()) extensionSources
+                            else extensionSources.filter { src ->
+                                src.serverId == selectedExtId ||
+                                    cleanCats.any { cat -> src.supportedCategories.any { it.equals(cat, ignoreCase = true) } }
+                            }
+                        }
+                        val catFilters = remember(extensionSources, activeSource) {
+                            ExtensionBrowseRepository.availableCategoryFilters(
+                                if (activeSource != null) listOf(activeSource) else extensionSources
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Extensions",
+                                    color = c.text,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (onOpenPlugins != null) {
+                                    Text(
+                                        text = "Manage",
+                                        color = DiscoverCrimsonBright,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onOpenPlugins)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "ext_all") {
+                                    ExtensionFilterChip(
+                                        label = "All",
+                                        selected = selectedExtId == null,
+                                        c = c,
+                                        onClick = { selectExtension(null) }
+                                    )
+                                }
+                                items(visibleExtensionSources, key = { it.serverId }) { src ->
+                                    ExtensionFilterChip(
+                                        label = src.name,
+                                        selected = selectedExtId == src.serverId,
+                                        c = c,
+                                        onClick = {
+                                            selectExtension(if (selectedExtId == src.serverId) null else src.serverId)
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (catFilters.size > 1) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(catFilters, key = { "cat_$it" }) { cat ->
+                                        val isSelected = if (cat == "All") extSelectedCategories.isEmpty() else cat in extSelectedCategories
+                                        ExtensionFilterChip(
+                                            label = cat,
+                                            selected = isSelected,
+                                            c = c,
+                                            onClick = { toggleExtCategory(cat) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedExtId != null && extAvailableFilters.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(extAvailableFilters, key = { it.id }) { filt ->
+                                        ExtensionFilterChip(
+                                            label = filt.name,
+                                            selected = selectedExtFilter?.id == filt.id && query.isBlank(),
+                                            c = c,
+                                            onClick = { selectExtFilterChip(filt) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val isExtSyncPending = extLoading || session.lastLoadedExtKeyState.value != extRequestKey
+                    if (selectedExtId == null) {
+                        when {
+                            isExtSyncPending && extGroupedSections.isEmpty() -> {
+                                items(6, key = { "ext_sk_$it" }) { DiscoverSkeleton(c) }
+                            }
+                            extGroupedSections.isNotEmpty() -> {
+                                items(
+                                    items = extGroupedSections,
+                                    key = { "grp_${it.source.serverId}" },
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) { section ->
+                                    ExtensionGroupedCarouselRow(
+                                        section = section,
+                                        c = c,
+                                        onOpenAll = { selectExtension(section.source.serverId) },
+                                        onItemClick = { item -> routeExtensionClick(item) }
+                                    )
+                                }
+                            }
+                            else -> {
+                                item(key = "ext_empty_grp", span = { GridItemSpan(maxLineSpan) }) {
+                                    val noneInstalled = extensionSources.isEmpty()
+                                    DiscoverMessage(
+                                        title = if (noneInstalled) "No extensions installed"
+                                        else if (query.isNotBlank()) "No extension results"
+                                        else "Nothing loaded yet",
+                                        body = if (noneInstalled) {
+                                            "Install .cs3, Stremio, Live TV, Torrent, Manga, or Novel extensions from Manage Extensions to search & browse directly via your extensions."
+                                        } else if (query.isNotBlank()) {
+                                            "Try another title or adjust the category filters above."
+                                        } else {
+                                            "Pick a specific extension chip above or switch category filters to browse."
+                                        },
+                                        actionLabel = if (noneInstalled && onOpenPlugins != null) "Manage Extensions" else null,
+                                        c = c,
+                                        onAction = { onOpenPlugins?.invoke() }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val activeExtSrc = extensionSources.firstOrNull { it.serverId == selectedExtId }
+                        item(key = "ext_single_hdr", span = { GridItemSpan(maxLineSpan) }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = extSingleSectionName ?: activeExtSrc?.name ?: "Extension",
+                                    color = c.text,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "All extensions",
+                                    color = DiscoverCrimsonBright,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectExtension(null) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        when {
+                            isExtSyncPending && extSingleItems.isEmpty() -> {
+                                items(12, key = { "ext_gsk_$it" }) { DiscoverSkeleton(c) }
+                            }
+                            extSingleItems.isNotEmpty() -> {
+                                items(
+                                    items = extSingleItems,
+                                    key = { "exti_${it.serverId}_${it.url}" }
+                                ) { extItem ->
+                                    val dItem = remember(extItem) {
+                                        DiscoverItem(
+                                            key = "exti_${extItem.serverId}_${extItem.url}",
+                                            title = extItem.title,
+                                            image = extItem.posterUrl.takeIf { it.isNotBlank() },
+                                            subtitle = listOfNotNull(
+                                                extItem.year?.toString(),
+                                                extItem.subtitleTag.takeIf { it.isNotBlank() },
+                                                extItem.qualityTag.takeIf { it.isNotBlank() }
+                                            ).joinToString(" · ").ifBlank { extItem.pluginName },
+                                            score = extItem.scoreText,
+                                            payload = extItem
+                                        )
+                                    }
+                                    DiscoverPoster(
+                                        item = dItem,
+                                        c = c,
+                                        onClick = { routeExtensionClick(extItem) }
+                                    )
+                                }
+                                if (extLoadingMore) {
+                                    items(3, key = { "ext_more_sk_$it" }) { DiscoverSkeleton(c) }
+                                }
+                            }
+                            else -> {
+                                item(key = "ext_empty_single", span = { GridItemSpan(maxLineSpan) }) {
+                                    DiscoverMessage(
+                                        title = "Nothing found in ${activeExtSrc?.name ?: "extension"}",
+                                        body = if (query.isBlank() && activeExtSrc?.supportsMainPageBrowse == false) {
+                                            "${activeExtSrc.name} supports direct search — type a title above to search it."
+                                        } else {
+                                            "Try another filter chip or search query."
+                                        },
+                                        actionLabel = "Back to all extensions",
+                                        c = c,
+                                        onAction = { selectExtension(null) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Explore: genre chips (or source chips for novels)
+                    item(key = "hdr_explore", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (showFilterUi) "Explore" else "Sources",
+                                    color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (showFilterUi) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { showSheet = true }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Tune, null, tint = c.sub, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Filters", color = c.sub, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        if (filters.activeCount > 0) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(Modifier.size(6.dp).background(DiscoverCrimson, CircleShape))
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showFilterUi) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(genresFor(tab), key = { it }) { g ->
+                                        DiscoverChip(
+                                            label = g,
+                                            selected = filters.genre == g,
+                                            c = c,
+                                            onClick = {
+                                                setFilters(filters.copy(genre = if (filters.genre == g) null else g))
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(DISCOVER_NOVEL_SOURCES, key = { it.id }) { src ->
+                                        DiscoverChip(
+                                            label = src.displayName,
+                                            selected = novelSource == src,
+                                            c = c,
+                                            onClick = {
+                                                if (novelSource != src) {
+                                                    vm.setNovelSource(src)
+                                                    session.novelSourceState.value = src
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Section title + sort
+                    item(key = "hdr_section", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = if (showFilterUi) "Explore" else "Sources",
+                                text = if (query.isNotBlank()) "Results" else sectionTitle(filters.sort, tab),
                                 color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (showFilterUi) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { showSheet = true }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Tune, null, tint = c.sub, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Filters", color = c.sub, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    if (filters.activeCount > 0) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(Modifier.size(6.dp).background(DiscoverCrimson, CircleShape))
-                                    }
-                                }
+                            if (query.isBlank()) {
+                                DiscoverSortMenu(
+                                    current = filters.sort,
+                                    options = sortsFor(tab),
+                                    c = c,
+                                    onSelect = { setFilters(filters.copy(sort = it)) }
+                                )
                             }
                         }
+                    }
 
-                        if (showFilterUi) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(genresFor(tab), key = { it }) { g ->
-                                    DiscoverChip(
-                                        label = g,
-                                        selected = filters.genre == g,
-                                        c = c,
-                                        onClick = {
-                                            setFilters(filters.copy(genre = if (filters.genre == g) null else g))
+                    val showSkeleton = state.loading && state.items.isEmpty()
+                    when {
+                        showSkeleton -> {
+                            items(12, key = { "sk_$it" }) { DiscoverSkeleton(c) }
+                        }
+
+                        state.items.isNotEmpty() -> {
+                            items(state.items, key = { it.key }) { item ->
+                                DiscoverPoster(
+                                    item = item,
+                                    c = c,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        session.scrollIndexState.intValue = gridState.firstVisibleItemIndex
+                                        session.scrollOffsetState.intValue = gridState.firstVisibleItemScrollOffset
+                                        when (val payload = item.payload) {
+                                            is Anime -> onAnimeClick(payload.id)
+                                            is MovieItem -> onMovieClick?.invoke(
+                                                payload.id, payload.type, payload.title,
+                                                payload.posterUrl ?: payload.backdropUrl
+                                            )
+                                            is DiscoverManga -> onMangaClick?.invoke(payload.id, payload.title, payload.poster)
+                                            is NovelItem -> onNovelClick?.invoke(payload.slug, payload.title, payload.cover)
+                                            is ExtensionCatalogItem -> onExtensionItemClick?.invoke(payload)
                                         }
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(DISCOVER_NOVEL_SOURCES, key = { it.id }) { src ->
-                                    DiscoverChip(
-                                        label = src.displayName,
-                                        selected = novelSource == src,
-                                        c = c,
-                                        onClick = {
-                                            if (novelSource != src) {
-                                                vm.setNovelSource(src)
-                                                novelSource = src
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section title + sort
-                item(key = "hdr_section", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (query.isNotBlank()) "Results" else sectionTitle(filters.sort, tab),
-                            color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (query.isBlank()) {
-                            DiscoverSortMenu(
-                                current = filters.sort,
-                                options = sortsFor(tab),
-                                c = c,
-                                onSelect = { setFilters(filters.copy(sort = it)) }
-                            )
-                        }
-                    }
-                }
-
-                val showSkeleton = state.loading && state.items.isEmpty()
-                when {
-                    showSkeleton -> {
-                        items(12, key = { "sk_$it" }) { DiscoverSkeleton(c) }
-                    }
-
-                    state.items.isNotEmpty() -> {
-                        items(state.items, key = { it.key }) { item ->
-                            DiscoverPoster(
-                                item = item,
-                                c = c,
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    when (val payload = item.payload) {
-                                        is Anime -> onAnimeClick(payload.id)
-                                        is MovieItem -> onMovieClick?.invoke(
-                                            payload.id, payload.type, payload.title,
-                                            payload.posterUrl ?: payload.backdropUrl
-                                        )
-                                        is DiscoverManga -> onMangaClick?.invoke(payload.id, payload.title, payload.poster)
-                                        is NovelItem -> onNovelClick?.invoke(payload.slug, payload.title, payload.cover)
                                     }
+                                )
+                            }
+                            if (state.loadingMore) {
+                                items(3, key = { "more_sk_$it" }) {
+                                    DiscoverSkeleton(c)
                                 }
-                            )
-                        }
-                        if (state.loadingMore) {
-                            items(3, key = { "more_sk_$it" }) {
-                                DiscoverSkeleton(c)
                             }
                         }
-                    }
 
-                    else -> {
-                        item(key = "state_msg", span = { GridItemSpan(maxLineSpan) }) {
-                            val isError = state.error != null
-                            DiscoverMessage(
-                                title = if (isError) "Something went wrong" else "Nothing found",
-                                body = state.error ?: "Try a different search or adjust your filters.",
-                                actionLabel = when {
-                                    isError -> "Try again"
-                                    filters.activeCount > 0 -> "Clear filters"
-                                    else -> null
-                                },
-                                c = c,
-                                onAction = {
-                                    if (isError) reloadNonce++ else setFilters(DiscoverFilters(sort = filters.sort))
-                                }
-                            )
+                        else -> {
+                            item(key = "state_msg", span = { GridItemSpan(maxLineSpan) }) {
+                                val isError = state.error != null
+                                DiscoverMessage(
+                                    title = if (isError) "Something went wrong" else "Nothing found",
+                                    body = state.error ?: "Try a different search or adjust your filters.",
+                                    actionLabel = when {
+                                        isError -> "Try again"
+                                        filters.activeCount > 0 -> "Clear filters"
+                                        else -> null
+                                    },
+                                    c = c,
+                                    onAction = {
+                                        if (isError) reloadNonce++ else setFilters(DiscoverFilters(sort = filters.sort))
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -835,8 +1485,10 @@ fun DiscoverScreen(
 
 @Composable
 private fun DiscoverTabPill(label: String, selected: Boolean, c: DiscoverColors, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) DiscoverCrimson else Color.Transparent, label = "tabBg")
-    val fg by animateColorAsState(if (selected) Color.White else c.sub, label = "tabFg")
+    val activeAccent = DiscoverCrimson
+    val onActiveAccent = com.nyyrox.aniverse.ui.components.contrastOnAccent(activeAccent)
+    val bg by animateColorAsState(if (selected) activeAccent else Color.Transparent, label = "tabBg")
+    val fg by animateColorAsState(if (selected) onActiveAccent else c.sub, label = "tabFg")
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
@@ -1093,28 +1745,39 @@ private fun DiscoverMessage(
     c: DiscoverColors,
     onAction: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp, horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(title, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(6.dp))
-        Text(body, color = c.sub, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
-        if (actionLabel != null) {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = actionLabel,
-                color = c.text,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                textDecoration = TextDecoration.Underline,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
+    val combined = remember(title, body) { "$title $body".lowercase() }
+    val networkExpr = com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression(combined)
+    val isGenericError = combined.contains("404") ||
+        combined.contains("failed") ||
+        combined.contains("error") ||
+        combined.contains("could not") ||
+        combined.contains("unable") ||
+        combined.contains("timed out")
+    val expression = when {
+        networkExpr == com.nyyrox.aniverse.ui.components.ZenkaExpression.NO_INTERNET ->
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.NO_INTERNET
+        isGenericError ->
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.ERROR_404
+        else ->
+            com.nyyrox.aniverse.ui.components.ZenkaExpression.EMPTY_NOT_FOUND
     }
+    val badge = when (expression) {
+        com.nyyrox.aniverse.ui.components.ZenkaExpression.NO_INTERNET -> "OFFLINE"
+        com.nyyrox.aniverse.ui.components.ZenkaExpression.ERROR_404 -> "404 • ERROR"
+        else -> "NOT FOUND"
+    }
+    com.nyyrox.aniverse.ui.components.ZenkaStateView(
+        expression = expression,
+        title = title,
+        subtitle = body,
+        accentColor = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand,
+        badgeLabel = badge,
+        primaryActionLabel = actionLabel,
+        primaryActionIcon = null,
+        onPrimaryAction = onAction,
+        compact = true,
+        modifier = Modifier.padding(vertical = 20.dp)
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1183,16 +1846,18 @@ private fun DiscoverFilterSheet(
             ) {
                 Text("Reset", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
+            val applyAccent = DiscoverCrimson
+            val applyInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(applyAccent)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(52.dp)
                     .clip(shape)
-                    .background(DiscoverCrimson)
+                    .background(applyAccent)
                     .clickable { onApply(draft) },
                 contentAlignment = Alignment.Center
             ) {
-                Text("Apply", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Apply", color = applyInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -1325,6 +1990,154 @@ private fun DiscoverSelectField(
                             searchQuery = ""
                             onSelect(opt)
                         }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionFilterChip(
+    label: String,
+    selected: Boolean,
+    c: DiscoverColors,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val chipAccent = DiscoverCrimson
+    val chipOnAccent = com.nyyrox.aniverse.ui.components.contrastOnAccent(chipAccent)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) chipAccent else c.fill)
+            .zenkaiFocus(shape = shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) chipOnAccent else c.sub,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ExtensionGroupedCarouselRow(
+    section: ExtensionSearchSection,
+    c: DiscoverColors,
+    onOpenAll: () -> Unit,
+    onItemClick: (ExtensionCatalogItem) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenAll),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = section.source.name,
+                    color = c.text,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = section.source.kindLabel,
+                    color = c.muted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            IconButton(onClick = onOpenAll, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Open ${section.source.name}",
+                    tint = c.sub,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(section.items, key = { "${it.serverId}_${it.url}" }) { item ->
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .clip(shape)
+                        .zenkaiFocus(shape = shape)
+                        .clickable { onItemClick(item) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(shape)
+                            .background(c.fill)
+                    ) {
+                        if (item.posterUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = item.posterUrl,
+                                contentDescription = item.title,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = item.title.take(1).uppercase(),
+                                    color = c.muted,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (item.subtitleTag.isNotBlank() || item.qualityTag.isNotBlank()) {
+                            val badge = item.subtitleTag.ifBlank { item.qualityTag }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.74f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = badge,
+                                    color = Color.White,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = item.title,
+                        color = c.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        lineHeight = 15.sp,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

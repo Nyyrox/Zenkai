@@ -159,7 +159,13 @@ data class MovieStream(
     val downloadUrl: String,
     val downloadFileName: String? = null,
     val headers: Map<String, String> = emptyMap(),
-    val isSeekable: Boolean = true
+    val isSeekable: Boolean = true,
+    val useProxy: Boolean = false,
+    val drmScheme: String? = null,
+    val drmKeyId: String? = null,
+    val drmKey: String? = null,
+    val drmLicenseUrl: String? = null,
+    val drmHeaders: Map<String, String> = emptyMap()
 )
 
 data class MovieSubtitle(
@@ -183,6 +189,8 @@ data class MovieStreamResult(
     val streams: List<MovieStream> = emptyList(),
     val subtitles: List<MovieSubtitle> = emptyList(),
     val headers: Map<String, String> = emptyMap(),
+    val externalTorrentUris: List<String> = emptyList(),
+    val isLive: Boolean = false,
     val error: String? = null
 )
 

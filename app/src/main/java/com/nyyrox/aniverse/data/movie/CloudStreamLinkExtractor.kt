@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -30,7 +31,7 @@ internal data class ExtractedVideoLink(
     val resolutionNum: Int,
     val format: String = "mp4",
     val headers: Map<String, String> = emptyMap(),
-    val isSeekable: Boolean = false,
+    val isSeekable: Boolean = true,
     val responseMs: Long = Long.MAX_VALUE,
     val sizeBytes: Long? = null,
     val sizeLabel: String? = null,
@@ -49,6 +50,15 @@ internal object CloudStreamLinkExtractor {
         "https://cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils@main/urls.json"
     private const val URLS_CONFIG_ENDPOINT =
         "https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json"
+    private const val PHISHER_JSDELIVR_URLS_ENDPOINT =
+        "https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json"
+    private const val PHISHER_URLS_CONFIG_ENDPOINT =
+        "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/domains.json"
+
+    private val KNOWN_DOMAIN_KEYS = setOf(
+        "uhdmovies", "moviesdrive", "hdhub4u", "bollyflix", "vegamovies",
+        "rogmovies", "hubcloud", "gdflix", "4khdhub", "moviesmod", "dudefilms"
+    )
 
     internal fun urlsConfigEndpoints(): List<String> {
         val workerBase = com.nyyrox.aniverse.data.config.DynamicConfigManager
@@ -58,7 +68,9 @@ internal object CloudStreamLinkExtractor {
         return listOfNotNull(
             workerBase.takeIf { it.startsWith("http") }?.let { "$it/api/config/urls.json" },
             JSDELIVR_URLS_CONFIG_ENDPOINT,
-            URLS_CONFIG_ENDPOINT
+            URLS_CONFIG_ENDPOINT,
+            PHISHER_JSDELIVR_URLS_ENDPOINT,
+            PHISHER_URLS_CONFIG_ENDPOINT
         ).distinct()
     }
     private const val CHROME_UA =
@@ -131,17 +143,70 @@ internal object CloudStreamLinkExtractor {
         if (resolved.startsWith("http")) resolved else fallback.trimEnd('/')
     }
 
+    internal fun parseNormalizedDomainMap(rawJson: String): JSONObject? {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val normalized = JSONObject()
+        fun ingestObject(node: JSONObject?) {
+            if (node == null) return
+            val keys = node.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val rawVal = node.opt(rawKey) as? String ?: continue
+                val cleanUrl = rawVal.trim().trimEnd('/')
+                val lowerKey = rawKey.lowercase().trim()
+                if (cleanUrl.startsWith("http", ignoreCase = true) && !cleanUrl.contains("google.com")) {
+                    if (!normalized.has(lowerKey)) {
+                        normalized.put(lowerKey, cleanUrl)
+                    }
+                }
+            }
+        }
+        ingestObject(obj.optJSONObject("urls"))
+        ingestObject(obj.optJSONObject("domains"))
+        ingestObject(obj)
+        val hasKnownKey = KNOWN_DOMAIN_KEYS.any { normalized.has(it) }
+        return if (normalized.length() >= 3 || hasKnownKey) normalized else null
+    }
+
     internal suspend fun fetchUrlsConfigJson(): JSONObject? = withContext(Dispatchers.IO) {
-        for (endpoint in urlsConfigEndpoints()) {
-            val parsed = runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(4500L) {
-                    val raw = httpGet(endpoint)
-                    if (!raw.isNullOrBlank()) JSONObject(raw) else null
+        val merged = JSONObject()
+        fun mergeIntoMerged(src: JSONObject?) {
+            if (src == null) return
+            val keys = src.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = src.optString(k).trim().trimEnd('/')
+                if (v.startsWith("http", ignoreCase = true) && !merged.has(k)) {
+                    merged.put(k, v)
+                }
+            }
+        }
+        val workerEndpoint = urlsConfigEndpoints().firstOrNull { !it.contains("jsdelivr") && !it.contains("githubusercontent") }
+        if (!workerEndpoint.isNullOrBlank()) {
+            val workerParsed = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                    httpGet(workerEndpoint)?.let { parseNormalizedDomainMap(it) }
                 }
             }.getOrNull()
-            if (parsed != null && parsed.length() > 0) return@withContext parsed
+            mergeIntoMerged(workerParsed)
         }
-        null
+        val csxParsed = listOf(JSDELIVR_URLS_CONFIG_ENDPOINT, URLS_CONFIG_ENDPOINT).firstNotNullOfOrNull { ep ->
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                    httpGet(ep)?.let { parseNormalizedDomainMap(it) }
+                }
+            }.getOrNull()
+        }
+        mergeIntoMerged(csxParsed)
+        val phisherParsed = listOf(PHISHER_JSDELIVR_URLS_ENDPOINT, PHISHER_URLS_CONFIG_ENDPOINT).firstNotNullOfOrNull { ep ->
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                    httpGet(ep)?.let { parseNormalizedDomainMap(it) }
+                }
+            }.getOrNull()
+        }
+        mergeIntoMerged(phisherParsed)
+        if (merged.length() > 0) merged else null
     }
 
     private suspend fun Call.awaitResponse(): Response? = suspendCancellableCoroutine { cont ->
@@ -377,7 +442,7 @@ internal object CloudStreamLinkExtractor {
             lower.contains("myvidplay.") || lower.contains("gdmirrorbot.") ||
             lower.contains("techinmind.") || lower.contains("wootly.") ||
             lower.contains("videostr.") || lower.contains("streameeeeee.") ||
-            lower.contains("streamtape.") || lower.contains("gofile.") ||
+            lower.contains("streamtape.") || (lower.contains("gofile.") && !lower.contains("/download/")) ||
             lower.contains("hubcdn.") || lower.contains("instadl.") ||
             lower.contains("fuckingfast.") || lower.contains("dflinks.") ||
             (lower.contains("pixeldra") && !lower.contains("/api/file/")) ||
@@ -386,6 +451,25 @@ internal object CloudStreamLinkExtractor {
             lower.contains("sbspeed.") || lower.contains("sbfast.") ||
             lower.contains("krakenfiles.") || lower.contains("dailymotion.") ||
             lower.contains("dai.ly") || lower.contains("megaup.") ||
+            lower.contains("hydrax.") || lower.contains("abyss.") ||
+            lower.contains("abysscdn.") || lower.contains("iamcdn.") ||
+            lower.contains("playhydrax.") || lower.contains("neocdn.") ||
+            lower.contains("neocloud.") || lower.contains("vidsrc.") ||
+            lower.contains("cloudnestra.") || lower.contains("filelions.") ||
+            lower.contains("swhoi.") || lower.contains("embedwish.") ||
+            lower.contains("vidstack.") || lower.contains("p2pstream.") ||
+            lower.contains("donghuaplanet.") || lower.contains("donghuaword.") ||
+            lower.contains("donghuaworld.") || lower.contains("rumble.") ||
+            lower.contains("bysedikamoum.") || lower.contains("f75s.") ||
+            lower.contains("byse.") || lower.contains("vidara.") ||
+            lower.contains("goodstream.") || lower.contains("uqload.") ||
+            lower.contains("upstream.") || lower.contains("sendvid.") ||
+            lower.contains("ok.ru") || lower.contains("odnoklassniki.") ||
+            lower.contains("sibnet.") || lower.contains("rpmshare.") ||
+            lower.contains("streamp2p.") || lower.contains("upns.") ||
+            lower.contains("vidguard.") || lower.contains("listeamed.") ||
+            lower.contains("vembed.") || lower.contains("megacloud.") ||
+            lower.contains("rabbitstream.") || lower.contains("dokicloud.") ||
             lower.contains("greenmount") || lower.contains("greenmotors") ||
             lower.contains("techyboy") || lower.contains("cryptoinsights") ||
             lower.contains("gadgetsweb") || lower.contains("gadgetweb")
@@ -398,7 +482,8 @@ internal object CloudStreamLinkExtractor {
         depth: Int = 0,
         resolutionHint: Int? = null,
         sizeHint: Pair<Long, String>? = null,
-        specHint: String = ""
+        specHint: String = "",
+        extractorHint: String? = null
     ): List<ExtractedVideoLink> {
         val url = unwrapRedirectWrapperUrl(rawUrl)
         if (!url.startsWith("http") || depth > 4) return emptyList()
@@ -515,10 +600,36 @@ internal object CloudStreamLinkExtractor {
                 lower.contains("streamwish.") || lower.contains("wishfast.") || lower.contains("awish.") ||
                 lower.contains("sfastwish.") || lower.contains("flaswish.") || lower.contains("strwish.") ||
                 lower.contains("obeywish.") || lower.contains("cdnwish.") || lower.contains("playerwish.") ||
+                lower.contains("swhoi.") || lower.contains("embedwish.") ||
                 lower.contains("emturbovid.") || lower.contains("lulustream.") || lower.contains("luluvdo.") ||
                 lower.contains("luluvid.") || lower.contains("filesim.") || lower.contains("files.im") ||
-                lower.contains("vidmoly.") ->
-                extractVidHidePacked(sourceName, url, resolutionHint, specHint)
+                lower.contains("vidmoly.") || lower.contains("filelions.") ||
+                lower.contains("upstream.") || lower.contains("vtbe.") ||
+                lower.contains("goodstream.") || lower.contains("bysedikamoum.") || lower.contains("f75s.") ||
+                lower.contains("sendvid.") || lower.contains("uqload.") ||
+                lower.contains("byse.") || lower.contains("vidara.") ||
+                lower.contains("vidguard.") || lower.contains("listeamed.") ||
+                lower.contains("vembed.") ->
+                extractVidHidePacked(sourceName, url, resolutionHint, specHint, referer)
+            lower.contains("vidstack.") || lower.contains("p2pstream.") ||
+                lower.contains("rpmshare.") || lower.contains("streamp2p.") || lower.contains("upns.") ->
+                extractVidStack(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("rumble.") || lower.contains("donghuaplanet.") || lower.contains("donghuaworld.") ->
+                extractRumbleLike(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("hydrax.") || lower.contains("abyss.") ||
+                lower.contains("abysscdn.") || lower.contains("iamcdn.") ||
+                lower.contains("playhydrax.") ->
+                extractHydraXOrAbyss(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("neocdn.") || lower.contains("neocloud.") ->
+                extractNeoCdn(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("vidsrc.") || lower.contains("cloudnestra.") ->
+                extractVidSrc(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("ok.ru") || lower.contains("odnoklassniki.") ->
+                extractOkRu(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("sibnet.") ->
+                extractSibNet(sourceName, url, referer, resolutionHint, specHint)
+            lower.contains("megacloud.") || lower.contains("rabbitstream.") || lower.contains("dokicloud.") ->
+                extractVidHidePacked(sourceName, url, resolutionHint, specHint, referer)
             lower.contains("mixdrop.") || lower.contains("mxdrop.") || lower.contains("mdy48tn97.") ->
                 extractMixDrop(sourceName, url, resolutionHint, sizeHint, specHint)
             lower.contains("voe.") ->
@@ -548,9 +659,33 @@ internal object CloudStreamLinkExtractor {
             lower.contains("videostr.") || lower.contains("streameeeeee.") ->
                 extractVideostr(sourceName, url, referer, resolutionHint, sizeHint, specHint)
             lower.contains("streamtape.") -> extractStreamTape(sourceName, url, resolutionHint, sizeHint, specHint)
-            lower.contains("gofile.") -> extractGoFile(sourceName, url, resolutionHint ?: 1080, specHint = specHint)
+            lower.contains("gofile.") && !lower.contains("/download/") -> extractGoFile(sourceName, url, resolutionHint ?: 1080, specHint = specHint)
             lower.contains("hubcdn.") -> extractHubCdn(sourceName, url, resolutionHint, sizeHint, specHint)
             lower.contains("instadl.") -> extractInstantDlRedirect(sourceName, url, referer, "", resolutionHint, sizeHint, specHint)
+            lower.contains("drivebot.") -> {
+                val direct = extractWorkerBotDirectUrl(url, referer)
+                if (!direct.isNullOrBlank() && !isArchiveOrJunk(direct)) {
+                    val q = parseResolutionOrNull(direct)
+                        ?: resolutionHint
+                        ?: inferResolutionFromSize(sizeHint?.first)
+                        ?: 1080
+                    listOf(
+                        ExtractedVideoLink(
+                            source = sourceName,
+                            label = "$sourceName · ${formatQualityLabel(q)} (WorkerBot)",
+                            url = encodeSpaces(direct),
+                            qualityLabel = formatQualityLabel(q),
+                            resolutionNum = q,
+                            format = inferFormat(direct),
+                            headers = mapOf("User-Agent" to CHROME_UA),
+                            isSeekable = true,
+                            sizeBytes = sizeHint?.first,
+                            sizeLabel = sizeHint?.second,
+                            specTag = specHint
+                        )
+                    )
+                } else emptyList()
+            }
             lower.contains("fuckingfast.") -> extractBuzzServer(sourceName, url, resolutionHint, sizeHint, specHint)
             lower.contains("dflinks.") -> extractDudeFilmsLinks(sourceName, url, referer, resolutionHint, sizeHint, specHint)
             lower.contains("workers.dev") && !lower.contains("?id=") -> {
@@ -583,6 +718,38 @@ internal object CloudStreamLinkExtractor {
                     extractAny(sourceName, unmasked, url, depth + 1, resolutionHint, sizeHint, specHint)
                 } else emptyList()
             }
+            else -> dispatchByExtractorHint(extractorHint, sourceName, url, referer, resolutionHint, sizeHint, specHint)
+        }
+    }
+
+    private suspend fun dispatchByExtractorHint(
+        extractorHint: String?,
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        sizeHint: Pair<Long, String>?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val h = extractorHint?.trim()?.lowercase().orEmpty()
+        if (h.isBlank()) return emptyList()
+        return when {
+            h.contains("vidstack") || h.contains("p2pstream") ->
+                extractVidStack(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("streamwish") || h.contains("vidhide") || h.contains("filemoon") ||
+                h.contains("emturbovid") || h.contains("lulu") || h.contains("streamhub") ->
+                extractVidHidePacked(sourceName, url, resolutionHint, specHint, referer)
+            h.contains("okru") -> extractOkRu(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("rumble") -> extractRumbleLike(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("hydrax") || h.contains("abyss") -> extractHydraXOrAbyss(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("neocdn") -> extractNeoCdn(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("vidsrc") -> extractVidSrc(sourceName, url, referer, resolutionHint, specHint)
+            h.contains("dailymotion") -> extractDailymotion(sourceName, url, resolutionHint, specHint)
+            h.contains("mp4upload") -> extractMp4Upload(sourceName, url, resolutionHint, sizeHint, specHint)
+            h.contains("mixdrop") -> extractMixDrop(sourceName, url, resolutionHint, sizeHint, specHint)
+            h.contains("streamtape") -> extractStreamTape(sourceName, url, resolutionHint, sizeHint, specHint)
+            h.contains("streamsb") -> extractStreamSB(sourceName, url, resolutionHint, sizeHint, specHint)
+            h.contains("voe") -> extractVoe(sourceName, url, resolutionHint, sizeHint, specHint)
             else -> emptyList()
         }
     }
@@ -976,7 +1143,7 @@ internal object CloudStreamLinkExtractor {
                     resolutionNum = q,
                     format = if (directUrl.contains(".mkv", true) || fileName.contains(".mkv", true)) "mkv" else extFmt,
                     headers = hdrs,
-                    isSeekable = seekable && !directUrl.contains("googleusercontent.com", ignoreCase = true),
+                    isSeekable = seekable,
                     sizeBytes = parsedSize?.first,
                     sizeLabel = parsedSize?.second,
                     specTag = effSpec
@@ -1022,37 +1189,10 @@ internal object CloudStreamLinkExtractor {
                                 }.orEmpty()
                             }
                             txt.contains("Resume Worker Bot", ignoreCase = true) -> {
-                                kotlinx.coroutines.withTimeoutOrNull(8500L) {
-                                    var phpsessid = ""
-                                    val botGetReq = Request.Builder().url(encodeSpaces(href)).header("User-Agent", CHROME_UA).header("Referer", pageUrl).build()
-                                    val botHtml = client.newCall(botGetReq).awaitResponse()?.use { resp ->
-                                        resp.headers("Set-Cookie").firstOrNull { it.contains("PHPSESSID=", true) }
-                                            ?.substringAfter("PHPSESSID=", "")?.substringBefore(";")
-                                            ?.let { phpsessid = it.trim() }
-                                        if (resp.isSuccessful) resp.body.string() else null
-                                    } ?: return@withTimeoutOrNull emptyList()
-                                    val token = Regex("""formData\.append\(\s*['"]token['"]\s*,\s*['"]([a-f0-9]+)['"]\s*\)""").find(botHtml)?.groupValues?.get(1) ?: return@withTimeoutOrNull emptyList()
-                                    val pathId = Regex("""fetch\(\s*['"]/download\?id=([^'"]+)['"]""").find(botHtml)?.groupValues?.get(1) ?: return@withTimeoutOrNull emptyList()
-                                    val botBase = href.substringBefore("/download").ifBlank { baseOrigin(href) }
-                                    val postBody = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-                                        .addFormDataPart("token", token).build()
-                                    val postReq = Request.Builder()
-                                        .url("$botBase/download?id=$pathId")
-                                        .post(postBody)
-                                        .header("User-Agent", CHROME_UA)
-                                        .header("Accept", "*/*")
-                                        .header("Origin", botBase)
-                                        .header("Referer", href)
-                                        .apply { if (phpsessid.isNotBlank()) header("Cookie", "PHPSESSID=$phpsessid") }
-                                        .build()
-                                    val jsonRaw = client.newCall(postReq).awaitResponse()?.use { resp ->
-                                        if (resp.isSuccessful) resp.body.string() else null
-                                    } ?: return@withTimeoutOrNull emptyList()
-                                    val directBot = JSONObject(jsonRaw).optString("url").trim()
-                                    if (directBot.startsWith("http") && !isArchiveOrJunk(directBot)) {
-                                        listOf(makeLink(directBot, "WorkerBot", seekable = true))
-                                    } else emptyList()
-                                }.orEmpty()
+                                val directBot = extractWorkerBotDirectUrl(href, pageUrl)
+                                if (!directBot.isNullOrBlank() && !isArchiveOrJunk(directBot)) {
+                                    listOf(makeLink(directBot, "WorkerBot", seekable = true))
+                                } else emptyList()
                             }
                             txt.contains("gofile", ignoreCase = true) || href.contains("gofile.", ignoreCase = true) -> {
                                 extractGoFile(sourceName, href, q, fileName, effSpec)
@@ -1075,12 +1215,93 @@ internal object CloudStreamLinkExtractor {
         return if (!primHtml.isNullOrBlank()) primaryUrl to primHtml else null
     }
 
+    private suspend fun extractWorkerBotDirectUrl(url: String, referer: String? = null): String? {
+        return kotlinx.coroutines.withTimeoutOrNull(8500L) {
+            var phpsessid = ""
+            val botGetReq = Request.Builder()
+                .url(encodeSpaces(url))
+                .header("User-Agent", CHROME_UA)
+                .apply { if (!referer.isNullOrBlank()) header("Referer", referer) }
+                .build()
+            val botHtml = client.newCall(botGetReq).awaitResponse()?.use { resp ->
+                resp.headers("Set-Cookie").firstOrNull { it.contains("PHPSESSID=", true) }
+                    ?.substringAfter("PHPSESSID=", "")?.substringBefore(";")
+                    ?.let { phpsessid = it.trim() }
+                if (resp.isSuccessful) resp.body.string() else null
+            } ?: return@withTimeoutOrNull null
+            val token = Regex("""formData\.append\(\s*['"]token['"]\s*,\s*['"]([a-f0-9]+)['"]\s*\)""")
+                .find(botHtml)?.groupValues?.get(1) ?: return@withTimeoutOrNull null
+            val pathId = Regex("""fetch\(\s*['"]/download\?id=([^'"]+)['"]""")
+                .find(botHtml)?.groupValues?.get(1)
+                ?: Regex("""[?&]id=([^&]+)""").find(url)?.groupValues?.get(1)
+                ?: return@withTimeoutOrNull null
+            val botBase = url.substringBefore("/download").ifBlank { baseOrigin(url) }
+            val postBody = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                .addFormDataPart("token", token).build()
+            val postReq = Request.Builder()
+                .url("$botBase/download?id=$pathId")
+                .post(postBody)
+                .header("User-Agent", CHROME_UA)
+                .header("Accept", "*/*")
+                .header("Origin", botBase)
+                .header("Referer", url)
+                .apply { if (phpsessid.isNotBlank()) header("Cookie", "PHPSESSID=$phpsessid") }
+                .build()
+            val jsonRaw = client.newCall(postReq).awaitResponse()?.use { resp ->
+                if (resp.isSuccessful) resp.body.string() else null
+            } ?: return@withTimeoutOrNull null
+            JSONObject(jsonRaw).optString("url").trim().takeIf { it.startsWith("http") }
+        }
+    }
+
+    internal fun parseHubCloudSearchRecoverParams(html: String, targetUrl: String): Pair<String, String>? {
+        val qJs = Regex("""(?:const|let|var)\s+Q_INITIAL\s*=\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val acJs = Regex("""(?:const|let|var)\s+FROM_AC_TOKEN\s*=\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val acParam = Regex("""[?&]from_ac=([^&]+)""").find(targetUrl)?.groupValues?.get(1)?.let {
+            runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+        }.orEmpty()
+        val qParam = Regex("""[?&]q=([^&]+)""").find(targetUrl)?.groupValues?.get(1)?.let { raw ->
+            val urlDec = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+            b64Decode(urlDec).takeIf { decoded ->
+                decoded.isNotBlank() && decoded.count { it.isLetterOrDigit() || it.isWhitespace() || it in ".-_" } >= (decoded.length * 0.7)
+            } ?: urlDec
+        }.orEmpty()
+        val q = qJs.ifBlank { qParam }.trim()
+        val ac = acJs.ifBlank { acParam }.trim()
+        return if (q.isNotBlank() && ac.isNotBlank()) q to ac else null
+    }
+
+    internal data class HubCloudRecoverHit(val url: String, val fileName: String)
+
+    internal fun parseHubCloudSearchRecoverHits(rawJson: String, resolutionHint: Int?): List<HubCloudRecoverHit> {
+        val hitsArr = runCatching { JSONObject(rawJson).optJSONArray("hits") }.getOrNull() ?: return emptyList()
+        val all = buildList {
+            for (i in 0 until hitsArr.length()) {
+                val obj = hitsArr.optJSONObject(i) ?: continue
+                val hitUrl = obj.optString("url").trim()
+                if (!hitUrl.startsWith("http") || hitUrl.contains("search-recover.php", ignoreCase = true)) continue
+                val name = obj.optString("file_name").trim()
+                add(HubCloudRecoverHit(url = hitUrl, fileName = name))
+            }
+        }.distinctBy { it.url }
+        if (all.isEmpty()) return emptyList()
+        if (resolutionHint != null) {
+            val matching = all.filter { hit ->
+                val res = parseResolutionOrNull(hit.fileName)
+                res == resolutionHint
+            }
+            if (matching.isNotEmpty()) return matching.take(2)
+        }
+        return all.sortedByDescending { parseResolutionOrNull(it.fileName) ?: 0 }.take(2)
+    }
+
     suspend fun extractHubCloud(
         sourceName: String,
         url: String,
         resolutionHint: Int? = null,
         sizeHint: Pair<Long, String>? = null,
-        specHint: String = ""
+        specHint: String = "",
+        depth: Int = 0
     ): List<ExtractedVideoLink> {
         return try {
             val origBase = baseOrigin(url)
@@ -1092,16 +1313,39 @@ internal object CloudStreamLinkExtractor {
                 url
             }
 
-            // Try the exact live URL with tight 4.8s cap, falling back quickly to dynamic mirror
-            val firstHtml = kotlinx.coroutines.withTimeoutOrNull(4800L) { httpGet(url) }
-            var effectiveTarget = url
-            var step1Html = firstHtml
-            if (step1Html.isNullOrBlank() && altUrl != url) {
-                step1Html = kotlinx.coroutines.withTimeoutOrNull(4800L) { httpGet(altUrl) }
-                if (!step1Html.isNullOrBlank()) effectiveTarget = altUrl
-            }
-            if (step1Html.isNullOrBlank()) return emptyList()
+            val raced = fastRaceHtml(url, altUrl) ?: return emptyList()
+            val effectiveTarget = raced.first
+            val step1Html = raced.second
             val effectiveBase = baseOrigin(effectiveTarget).ifBlank { latestBase }
+
+            if (effectiveTarget.contains("search-recover.php", ignoreCase = true) && depth < 2) {
+                val params = parseHubCloudSearchRecoverParams(step1Html, effectiveTarget) ?: return emptyList()
+                val searchEndpoint = effectiveTarget.substringBefore("?") +
+                    "?api=search&q=${java.net.URLEncoder.encode(params.first, "UTF-8")}" +
+                    "&page=1&from_ac=${java.net.URLEncoder.encode(params.second, "UTF-8")}"
+                val searchJson = kotlinx.coroutines.withTimeoutOrNull(6500L) {
+                    httpGet(searchEndpoint, referer = effectiveTarget, extraHeaders = mapOf("Accept" to "application/json"))
+                } ?: return emptyList()
+                val hits = parseHubCloudSearchRecoverHits(searchJson, resolutionHint)
+                if (hits.isEmpty()) return emptyList()
+                return coroutineScope {
+                    hits.map { hit ->
+                        async {
+                            val hitRes = parseResolutionOrNull(hit.fileName) ?: resolutionHint
+                            val hitSpec = extractSpecTag(hit.fileName).ifBlank { specHint }
+                            extractHubCloud(
+                                sourceName = sourceName,
+                                url = hit.url,
+                                resolutionHint = hitRes,
+                                sizeHint = sizeHint,
+                                specHint = hitSpec,
+                                depth = depth + 1
+                            )
+                        }
+                    }.awaitAll().flatten().distinctBy { it.url }
+                }
+            }
+
             val step1Doc = Jsoup.parse(step1Html, effectiveTarget)
 
             var step2Url = if (effectiveTarget.contains("/video/", ignoreCase = true)) {
@@ -1324,14 +1568,15 @@ internal object CloudStreamLinkExtractor {
                         when {
                             text.contains("CLOUD DOWNLOAD", ignoreCase = true) ||
                                 text.contains("[R2]", ignoreCase = true) -> {
-                                if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
+                                val resolvedUrl = verifyGdFlixDirectUrl(absHref, targetUrl)
+                                if (!resolvedUrl.isNullOrBlank()) {
                                     localResults += ExtractedVideoLink(
                                         source = sourceName,
                                         label = "$sourceName · $qualityLabel (R2 Cloud)",
-                                        url = encodeSpaces(absHref),
+                                        url = encodeSpaces(resolvedUrl),
                                         qualityLabel = qualityLabel,
                                         resolutionNum = qualityNum,
-                                        format = inferFormat(fileName.ifBlank { absHref }),
+                                        format = inferFormat(fileName.ifBlank { resolvedUrl }),
                                         headers = mapOf("User-Agent" to CHROME_UA),
                                         isSeekable = true,
                                         sizeBytes = effBytes,
@@ -1343,14 +1588,15 @@ internal object CloudStreamLinkExtractor {
                             text.contains("FSL", ignoreCase = true) ||
                                 text.contains("DIRECT DL", ignoreCase = true) ||
                                 text.contains("DIRECT SERVER", ignoreCase = true) -> {
-                                if (absHref.startsWith("http") && !isArchiveOrJunk(absHref)) {
+                                val resolvedUrl = verifyGdFlixDirectUrl(absHref, targetUrl)
+                                if (!resolvedUrl.isNullOrBlank()) {
                                     localResults += ExtractedVideoLink(
                                         source = sourceName,
                                         label = "$sourceName · $qualityLabel ($text)",
-                                        url = encodeSpaces(absHref),
+                                        url = encodeSpaces(resolvedUrl),
                                         qualityLabel = qualityLabel,
                                         resolutionNum = qualityNum,
-                                        format = inferFormat(fileName.ifBlank { absHref }),
+                                        format = inferFormat(fileName.ifBlank { resolvedUrl }),
                                         headers = mapOf("Referer" to targetUrl, "User-Agent" to CHROME_UA),
                                         isSeekable = true,
                                         sizeBytes = effBytes,
@@ -1415,16 +1661,39 @@ internal object CloudStreamLinkExtractor {
                                 }
                             }
                             text.contains("GoFile", ignoreCase = true) || absHref.contains("gofile.", ignoreCase = true) || absHref.contains("goflix.", ignoreCase = true) -> {
-                                if (absHref.contains("gofile.", ignoreCase = true)) {
+                                if (absHref.contains("gofile.", ignoreCase = true) && !absHref.contains("/download/", ignoreCase = true)) {
                                     localResults += extractGoFile(sourceName, absHref, qualityNum, fileName, fileSpecTag)
                                 } else {
-                                    val goHtml = kotlinx.coroutines.withTimeoutOrNull(4500L) { httpGet(absHref, referer = targetUrl) }
-                                    val goLink = goHtml?.let {
-                                        Jsoup.parse(it, absHref).selectFirst("div.row div.row a[href], a[href*='gofile.']")?.attr("abs:href")
+                                    val directRedirect = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                        resolveRedirectLocation(absHref, referer = targetUrl)
+                                    }?.takeIf { it.contains("gofile.", ignoreCase = true) && !it.contains("/download/", ignoreCase = true) }
+                                    val goLink = directRedirect ?: kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                                        httpGet(absHref, referer = targetUrl)
+                                    }?.let { goHtml ->
+                                        extractGoFileUrlFromMirrorHtml(goHtml, absHref)
                                     }
                                     if (!goLink.isNullOrBlank()) {
                                         localResults += extractGoFile(sourceName, goLink, qualityNum, fileName, fileSpecTag)
                                     }
+                                }
+                            }
+                            text.contains("DRIVEBOT", ignoreCase = true) ||
+                                absHref.contains("drivebot.", ignoreCase = true) -> {
+                                val directBot = extractWorkerBotDirectUrl(absHref, targetUrl)
+                                if (!directBot.isNullOrBlank() && !isArchiveOrJunk(directBot)) {
+                                    localResults += ExtractedVideoLink(
+                                        source = sourceName,
+                                        label = "$sourceName · $qualityLabel (DriveBot)",
+                                        url = encodeSpaces(directBot),
+                                        qualityLabel = qualityLabel,
+                                        resolutionNum = qualityNum,
+                                        format = if (directBot.contains(".mkv", true)) "mkv" else inferFormat(fileName.ifBlank { directBot }),
+                                        headers = mapOf("User-Agent" to CHROME_UA),
+                                        isSeekable = true,
+                                        sizeBytes = effBytes,
+                                        sizeLabel = effSizeLabel,
+                                        specTag = fileSpecTag
+                                    )
                                 }
                             }
                             text.contains("GD Index", ignoreCase = true) ||
@@ -1551,6 +1820,69 @@ internal object CloudStreamLinkExtractor {
         }.getOrNull()
     }
 
+    internal fun isNonVideoLockerUrl(url: String): Boolean {
+        val lower = url.substringBefore("?").lowercase()
+        val host = url.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+        return host.endsWith("transfer.it") || host == "mega.nz" || host.endsWith(".mega.nz") ||
+            host.contains("mega.co.") || host.contains("1fichier.") || host.contains("rapidgator.") ||
+            host.contains("turbobit.") || host.contains("nitroflare.") || host.contains("katfile.") ||
+            host.contains("uploadrar.") || lower.contains("transfer.it/") || lower.endsWith("/login")
+    }
+
+    internal fun extractGoFileUrlFromMirrorHtml(html: String, baseUrl: String): String? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val candidates = doc.select(
+            "div.row div.row a, a[href*='gofile.'], [link*='gofile.'], [data-link*='gofile.'], [data-href*='gofile.']"
+        )
+        for (el in candidates) {
+            val attrs = listOf(
+                el.attr("abs:href"),
+                el.attr("href"),
+                el.attr("link"),
+                el.attr("data-link"),
+                el.attr("data-href")
+            )
+            val hit = attrs.firstOrNull { raw ->
+                val t = raw.trim()
+                t.startsWith("http") && t.contains("gofile.", ignoreCase = true) && !t.contains("/download/", ignoreCase = true)
+            }
+            if (!hit.isNullOrBlank()) return hit.trim()
+        }
+        return Regex("""https?://(?:www\.)?gofile\.io/(?:d/|\?c=)[A-Za-z0-9_-]+""")
+            .find(html)?.value
+    }
+
+    internal suspend fun verifyGdFlixDirectUrl(absHref: String, referer: String): String? = withContext(Dispatchers.IO) {
+        val initial = unwrapRedirectWrapperUrl(absHref.trim())
+        if (!initial.startsWith("http") || isArchiveOrJunk(initial) || isNonVideoLockerUrl(initial)) {
+            return@withContext null
+        }
+        val probed = runCatching {
+            val req = Request.Builder()
+                .url(encodeSpaces(initial))
+                .header("User-Agent", CHROME_UA)
+                .header("Referer", referer)
+                .header("Range", "bytes=0-63")
+                .build()
+            client.newCall(req).awaitResponse()?.use { resp ->
+                val resolved = unwrapRedirectWrapperUrl(resp.request.url.toString())
+                if (isArchiveOrJunk(resolved) || isNonVideoLockerUrl(resolved)) return@use null to true
+                if (resp.code in listOf(404, 410, 451, 500, 502, 503, 504)) return@use null to true
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                if (ct.contains("text/html") || ct.contains("xhtml") || ct.contains("application/json")) {
+                    return@use null to true
+                }
+                resolved to false
+            }
+        }.getOrNull()
+        if (probed != null) {
+            val (resolved, confirmedDead) = probed
+            if (confirmedDead) return@withContext null
+            if (!resolved.isNullOrBlank()) return@withContext resolved
+        }
+        initial
+    }
+
     suspend fun extractGoFile(
         sourceName: String,
         url: String,
@@ -1567,64 +1899,92 @@ internal object CloudStreamLinkExtractor {
                 .header("Referer", "https://gofile.io/")
                 .header("Origin", "https://gofile.io")
                 .build()
+            var serverTimeMs = System.currentTimeMillis()
             val token = client.newCall(acctReq).awaitResponse()?.use { resp ->
+                serverTimeMs = resp.headers.getDate("Date")?.time ?: serverTimeMs
                 if (!resp.isSuccessful) null else JSONObject(resp.body.string()).optJSONObject("data")?.optString("token")
             } ?: return@withContext emptyList()
             if (token.isBlank()) return@withContext emptyList()
 
-            val websiteToken = generateGofileWebsiteToken(CHROME_UA, token)
-            val signedReq = Request.Builder()
-                .url("https://api.gofile.io/contents/$contentId?page=1&pageSize=100&sortField=name&sortDirection=1")
-                .header("Referer", "https://gofile.io/")
-                .header("User-Agent", CHROME_UA)
-                .header("Authorization", "Bearer $token")
-                .header("X-BL", "en-GB")
-                .header("X-Website-Token", websiteToken)
-                .build()
-            var contentJson = client.newCall(signedReq).awaitResponse()?.use { resp ->
-                if (!resp.isSuccessful) null else JSONObject(resp.body.string())
-            }
-            if (contentJson?.optJSONObject("data")?.optJSONObject("children") == null) {
+            val baseTimeSlot = serverTimeMs / 1000L / 14400L
+
+            suspend fun fetchChildrenJson(folderId: String): JSONObject? {
+                val timeSlots = listOf(baseTimeSlot, baseTimeSlot - 1L, baseTimeSlot + 1L)
+                for (slot in timeSlots) {
+                    val websiteToken = generateGofileWebsiteToken(CHROME_UA, token, "en-GB", slot)
+                    val signedReq = Request.Builder()
+                        .url("https://api.gofile.io/contents/$folderId?page=1&pageSize=1000&sortField=name&sortDirection=1&contentFilter=")
+                        .header("Referer", "https://gofile.io/")
+                        .header("Origin", "https://gofile.io")
+                        .header("User-Agent", CHROME_UA)
+                        .header("Authorization", "Bearer $token")
+                        .header("X-BL", "en-GB")
+                        .header("X-Website-Token", websiteToken)
+                        .build()
+                    val json = client.newCall(signedReq).awaitResponse()?.use { resp ->
+                        if (!resp.isSuccessful) null else JSONObject(resp.body.string())
+                    }
+                    if (json?.optJSONObject("data")?.optJSONObject("children") != null) {
+                        return json
+                    }
+                }
                 val legacyReq = Request.Builder()
-                    .url("https://api.gofile.io/contents/$contentId?wt=4fd6sg89d7s6")
+                    .url("https://api.gofile.io/contents/$folderId?contentFilter=&pageSize=1000")
+                    .header("Referer", "https://gofile.io/")
+                    .header("Origin", "https://gofile.io")
                     .header("Authorization", "Bearer $token")
+                    .header("X-BL", "en-GB")
+                    .header("X-Website-Token", "4fd6sg89d7s6")
                     .header("User-Agent", CHROME_UA)
                     .build()
-                contentJson = client.newCall(legacyReq).awaitResponse()?.use { resp ->
+                return client.newCall(legacyReq).awaitResponse()?.use { resp ->
                     if (!resp.isSuccessful) null else JSONObject(resp.body.string())
                 }
             }
 
-            val children = contentJson?.optJSONObject("data")?.optJSONObject("children") ?: return@withContext emptyList()
             val out = mutableListOf<ExtractedVideoLink>()
-            val keys = children.keys()
-            while (keys.hasNext()) {
-                val obj = children.optJSONObject(keys.next()) ?: continue
-                val directLink = obj.optString("link").trim()
-                val name = obj.optString("name", fileNameHint)
-                val sizeB = obj.optLong("size", 0L).takeIf { it > 0L }
-                if (directLink.startsWith("http") && !isArchiveOrJunk(directLink)) {
-                    val q = parseResolutionOrNull(name) ?: parseResolutionOrNull(fileNameHint) ?: fallbackQuality
-                    val qLabel = formatQualityLabel(q)
-                    val effSpec = extractSpecTag(name.ifBlank { fileNameHint }).ifBlank { specHint }
-                    out += ExtractedVideoLink(
-                        source = sourceName,
-                        label = "$sourceName · $qLabel (GoFile)",
-                        url = encodeSpaces(directLink),
-                        qualityLabel = qLabel,
-                        resolutionNum = q,
-                        format = inferFormat(name.ifBlank { directLink }),
-                        headers = mapOf(
-                            "User-Agent" to CHROME_UA,
-                            "Cookie" to "accountToken=$token"
-                        ),
-                        isSeekable = true,
-                        sizeBytes = sizeB,
-                        sizeLabel = sizeB?.let { formatBytes(it) },
-                        specTag = effSpec
-                    )
+            val visitedFolders = mutableSetOf<String>()
+            suspend fun collectFolder(folderId: String, depth: Int) {
+                if (depth > 2 || !visitedFolders.add(folderId)) return
+                val children = fetchChildrenJson(folderId)?.optJSONObject("data")?.optJSONObject("children") ?: return
+                val keys = children.keys()
+                while (keys.hasNext()) {
+                    val obj = children.optJSONObject(keys.next()) ?: continue
+                    val type = obj.optString("type").trim()
+                    if (type.equals("folder", ignoreCase = true)) {
+                        val subId = obj.optString("id").trim()
+                        if (subId.isNotBlank()) collectFolder(subId, depth + 1)
+                        continue
+                    }
+                    val directLink = obj.optString("link").trim()
+                    val name = obj.optString("name", fileNameHint)
+                    val sizeB = obj.optLong("size", 0L).takeIf { it > 0L }
+                    if (directLink.startsWith("http") && !isArchiveOrJunk(directLink) && !isNonVideoLockerUrl(directLink)) {
+                        val q = parseResolutionOrNull(name) ?: parseResolutionOrNull(fileNameHint) ?: fallbackQuality
+                        val qLabel = formatQualityLabel(q)
+                        val effSpec = extractSpecTag(name.ifBlank { fileNameHint }).ifBlank { specHint }
+                        out += ExtractedVideoLink(
+                            source = sourceName,
+                            label = "$sourceName · $qLabel (GoFile)",
+                            url = encodeSpaces(directLink),
+                            qualityLabel = qLabel,
+                            resolutionNum = q,
+                            format = inferFormat(name.ifBlank { directLink }),
+                            headers = mapOf(
+                                "User-Agent" to CHROME_UA,
+                                "Cookie" to "accountToken=$token",
+                                "Referer" to "https://gofile.io/"
+                            ),
+                            isSeekable = true,
+                            sizeBytes = sizeB,
+                            sizeLabel = sizeB?.let { formatBytes(it) },
+                            specTag = effSpec
+                        )
+                    }
                 }
             }
+
+            collectFolder(contentId, 0)
             out
         } catch (e: Exception) {
             Log.w(TAG, "GoFile extract failed for $url: ${e.message}")
@@ -2017,7 +2377,7 @@ internal object CloudStreamLinkExtractor {
                 resolutionNum = q,
                 format = "mkv",
                 headers = mapOf("User-Agent" to CHROME_UA),
-                isSeekable = !googleDirect.contains("googleusercontent.com", ignoreCase = true),
+                isSeekable = true,
                 sizeBytes = pageSz?.first,
                 sizeLabel = pageSz?.second,
                 specTag = pageSpec
@@ -2058,42 +2418,83 @@ internal object CloudStreamLinkExtractor {
         sourceName: String,
         url: String,
         resolutionHint: Int? = null,
-        specHint: String = ""
+        specHint: String = "",
+        referer: String = ""
     ): List<ExtractedVideoLink> {
         return try {
-            var html = kotlinx.coroutines.withTimeoutOrNull(6500L) { httpGet(url) }
+            var html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                httpGet(url, referer = referer.ifBlank { null })
+            }
             if (html.isNullOrBlank() || html.contains("Just a moment", true) || html.contains("cf_chl_", true)) {
-                val ck = kotlinx.coroutines.withTimeoutOrNull(8500L) { sessionCookieFetcher?.invoke(url) }.orEmpty()
+                val ck = kotlinx.coroutines.withTimeoutOrNull(9500L) { sessionCookieFetcher?.invoke(url) }.orEmpty()
                 if (ck.isNotEmpty()) {
-                    html = kotlinx.coroutines.withTimeoutOrNull(6500L) { httpGet(url, extraHeaders = ck) }
+                    html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                        httpGet(url, referer = referer.ifBlank { null }, extraHeaders = ck)
+                    }
                 }
             }
             if (html.isNullOrBlank()) return emptyList()
-            val unpacked = unpackDeanEdwards(html) ?: html
-            val origin = baseOrigin(url).ifBlank { url }
-            val pageTitle = Jsoup.parse(html).select("title").text()
+            var effUrl = url
+            var effHtml = html
+            var effOrigin = baseOrigin(url).ifBlank { url }
+
+            var unpacked = (unpackDeanEdwards(effHtml) ?: effHtml).replace("\\/", "/")
+            if (!unpacked.contains(".m3u8", true) && !unpacked.contains(".mp4", true) && !unpacked.contains("atob(", true)) {
+                val iframeSrc = Jsoup.parse(effHtml, effUrl).selectFirst("iframe[src]")?.attr("abs:src")
+                    ?.trim()?.takeIf { it.startsWith("http") && !it.equals(effUrl, true) }
+                if (iframeSrc != null) {
+                    val innerHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                        httpGet(iframeSrc, referer = effUrl)
+                    }
+                    if (!innerHtml.isNullOrBlank()) {
+                        effUrl = iframeSrc
+                        effHtml = innerHtml
+                        effOrigin = baseOrigin(iframeSrc).ifBlank { effOrigin }
+                        unpacked = (unpackDeanEdwards(innerHtml) ?: innerHtml).replace("\\/", "/")
+                    }
+                }
+            }
+            val combinedText = buildString {
+                append(unpacked)
+                // Decode any inline atob('...') payloads often used by FileMoon/VidHide/Byse/Goodstream
+                Regex("""atob\(["']([A-Za-z0-9+/=]{16,})["']\)""").findAll(unpacked).take(4).forEach { m ->
+                    runCatching {
+                        val decoded = String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.UTF_8)
+                        append('\n').append(decoded.replace("\\/", "/"))
+                    }
+                }
+            }
+            val origin = effOrigin
+            val pageTitle = Jsoup.parse(effHtml).select("title").text()
             val titleRes = parseResolutionOrNull(pageTitle) ?: resolutionHint
             val titleSpec = extractSpecTag(pageTitle).ifBlank { specHint }
 
             val hlsCandidates = linkedSetOf<String>()
             val directVideoCandidates = linkedSetOf<String>()
-            Regex("""["']((?:https?://|/)[^"']+\.m3u8[^"']*)["']""").findAll(unpacked).forEach { mr ->
-                val raw = mr.groupValues[1].trim()
+            fun collectUrl(raw: String, targetSet: MutableSet<String>) {
+                val cleanRaw = raw.trim().replace("\\u0026", "&").replace("\\/", "/")
                 val abs = when {
-                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
-                    raw.startsWith("/") -> "$origin$raw"
+                    cleanRaw.startsWith("http://") || cleanRaw.startsWith("https://") -> cleanRaw
+                    cleanRaw.startsWith("//") -> "https:$cleanRaw"
+                    cleanRaw.startsWith("/") -> "$origin$cleanRaw"
                     else -> ""
                 }
-                if (abs.startsWith("http")) hlsCandidates += abs
+                if (abs.startsWith("http") && !isArchiveOrJunk(abs)) targetSet += abs
             }
-            Regex("""["']((?:https?://|/)[^"']+\.(?:mp4|mkv)(?:\?[^"']*)?)["']""").findAll(unpacked).forEach { mr ->
-                val raw = mr.groupValues[1].trim()
-                val abs = when {
-                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
-                    raw.startsWith("/") -> "$origin$raw"
-                    else -> ""
+            Regex("""["']((?:https?://|//|/)[^"'\s]+\.m3u8[^"'\s]*)["']""").findAll(combinedText).forEach { mr ->
+                collectUrl(mr.groupValues[1], hlsCandidates)
+            }
+            Regex("""(?:file|src|hls|url)\s*[:=]\s*["']((?:https?://|//|/)[^"'\s]+?(?:\.m3u8|/master|/playlist)[^"'\s]*)["']""", RegexOption.IGNORE_CASE)
+                .findAll(combinedText).forEach { mr -> collectUrl(mr.groupValues[1], hlsCandidates) }
+            Regex("""["']((?:https?://|//|/)[^"'\s]+\.(?:mp4|mkv|webm)(?:\?[^"'\s]*)?)["']""").findAll(combinedText).forEach { mr ->
+                collectUrl(mr.groupValues[1], directVideoCandidates)
+            }
+            if (hlsCandidates.isEmpty() && directVideoCandidates.isEmpty()) {
+                Regex("""source\s+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE).findAll(combinedText).forEach { mr ->
+                    val s = mr.groupValues[1]
+                    if (s.contains(".m3u8", true)) collectUrl(s, hlsCandidates)
+                    else if (s.contains(".mp4", true) || s.contains(".webm", true)) collectUrl(s, directVideoCandidates)
                 }
-                if (abs.startsWith("http") && !isArchiveOrJunk(abs)) directVideoCandidates += abs
             }
 
             if (hlsCandidates.isEmpty() && directVideoCandidates.isEmpty()) return emptyList()
@@ -2428,6 +2829,530 @@ internal object CloudStreamLinkExtractor {
         )
     }
 
+    private fun extractStreamsFromHtmlText(
+        sourceName: String,
+        pageUrl: String,
+        referer: String,
+        rawText: String,
+        hostLabel: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val origin = baseOrigin(pageUrl).ifBlank { baseOrigin(referer) }
+        val reqHdrs = buildMap {
+            val effRef = referer.ifBlank { if (origin.isNotBlank()) "$origin/" else pageUrl }
+            put("Referer", effRef)
+            if (origin.isNotBlank()) put("Origin", origin)
+            put("User-Agent", CHROME_UA)
+        }
+        val expanded = buildString {
+            val unescaped = (unpackDeanEdwards(rawText) ?: rawText)
+                .replace("\\/", "/")
+                .replace("\\u0026", "&")
+            append(unescaped)
+            Regex("""atob\(["']([A-Za-z0-9+/=]{16,})["']\)""").findAll(unescaped).take(5).forEach { mr ->
+                val dec = b64Decode(mr.groupValues[1])
+                if (dec.isNotBlank()) append('\n').append(dec.replace("\\/", "/"))
+            }
+        }
+        val out = mutableListOf<ExtractedVideoLink>()
+        val seen = hashSetOf<String>()
+        fun addCandidate(rawCandidate: String, forcedFmt: String? = null) {
+            val trimmed = rawCandidate.trim().replace("\\/", "/").replace("\\u0026", "&")
+            val abs = when {
+                trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+                trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("/") && origin.isNotBlank() -> "$origin$trimmed"
+                else -> return
+            }
+            if (isArchiveOrJunk(abs) || !seen.add(abs)) return
+            val fmt = forcedFmt ?: inferFormat(abs)
+            val q = parseResolutionOrNull(abs) ?: resolutionHint ?: if (fmt == "hls") 1080 else 720
+            out += ExtractedVideoLink(
+                source = sourceName,
+                label = "$sourceName · ${formatQualityLabel(q)} ($hostLabel)",
+                url = encodeSpaces(abs),
+                qualityLabel = formatQualityLabel(q),
+                resolutionNum = q,
+                format = fmt,
+                headers = reqHdrs,
+                isSeekable = true,
+                specTag = specHint
+            )
+        }
+        Regex("""["']((?:https?://|//|/)[^"'\s]+\.m3u8[^"'\s]*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(expanded).forEach { addCandidate(it.groupValues[1], "hls") }
+        Regex("""(?:file|src|hls|url)\s*[:=]\s*["']((?:https?://|//|/)[^"'\s]+?(?:\.m3u8|/master|/playlist)[^"'\s]*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(expanded).forEach { addCandidate(it.groupValues[1], "hls") }
+        Regex("""["']((?:https?://|//|/)[^"'\s]+\.(?:mp4|mkv|webm)(?:\?[^"'\s]*)?)["']""", RegexOption.IGNORE_CASE)
+            .findAll(expanded).forEach { addCandidate(it.groupValues[1]) }
+        return out.distinctBy { it.url }
+    }
+
+    private suspend fun postEncDecDecrypt(endpointSuffix: String, encryptedText: String): String? {
+        if (encryptedText.isBlank()) return null
+        val apiBase = runCatching {
+            com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getMultiDecryptApiBase().trimEnd('/')
+        }.getOrDefault("https://enc-dec.app/api").ifBlank { "https://enc-dec.app/api" }
+        val payload = JSONObject().put("text", encryptedText).put("agent", CHROME_UA).toString()
+        val body = kotlinx.coroutines.withTimeoutOrNull(6000L) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$apiBase/$endpointSuffix")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", CHROME_UA)
+                    .header("Origin", "https://enc-dec.app")
+                    .build()
+                client.newCall(req).awaitResponse()?.use { r -> if (r.isSuccessful) r.body.string() else null }
+            }.getOrNull()
+        }
+        if (body.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(body)
+            obj.opt("result")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: body
+        }.getOrDefault(body)
+    }
+
+    private suspend fun resolveEmbedViaWebViewFallback(
+        sourceName: String,
+        url: String,
+        referer: String,
+        hostLabel: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val sniffed = kotlinx.coroutines.withTimeoutOrNull(9000L) {
+            runCatching {
+                val hdrs = buildMap {
+                    if (referer.isNotBlank()) put("Referer", referer)
+                }
+                com.lagradost.cloudstream3.network.WebViewResolver(
+                    interceptUrl = Regex("""(?i)(?:\.(?:m3u8|mp4|mkv|mpd|webm)(?:\?|#|$)|/playlist\.m3u8|/master\.(?:txt|json)|abysscdn|iamcdn|hydrax|neocdn|vidsrc|cloudnestra|vidstack|p2pstream)"""),
+                    timeout = 9000L
+                ).withMediaContentTypeDetection().resolveUsingWebView(url, referer.ifBlank { null }, hdrs).first
+            }.getOrNull()
+        } ?: return emptyList()
+        val sUrl = sniffed.url.toString()
+        if (!sUrl.startsWith("http", ignoreCase = true) || isArchiveOrJunk(sUrl)) return emptyList()
+        val outHeaders = linkedMapOf<String, String>()
+        sniffed.headers.forEach { (k, v) -> if (v.isNotBlank()) outHeaders[k] = v }
+        if (outHeaders.keys.none { it.equals("User-Agent", true) }) outHeaders["User-Agent"] = CHROME_UA
+        if (referer.isNotBlank() && outHeaders.keys.none { it.equals("Referer", true) }) outHeaders["Referer"] = referer
+        val fmt = if (sUrl.contains(".m3u8", true) || (!sUrl.contains(".mp4", true) && !sUrl.contains(".mkv", true) && !sUrl.contains(".webm", true) && !sUrl.contains(".mpd", true))) "hls" else inferFormat(sUrl)
+        val q = parseResolutionOrNull(sUrl) ?: resolutionHint ?: if (fmt == "hls") 1080 else 720
+        return listOf(
+            ExtractedVideoLink(
+                source = sourceName,
+                label = "$sourceName · ${formatQualityLabel(q)} ($hostLabel)",
+                url = encodeSpaces(sUrl),
+                qualityLabel = formatQualityLabel(q),
+                resolutionNum = q,
+                format = fmt,
+                headers = outHeaders,
+                isSeekable = true,
+                specTag = specHint
+            )
+        )
+    }
+
+    private fun decryptAesCbcHexOrB64(payload: String, key: String, iv: String): String? {
+        val clean = payload.trim()
+        val rawBytes = if (clean.length % 2 == 0 && clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        } else {
+            runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: runCatching { java.util.Base64.getDecoder().decode(clean) }.getOrNull()
+                ?: return null
+        }
+        return runCatching {
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+                javax.crypto.spec.IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
+            )
+            String(cipher.doFinal(rawBytes), Charsets.UTF_8).trimEnd('\u0000')
+        }.getOrNull()
+    }
+
+    private suspend fun extractVidStack(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val origin = baseOrigin(url).ifBlank { return emptyList() }
+        val frag = url.substringAfter("#", "")
+        val id = frag.substringAfter("/").ifBlank {
+            Regex("""[?&]id=([^&]+)""").find(url)?.groupValues?.getOrNull(1).orEmpty()
+        }
+        if (id.isNotBlank()) {
+            val apiUrl = "$origin/api/v1/video?id=$id"
+            val raw = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                httpGet(apiUrl, referer = "$origin/")
+            }?.replace("\n", "")?.replace("\r", "")?.trim().orEmpty()
+            if (raw.isNotBlank()) {
+                val jsonCandidates = buildList {
+                    if (raw.startsWith("{")) add(raw)
+                    val keys = listOf("kiemtienmua911ca")
+                    val ivs = listOf("1234567890oiuytr", "0123456789abcdef")
+                    for (k in keys) {
+                        for (iv in ivs) {
+                            decryptAesCbcHexOrB64(raw, k, iv)?.takeIf { it.contains("source", true) || it.startsWith("{") }?.let { add(it) }
+                        }
+                    }
+                }
+                for (candidateJson in jsonCandidates) {
+                    val src = runCatching {
+                        JSONObject(candidateJson).optString("source")
+                    }.getOrNull().orEmpty().replace("\\/", "/").trim()
+                    if (src.startsWith("http", ignoreCase = true) && !isArchiveOrJunk(src)) {
+                        val effSrc = src.replace("https://", "http://").let { s ->
+                            // Preserve https unless explicitly broken; keep original valid https URL cleanly
+                            if (src.contains("https://")) src else s
+                        }
+                        val q = parseResolutionOrNull(effSrc) ?: resolutionHint ?: 1080
+                        return listOf(
+                            ExtractedVideoLink(
+                                source = sourceName,
+                                label = "$sourceName · ${formatQualityLabel(q)} (VidStack)",
+                                url = encodeSpaces(effSrc),
+                                qualityLabel = formatQualityLabel(q),
+                                resolutionNum = q,
+                                format = inferFormat(effSrc).let { if (it == "mp4" && effSrc.contains(".m3u8", true)) "hls" else it },
+                                headers = mapOf("Referer" to "$origin/", "Origin" to origin, "User-Agent" to CHROME_UA),
+                                isSeekable = true,
+                                specTag = specHint
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(url, referer = referer.ifBlank { "$origin/" }) }.orEmpty()
+        if (html.isNotBlank()) {
+            val fromHtml = extractStreamsFromHtmlText(sourceName, url, referer, html, "VidStack", resolutionHint, specHint)
+            if (fromHtml.isNotEmpty()) return fromHtml
+        }
+        return resolveEmbedViaWebViewFallback(sourceName, url, referer, "VidStack", resolutionHint, specHint)
+    }
+
+    private suspend fun extractRumbleLike(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val origin = baseOrigin(url).ifBlank { "https://rumble.com" }
+        val vid = Regex("""/embed/([^/?#]+)""").find(url)?.groupValues?.getOrNull(1).orEmpty()
+        if (vid.isNotBlank()) {
+            val jsonRaw = kotlinx.coroutines.withTimeoutOrNull(7000L) {
+                httpGet("$origin/embedJS/u3/?request=video&ver=2&v=$vid", referer = "$origin/")
+            }.orEmpty()
+            if (jsonRaw.isNotBlank()) {
+                val parsed = extractStreamsFromHtmlText(sourceName, url, "$origin/", jsonRaw, "Rumble", resolutionHint, specHint)
+                if (parsed.isNotEmpty()) return parsed
+            }
+            val vodUrl = "$origin/hls-vod/$vid/playlist.m3u8?u=0&b=0"
+            val q = resolutionHint ?: 1080
+            return listOf(
+                ExtractedVideoLink(
+                    source = sourceName,
+                    label = "$sourceName · ${formatQualityLabel(q)} (HLS)",
+                    url = vodUrl,
+                    qualityLabel = formatQualityLabel(q),
+                    resolutionNum = q,
+                    format = "hls",
+                    headers = mapOf("Referer" to "$origin/", "User-Agent" to CHROME_UA),
+                    isSeekable = true,
+                    specTag = specHint
+                )
+            )
+        }
+        val html = kotlinx.coroutines.withTimeoutOrNull(7000L) { httpGet(url, referer = referer.ifBlank { "$origin/" }) }.orEmpty()
+        if (html.isNotBlank()) {
+            val fromHtml = extractStreamsFromHtmlText(sourceName, url, referer, html, "Rumble", resolutionHint, specHint)
+            if (fromHtml.isNotEmpty()) return fromHtml
+        }
+        return emptyList()
+    }
+
+    private suspend fun extractHydraXOrAbyss(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val origin = baseOrigin(url)
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+            httpGet(url, referer = referer.ifBlank { if (origin.isNotBlank()) "$origin/" else null })
+        }.orEmpty()
+        if (html.isNotBlank()) {
+            val direct = extractStreamsFromHtmlText(sourceName, url, referer.ifBlank { url }, html, "HydraX", resolutionHint, specHint)
+            if (direct.isNotEmpty()) return direct
+
+            // Abyss `const datas = "..."` -> enc-dec.app `/dec-abyss` or base64 JSON sources
+            val datas = Regex("""const\s+datas\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
+            if (!datas.isNullOrBlank()) {
+                val b64Candidate = b64Decode(datas)
+                if (b64Candidate.contains("http", true)) {
+                    val b64Links = extractStreamsFromHtmlText(sourceName, url, url, b64Candidate, "Abyss", resolutionHint, specHint)
+                    if (b64Links.isNotEmpty()) return b64Links
+                }
+                val decrypted = postEncDecDecrypt("dec-abyss", datas)
+                if (!decrypted.isNullOrBlank()) {
+                    val abyssLinks = extractStreamsFromHtmlText(sourceName, url, url, decrypted, "Abyss", resolutionHint, specHint)
+                    if (abyssLinks.isNotEmpty()) return abyssLinks
+                }
+            }
+
+            // Abyss / HydraX encoded sources JSON object (`"sources":...` or JSON payload in `/api/source/$slug`)
+            val slug = Regex("""[?&]v=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)
+                ?: url.substringBefore("?").substringAfterLast("/").takeIf { it.isNotBlank() }
+            if (!slug.isNullOrBlank() && origin.isNotBlank()) {
+                val formEndpoints = listOf(
+                    "$origin/api/source/$slug",
+                    "https://api.hydrax.net/$slug",
+                    "https://multi.idocdn.com/guest"
+                )
+                for (ep in formEndpoints) {
+                    val body = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                        runCatching {
+                            val form = okhttp3.FormBody.Builder().add("slug", slug).add("r", referer).build()
+                            val req = Request.Builder()
+                                .url(ep)
+                                .post(form)
+                                .header("User-Agent", CHROME_UA)
+                                .header("Referer", url)
+                                .header("Origin", origin)
+                                .build()
+                            client.newCall(req).awaitResponse()?.use { r -> if (r.isSuccessful) r.body.string() else null }
+                        }.getOrNull()
+                    }.orEmpty()
+                    if (body.isNotBlank()) {
+                        val parsed = extractStreamsFromHtmlText(sourceName, ep, url, body, "HydraX", resolutionHint, specHint)
+                        if (parsed.isNotEmpty()) return parsed
+                    }
+                }
+            }
+        }
+        return resolveEmbedViaWebViewFallback(sourceName, url, referer, "HydraX", resolutionHint, specHint)
+    }
+
+    private suspend fun extractNeoCdn(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+            httpGet(url, referer = referer.ifBlank { baseOrigin(url) + "/" })
+        }.orEmpty()
+        if (html.isNotBlank()) {
+            val direct = extractStreamsFromHtmlText(sourceName, url, referer.ifBlank { url }, html, "NeoCDN", resolutionHint, specHint)
+            if (direct.isNotEmpty()) return direct
+        }
+        val origin = baseOrigin(url)
+        val vidId = Regex("""[?&](?:id|v|file)=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?: url.substringBefore("?").substringAfterLast("/").takeIf { it.length >= 4 }
+        if (origin.isNotBlank() && !vidId.isNullOrBlank()) {
+            val apiUrl = "$origin/api/source/$vidId"
+            val jsonResp = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                runCatching {
+                    val form = okhttp3.FormBody.Builder().add("r", referer).add("d", origin.removePrefix("https://").removePrefix("http://")).build()
+                    val req = Request.Builder()
+                        .url(apiUrl)
+                        .post(form)
+                        .header("User-Agent", CHROME_UA)
+                        .header("Referer", url)
+                        .header("Origin", origin)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .build()
+                    client.newCall(req).awaitResponse()?.use { r -> if (r.isSuccessful) r.body.string() else null }
+                }.getOrNull()
+            }.orEmpty()
+            if (jsonResp.isNotBlank()) {
+                val parsed = extractStreamsFromHtmlText(sourceName, apiUrl, url, jsonResp, "NeoCDN", resolutionHint, specHint)
+                if (parsed.isNotEmpty()) return parsed
+            }
+        }
+        return resolveEmbedViaWebViewFallback(sourceName, url, referer, "NeoCDN", resolutionHint, specHint)
+    }
+
+    private suspend fun extractVidSrc(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val origin = baseOrigin(url)
+        val html = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+            httpGet(url, referer = referer.ifBlank { if (origin.isNotBlank()) "$origin/" else null })
+        }.orEmpty()
+        if (html.isNotBlank()) {
+            val direct = extractStreamsFromHtmlText(sourceName, url, referer.ifBlank { url }, html, "VidSrc", resolutionHint, specHint)
+            if (direct.isNotEmpty()) return direct
+
+            val doc = Jsoup.parse(html, url)
+            val iframeSrc = doc.selectFirst("iframe#player_iframe[src], iframe[src*='rcp'], iframe[src]")?.attr("abs:src")
+                ?.trim()?.takeIf { it.startsWith("http") && it != url }
+            if (iframeSrc != null) {
+                val nestedHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+                    httpGet(iframeSrc, referer = url)
+                }.orEmpty()
+                if (nestedHtml.isNotBlank()) {
+                    val nestedDirect = extractStreamsFromHtmlText(sourceName, iframeSrc, url, nestedHtml, "VidSrc", resolutionHint, specHint)
+                    if (nestedDirect.isNotEmpty()) return nestedDirect
+                    val nestedOrigin = baseOrigin(iframeSrc)
+                    val nextSrc = Regex("""src\s*:\s*['"]([^'"]*(?:prorcp|srcrcp)[^'"]*)['"]""").find(nestedHtml)?.groupValues?.getOrNull(1)
+                        ?.let { rel ->
+                            when {
+                                rel.startsWith("http") -> rel
+                                rel.startsWith("//") -> "https:$rel"
+                                rel.startsWith("/") && nestedOrigin.isNotBlank() -> "$nestedOrigin$rel"
+                                else -> null
+                            }
+                        }
+                    if (nextSrc != null) {
+                        val proHtml = kotlinx.coroutines.withTimeoutOrNull(7500L) { httpGet(nextSrc, referer = iframeSrc) }.orEmpty()
+                        if (proHtml.isNotBlank()) {
+                            val proDirect = extractStreamsFromHtmlText(sourceName, nextSrc, iframeSrc, proHtml, "VidSrc", resolutionHint, specHint)
+                            if (proDirect.isNotEmpty()) return proDirect
+                        }
+                    }
+                }
+            }
+        }
+        return resolveEmbedViaWebViewFallback(sourceName, url, referer, "VidSrc", resolutionHint, specHint)
+    }
+
+    private suspend fun extractOkRu(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+            httpGet(
+                url = url,
+                referer = referer.ifBlank { "https://ok.ru/" },
+                extraHeaders = mapOf("Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            )
+        }.orEmpty()
+        if (html.isBlank()) return emptyList()
+        val rawOpt = Jsoup.parse(html, url).selectFirst("[data-module=OKVideo], div[data-options]")
+            ?.attr("data-options")
+            .orEmpty()
+            .ifBlank {
+                Regex("""data-options="([^"]+)"""").find(html)?.groupValues?.getOrNull(1)
+                    ?.replace("&quot;", "\"")
+                    .orEmpty()
+            }
+        if (rawOpt.isNotBlank()) {
+            val origRedirect = Regex(""""originalUrl"\s*:\s*"([^"]+)"""").find(rawOpt)?.groupValues?.getOrNull(1)
+                ?.replace("\\/", "/")
+            if (!origRedirect.isNullOrBlank() && origRedirect.startsWith("http") &&
+                !origRedirect.contains("ok.ru") && !origRedirect.contains("odnoklassniki.")
+            ) {
+                val delegated = extractAny(sourceName, origRedirect, url, 1, resolutionHint, null, specHint)
+                if (delegated.isNotEmpty()) return delegated
+            }
+            val videos = runCatching {
+                val obj = JSONObject(rawOpt)
+                val metaRaw = obj.optJSONObject("flashvars")?.optString("metadata").orEmpty()
+                val meta = JSONObject(metaRaw)
+                val okHeaders = mapOf(
+                    "Referer" to "https://ok.ru/",
+                    "Origin" to "https://ok.ru",
+                    "User-Agent" to CHROME_UA
+                )
+                val out = mutableListOf<ExtractedVideoLink>()
+                val hlsMaster = meta.optString("hlsMasterPlaylistUrl").ifBlank { meta.optString("hlsManifestUrl") }
+                    .replace("\\u0026", "&").replace("\\/", "/")
+                if (hlsMaster.startsWith("http")) {
+                    val q = resolutionHint ?: 1080
+                    out += ExtractedVideoLink(
+                        source = sourceName,
+                        label = "$sourceName · HLS (OkRu)",
+                        url = hlsMaster,
+                        qualityLabel = formatQualityLabel(q),
+                        resolutionNum = q,
+                        format = "hls",
+                        headers = okHeaders,
+                        isSeekable = true,
+                        specTag = specHint
+                    )
+                }
+                val vArr = meta.optJSONArray("videos")
+                if (vArr != null) {
+                    val mp4s = mutableListOf<ExtractedVideoLink>()
+                    for (i in 0 until vArr.length()) {
+                        val vObj = vArr.optJSONObject(i) ?: continue
+                        val vUrl = vObj.optString("url").replace("\\u0026", "&").replace("\\/", "/")
+                        if (!vUrl.startsWith("http")) continue
+                        val q = parseResolutionOrNull(vObj.optString("name")) ?: 720
+                        mp4s += ExtractedVideoLink(
+                            source = sourceName,
+                            label = "$sourceName · ${formatQualityLabel(q)} (OkRu)",
+                            url = vUrl,
+                            qualityLabel = formatQualityLabel(q),
+                            resolutionNum = q,
+                            format = "mp4",
+                            headers = okHeaders,
+                            isSeekable = true,
+                            specTag = specHint
+                        )
+                    }
+                    out.addAll(mp4s.sortedByDescending { it.resolutionNum })
+                }
+                out
+            }.getOrNull().orEmpty()
+            if (videos.isNotEmpty()) return videos
+        }
+        return extractStreamsFromHtmlText(sourceName, url, referer, html, "OkRu", resolutionHint, specHint)
+    }
+
+    private suspend fun extractSibNet(
+        sourceName: String,
+        url: String,
+        referer: String,
+        resolutionHint: Int?,
+        specHint: String
+    ): List<ExtractedVideoLink> {
+        val html = kotlinx.coroutines.withTimeoutOrNull(7500L) {
+            httpGet(url, referer = referer.ifBlank { "https://video.sibnet.ru/" })
+        }.orEmpty()
+        if (html.isBlank()) return emptyList()
+        val m = Regex("""player\.src\(\[\{\s*src:\s*["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
+            ?: return extractStreamsFromHtmlText(sourceName, url, referer, html, "SibNet", resolutionHint, specHint)
+        val abs = when {
+            m.startsWith("http") -> m
+            m.startsWith("//") -> "https:$m"
+            else -> "https://video.sibnet.ru$m"
+        }
+        val q = resolutionHint ?: 720
+        return listOf(
+            ExtractedVideoLink(
+                source = sourceName,
+                label = "$sourceName · ${formatQualityLabel(q)} (SibNet)",
+                url = encodeSpaces(abs),
+                qualityLabel = formatQualityLabel(q),
+                resolutionNum = q,
+                format = inferFormat(abs),
+                headers = mapOf("Referer" to url, "User-Agent" to CHROME_UA),
+                isSeekable = true,
+                specTag = specHint
+            )
+        )
+    }
+
     suspend fun decodeRedirectLinks(url: String): String {
         return runCatching {
             val html = httpGet(url) ?: return ""
@@ -2663,7 +3588,7 @@ internal object CloudStreamLinkExtractor {
         suspend fun probeRequest(
             link: ExtractedVideoLink,
             useCustomHeaders: Boolean,
-            withRange: Boolean
+            rangeSpec: String?
         ): Pair<ProbeStatus, ExtractedVideoLink?> {
             val t0 = System.currentTimeMillis()
             return runCatching {
@@ -2679,7 +3604,7 @@ internal object CloudStreamLinkExtractor {
                     .header("User-Agent", effectiveUa)
                     .header("Accept-Encoding", "identity")
                     .apply {
-                        if (withRange) header("Range", "bytes=0-255")
+                        if (!rangeSpec.isNullOrBlank()) header("Range", rangeSpec)
                         if (useCustomHeaders) {
                             link.headers.forEach { (k, v) ->
                                 if (!k.equals("User-Agent", ignoreCase = true) &&
@@ -2697,7 +3622,7 @@ internal object CloudStreamLinkExtractor {
                     if (isArchiveOrJunk(finalResolved)) {
                         return@runCatching ProbeStatus.DEAD_DEFINITE to null
                     }
-                    if (withRange && code in listOf(400, 405, 416, 501)) {
+                    if (!rangeSpec.isNullOrBlank() && code in listOf(400, 405, 416, 501)) {
                         return@runCatching ProbeStatus.REJECTED_RANGE to null
                     }
                     if (code in listOf(401, 403, 404, 410, 451, 500, 502, 503, 504)) {
@@ -2736,7 +3661,11 @@ internal object CloudStreamLinkExtractor {
                     val contentLen = resp.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 65536L }
                     val discoveredBytes = link.sizeBytes ?: totalFromRange ?: if (code == 200) contentLen else null
                     val discoveredLabel = link.sizeLabel ?: discoveredBytes?.let { formatBytes(it) }
-                    val seekable = isM3u || code == 206 || acceptRanges.equals("bytes", ignoreCase = true)
+                    val hasByteRange = code == 206 ||
+                        contentRange.startsWith("bytes", ignoreCase = true) ||
+                        acceptRanges.equals("bytes", ignoreCase = true)
+                    val explicitNoRange = !rangeSpec.isNullOrBlank() && code == 200 && !hasByteRange
+                    val seekable = isM3u || hasByteRange || !explicitNoRange
                     val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                     val cleanHeaders = if (useCustomHeaders) {
                         link.headers.filterKeys { !it.equals("Range", ignoreCase = true) }
@@ -2757,18 +3686,33 @@ internal object CloudStreamLinkExtractor {
             }.getOrElse { ProbeStatus.TRANSIENT_ERROR to null }
         }
 
+        suspend fun probeWithNonZeroRangeFallback(
+            targetLink: ExtractedVideoLink,
+            useCustomHeaders: Boolean
+        ): Pair<ProbeStatus, ExtractedVideoLink?> {
+            var res = probeRequest(targetLink, useCustomHeaders, "bytes=0-255")
+            if (res.first == ProbeStatus.REJECTED_RANGE) {
+                res = probeRequest(targetLink, useCustomHeaders, "bytes=1024-1279")
+                if (res.first == ProbeStatus.REJECTED_RANGE) {
+                    res = probeRequest(targetLink, useCustomHeaders, null)
+                }
+            } else if (res.first == ProbeStatus.LIVE && res.second?.isSeekable == false && res.second?.format != "hls") {
+                val offsetCheck = probeRequest(targetLink, useCustomHeaders, "bytes=1024-1279")
+                if (offsetCheck.first == ProbeStatus.LIVE && offsetCheck.second?.isSeekable == true) {
+                    res = offsetCheck
+                } else if (offsetCheck.first != ProbeStatus.LIVE && offsetCheck.first != ProbeStatus.DEAD_DEFINITE) {
+                    res = res.first to res.second?.copy(isSeekable = true)
+                }
+            }
+            return res
+        }
+
         val checks = links.take(28).map { link ->
             async(Dispatchers.IO) {
                 kotlinx.coroutines.withTimeoutOrNull(8500L) {
-                    var res = probeRequest(link, useCustomHeaders = true, withRange = true)
-                    if (res.first == ProbeStatus.REJECTED_RANGE) {
-                        res = probeRequest(link, useCustomHeaders = true, withRange = false)
-                    }
+                    var res = probeWithNonZeroRangeFallback(link, useCustomHeaders = true)
                     if (res.first != ProbeStatus.LIVE && link.headers.any { !it.key.equals("User-Agent", true) }) {
-                        var noHdrRes = probeRequest(link, useCustomHeaders = false, withRange = true)
-                        if (noHdrRes.first == ProbeStatus.REJECTED_RANGE) {
-                            noHdrRes = probeRequest(link, useCustomHeaders = false, withRange = false)
-                        }
+                        val noHdrRes = probeWithNonZeroRangeFallback(link, useCustomHeaders = false)
                         if (noHdrRes.first == ProbeStatus.LIVE || noHdrRes.first == ProbeStatus.DEAD_DEFINITE) {
                             res = noHdrRes
                         }

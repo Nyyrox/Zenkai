@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse.ui.screens
 
 import android.content.Intent
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.ZenkaStateView
+import com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.ColumnScope
@@ -369,6 +372,7 @@ fun DetailScreen(
     val anime = vm.selected?.takeIf { it.id == animeId }
 
     if (vm.detailError != null && anime == null) {
+        val errExpr = rememberZenkaErrorExpression(vm.detailError)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -392,31 +396,15 @@ fun DetailScreen(
                 )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Unable to load details",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = p.text
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = vm.detailError ?: "Error occurred",
-                    fontSize = 13.sp,
-                    color = p.textSub,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = { vm.openDetail(animeId) },
-                    colors = ButtonDefaults.buttonColors(containerColor = p.accentA, contentColor = p.onAccent),
-                    shape = OttPillShape
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = p.onAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Retry", color = p.onAccent, fontWeight = FontWeight.Bold)
-                }
-            }
+            ZenkaStateView(
+                expression = errExpr,
+                badgeLabel = if (errExpr == ZenkaExpression.NO_INTERNET) "OFFLINE" else "404 • NOT FOUND",
+                title = if (errExpr == ZenkaExpression.NO_INTERNET) "No Internet Connection" else "Unable to Load Details",
+                subtitle = vm.detailError ?: "Error occurred",
+                accentColor = p.accentA,
+                primaryActionLabel = "Retry",
+                onPrimaryAction = { vm.openDetail(animeId) }
+            )
         }
         return
     }

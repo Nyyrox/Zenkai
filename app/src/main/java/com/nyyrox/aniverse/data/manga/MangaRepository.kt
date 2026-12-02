@@ -106,7 +106,9 @@ object MangaRepository {
     }
 
     fun cleanWeebId(id: String): String {
-        val s = id.trim().substringBefore("?").substringBefore("#")
+        val trimmed = id.trim()
+        if (trimmed.startsWith("jsmanga:")) return trimmed
+        val s = trimmed.substringBefore("?").substringBefore("#")
         if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("ds_") || s.startsWith("wc_")) {
             return s
         }
@@ -154,7 +156,9 @@ object MangaRepository {
     }
 
     fun cleanChapterId(chapterId: String): String {
-        val s = chapterId.trim().substringBefore("?").substringBefore("#")
+        val trimmed = chapterId.trim()
+        if (trimmed.startsWith("jsmanga:")) return trimmed
+        val s = trimmed.substringBefore("?").substringBefore("#")
         if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("ds_") || s.startsWith("wc_")) {
             return s
         }
@@ -424,6 +428,15 @@ object MangaRepository {
         mangaId: String,
         titleFallback: String? = null
     ): Triple<String, MangaInfo?, List<MangaChapter>> = withContext(Dispatchers.IO) {
+        com.nyyrox.aniverse.data.config.ZenkaiJsEngine.parsePrefixedMangaPath(mangaId)?.let { (pluginId, _) ->
+            val plugin = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMangaPlugins()
+                .firstOrNull { it.id.equals(pluginId, ignoreCase = true) }
+            if (plugin != null) {
+                val loaded = com.nyyrox.aniverse.data.config.ZenkaiJsEngine.fetchMangaDetailAndChapters(plugin, mangaId)
+                return@withContext Triple(mangaId, loaded?.first, loaded?.second.orEmpty())
+            }
+            return@withContext Triple(mangaId, null, emptyList())
+        }
         val src = getSourceForId(mangaId)
         val isNumericAniListId = mangaId.isNotBlank() && mangaId.all { it.isDigit() } && mangaId.length <= 8
         val aniId = if (isNumericAniListId) mangaId.toIntOrNull() else null
@@ -719,6 +732,11 @@ object MangaRepository {
 
     // ── 3. INFO ─────────────────────────────────────────────────────────────
     suspend fun getInfo(mangaId: String): MangaInfo? {
+        com.nyyrox.aniverse.data.config.ZenkaiJsEngine.parsePrefixedMangaPath(mangaId)?.let { (pluginId, _) ->
+            val plugin = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMangaPlugins()
+                .firstOrNull { it.id.equals(pluginId, ignoreCase = true) } ?: return null
+            return com.nyyrox.aniverse.data.config.ZenkaiJsEngine.fetchMangaDetailAndChapters(plugin, mangaId)?.first
+        }
         val src = getSourceForId(mangaId)
         val repo = getRepoForSource(src)
         return repo.getInfo(mangaId)
@@ -726,6 +744,11 @@ object MangaRepository {
 
     // ── 4. CHAPTERS ─────────────────────────────────────────────────────────
     suspend fun getChapters(mangaId: String): List<MangaChapter> {
+        com.nyyrox.aniverse.data.config.ZenkaiJsEngine.parsePrefixedMangaPath(mangaId)?.let { (pluginId, _) ->
+            val plugin = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMangaPlugins()
+                .firstOrNull { it.id.equals(pluginId, ignoreCase = true) } ?: return emptyList()
+            return com.nyyrox.aniverse.data.config.ZenkaiJsEngine.fetchMangaDetailAndChapters(plugin, mangaId)?.second.orEmpty()
+        }
         val src = getSourceForId(mangaId)
         val repo = getRepoForSource(src)
         return repo.getChapters(mangaId)
@@ -733,6 +756,11 @@ object MangaRepository {
 
     // ── 5. PAGES ────────────────────────────────────────────────────────────
     suspend fun getPages(chapterId: String): List<String> {
+        com.nyyrox.aniverse.data.config.ZenkaiJsEngine.parsePrefixedMangaPath(chapterId)?.let { (pluginId, _) ->
+            val plugin = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMangaPlugins()
+                .firstOrNull { it.id.equals(pluginId, ignoreCase = true) } ?: return emptyList()
+            return com.nyyrox.aniverse.data.config.ZenkaiJsEngine.fetchMangaChapterPages(plugin, chapterId)
+        }
         val src = getSourceForId(chapterId)
         val repo = getRepoForSource(src)
         return repo.getPages(chapterId)

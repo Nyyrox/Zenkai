@@ -116,7 +116,7 @@ fun ZenkaiGlitchText(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        // Red Chromatic Aberration Layer
+        // Primary + Secondary Chromatic Aberration Layers synced to theme accent
         if (isGlitching) {
             Text(
                 text = displayText,
@@ -124,7 +124,7 @@ fun ZenkaiGlitchText(
                 fontWeight = FontWeight.Bold,
                 fontSize = fontSize,
                 letterSpacing = letterSpacing,
-                color = Color(0xFFFF1E27).copy(alpha = glitchAlpha * 0.80f),
+                color = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand.copy(alpha = glitchAlpha * 0.80f),
                 modifier = Modifier.offset(x = offsetXRed.dp, y = offsetYRed.dp)
             )
 

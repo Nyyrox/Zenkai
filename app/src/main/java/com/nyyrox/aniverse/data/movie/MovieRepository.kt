@@ -522,7 +522,8 @@ object MovieRepository {
                                 audio = audio,
                                 animeEpisode = animeEpisode
                             )
-                        com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN -> null
+                        com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN,
+                        com.nyyrox.aniverse.data.config.ExtensionKind.JS_MANGA_PLUGIN -> null
                     }
                 }
             }
@@ -557,13 +558,14 @@ object MovieRepository {
         episode: Int = 1,
         includeExtensions: Boolean = true,
     ): List<MovieServerOption> {
-        val isTv = type.equals("tv", ignoreCase = true)
+        val isTv = type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)
+        val isAnimeExplicit = type.equals("anime", ignoreCase = true)
         val pluginMgr = com.nyyrox.aniverse.data.config.ZenkaiPluginManager
         val directDecryptOn = pluginMgr.isDirectDecryptFirstEnabled()
         val hasShowboxToken = includeExtensions && pluginMgr.getShowboxToken().isNotBlank()
         val mappedAnilistId = com.nyyrox.aniverse.data.mapping.AniBridgeResolver.findAnilistIdForTmdb(id, season, type)
         val isAnimeMapped = mappedAnilistId != null && mappedAnilistId > 0
-        val effectiveType = if (isAnimeMapped) "anime" else if (isTv) "series" else "movie"
+        val effectiveType = if (isAnimeMapped || isAnimeExplicit) "anime" else if (isTv) "series" else "movie"
 
         val vidzeeBase = pluginMgr.getEffectiveBaseUrl("vidzee") ?: "https://player.vidzee.wtf"
         val vidlinkBase = pluginMgr.getEffectiveBaseUrl("vidlink") ?: "https://vidlink.pro"
@@ -1158,12 +1160,10 @@ object MovieRepository {
             return@withContext emptyList()
         }
         if (norm == "moviebox") {
-            val mbHits = MovieBoxResolver.searchManualCandidates(clean, type)
-            if (mbHits.isNotEmpty()) return@withContext mbHits
+            return@withContext MovieBoxResolver.searchManualCandidates(clean, type)
         }
         if (norm in setOf("bollyflix", "uhdmovies", "4khdhub", "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "rogmovies")) {
-            val siteHits = CloudStreamMovieProviders.searchManualCandidates(norm, clean, type)
-            if (siteHits.isNotEmpty()) return@withContext siteHits
+            return@withContext CloudStreamMovieProviders.searchManualCandidates(norm, clean, type)
         }
 
         // Universal TMDB multi-search fallback for ID-driven extensions (Stremio / Nuvio JS / StreamPlay / VaPlayer / Hybrid)

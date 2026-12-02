@@ -119,7 +119,27 @@ fun MainAPI.fixUrl(url: String): String = fixUrlNull(url) ?: url
 fun MainAPI.fixUrlNull(url: String?): String? {
     val trimmed = url?.trim() ?: return null
     if (trimmed.isEmpty()) return null
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("{\"")) {
+    val lower = trimmed.lowercase(Locale.US)
+    val isNonRelativeScheme = lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower.startsWith("magnet:") ||
+        lower.startsWith("rtmp://") ||
+        lower.startsWith("rtmps://") ||
+        lower.startsWith("rtsp://") ||
+        lower.startsWith("udp://") ||
+        lower.startsWith("rtp://") ||
+        lower.startsWith("srt://") ||
+        lower.startsWith("mms://") ||
+        lower.startsWith("data:") ||
+        lower.startsWith("file://") ||
+        lower.startsWith("content://") ||
+        lower.startsWith("intent:")
+    val isJsonPayload = (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+        trimmed.startsWith("{\"") ||
+        trimmed.startsWith("[{") ||
+        trimmed.startsWith("[\"")
+    if (isNonRelativeScheme || isJsonPayload) {
         return trimmed
     }
     val startsWithNoHttp = trimmed.startsWith("//")

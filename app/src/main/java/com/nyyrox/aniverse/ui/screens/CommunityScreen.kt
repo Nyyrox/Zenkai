@@ -357,10 +357,25 @@ private fun cmBump(list: List<CmReaction>?, emoji: String, on: Boolean): List<Cm
     return if (n <= 0) cur.filter { it !== r } else cur.map { if (it === r) r.copy(count = n, mine = on) else it }
 }
 
-private val CM_CRIMSON = Color(0xFFC42034)
-private val CM_CRIMSON_BRIGHT = Color(0xFFC82236)
-private val CM_CRIMSON_DEEP = Color(0xFFA61828)
-private val CM_CRIMSON_EDGE = Color(0xFFE0485A)
+private val CM_CRIMSON: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+private val CM_CRIMSON_BRIGHT: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+private val CM_CRIMSON_DEEP: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brandSecondary
+
+private val CM_CRIMSON_EDGE: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
 
 /** Custom geometric origami paper-plane send icon. */
 @Composable
@@ -1467,11 +1482,12 @@ fun CommunityScreen(
                             }
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
+                        val chOnBrand = com.nyyrox.aniverse.ui.components.contrastOnAccent(CM_CRIMSON_BRIGHT)
                         Text(
                             text = "#${ch.label}",
                             fontSize = 12.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else textMuted
+                            color = if (isSelected) chOnBrand else textMuted
                         )
                     }
                 }
@@ -1827,8 +1843,9 @@ fun CommunityScreen(
                                                 isDark -> Color(0x20FFFFFF)
                                                 else -> Color(0x16000000)
                                             }
+                                            val isMeInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(CM_CRIMSON_BRIGHT)
                                             val msgTextColor = when {
-                                                isMe -> Color.White
+                                                isMe -> isMeInk
                                                 isDark -> Color(0xFFF3F4F6)
                                                 else -> Color(0xFF0F172A)
                                             }
@@ -2367,15 +2384,16 @@ fun CommunityScreen(
                                 ) { sendMessage() },
                             contentAlignment = Alignment.Center
                         ) {
+                            val sendInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(CM_CRIMSON_BRIGHT)
                             if (isSending) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
-                                    color = Color.White,
+                                    color = sendInk,
                                     strokeWidth = 2.dp
                                 )
                             } else {
                                 CmSendPlaneIcon(
-                                    tint = if (canSend) Color.White else textMuted.copy(alpha = 0.7f),
+                                    tint = if (canSend) sendInk else textMuted.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

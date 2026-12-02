@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse.ui.screens
 
 import android.content.Intent
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.ZenkaStateView
+import com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -202,25 +205,17 @@ fun NovelDetailScreen(
             }
 
             if (vm.novelDetailError != null && novel == null) {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Failed to Load", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
-                        Spacer(Modifier.height(6.dp))
-                        Text(vm.novelDetailError ?: "Unable to fetch novel details", fontSize = 13.sp, color = p.textSub, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(14.dp))
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(p.chipBg)
-                                .clickable { vm.loadNovelDetail(novelSlug) }
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, tint = p.text, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retry", fontWeight = FontWeight.Bold, color = p.text)
-                        }
-                    }
+                val errExpr = rememberZenkaErrorExpression(vm.novelDetailError)
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    ZenkaStateView(
+                        expression = errExpr,
+                        badgeLabel = if (errExpr == ZenkaExpression.NO_INTERNET) "OFFLINE" else "404 • NOT FOUND",
+                        title = if (errExpr == ZenkaExpression.NO_INTERNET) "No Internet Connection" else "Failed to Load",
+                        subtitle = vm.novelDetailError ?: "Unable to fetch novel details",
+                        accentColor = p.accentA,
+                        primaryActionLabel = "Retry",
+                        onPrimaryAction = { vm.loadNovelDetail(novelSlug) }
+                    )
                 }
                 return@Box
             }

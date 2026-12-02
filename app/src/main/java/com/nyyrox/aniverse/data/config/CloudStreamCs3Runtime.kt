@@ -11,6 +11,7 @@ import com.lagradost.cloudstream3.LiveStreamLoadResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.ProviderType
 import com.lagradost.cloudstream3.SearchResponse
@@ -18,6 +19,7 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TorrentLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.plugins.PluginManager
@@ -25,12 +27,15 @@ import com.lagradost.cloudstream3.plugins.PluginRegistrationBridge
 import com.lagradost.cloudstream3.plugins.PluginWrapper
 import com.lagradost.cloudstream3.plugins.SitePlugin
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.extractorApis
 import com.lagradost.cloudstream3.utils.httpsify
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.toJavaUuid
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.MovieStream
 import com.nyyrox.aniverse.data.movie.MovieStreamResult
@@ -49,6 +54,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,6 +62,8 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Runtime compatibility host for CloudStream `.cs3` compiled Android DEX plugins.
@@ -85,7 +93,59 @@ object CloudStreamCs3Runtime {
         val url: String,
         val year: Int? = null,
         val type: String = "movie",
-        val posterUrl: String = ""
+        val posterUrl: String = "",
+        val qualityTag: String = "",
+        val episodeSummary: String = "",
+        val scoreText: String? = null,
+        val isHorizontal: Boolean = false,
+        val categoryTags: List<String> = emptyList()
+    )
+
+    data class Cs3FilterOption(
+        val id: String,
+        val name: String,
+        val data: String,
+        val horizontalImages: Boolean = false
+    )
+
+    data class Cs3CatalogSection(
+        val name: String,
+        val isHorizontal: Boolean = false,
+        val items: List<ManualSearchMatch> = emptyList()
+    )
+
+    data class Cs3LoadedEpisode(
+        val season: Int,
+        val episode: Int,
+        val name: String,
+        val overview: String,
+        val posterUrl: String?,
+        val runtime: Int?,
+        val dataUrl: String,
+        val dubStatus: String = "None"
+    )
+
+    data class Cs3LoadedDetail(
+        val serverId: String,
+        val pluginName: String,
+        val title: String,
+        val url: String,
+        val type: String,
+        val posterUrl: String,
+        val backdropUrl: String,
+        val year: Int? = null,
+        val plot: String = "",
+        val rating: Double? = null,
+        val runtimeMinutes: Int? = null,
+        val statusText: String? = null,
+        val tags: List<String> = emptyList(),
+        val dubStatuses: List<String> = emptyList(),
+        val episodes: List<Cs3LoadedEpisode> = emptyList(),
+        val recommendations: List<ManualSearchMatch> = emptyList(),
+        val directMovieDataUrl: String? = null,
+        val tmdbIdHint: Int? = null,
+        val imdbIdHint: String? = null,
+        val mainApiClassName: String? = null
     )
 
     private data class LoadedCs3Bundle(
@@ -100,6 +160,7 @@ object CloudStreamCs3Runtime {
 
     private val loadedBundles = ConcurrentHashMap<String, LoadedCs3Bundle>()
     private val lastLoadErrors = ConcurrentHashMap<String, String>()
+    private val webViewSemaphore = Semaphore(2)
 
     @Volatile
     private var appContext: Context? = null
@@ -123,17 +184,30 @@ object CloudStreamCs3Runtime {
         val out = linkedSetOf<String>()
         tvTypes.forEach { raw ->
             when (raw.trim().lowercase(Locale.US)) {
-                "movie", "movies", "film", "animemovie", "documentary" -> out += "movie"
-                "tvseries", "tv", "series", "show", "tvshow", "asiandrama", "cartoon" -> out += "series"
-                "anime", "animemovies", "ova", "donghua" -> out += "anime"
-                "animemovie" -> {
+                "movie", "movies", "film" -> out += "movie"
+                "documentary" -> {
                     out += "movie"
-                    out += "anime"
+                    out += "documentary"
                 }
-                "live" -> {
-                    out += "movie"
+                "tvseries", "tv", "series", "show", "tvshow" -> out += "series"
+                "asiandrama" -> {
                     out += "series"
+                    out += "asiandrama"
                 }
+                "cartoon" -> {
+                    out += "series"
+                    out += "cartoon"
+                }
+                "anime", "ova", "donghua" -> out += "anime"
+                "animemovie", "animemovies" -> {
+                    out += "anime"
+                    out += "movie"
+                    out += "animemovie"
+                }
+                "live", "livetv", "iptv", "channel" -> out += "live"
+                "torrent", "torrents" -> out += "torrent"
+                "manga", "manhwa", "manhua" -> out += "manga"
+                "novel", "novels", "lightnovel" -> out += "novel"
             }
         }
         return out.toList().ifEmpty { listOf("movie", "series") }
@@ -630,7 +704,8 @@ object CloudStreamCs3Runtime {
     }
 
     private fun filterMatchingApis(apis: List<MainAPI>, type: String): List<MainAPI> {
-        val reqType = type.lowercase(Locale.US)
+        val reqType = type.trim().lowercase(Locale.US)
+        if (reqType.isBlank() || reqType == "all" || reqType == "multi") return apis
         val filtered = apis.filter { api ->
             when (reqType) {
                 "anime" -> api.supportedTypes.any {
@@ -639,8 +714,14 @@ object CloudStreamCs3Runtime {
                 "tv", "series" -> api.supportedTypes.any {
                     it == TvType.TvSeries || it == TvType.AsianDrama || it == TvType.Cartoon || it == TvType.Anime || it == TvType.Documentary
                 }
+                "live", "livetv", "iptv", "channel" -> api.supportedTypes.any {
+                    it == TvType.Live || it == TvType.Movie || it == TvType.Others
+                }
+                "torrent" -> api.supportedTypes.any {
+                    it == TvType.Torrent || it == TvType.Movie || it == TvType.TvSeries
+                }
                 else -> api.supportedTypes.any {
-                    it == TvType.Movie || it == TvType.AnimeMovie || it == TvType.Documentary || it == TvType.Others || it == TvType.Live
+                    it == TvType.Movie || it == TvType.AnimeMovie || it == TvType.Documentary || it == TvType.Others || it == TvType.Live || it == TvType.Torrent
                 }
             }
         }
@@ -657,7 +738,7 @@ object CloudStreamCs3Runtime {
             loadResponseCache.remove(key)
         }
         return try {
-            val timeoutMs = api.loadTimeoutMs ?: 16_000L
+            val timeoutMs = api.loadTimeoutMs ?: 24_000L
             val loaded = withTimeoutOrNull(timeoutMs) { api.load(url) }
             if (loaded != null) {
                 if (loadResponseCache.size > 64) {
@@ -721,6 +802,7 @@ object CloudStreamCs3Runtime {
         val matchingApis = filterMatchingApis(apis, type)
         val collectedStreams = java.util.Collections.synchronizedList(mutableListOf<MovieStream>())
         val collectedSubs = java.util.Collections.synchronizedList(mutableListOf<MovieSubtitle>())
+        var collectedIsLive = type.equals("live", ignoreCase = true)
         var lastError: String? = null
         val displayTitle = title?.trim().takeIf { !it.isNullOrBlank() } ?: plugin.name
 
@@ -762,6 +844,7 @@ object CloudStreamCs3Runtime {
             if (perApiResult.success && perApiResult.streams.isNotEmpty()) {
                 collectedStreams.addAll(perApiResult.streams)
                 collectedSubs.addAll(perApiResult.subtitles)
+                if (perApiResult.isLive) collectedIsLive = true
                 break
             }
         }
@@ -779,7 +862,8 @@ object CloudStreamCs3Runtime {
                 format = best.format,
                 streams = finalStreams,
                 subtitles = collectedSubs.distinctBy { it.url },
-                headers = best.headers
+                headers = best.headers,
+                isLive = collectedIsLive
             )
         }
 
@@ -830,6 +914,35 @@ object CloudStreamCs3Runtime {
         return null to err
     }
 
+    private suspend fun syncApiMainUrlIfNeeded(api: MainAPI, ownerServerId: String? = null) {
+        val candidateKeys = listOfNotNull(
+            ownerServerId?.lowercase(Locale.US)?.trim(),
+            api.name.lowercase(Locale.US).trim(),
+            Regex("""[^a-z0-9]""").replace(api.name.lowercase(Locale.US), "")
+        ).filter { it.length >= 3 }.distinct()
+        var synced: String? = null
+        for (k in candidateKeys) {
+            val fromMgr = ZenkaiPluginManager.getEffectiveBaseUrl(k)?.takeIf { it.startsWith("http", ignoreCase = true) }
+            if (!fromMgr.isNullOrBlank()) {
+                synced = fromMgr.trimEnd('/')
+                break
+            }
+        }
+        if (synced.isNullOrBlank()) {
+            for (k in candidateKeys) {
+                val fromUrls = CloudStreamLinkExtractor.getDynamicBaseUrl(k, "").takeIf { it.startsWith("http", ignoreCase = true) }
+                if (!fromUrls.isNullOrBlank()) {
+                    synced = fromUrls.trimEnd('/')
+                    break
+                }
+            }
+        }
+        if (!synced.isNullOrBlank() && !api.mainUrl.trimEnd('/').equals(synced, ignoreCase = true)) {
+            Log.d(TAG, "[${api.name}] Syncing stale mainUrl ${api.mainUrl} -> $synced")
+            api.mainUrl = synced
+        }
+    }
+
     private suspend fun resolveSingleApi(
         api: MainAPI,
         pluginName: String,
@@ -848,6 +961,7 @@ object CloudStreamCs3Runtime {
         animeEpisode: Int? = null,
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult {
+        syncApiMainUrlIfNeeded(api)
         val reqType = type.lowercase(Locale.US)
         val isSeriesRequest = reqType in listOf("tv", "series", "anime")
         val isMetaProvider = api is com.lagradost.cloudstream3.metaproviders.TmdbProvider ||
@@ -895,7 +1009,7 @@ object CloudStreamCs3Runtime {
         if (candidateTargets.isEmpty() && !title.isNullOrBlank()) {
             val queries = buildSearchQueries(title, year)
             for (q in queries) {
-                val (results, qErr) = withTimeoutOrNull(api.searchTimeoutMs ?: 12_000L) {
+                val (results, qErr) = withTimeoutOrNull(api.searchTimeoutMs ?: 18_000L) {
                     trySearchVariants(api, q)
                 } ?: (null to "search timeout")
                 if (!qErr.isNullOrBlank()) lastSearchError = qErr
@@ -947,12 +1061,14 @@ object CloudStreamCs3Runtime {
                 listOf(targetLoadUrl)
             }
 
+            val effLive = reqType == "live" || loaded is LiveStreamLoadResponse || loaded?.type == TvType.Live
             val res = streamAndExtractLinks(
                 api = api,
                 dataUrls = dataUrls,
                 pluginName = pluginName,
                 resolvedTitle = loaded?.name ?: title.orEmpty(),
                 extraExtractors = extraExtractors,
+                isLive = effLive,
                 onPartialResult = onPartialResult
             )
             if (res.success && res.streams.isNotEmpty()) return res
@@ -981,14 +1097,25 @@ object CloudStreamCs3Runtime {
         pluginName: String,
         resolvedTitle: String,
         extraExtractors: List<ExtractorApi> = emptyList(),
+        isLive: Boolean = false,
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult {
         val rawStreams = java.util.Collections.synchronizedList(mutableListOf<MovieStream>())
         val emittedSubs = java.util.Collections.synchronizedList(mutableListOf<SubtitleFile>())
+        val externalTorrentLinks = java.util.Collections.synchronizedList(mutableListOf<String>())
         val partialLock = Mutex()
         var lastPartialCount = 0
         var lastPartialEmitMs = 0L
         var loadLinksError: String? = null
+
+        dataUrls.forEach { dUrl ->
+            val trimmed = dUrl.trim()
+            if (trimmed.startsWith("magnet:", ignoreCase = true) ||
+                trimmed.substringBefore("?").endsWith(".torrent", ignoreCase = true)
+            ) {
+                externalTorrentLinks.add(trimmed)
+            }
+        }
 
         suspend fun emitPartialIfReady(force: Boolean = false) {
             val cb = onPartialResult ?: return
@@ -1016,13 +1143,14 @@ object CloudStreamCs3Runtime {
                         format = top.format,
                         streams = snapshotStreams,
                         subtitles = convertedSubs,
-                        headers = top.headers
+                        headers = top.headers,
+                        isLive = isLive
                     )
                 )
             }
         }
 
-        val budgetMs = api.loadLinksTimeoutMs ?: 26_000L
+        val budgetMs = api.loadLinksTimeoutMs ?: 35_000L
         withTimeoutOrNull(budgetMs) {
             supervisorScope {
                 val extractJobs = java.util.Collections.synchronizedList(mutableListOf<Job>())
@@ -1034,19 +1162,34 @@ object CloudStreamCs3Runtime {
                 }
 
                 val linkCallback: (ExtractorLink) -> Unit = { link ->
-                    if (link.type != ExtractorLinkType.TORRENT &&
-                        link.type != ExtractorLinkType.MAGNET &&
-                        link.url.trim().startsWith("http", ignoreCase = true)
+                    val rawLinkUrl = link.url.trim()
+                    if (link.type == ExtractorLinkType.TORRENT ||
+                        link.type == ExtractorLinkType.MAGNET ||
+                        rawLinkUrl.startsWith("magnet:", ignoreCase = true) ||
+                        rawLinkUrl.substringBefore("?").endsWith(".torrent", ignoreCase = true)
                     ) {
+                        if (rawLinkUrl.isNotBlank()) externalTorrentLinks.add(rawLinkUrl)
+                    } else if (com.lagradost.cloudstream3.utils.isPlayableRemoteStreamUrl(rawLinkUrl)) {
                         val normLink = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(link)
                         if (normLink != null) {
                             if (isDirectPlayableWithoutExtraction(normLink)) {
-                                rawStreams.add(toMovieStream(normLink))
-                                extractJobs.add(launch { emitPartialIfReady() })
+                                extractJobs.add(
+                                    launch {
+                                        rawStreams.add(toMovieStream(normLink, api, isLive))
+                                        emitPartialIfReady()
+                                    }
+                                )
                             } else {
                                 extractJobs.add(
                                     launch {
-                                        val resolved = extractEmbedOrHoster(normLink, extraExtractors, subCallback)
+                                        val resolved = extractEmbedOrHoster(
+                                            cand = normLink,
+                                            extraExtractors = extraExtractors,
+                                            subCallback = subCallback,
+                                            api = api,
+                                            isLive = isLive,
+                                            skipSlowWebViewIfReady = { rawStreams.size >= 4 }
+                                        )
                                         if (resolved.isNotEmpty()) {
                                             rawStreams.addAll(resolved)
                                             emitPartialIfReady()
@@ -1066,22 +1209,43 @@ object CloudStreamCs3Runtime {
                         loadLinksError = root?.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
                         Log.w(TAG, "[${api.name}] loadLinks threw: $loadLinksError", t)
                     }
-                    if (rawStreams.size >= 8) break
+                    if (rawStreams.size >= 6) break
                 }
 
                 val jobsSnapshot = extractJobs.toList()
-                jobsSnapshot.forEach { job -> runCatching { job.join() } }
+                if (rawStreams.isNotEmpty()) {
+                    withTimeoutOrNull(10_000L) {
+                        jobsSnapshot.forEach { job -> runCatching { job.join() } }
+                    }
+                } else {
+                    jobsSnapshot.forEach { job -> runCatching { job.join() } }
+                }
             }
         }
 
         val finalStreams = dedupStreams(rawStreams.toList())
         if (finalStreams.isEmpty()) {
+            val torrentUris = externalTorrentLinks.distinct()
+            if (torrentUris.isNotEmpty()) {
+                return MovieStreamResult(
+                    success = false,
+                    server = pluginName,
+                    title = resolvedTitle,
+                    streamUrl = "",
+                    quality = "Torrent",
+                    format = "torrent",
+                    externalTorrentUris = torrentUris,
+                    isLive = isLive,
+                    error = "$pluginName found ${torrentUris.size} magnet/torrent link(s). Open in an external torrent player/client (e.g. TorrServe, Flud, LibreTorrent) or copy the magnet URI."
+                )
+            }
             return MovieStreamResult(
                 success = false,
                 server = pluginName,
                 title = resolvedTitle,
                 streamUrl = "",
                 quality = "Auto",
+                isLive = isLive,
                 error = loadLinksError ?: "no playable streams resolved"
             )
         }
@@ -1099,7 +1263,8 @@ object CloudStreamCs3Runtime {
             format = first.format,
             streams = finalStreams,
             subtitles = convertedSubs,
-            headers = first.headers
+            headers = first.headers,
+            isLive = isLive
         )
     }
 
@@ -1109,6 +1274,7 @@ object CloudStreamCs3Runtime {
         pluginName: String,
         resolvedTitle: String,
         extraExtractors: List<ExtractorApi> = emptyList(),
+        isLive: Boolean = false,
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult = streamAndExtractLinks(
         api = api,
@@ -1116,6 +1282,7 @@ object CloudStreamCs3Runtime {
         pluginName = pluginName,
         resolvedTitle = resolvedTitle,
         extraExtractors = extraExtractors,
+        isLive = isLive,
         onPartialResult = onPartialResult
     )
 
@@ -1138,11 +1305,24 @@ object CloudStreamCs3Runtime {
     }
 
     private fun isDirectPlayableWithoutExtraction(link: ExtractorLink): Boolean {
+        if (link is DrmExtractorLink) return true
         val u = link.url.trim()
         val lower = u.lowercase(Locale.US)
+        if (lower.startsWith("rtsp://") || lower.startsWith("rtmp://") || lower.startsWith("rtmps://") ||
+            lower.startsWith("udp://") || lower.startsWith("rtp://") || lower.startsWith("srt://") ||
+            lower.startsWith("mms://")
+        ) {
+            return true
+        }
         val clean = lower.substringBefore("?")
         if (clean.endsWith(".zip") || clean.endsWith(".rar") || clean.endsWith(".7z") || clean.endsWith(".apk")) {
             return false
+        }
+        if (CloudStreamLinkExtractor.isNonVideoLockerUrl(u)) return false
+        if ((lower.contains("gofile.") && lower.contains("/download/")) ||
+            (lower.contains("pixeldra") && lower.contains("/api/file/"))
+        ) {
+            return true
         }
         val knownHoster = CloudStreamLinkExtractor.canHandleUrl(lower) ||
             extractorApis.any { com.lagradost.cloudstream3.utils.apiMatchesUrl(it, u) }
@@ -1154,42 +1334,102 @@ object CloudStreamCs3Runtime {
     private suspend fun extractEmbedOrHoster(
         cand: ExtractorLink,
         extraExtractors: List<ExtractorApi>,
-        subCallback: (SubtitleFile) -> Unit
+        subCallback: (SubtitleFile) -> Unit,
+        api: MainAPI? = null,
+        isLive: Boolean = false,
+        skipSlowWebViewIfReady: () -> Boolean = { false }
     ): List<MovieStream> {
+        if (cand is DrmExtractorLink) {
+            return listOf(toMovieStream(cand, api, isLive))
+        }
         val cleanUrl = CloudStreamLinkExtractor.unwrapRedirectWrapperUrl(httpsify(cand.url.trim()))
         val headersRefer = cand.headers["Referer"] ?: cand.headers["referer"] ?: cand.referer
+        val cleanLower = cleanUrl.lowercase(Locale.US)
+        if (CloudStreamLinkExtractor.isNonVideoLockerUrl(cleanUrl)) {
+            return emptyList()
+        }
+        if ((cleanLower.contains("gofile.") && cleanLower.contains("/download/")) ||
+            (cleanLower.contains("pixeldra") && cleanLower.contains("/api/file/"))
+        ) {
+            val normCand = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(cand) ?: return emptyList()
+            return listOf(toMovieStream(normCand, api, isLive))
+        }
+        val preferNativeHosterMerge = cleanLower.contains("gdflix.") ||
+            cleanLower.contains("gdlink.") ||
+            cleanLower.contains("gofile.") ||
+            cleanLower.contains("goflix.") ||
+            cleanLower.contains("hubcloud.")
         val pluginEmitted = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
 
         // 1. Try .cs3 plugin-bundled ExtractorAPIs & non-delegated CloudStream extractors first
-        withTimeoutOrNull(10_000L) {
-            val allApis = (extraExtractors + extractorApis).distinct()
-            for (api in allApis) {
-                if (api is com.lagradost.cloudstream3.extractors.ZenkaiDelegatedExtractor) continue
-                if (com.lagradost.cloudstream3.utils.apiMatchesUrl(api, cleanUrl)) {
-                    runCatching {
-                        api.getSafeUrl(cleanUrl, headersRefer.ifBlank { null }, subCallback) { l ->
-                            val norm = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(l)
-                            if (norm != null && norm.url.startsWith("http", ignoreCase = true)) {
-                                pluginEmitted += norm
-                            }
+        val allApis = (extraExtractors + extractorApis.reversed()).distinct()
+        var delegatedHint: String? = null
+        withTimeoutOrNull(15_000L) {
+            for (extApi in allApis) {
+                if (!com.lagradost.cloudstream3.utils.apiMatchesUrl(extApi, cleanUrl)) continue
+                if (extApi is com.lagradost.cloudstream3.extractors.ZenkaiDelegatedExtractor) {
+                    if (delegatedHint == null) delegatedHint = extApi.name
+                    continue
+                }
+                runCatching {
+                    extApi.getSafeUrl(cleanUrl, headersRefer.ifBlank { null }, subCallback) { l ->
+                        val norm = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(l)
+                        if (norm != null &&
+                            com.lagradost.cloudstream3.utils.isPlayableRemoteStreamUrl(norm.url) &&
+                            !CloudStreamLinkExtractor.isNonVideoLockerUrl(norm.url)
+                        ) {
+                            pluginEmitted += norm
                         }
                     }
-                    if (pluginEmitted.isNotEmpty()) break
                 }
+                if (pluginEmitted.isNotEmpty()) break
             }
         }
-        if (pluginEmitted.isNotEmpty()) {
-            return pluginEmitted.map { toMovieStream(it) }
+        val verifiedPluginEmitted = if (pluginEmitted.isNotEmpty() && preferNativeHosterMerge) {
+            coroutineScope {
+                pluginEmitted.toList().map { link ->
+                    async {
+                        val uLower = link.url.lowercase(Locale.US)
+                        val needsVerify = uLower.contains("/cloud/") || uLower.contains("workers.dev/")
+                        if (!needsVerify) link
+                        else {
+                            val verifiedUrl = CloudStreamLinkExtractor.verifyGdFlixDirectUrl(
+                                link.url,
+                                headersRefer.ifBlank { cleanUrl }
+                            )
+                            if (verifiedUrl.isNullOrBlank()) null
+                            else if (verifiedUrl == link.url) link
+                            else ExtractorLink(
+                                source = link.source,
+                                name = link.name,
+                                url = verifiedUrl,
+                                referer = link.referer,
+                                quality = link.quality,
+                                headers = link.headers,
+                                extractorData = link.extractorData,
+                                type = link.type,
+                                audioTracks = link.audioTracks
+                            )
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        } else {
+            pluginEmitted.toList()
+        }
+        if (verifiedPluginEmitted.isNotEmpty() && !preferNativeHosterMerge) {
+            return verifiedPluginEmitted.map { toMovieStream(it, api, isLive) }
         }
 
-        // 2. Fallback to Zenkai's native extractors (HubCloud, GDFlix, FileMoon, StreamWish, VOE, Vidmoly, etc.)
+        // 2. Fallback / merge with Zenkai's native extractors (VidStack/P2pstream, Rumble, HydraX/Abyss, NeoCDN, VidSrc, HubCloud, GDFlix, GoFile, FileMoon, StreamWish, VOE, etc.)
         val candHintTag = cand.name.trim()
             .takeIf { it.isNotBlank() && !it.equals(cand.source, ignoreCase = true) }
-        val zenkaiExtracted = withTimeoutOrNull(12_000L) {
+        val zenkaiExtracted = withTimeoutOrNull(14_000L) {
             CloudStreamLinkExtractor.extractAny(
                 sourceName = cand.source.ifBlank { "CS3" },
                 rawUrl = cleanUrl,
-                referer = headersRefer
+                referer = headersRefer,
+                extractorHint = delegatedHint
             )
         }.orEmpty().map { ext ->
             val hostTag = ext.label.substringAfter("(", "").substringBeforeLast(")", "").trim()
@@ -1203,7 +1443,7 @@ object CloudStreamCs3Runtime {
                 hostTag.takeIf { it.isNotBlank() && !candHintTag.orEmpty().contains(it, ignoreCase = true) }?.let { add(it) }
             }
             val safeExt = if (ext.format.equals("hls", true)) "mp4" else ext.format
-            MovieStream(
+            val baseStream = MovieStream(
                 quality = detailParts.joinToString(" · "),
                 resolutionNum = ext.resolutionNum,
                 format = ext.format,
@@ -1213,54 +1453,144 @@ object CloudStreamCs3Runtime {
                 downloadUrl = ext.url,
                 downloadFileName = "${(candHintTag ?: ext.source).replace(Regex("[^a-zA-Z0-9._-]"), "_")}_${ext.resolutionNum}p.$safeExt",
                 headers = ext.headers.filterKeys { !it.equals("range", ignoreCase = true) },
-                isSeekable = ext.isSeekable
+                isSeekable = ext.isSeekable && !isLive
             )
+            enrichCs3Stream(baseStream, cand, api, isLive)
         }
-        if (zenkaiExtracted.isNotEmpty()) {
-            return zenkaiExtracted
+        val mergedHosterStreams = if (verifiedPluginEmitted.isNotEmpty()) {
+            (zenkaiExtracted + verifiedPluginEmitted.map { toMovieStream(it, api, isLive) })
+                .distinctBy { it.streamUrl }
+        } else {
+            zenkaiExtracted
+        }
+        if (mergedHosterStreams.isNotEmpty()) {
+            return mergedHosterStreams
         }
 
-        // 3. Keep explicit M3U8/DASH or extensionless VIDEO links that do not look like HTML/embed pages
+        // 3. Keep explicit M3U8/DASH or verified non-embed VIDEO/Live streams
         val lower = cleanUrl.lowercase(Locale.US)
         val cleanNoQ = lower.substringBefore("?")
         if (cleanNoQ.endsWith(".zip") || cleanNoQ.endsWith(".rar") || cleanNoQ.endsWith(".7z") || cleanNoQ.endsWith(".apk")) {
             return emptyList()
         }
         val knownHoster = CloudStreamLinkExtractor.canHandleUrl(lower)
-        val isVideoHint = cand.type == ExtractorLinkType.M3U8 ||
+        val isExplicitPlayable = cand.type == ExtractorLinkType.M3U8 ||
             cand.type == ExtractorLinkType.DASH ||
-            (cand.type == ExtractorLinkType.VIDEO && !knownHoster && !hasEmbedPathHint(cleanNoQ)) ||
-            lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mkv")
-        if (isVideoHint) {
+            lower.contains(".m3u8") || lower.contains(".mpd") ||
+            lower.contains(".mp4") || lower.contains(".mkv")
+        if (isExplicitPlayable) {
             val normCand = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(cand) ?: return emptyList()
-            return listOf(toMovieStream(normCand))
+            return listOf(toMovieStream(normCand, api, isLive))
         }
 
-        val sniffed = withTimeoutOrNull(10_000L) {
-            com.lagradost.cloudstream3.network.WebViewResolver(
-                interceptUrl = Regex("""(?i)\.(?:m3u8|mp4|mpd)(?:\?|#|$)"""),
-                timeout = 10_000L
-            ).resolveUsingWebView(cleanUrl, headersRefer.ifBlank { null }, cand.headers).first
+        // Check extensionless/Live direct media via fast Range probe before slow WebView
+        if (!knownHoster && !hasEmbedPathHint(cleanNoQ)) {
+            val probedFormat = probeDirectStreamFormat(cleanUrl, headersRefer, cand.headers)
+            if (probedFormat != null) {
+                val upgradedType = when (probedFormat) {
+                    "hls" -> ExtractorLinkType.M3U8
+                    "dash" -> ExtractorLinkType.DASH
+                    else -> cand.type
+                }
+                val normCand = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(
+                    ExtractorLink(
+                        source = cand.source,
+                        name = cand.name,
+                        url = cleanUrl,
+                        referer = cand.referer,
+                        quality = cand.quality,
+                        headers = cand.headers,
+                        extractorData = cand.extractorData,
+                        type = upgradedType,
+                        audioTracks = cand.audioTracks
+                    )
+                ) ?: return emptyList()
+                return listOf(toMovieStream(normCand, api, isLive))
+            }
         }
-        return if (sniffed != null) {
-            listOf(
+
+        if (skipSlowWebViewIfReady()) {
+            return emptyList()
+        }
+
+        val sniffed = webViewSemaphore.withPermit {
+            if (skipSlowWebViewIfReady()) return@withPermit null
+            withTimeoutOrNull(9_500L) {
+                com.lagradost.cloudstream3.network.WebViewResolver(
+                    interceptUrl = Regex("""(?i)(?:\.(?:m3u8|mp4|mkv|mpd|webm)(?:\?|#|$)|googleusercontent\.com/videoplayback|video-downloads\.googleusercontent\.com|/api/file/|\.r2\.dev/|\.r2\.cloudflarestorage\.com/|abysscdn|iamcdn)"""),
+                    timeout = 9_500L
+                ).withMediaContentTypeDetection().resolveUsingWebView(cleanUrl, headersRefer.ifBlank { null }, cand.headers).first
+            }
+        }
+        if (sniffed != null) {
+            val sUrl = sniffed.url.toString()
+            val guessedType = when {
+                sUrl.contains(".m3u8", true) || (!sUrl.contains(".mp4", true) && !sUrl.contains(".mkv", true) && !sUrl.contains(".webm", true) && !sUrl.contains(".mpd", true)) ->
+                    ExtractorLinkType.M3U8
+                sUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                else -> ExtractorLinkType.VIDEO
+            }
+            return listOf(
                 toMovieStream(
                     ExtractorLink(
                         source = cand.source,
                         name = cand.name,
-                        url = sniffed.url.toString(),
-                        referer = cand.referer,
+                        url = sUrl,
+                        referer = cand.referer.ifBlank { headersRefer },
                         quality = cand.quality,
-                        type = if (sniffed.url.toString().contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO,
+                        type = guessedType,
                         headers = buildMap {
                             putAll(cand.headers)
                             sniffed.headers.forEach { (k, v) -> put(k, v) }
                         }
-                    )
+                    ),
+                    api = api,
+                    isLive = isLive
                 )
             )
-        } else {
-            emptyList()
+        }
+        return emptyList()
+    }
+
+    private suspend fun probeDirectStreamFormat(
+        url: String,
+        referer: String,
+        headers: Map<String, String>
+    ): String? = withTimeoutOrNull(3_500L) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-255")
+                    .header("Accept-Encoding", "identity")
+                    .apply {
+                        if (referer.isNotBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                            header("Referer", referer)
+                        }
+                        headers.forEach { (k, v) ->
+                            if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true) && v.isNotBlank()) {
+                                header(k, v)
+                            }
+                        }
+                        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                            header("User-Agent", com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA)
+                        }
+                    }
+                    .build()
+                com.lagradost.cloudstream3.app.baseClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful && resp.code != 206) return@use null
+                    val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    val peek = runCatching { resp.peekBody(192).string().removePrefix("\uFEFF").trimStart() }.getOrNull().orEmpty()
+                    when {
+                        ct.contains("mpegurl") || peek.startsWith("#EXTM3U") -> "hls"
+                        ct.contains("dash+xml") || peek.contains("<MPD", ignoreCase = true) -> "dash"
+                        ct.contains("webm") -> "webm"
+                        ct.contains("matroska") -> "mkv"
+                        ct.startsWith("video/") || ct.startsWith("audio/") || ct.contains("application/octet-stream") -> "mp4"
+                        else -> null
+                    }
+                }
+            }.getOrNull()
         }
     }
 
@@ -1274,19 +1604,129 @@ object CloudStreamCs3Runtime {
         return link.type == ExtractorLinkType.VIDEO ||
             lower.contains(".m3u8") || lower.contains("googleusercontent.com") ||
             lower.contains("r2.dev") || lower.contains("r2.cloudflarestorage.com") ||
-            lower.contains("/api/file/") || lower.contains("workers.dev/")
+            lower.contains("/api/file/") || lower.contains("workers.dev/") ||
+            (lower.contains("gofile.") && lower.contains("/download/"))
     }
 
-    private fun toMovieStream(link: ExtractorLink): MovieStream {
+    private fun mergeCs3Cookies(url: String, headers: Map<String, String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>(headers.size + 4)
+        headers.forEach { (k, v) ->
+            if (!k.equals("range", ignoreCase = true) && v.isNotBlank()) out[k] = v
+        }
+        val hasCookie = out.keys.any { it.equals("cookie", ignoreCase = true) }
+        if (!hasCookie) {
+            val cookieParts = linkedMapOf<String, String>()
+            runCatching {
+                val parsed = url.toHttpUrlOrNull()
+                if (parsed != null) {
+                    com.lagradost.nicehttp.SharedPluginCookieJar.loadForRequest(parsed).forEach { c ->
+                        cookieParts[c.name] = c.value
+                    }
+                }
+            }
+            runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(url)
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { wvCookie ->
+                wvCookie.split(";").forEach { kv ->
+                    val idx = kv.indexOf('=')
+                    if (idx > 0) cookieParts[kv.substring(0, idx).trim()] = kv.substring(idx + 1).trim()
+                }
+            }
+            if (cookieParts.isNotEmpty()) {
+                out["Cookie"] = cookieParts.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            }
+        }
+        return out
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private fun enrichCs3Stream(
+        stream: MovieStream,
+        sourceLink: ExtractorLink,
+        api: MainAPI?,
+        isLive: Boolean
+    ): MovieStream {
+        val mergedHeaders = mergeCs3Cookies(stream.streamUrl, stream.headers).toMutableMap()
+        val interceptor = runCatching { api?.getVideoInterceptor(sourceLink) }.getOrNull()
+        if (interceptor != null) {
+            val key = com.nyyrox.aniverse.player.StreamProxyServer.registerCs3VideoInterceptor(stream.streamUrl, interceptor)
+            mergedHeaders["X-Cs3-Int"] = key
+        }
+        mergedHeaders["X-Cs3-Stream"] = "1"
+        val isDash = stream.format.equals("dash", ignoreCase = true)
+        val isHls = stream.format.equals("hls", ignoreCase = true)
+        val isNonHttp = !stream.streamUrl.startsWith("http", ignoreCase = true)
+        val hasDrm = !stream.drmScheme.isNullOrBlank()
+        val hasSpecialAuth = mergedHeaders.keys.any {
+            it.equals("cookie", ignoreCase = true) || it.equals("referer", ignoreCase = true) || it.equals("origin", ignoreCase = true)
+        }
+        // Never proxy DASH (.mpd), DRM, or non-HTTP (RTSP/RTMP/UDP) streams because relative segment/DRM resolution requires direct origin playback via OkHttpDataSource.
+        // Also avoid wrapping seekable direct HTTPS progressive video files (MKV/MP4/WebM e.g. GoFile/R2/Pixeldrain) through localhost proxy when OkHttpDataSource already sends Cookie/Referer natively.
+        val cleanPath = stream.streamUrl.substringBefore("?").lowercase(Locale.US)
+        val isDirectProgressiveHttps = stream.streamUrl.startsWith("https://", ignoreCase = true) &&
+            !isHls && !isLive && !isDash &&
+            (stream.format.equals("mp4", true) || stream.format.equals("mkv", true) ||
+                stream.format.equals("webm", true) || cleanPath.endsWith(".mkv") ||
+                cleanPath.endsWith(".mp4") || cleanPath.endsWith(".webm") ||
+                cleanPath.contains("/download/web/") || cleanPath.contains("/api/file/"))
+        val needsProxy = !isDash && !hasDrm && !isNonHttp && (
+            interceptor != null || isHls || isLive ||
+                (!isDirectProgressiveHttps && hasSpecialAuth) ||
+                stream.streamUrl.startsWith("http://", ignoreCase = true)
+        )
+        return stream.copy(
+            headers = mergedHeaders,
+            isSeekable = stream.isSeekable && !isLive,
+            useProxy = needsProxy
+        )
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private suspend fun toMovieStream(
+        link: ExtractorLink,
+        api: MainAPI? = null,
+        isLive: Boolean = false
+    ): MovieStream {
         val url = link.url.trim()
         val clean = url.substringBefore("?").lowercase(Locale.US)
-        val format = when {
+        val initialFmt = when {
             link.type == ExtractorLinkType.M3U8 || clean.endsWith(".m3u8") || url.contains(".m3u8", true) -> "hls"
-            link.type == ExtractorLinkType.DASH || clean.endsWith(".mpd") -> "dash"
+            link.type == ExtractorLinkType.DASH || clean.endsWith(".mpd") || url.contains(".mpd", true) -> "dash"
             clean.endsWith(".mkv") -> "mkv"
             clean.endsWith(".webm") -> "webm"
-            else -> "mp4"
+            clean.endsWith(".mp4") -> "mp4"
+            !url.startsWith("http", ignoreCase = true) -> "mp4"
+            else -> null
         }
+        val effHeaders = buildMap {
+            link.headers.forEach { (k, v) ->
+                if (!k.equals("range", ignoreCase = true)) put(k, v)
+            }
+            if (link.referer.isNotBlank() && keys.none { it.equals("referer", ignoreCase = true) }) {
+                put("Referer", link.referer)
+            }
+            if (keys.none { it.equals("user-agent", ignoreCase = true) }) {
+                put("User-Agent", com.lagradost.cloudstream3.USER_AGENT)
+            }
+        }
+        val format = initialFmt ?: run {
+            probeDirectStreamFormat(url, effHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value.orEmpty(), effHeaders) ?: "mp4"
+        }
+        val drm = link as? DrmExtractorLink
+        val drmKid = drm?.kid?.trim()?.takeIf { it.isNotBlank() }
+        val drmKey = drm?.key?.trim()?.takeIf { it.isNotBlank() }
+        val drmLicenseUrl = drm?.licenseUrl?.trim()?.takeIf { it.isNotBlank() }
+        val drmScheme = if (drm != null) {
+            val jUuid = runCatching { drm.uuid.toJavaUuid() }.getOrNull()
+            when {
+                !drmKid.isNullOrBlank() && !drmKey.isNullOrBlank() -> "clearkey"
+                jUuid == androidx.media3.common.C.WIDEVINE_UUID -> "widevine"
+                jUuid == androidx.media3.common.C.PLAYREADY_UUID -> "playready"
+                jUuid == com.lagradost.cloudstream3.utils.CLEARKEY_UUID || jUuid == androidx.media3.common.C.CLEARKEY_UUID -> "clearkey"
+                !drmLicenseUrl.isNullOrBlank() -> "widevine"
+                else -> null
+            }
+        } else null
         val qNum = resolveQualityNumber(link)
         val qLabel = when {
             qNum >= 2160 -> "4K 2160p"
@@ -1297,32 +1737,27 @@ object CloudStreamCs3Runtime {
             qNum >= 360 -> "360p"
             else -> "Auto"
         }
-        val effHeaders = buildMap {
-            link.headers.forEach { (k, v) ->
-                if (!k.equals("range", ignoreCase = true)) put(k, v)
-            }
-            if (link.referer.isNotBlank() && keys.none { it.equals("referer", ignoreCase = true) }) {
-                put("Referer", link.referer)
-            }
-            if (keys.none { it.equals("user-agent", ignoreCase = true) }) {
-                put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
-            }
-        }
         val tagPrefix = link.name.trim().takeIf { it.isNotBlank() && !it.equals(link.source, ignoreCase = true) }
         val displayQuality = if (tagPrefix != null && !tagPrefix.contains(qLabel, ignoreCase = true)) {
             "$qLabel · ${tagPrefix.take(28)}"
         } else {
             qLabel
         }
-        return MovieStream(
+        val base = MovieStream(
             quality = displayQuality,
             resolutionNum = qNum,
             format = format,
             streamUrl = url,
             downloadUrl = url,
             headers = effHeaders,
-            isSeekable = true
+            isSeekable = !isLive,
+            drmScheme = drmScheme,
+            drmKeyId = drmKid,
+            drmKey = drmKey,
+            drmLicenseUrl = drmLicenseUrl,
+            drmHeaders = drm?.keyRequestParameters?.toMap().orEmpty()
         )
+        return enrichCs3Stream(base, link, api, isLive)
     }
 
     private fun resolveQualityNumber(link: ExtractorLink): Int {
@@ -1373,10 +1808,280 @@ object CloudStreamCs3Runtime {
         }.distinct()
     }
 
+    private fun SearchResponse.toManualMatch(api: MainAPI, horizontal: Boolean = false): ManualSearchMatch? {
+        val resolvedUrl = api.fixUrlNull(url)?.trim().orEmpty().ifBlank { url.trim() }
+        if (resolvedUrl.isBlank()) return null
+        val resolvedPoster = api.fixUrlNull(posterUrl)?.trim().orEmpty().ifBlank { posterUrl.orEmpty().trim() }
+        val itemYear = when (this) {
+            is com.lagradost.cloudstream3.MovieSearchResponse -> year
+            is com.lagradost.cloudstream3.TvSeriesSearchResponse -> year
+            is com.lagradost.cloudstream3.AnimeSearchResponse -> year
+            else -> null
+        }
+        val mappedType = when (type) {
+            TvType.Anime, TvType.AnimeMovie, TvType.OVA -> "anime"
+            TvType.TvSeries, TvType.AsianDrama, TvType.Cartoon -> "tv"
+            TvType.Live -> "live"
+            TvType.Torrent -> "torrent"
+            else -> "movie"
+        }
+        val catTags = when (type) {
+            TvType.Anime, TvType.OVA -> listOf("Anime")
+            TvType.AnimeMovie -> listOf("Anime", "Movies")
+            TvType.TvSeries -> listOf("TV Series")
+            TvType.AsianDrama -> listOf("Asian Dramas", "TV Series")
+            TvType.Cartoon -> listOf("Cartoons", "TV Series")
+            TvType.Documentary -> listOf("Documentaries", "Movies")
+            TvType.Live -> listOf("Live TV")
+            TvType.Torrent -> listOf("Torrents")
+            TvType.Movie -> listOf("Movies")
+            else -> listOf("Movies", "TV Series")
+        }
+        val epBadge = when (this) {
+            is com.lagradost.cloudstream3.AnimeSearchResponse -> {
+                val subCount = episodes?.get(DubStatus.Subbed)
+                val dubCount = episodes?.get(DubStatus.Dubbed)
+                listOfNotNull(
+                    dubCount?.let { "Dub Ep $it" },
+                    subCount?.let { "Sub Ep $it" }
+                ).joinToString(" · ")
+            }
+            is com.lagradost.cloudstream3.TvSeriesSearchResponse -> episodes?.let { "$it Ep" }.orEmpty()
+            else -> ""
+        }
+        val qTag = quality?.name?.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }.orEmpty()
+            .ifBlank {
+                when (type) {
+                    TvType.Live -> "LIVE"
+                    TvType.Torrent -> "TORRENT"
+                    else -> ""
+                }
+            }
+        val sText = score?.toDouble(10)?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
+        return ManualSearchMatch(
+            title = name.trim().ifBlank { resolvedUrl },
+            url = resolvedUrl,
+            year = itemYear,
+            type = mappedType,
+            posterUrl = resolvedPoster,
+            qualityTag = qTag,
+            episodeSummary = epBadge,
+            scoreText = sText,
+            isHorizontal = horizontal,
+            categoryTags = catTags
+        )
+    }
+
+    suspend fun getAvailableFilters(plugin: InstalledExtensionPlugin): List<Cs3FilterOption> = withContext(Dispatchers.IO) {
+        val bundle = ensureBundleLoaded(plugin) ?: return@withContext emptyList()
+        val out = mutableListOf<Cs3FilterOption>()
+        bundle.mainApis.forEach { api ->
+            if (api.hasMainPage) {
+                api.mainPage.forEachIndexed { idx, mp ->
+                    val label = mp.name.trim().ifBlank { if (idx == 0) "Featured" else "Page ${idx + 1}" }
+                    if (out.none { it.name.equals(label, ignoreCase = true) && it.data == mp.data }) {
+                        out += Cs3FilterOption(
+                            id = "${api.name}_$idx",
+                            name = label,
+                            data = mp.data,
+                            horizontalImages = mp.horizontalImages
+                        )
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    suspend fun fetchMainPage(
+        plugin: InstalledExtensionPlugin,
+        filterData: String? = null,
+        filterName: String = "",
+        horizontalImages: Boolean = false,
+        page: Int = 1,
+        filterId: String? = null
+    ): Pair<List<Cs3CatalogSection>, Boolean> = withContext(Dispatchers.IO) {
+        val bundle = ensureBundleLoaded(plugin) ?: return@withContext emptyList<Cs3CatalogSection>() to false
+        val apis = bundle.mainApis.ifEmpty { return@withContext emptyList<Cs3CatalogSection>() to false }
+        val orderedApis = if (!filterId.isNullOrBlank()) {
+            val matching = apis.filter { filterId.startsWith("${it.name}_") }
+            (matching + apis).distinct()
+        } else {
+            apis
+        }
+        for (api in orderedApis) {
+            if (!api.hasMainPage) continue
+            syncApiMainUrlIfNeeded(api, plugin.serverId)
+            val targetMp = if (!filterData.isNullOrBlank() || filterName.isNotBlank()) {
+                MainPageRequest(
+                    name = filterName,
+                    data = filterData.orEmpty(),
+                    horizontalImages = horizontalImages
+                )
+            } else {
+                val firstMp = api.mainPage.firstOrNull()
+                MainPageRequest(
+                    name = firstMp?.name.orEmpty(),
+                    data = firstMp?.data.orEmpty(),
+                    horizontalImages = firstMp?.horizontalImages ?: false
+                )
+            }
+            val resp = withTimeoutOrNull(api.getMainPageTimeoutMs ?: 18_000L) {
+                runCatching { api.getMainPage(page, targetMp) }.getOrNull()
+            }
+            if (resp != null && resp.items.isNotEmpty()) {
+                val sections = resp.items.mapNotNull { list ->
+                    val mapped = list.list.mapNotNull { it.toManualMatch(api, list.isHorizontalImages) }
+                    if (mapped.isEmpty()) null
+                    else Cs3CatalogSection(
+                        name = list.name.trim().ifBlank { targetMp.name.ifBlank { api.name } },
+                        isHorizontal = list.isHorizontalImages,
+                        items = mapped.distinctBy { it.url }
+                    )
+                }
+                if (sections.isNotEmpty()) {
+                    return@withContext sections to resp.hasNext
+                }
+            }
+        }
+        emptyList<Cs3CatalogSection>() to false
+    }
+
+    suspend fun loadDetails(
+        plugin: InstalledExtensionPlugin,
+        url: String,
+        typeHint: String = "movie"
+    ): Cs3LoadedDetail? = withContext(Dispatchers.IO) {
+        val bundle = ensureBundleLoaded(plugin) ?: return@withContext null
+        val candidateApis = filterMatchingApis(bundle.mainApis, typeHint)
+            .let { (it + bundle.mainApis).distinct() }
+        for (api in candidateApis) {
+            syncApiMainUrlIfNeeded(api, plugin.serverId)
+            val loaded = loadCachedOrFetch(api, url).getOrNull() ?: continue
+            val resolvedType = when (loaded) {
+                is AnimeLoadResponse -> "anime"
+                is TvSeriesLoadResponse -> "tv"
+                is LiveStreamLoadResponse -> "live"
+                is TorrentLoadResponse -> "torrent"
+                else -> when (loaded.type) {
+                    TvType.Anime, TvType.AnimeMovie, TvType.OVA -> "anime"
+                    TvType.TvSeries, TvType.AsianDrama, TvType.Cartoon -> "tv"
+                    TvType.Live -> "live"
+                    TvType.Torrent -> "torrent"
+                    else -> "movie"
+                }
+            }
+            val poster = api.fixUrlNull(loaded.posterUrl)?.trim().orEmpty().ifBlank { loaded.posterUrl.orEmpty() }
+            val backdrop = api.fixUrlNull(loaded.backgroundPosterUrl)?.trim().orEmpty()
+                .ifBlank { loaded.backgroundPosterUrl.orEmpty() }
+                .ifBlank { poster }
+            val rating = loaded.score?.toDouble(10)?.takeIf { it > 0.0 }
+            val recs = loaded.recommendations.orEmpty().mapNotNull { it.toManualMatch(api) }.distinctBy { it.url }
+
+            val epsOut = mutableListOf<Cs3LoadedEpisode>()
+            val dubLabels = linkedSetOf<String>()
+            var directDataUrl: String? = null
+            var statusStr: String? = if (loaded.comingSoon) "Coming Soon" else null
+
+            when (loaded) {
+                is TvSeriesLoadResponse -> {
+                    statusStr = loaded.showStatus?.name ?: statusStr
+                    loaded.episodes.forEachIndexed { idx, ep ->
+                        val nums = inferEpisodeSeasonNumbers(ep)
+                        val s = (nums.first ?: 1).coerceAtLeast(1)
+                        val e = (nums.second ?: (idx + 1)).coerceAtLeast(1)
+                        val epThumb = api.fixUrlNull(ep.posterUrl) ?: ep.posterUrl
+                        if (ep.data.isNotBlank()) {
+                            epsOut += Cs3LoadedEpisode(
+                                season = s,
+                                episode = e,
+                                name = ep.name?.trim().orEmpty().ifBlank { "Episode $e" },
+                                overview = ep.description?.trim().orEmpty(),
+                                posterUrl = epThumb,
+                                runtime = ep.runTime,
+                                dataUrl = ep.data,
+                                dubStatus = "None"
+                            )
+                        }
+                    }
+                }
+                is AnimeLoadResponse -> {
+                    statusStr = loaded.showStatus?.name ?: statusStr
+                    val order = listOf(DubStatus.Subbed, DubStatus.Dubbed, DubStatus.None)
+                    val entries = order.mapNotNull { ds -> loaded.episodes[ds]?.takeIf { it.isNotEmpty() }?.let { ds to it } } +
+                        loaded.episodes.entries.filter { it.key !in order && it.value.isNotEmpty() }.map { it.key to it.value }
+                    entries.forEach { (ds, list) ->
+                        val label = ds.name
+                        dubLabels += label
+                        list.forEachIndexed { idx, ep ->
+                            val nums = inferEpisodeSeasonNumbers(ep)
+                            val s = (nums.first ?: 1).coerceAtLeast(1)
+                            val e = (nums.second ?: (idx + 1)).coerceAtLeast(1)
+                            val epThumb = api.fixUrlNull(ep.posterUrl) ?: ep.posterUrl
+                            if (ep.data.isNotBlank()) {
+                                epsOut += Cs3LoadedEpisode(
+                                    season = s,
+                                    episode = e,
+                                    name = ep.name?.trim().orEmpty().ifBlank { "Episode $e" },
+                                    overview = ep.description?.trim().orEmpty(),
+                                    posterUrl = epThumb,
+                                    runtime = ep.runTime,
+                                    dataUrl = ep.data,
+                                    dubStatus = label
+                                )
+                            }
+                        }
+                    }
+                }
+                is MovieLoadResponse -> directDataUrl = loaded.dataUrl.takeIf { it.isNotBlank() } ?: loaded.url
+                is TorrentLoadResponse -> {
+                    statusStr = statusStr ?: "Torrent"
+                    directDataUrl = loaded.dataUrl.takeIf { it.isNotBlank() }
+                        ?: loaded.magnet?.takeIf { it.isNotBlank() }
+                        ?: loaded.torrent?.takeIf { it.isNotBlank() }
+                        ?: loaded.url
+                }
+                is LiveStreamLoadResponse -> {
+                    statusStr = statusStr ?: "Live TV"
+                    directDataUrl = loaded.dataUrl.takeIf { it.isNotBlank() } ?: loaded.url
+                }
+            }
+
+            val tmdbHint = loaded.syncData["tmdbId"]?.filter { it.isDigit() }?.toIntOrNull()
+                ?: loaded.syncData["tmdb"]?.filter { it.isDigit() }?.toIntOrNull()
+            val imdbHint = loaded.syncData["imdbId"]?.takeIf { it.startsWith("tt", true) }
+                ?: loaded.syncData["imdb"]?.takeIf { it.startsWith("tt", true) }
+
+            return@withContext Cs3LoadedDetail(
+                serverId = plugin.serverId,
+                pluginName = plugin.name,
+                title = loaded.name.trim().ifBlank { plugin.name },
+                url = loaded.url.ifBlank { url },
+                type = resolvedType,
+                posterUrl = poster,
+                backdropUrl = backdrop,
+                year = loaded.year,
+                plot = loaded.plot.orEmpty().trim(),
+                rating = rating,
+                runtimeMinutes = loaded.duration,
+                statusText = statusStr,
+                tags = loaded.tags.orEmpty().filter { it.isNotBlank() },
+                dubStatuses = dubLabels.toList(),
+                episodes = epsOut,
+                recommendations = recs,
+                directMovieDataUrl = directDataUrl,
+                tmdbIdHint = tmdbHint,
+                imdbIdHint = imdbHint,
+                mainApiClassName = api.javaClass.name
+            )
+        }
+        null
+    }
+
     suspend fun searchMatches(
         plugin: InstalledExtensionPlugin,
         query: String,
-        type: String = "movie"
+        type: String = ""
     ): List<ManualSearchMatch> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
@@ -1386,32 +2091,20 @@ object CloudStreamCs3Runtime {
 
         val out = mutableListOf<ManualSearchMatch>()
         for (api in matchingApis) {
-            val hits = withTimeoutOrNull(api.searchTimeoutMs ?: 12_000L) {
+            syncApiMainUrlIfNeeded(api, plugin.serverId)
+            val hits = withTimeoutOrNull(api.searchTimeoutMs ?: 18_000L) {
                 trySearchVariants(api, cleanQuery).first
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: buildSearchQueries(cleanQuery, null).drop(1).firstNotNullOfOrNull { qAlt ->
+                        trySearchVariants(api, qAlt).first?.takeIf { it.isNotEmpty() }
+                    }
             }.orEmpty()
             for (item in hits) {
-                val url = item.url.trim()
-                if (url.isBlank() || out.any { it.url == url }) continue
-                val itemYear = when (item) {
-                    is com.lagradost.cloudstream3.MovieSearchResponse -> item.year
-                    is com.lagradost.cloudstream3.TvSeriesSearchResponse -> item.year
-                    is com.lagradost.cloudstream3.AnimeSearchResponse -> item.year
-                    else -> null
-                }
-                val mappedType = when (item.type) {
-                    TvType.Anime, TvType.AnimeMovie, TvType.OVA -> "anime"
-                    TvType.TvSeries, TvType.AsianDrama, TvType.Cartoon -> "tv"
-                    else -> "movie"
-                }
-                out += ManualSearchMatch(
-                    title = item.name.trim().ifBlank { url },
-                    url = url,
-                    year = itemYear,
-                    type = mappedType,
-                    posterUrl = item.posterUrl.orEmpty()
-                )
+                val match = item.toManualMatch(api) ?: continue
+                if (out.any { it.url == match.url }) continue
+                out += match
             }
-            if (out.size >= 15) break
+            if (out.size >= 24) break
         }
         out
     }
@@ -1424,6 +2117,9 @@ object CloudStreamCs3Runtime {
         season: Int = 1,
         episode: Int = 1,
         audio: String? = null,
+        animeEpisode: Int? = null,
+        dataUrlOverride: String? = null,
+        preferredApiClassName: String? = null,
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val bundle = ensureBundleLoaded(plugin)
@@ -1437,30 +2133,86 @@ object CloudStreamCs3Runtime {
                     ?: "${plugin.name} (.cs3) could not be initialized on this device."
             )
         val reqType = type.lowercase(Locale.US)
-        val matchingApis = filterMatchingApis(bundle.mainApis, type)
+        val baseMatching = filterMatchingApis(bundle.mainApis, type)
+            .let { (it + bundle.mainApis).distinct() }
+        val matchingApis = if (!preferredApiClassName.isNullOrBlank()) {
+            val preferred = baseMatching.filter { it.javaClass.name == preferredApiClassName }
+            (preferred + baseMatching).distinct()
+        } else {
+            baseMatching
+        }
+        val effLiveDirect = reqType == "live"
 
         var lastError: String? = null
+        if (!dataUrlOverride.isNullOrBlank()) {
+            val targetApis = if (!preferredApiClassName.isNullOrBlank()) {
+                matchingApis.take(2)
+            } else {
+                matchingApis
+            }
+            for (api in targetApis) {
+                syncApiMainUrlIfNeeded(api, plugin.serverId)
+                val directRes = streamAndExtractLinks(
+                    api = api,
+                    dataUrls = listOf(dataUrlOverride),
+                    pluginName = plugin.name,
+                    resolvedTitle = candidateTitle.orEmpty(),
+                    extraExtractors = bundle.extractorApis,
+                    isLive = effLiveDirect,
+                    onPartialResult = onPartialResult
+                )
+                if (directRes.success && directRes.streams.isNotEmpty()) {
+                    return@withContext directRes
+                } else if (!directRes.error.isNullOrBlank()) {
+                    lastError = directRes.error
+                }
+            }
+        }
+
+        if (candidateUrl.isBlank() || (candidateUrl == dataUrlOverride && !lastError.isNullOrBlank())) {
+            return@withContext MovieStreamResult(
+                success = false,
+                server = plugin.name,
+                title = candidateTitle.orEmpty(),
+                streamUrl = "",
+                quality = "Auto",
+                isLive = effLiveDirect,
+                error = lastError?.let { "${plugin.name}: $it" }
+                    ?: "${plugin.name} found no playable links for \"$candidateTitle\"."
+            )
+        }
+
         for (api in matchingApis) {
+            syncApiMainUrlIfNeeded(api, plugin.serverId)
             val loadRes = loadCachedOrFetch(api, candidateUrl)
             val loaded = loadRes.getOrNull()
             if (loadRes.isFailure) {
                 lastError = loadRes.exceptionOrNull()?.message
             }
             val isSeriesRequest = reqType in listOf("tv", "series", "anime")
-            val dataUrl = pickEpisodeDataUrl(loaded, reqType, season, episode, audio)
-                ?: if (isSeriesRequest && (loaded is TvSeriesLoadResponse || loaded is AnimeLoadResponse)) {
-                    lastError = "Episode S${season}E${episode} not found in '${loaded.name}'"
-                    null
-                } else {
-                    candidateUrl
+            val effLiveLoaded = effLiveDirect || loaded is LiveStreamLoadResponse || loaded?.type == TvType.Live
+            val primaryDataUrls = pickEpisodeDataUrls(loaded, reqType, season, episode, audio)
+                .ifEmpty {
+                    if ((loaded is AnimeLoadResponse || reqType == "anime") && animeEpisode != null && animeEpisode > 0) {
+                        pickEpisodeDataUrls(loaded, reqType, 1, animeEpisode, audio)
+                    } else emptyList()
                 }
-            if (dataUrl.isNullOrBlank()) continue
+            val dataUrls = if (primaryDataUrls.isNotEmpty()) {
+                primaryDataUrls
+            } else if (isSeriesRequest && (loaded is TvSeriesLoadResponse || loaded is AnimeLoadResponse)) {
+                lastError = "Episode S${season}E${episode} not found in '${loaded.name}'"
+                emptyList()
+            } else {
+                listOf(candidateUrl)
+            }
+            if (dataUrls.isEmpty()) continue
             val res = streamAndExtractLinks(
                 api = api,
-                dataUrl = dataUrl,
+                dataUrls = dataUrls,
                 pluginName = plugin.name,
                 resolvedTitle = loaded?.name ?: candidateTitle.orEmpty(),
                 extraExtractors = bundle.extractorApis,
+                isLive = effLiveLoaded,
                 onPartialResult = onPartialResult
             )
             if (res.success && res.streams.isNotEmpty()) {
@@ -1475,6 +2227,7 @@ object CloudStreamCs3Runtime {
             title = candidateTitle.orEmpty(),
             streamUrl = "",
             quality = "Auto",
+            isLive = effLiveDirect,
             error = lastError?.let { "${plugin.name}: $it" }
                 ?: "${plugin.name} found no playable links for \"$candidateTitle\"."
         )
@@ -1507,9 +2260,10 @@ object CloudStreamCs3Runtime {
         if (results.isEmpty()) return emptyList()
         val wantNorm = normalizeTitle(targetTitle)
         if (wantNorm.isBlank()) return results
-        val wantTokens = wantNorm.split(" ").filter { it.length > 1 }
+        val wantTokens = wantNorm.split(" ").filter { it.length > 1 || (it.length == 1 && it[0].isDigit()) }
         val wantMeaningful = wantTokens.filter { it !in STOP_WORDS }.ifEmpty { wantTokens }.toSet()
         val wantCorePhrase = wantMeaningful.joinToString(" ")
+        val wantCollapsed = wantMeaningful.joinToString("")
         val yearInt = targetYear?.filter { it.isDigit() }?.take(4)?.toIntOrNull()
 
         return results.mapNotNull { item ->
@@ -1518,15 +2272,20 @@ object CloudStreamCs3Runtime {
             val gotNorm = normalizeTitle(cleanedHeadline).ifBlank { normalizeTitle(rawName) }
             val gotFullNorm = normalizeTitle(rawName)
             if (gotNorm.isBlank()) return@mapNotNull null
-            val gotTokens = gotNorm.split(" ").filter { it.length > 1 }
+            val gotTokens = gotNorm.split(" ").filter { it.length > 1 || (it.length == 1 && it[0].isDigit()) }
             val gotMeaningful = gotTokens.filter { it !in STOP_WORDS }.ifEmpty { gotTokens }.toSet()
             val gotCorePhrase = gotMeaningful.joinToString(" ")
+            val gotCollapsed = gotMeaningful.joinToString("")
 
             val wantHasSpinoff = wantTokens.any { it in SPINOFF_WORDS }
             val gotHasSpinoff = gotFullNorm.split(" ").any { it in SPINOFF_WORDS }
             if (!wantHasSpinoff && gotHasSpinoff) return@mapNotNull null
 
-            val exact = gotNorm == wantNorm || (wantCorePhrase.isNotBlank() && gotCorePhrase == wantCorePhrase)
+            val compoundMatch = wantCollapsed.length >= 6 &&
+                (gotCollapsed == wantCollapsed || (gotCollapsed.startsWith(wantCollapsed) && gotMeaningful.size <= wantMeaningful.size + 1))
+            val exact = gotNorm == wantNorm ||
+                (wantCorePhrase.isNotBlank() && gotCorePhrase == wantCorePhrase) ||
+                compoundMatch
             val overlapCount = if (wantMeaningful.isNotEmpty() && gotMeaningful.isNotEmpty()) {
                 wantMeaningful.intersect(gotMeaningful).size
             } else 0
@@ -1592,7 +2351,12 @@ object CloudStreamCs3Runtime {
     ): List<String> {
         return when (loaded) {
             is MovieLoadResponse -> listOfNotNull(loaded.dataUrl.takeIf { it.isNotBlank() } ?: loaded.url.takeIf { it.isNotBlank() })
-            is TorrentLoadResponse -> listOfNotNull(loaded.dataUrl.takeIf { it.isNotBlank() } ?: loaded.url.takeIf { it.isNotBlank() })
+            is TorrentLoadResponse -> listOfNotNull(
+                loaded.dataUrl.takeIf { it.isNotBlank() },
+                loaded.magnet?.takeIf { it.isNotBlank() },
+                loaded.torrent?.takeIf { it.isNotBlank() },
+                loaded.url.takeIf { it.isNotBlank() }
+            ).distinct()
             is LiveStreamLoadResponse -> listOfNotNull(loaded.dataUrl.takeIf { it.isNotBlank() } ?: loaded.url.takeIf { it.isNotBlank() })
             is TvSeriesLoadResponse -> pickMatchingEpisodes(loaded.episodes, season, episode).mapNotNull { it.data.takeIf { d -> d.isNotBlank() } }.distinct()
             is AnimeLoadResponse -> {
@@ -1647,6 +2411,8 @@ object CloudStreamCs3Runtime {
         return raw.lowercase(Locale.US)
             .replace(Regex("""\(\d{4}\)"""), " ")
             .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\b(?:ii|two)\b"""), "2")
+            .replace(Regex("""\b(?:iii|three)\b"""), "3")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }

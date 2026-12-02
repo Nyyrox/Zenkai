@@ -51,6 +51,12 @@ class StorageManager(context: Context) {
         private const val KEY_VIDEO_FILTERS = "key_video_filters"
         private const val KEY_AUTO_SERVER_ENABLED = "key_auto_server_enabled"
         private const val KEY_ANIME_ONLY_MODE = "key_anime_only_mode"
+        private const val KEY_FIRST_TIME_SETUP_COMPLETED = "key_first_time_setup_completed"
+        private const val KEY_USER_COUNTRY_CODE = "key_user_country_code"
+        private const val KEY_USER_COUNTRY_NAME = "key_user_country_name"
+        private const val KEY_PRIMARY_LANGUAGE = "key_primary_language"
+        private const val KEY_SECONDARY_LANGUAGE = "key_secondary_language"
+        private const val KEY_USER_INTERESTS = "key_user_interests"
         private const val KEY_PREFER_BEST_QUALITY = "key_prefer_best_quality"
         private const val KEY_HDR_SURFACE_ENABLED = "key_hdr_surface_enabled"
         private const val KEY_SHOW_STREAM_INFO_HUD = "key_show_stream_info_hud"
@@ -125,6 +131,56 @@ class StorageManager(context: Context) {
 
     fun setAnimeOnlyMode(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ANIME_ONLY_MODE, enabled).apply()
+    }
+
+    fun isFirstTimeSetupCompleted(): Boolean = prefs.getBoolean(KEY_FIRST_TIME_SETUP_COMPLETED, false)
+
+    fun setFirstTimeSetupCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_FIRST_TIME_SETUP_COMPLETED, completed).apply()
+    }
+
+    fun getUserCountryCode(): String {
+        val saved = prefs.getString(KEY_USER_COUNTRY_CODE, null)?.trim().orEmpty()
+        if (saved.isNotBlank()) return saved
+        return java.util.Locale.getDefault().country.takeIf { it.isNotBlank() } ?: "GLOBAL"
+    }
+
+    fun getUserCountryName(): String {
+        val saved = prefs.getString(KEY_USER_COUNTRY_NAME, null)?.trim().orEmpty()
+        if (saved.isNotBlank()) return saved
+        return java.util.Locale.getDefault().displayCountry.takeIf { it.isNotBlank() } ?: "Global"
+    }
+
+    fun saveUserCountry(code: String, name: String) {
+        prefs.edit()
+            .putString(KEY_USER_COUNTRY_CODE, code.trim().uppercase())
+            .putString(KEY_USER_COUNTRY_NAME, name.trim())
+            .apply()
+    }
+
+    fun getPrimaryLanguage(): String {
+        val saved = prefs.getString(KEY_PRIMARY_LANGUAGE, null)?.trim().orEmpty()
+        if (saved.isNotBlank()) return saved.lowercase()
+        return java.util.Locale.getDefault().language.takeIf { it.isNotBlank() }?.lowercase() ?: "en"
+    }
+
+    fun savePrimaryLanguage(langCode: String) {
+        prefs.edit().putString(KEY_PRIMARY_LANGUAGE, langCode.trim().lowercase()).apply()
+    }
+
+    fun getSecondaryLanguage(): String =
+        prefs.getString(KEY_SECONDARY_LANGUAGE, null)?.trim()?.lowercase().orEmpty()
+
+    fun saveSecondaryLanguage(langCode: String) {
+        prefs.edit().putString(KEY_SECONDARY_LANGUAGE, langCode.trim().lowercase()).apply()
+    }
+
+    fun getUserInterests(): Set<String> =
+        prefs.getStringSet(KEY_USER_INTERESTS, null)
+            ?: setOf("Anime", "Movies", "TV Series", "Live TV", "Manga", "Novels")
+
+    fun saveUserInterests(interests: Set<String>) {
+        prefs.edit().putStringSet(KEY_USER_INTERESTS, interests).apply()
     }
 
     // --- Daily Cloud Sync Tracking ---
@@ -1669,7 +1725,10 @@ class StorageManager(context: Context) {
                 isReducedMotionEnabled = obj.optBoolean("reducedMotion", false),
                 isPowerSavingEnabled = obj.optBoolean("powerSaving", false),
                 preferredRefreshRate = obj.optInt("preferredRefreshRate", 90),
-                isGlassmorphismEnabled = obj.optBoolean("glassmorphism", true)
+                isGlassmorphismEnabled = obj.optBoolean("glassmorphism", true),
+                useCustomColors = obj.optBoolean("useCustomColors", false),
+                customPrimaryArgb = obj.optLong("customPrimaryArgb", 0xFF38BDF8L),
+                customSecondaryArgb = obj.optLong("customSecondaryArgb", 0xFFA855F7L)
             )
         } catch (_: Exception) {
             ThemeSettings()
@@ -1683,6 +1742,9 @@ class StorageManager(context: Context) {
             put("powerSaving", settings.isPowerSavingEnabled)
             put("preferredRefreshRate", settings.preferredRefreshRate)
             put("glassmorphism", settings.isGlassmorphismEnabled)
+            put("useCustomColors", settings.useCustomColors)
+            put("customPrimaryArgb", settings.customPrimaryArgb)
+            put("customSecondaryArgb", settings.customSecondaryArgb)
         }
         prefs.edit().putString(KEY_THEME_SETTINGS, obj.toString()).apply()
     }

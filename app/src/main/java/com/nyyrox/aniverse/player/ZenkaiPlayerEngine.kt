@@ -114,7 +114,7 @@ object ZenkaiPlayerEngine {
             maxRequests = 64
             maxRequestsPerHost = 12
         }
-        OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .dns(dohDns)
             .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
@@ -124,7 +124,21 @@ object ZenkaiPlayerEngine {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
-            .build()
+        runCatching {
+            val trustAll = arrayOf<javax.net.ssl.TrustManager>(
+                object : javax.net.ssl.X509TrustManager {
+                    override fun checkClientTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
+                    override fun checkServerTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
+                    override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+                }
+            )
+            val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                init(null, trustAll, java.security.SecureRandom())
+            }
+            builder.sslSocketFactory(ssl.socketFactory, trustAll[0] as javax.net.ssl.X509TrustManager)
+            builder.hostnameVerifier { _, _ -> true }
+        }
+        builder.build()
     }
 
     @Volatile
@@ -197,6 +211,30 @@ object ZenkaiPlayerEngine {
             .setCache(cache)
             .setUpstreamDataSourceFactory(baseFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    fun headerIgnoreCase(headers: Map<String, String>, name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    private fun clearKeyToBase64Url(raw: String): String {
+        val clean = raw.trim()
+        val rawBytes = if (clean.length == 32 && clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            ByteArray(16) { idx -> clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte() }
+        } else {
+            val std = clean.replace('-', '+').replace('_', '/').let { s ->
+                val pad = (4 - s.length % 4) % 4
+                if (pad == 0) s else s + "=".repeat(pad)
+            }
+            runCatching { java.util.Base64.getDecoder().decode(std) }.getOrNull() ?: clean.toByteArray(Charsets.UTF_8)
+        }
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes)
+    }
+
+    /** Builds an ExoPlayer ClearKey JWK JSON payload supporting both hex and base64/base64url KID+key pairs. */
+    fun buildClearKeyJwkJson(kid: String, key: String): String {
+        val b64Kid = clearKeyToBase64Url(kid)
+        val b64Key = clearKeyToBase64Url(key)
+        return """{"keys":[{"kty":"oct","k":"$b64Key","kid":"$b64Kid"}],"type":"temporary"}"""
     }
 
     /**

@@ -320,6 +320,7 @@ enum class PlayerAccentColor(
     val displayName: String,
     val color: Color
 ) {
+    THEME_SYNC("theme", "Match App Theme", Color.Unspecified),
     PURE_WHITE("white", "Pure White", Color(0xFFFFFFFF)),
     ZENKAI_CYAN("cyan", "Zenkai Cyan", Color(0xFF38BDF8)),
     CRIMSON_RED("red", "Crimson Red", Color(0xFFEF4444)),
@@ -328,10 +329,19 @@ enum class PlayerAccentColor(
     AMBER_GOLD("gold", "Amber Gold", Color(0xFFF59E0B)),
     SAKURA_PINK("pink", "Sakura Pink", Color(0xFFF472B6));
 
+    @androidx.compose.runtime.Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    fun resolvedColor(): Color =
+        if (this == THEME_SYNC || color == Color.Unspecified) {
+            com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+        } else {
+            color
+        }
+
     companion object {
         fun fromId(id: String?): PlayerAccentColor {
-            if (id.isNullOrBlank()) return PURE_WHITE
-            return entries.find { it.id.equals(id, ignoreCase = true) || it.name.equals(id, ignoreCase = true) } ?: PURE_WHITE
+            if (id.isNullOrBlank()) return THEME_SYNC
+            return entries.find { it.id.equals(id, ignoreCase = true) || it.name.equals(id, ignoreCase = true) } ?: THEME_SYNC
         }
     }
 }
@@ -555,7 +565,7 @@ data class PlayerGestureSettings(
 data class CinePlayerCustomizationSettings(
     val themeId: PlayerThemeId = PlayerThemeId.ZENKAI_DEFAULT,
     val themePack: PlayerThemePack = PlayerThemePack.ZENKAI_CLASSIC,
-    val accentColor: PlayerAccentColor = PlayerAccentColor.PURE_WHITE,
+    val accentColor: PlayerAccentColor = PlayerAccentColor.THEME_SYNC,
     val loadingStyle: LoadingBarStyle = LoadingBarStyle.ZENKAI_FLAME,
     val seekbarStyle: SeekbarStyle = SeekbarStyle.GLOW_CAPSULE,
     val icons: ButtonIconCustomization = ButtonIconCustomization(),
@@ -653,7 +663,7 @@ data class CinePlayerCustomizationSettings(
             return try {
                 val obj = JSONObject(jsonStr)
                 val themePack = runCatching { PlayerThemePack.valueOf(obj.optString("themePack", PlayerThemePack.ZENKAI_CLASSIC.name)) }.getOrDefault(PlayerThemePack.ZENKAI_CLASSIC)
-                val accentColor = runCatching { PlayerAccentColor.valueOf(obj.optString("accentColor", PlayerAccentColor.PURE_WHITE.name)) }.getOrDefault(PlayerAccentColor.PURE_WHITE)
+                val accentColor = runCatching { PlayerAccentColor.valueOf(obj.optString("accentColor", PlayerAccentColor.THEME_SYNC.name)) }.getOrDefault(PlayerAccentColor.THEME_SYNC)
                 val loadingStyle = runCatching { LoadingBarStyle.valueOf(obj.optString("loadingStyle", themePack.loadingStyle.name)) }.getOrDefault(themePack.loadingStyle)
                 val seekbarStyle = runCatching { SeekbarStyle.valueOf(obj.optString("seekbarStyle", themePack.seekbarStyle.name)) }.getOrDefault(themePack.seekbarStyle)
 
@@ -1678,10 +1688,13 @@ fun ApplyCineDialogBlurAndInsets(blurRadiusPx: Int = 16) {
                 w.attributes = w.attributes.apply { blurBehindRadius = blurRadiusPx }
             }
             WindowCompat.setDecorFitsSystemWindows(w, false)
-            if (isLandscape) {
-                WindowInsetsControllerCompat(w, w.decorView).apply {
-                    hide(WindowInsetsCompat.Type.systemBars())
+            WindowInsetsControllerCompat(w, w.decorView).apply {
+                if (isLandscape) {
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                    show(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }

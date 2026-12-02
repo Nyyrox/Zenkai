@@ -164,7 +164,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var preferredServerId by mutableStateOf(storage.getPreferredServerId()); private set
 
+    var preferredMovieServerId by mutableStateOf(storage.getPreferredMovieServerId()); private set
+
     var isAnimeOnlyMode by mutableStateOf(storage.isAnimeOnlyMode()); private set
+
+    var isFirstTimeSetupCompleted by mutableStateOf(storage.isFirstTimeSetupCompleted()); private set
+
+    var showOnboardingSetupOverlay by mutableStateOf(false)
+
+    var userCountryCode by mutableStateOf(storage.getUserCountryCode()); private set
+
+    var userCountryName by mutableStateOf(storage.getUserCountryName()); private set
+
+    var primaryLanguage by mutableStateOf(storage.getPrimaryLanguage()); private set
+
+    var secondaryLanguage by mutableStateOf(storage.getSecondaryLanguage()); private set
+
+    var userInterests by mutableStateOf(storage.getUserInterests()); private set
 
     // Dynamic Providers & Server Configurations (from Supabase)
 
@@ -529,6 +545,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var homeError by mutableStateOf<String?>(null); private set
 
     // Browse Screen Data
+
+    val discoverBrowseSession = com.nyyrox.aniverse.ui.screens.DiscoverSessionState()
+
+    val discoverSearchSession = com.nyyrox.aniverse.ui.screens.DiscoverSessionState()
 
     var browse by mutableStateOf<List<Anime>>(emptyList()); private set
 
@@ -2920,13 +2940,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTheme(theme: AnimeTheme) {
-
-        val updated = themeSettings.copy(theme = theme)
-
+        val updated = themeSettings.copy(theme = theme, useCustomColors = false)
         storage.saveThemeSettings(updated)
-
         themeSettings = updated
+    }
 
+    fun setCustomThemeColors(
+        primary: androidx.compose.ui.graphics.Color,
+        secondary: androidx.compose.ui.graphics.Color
+    ) {
+        val pArgb = androidx.compose.ui.graphics.Color(primary.red, primary.green, primary.blue, 1f).let {
+            ((255 shl 24) or
+                ((it.red * 255f + 0.5f).toInt().coerceIn(0, 255) shl 16) or
+                ((it.green * 255f + 0.5f).toInt().coerceIn(0, 255) shl 8) or
+                (it.blue * 255f + 0.5f).toInt().coerceIn(0, 255)).toLong() and 0xFFFFFFFFL
+        }
+        val sArgb = androidx.compose.ui.graphics.Color(secondary.red, secondary.green, secondary.blue, 1f).let {
+            ((255 shl 24) or
+                ((it.red * 255f + 0.5f).toInt().coerceIn(0, 255) shl 16) or
+                ((it.green * 255f + 0.5f).toInt().coerceIn(0, 255) shl 8) or
+                (it.blue * 255f + 0.5f).toInt().coerceIn(0, 255)).toLong() and 0xFFFFFFFFL
+        }
+        val updated = themeSettings.copy(
+            useCustomColors = true,
+            customPrimaryArgb = pArgb,
+            customSecondaryArgb = sArgb
+        )
+        storage.saveThemeSettings(updated)
+        themeSettings = updated
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -2991,6 +3032,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         storage.savePreferredServerId(serverId)
 
+    }
+
+    fun setPreferredMovieServer(serverId: String) {
+        preferredMovieServerId = serverId
+        storage.savePreferredMovieServerId(serverId)
+    }
+
+    fun saveOnboardingIdentity(name: String, countryCode: String, countryName: String) {
+        val cleanName = name.trim().ifBlank { userProfile.displayName.ifBlank { "Guest" } }
+        val updated = userProfile.copy(displayName = cleanName)
+        updateUserProfile(updated)
+        userCountryCode = countryCode.trim().uppercase().ifBlank { "GLOBAL" }
+        userCountryName = countryName.trim().ifBlank { "Global" }
+        storage.saveUserCountry(userCountryCode, userCountryName)
+        if (authState is AuthState.LoggedIn) {
+            pushToCloud()
+        }
+    }
+
+    fun saveOnboardingLanguagesAndNeeds(
+        context: Context,
+        primaryLang: String,
+        secondaryLang: String,
+        interests: Set<String>,
+        audioMode: String,
+        animeOnly: Boolean
+    ) {
+        val normPrimary = primaryLang.trim().lowercase().ifBlank { "en" }
+        val normSecondary = secondaryLang.trim().lowercase().takeIf { it != normPrimary }.orEmpty()
+        primaryLanguage = normPrimary
+        secondaryLanguage = normSecondary
+        userInterests = interests
+        storage.savePrimaryLanguage(normPrimary)
+        storage.saveSecondaryLanguage(normSecondary)
+        storage.saveUserInterests(interests)
+        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.setUserDiscoveryPreferences(
+            context = context,
+            primaryLang = normPrimary,
+            secondaryLang = normSecondary,
+            interests = interests
+        )
+        updateAnimeOnlyMode(animeOnly)
+
+        val appPrefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val effAudio = audioMode.lowercase().takeIf { it in setOf("sub", "dub") } ?: "sub"
+        appPrefs.edit().putString("pref_audio", effAudio).apply()
+
+        val (_, primaryDisplayName) = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.languageDisplay(normPrimary)
+        viewModelScope.launch {
+            runCatching {
+                com.nyyrox.aniverse.util.UserPreferences.saveAudioLanguage(context, primaryDisplayName)
+                com.nyyrox.aniverse.util.UserPreferences.saveSubLanguage(context, primaryDisplayName)
+            }
+        }
+    }
+
+    fun saveOnboardingServers(
+        context: Context,
+        animeServerId: String,
+        movieServerId: String,
+        mangaSourceId: String,
+        novelSourceId: String,
+        autoServer: Boolean
+    ) {
+        if (animeServerId.isNotBlank()) setPreferredServer(animeServerId)
+        if (movieServerId.isNotBlank()) setPreferredMovieServer(movieServerId)
+        storage.setAutoServerEnabled(autoServer)
+        val appPrefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        appPrefs.edit().putBoolean("auto_server_enabled", autoServer).apply()
+        val chosenNovel = com.nyyrox.aniverse.data.novel.NovelSource.entries.firstOrNull {
+            it.id.equals(novelSourceId, ignoreCase = true)
+        }
+        if (chosenNovel != null) {
+            setNovelSource(chosenNovel)
+        }
+        val chosenManga = com.nyyrox.aniverse.data.manga.MangaSource.entries.firstOrNull {
+            it.id.equals(mangaSourceId, ignoreCase = true)
+        }
+        if (chosenManga != null) {
+            setMangaSource(chosenManga)
+        }
+        viewModelScope.launch {
+            runCatching {
+                com.nyyrox.aniverse.util.UserPreferences.saveAutoServerEnabled(context, autoServer)
+                if (mangaSourceId.isNotBlank()) com.nyyrox.aniverse.util.UserPreferences.saveActiveMangaSource(context, mangaSourceId)
+                if (novelSourceId.isNotBlank()) com.nyyrox.aniverse.util.UserPreferences.saveActiveNovelSource(context, novelSourceId)
+            }
+        }
+    }
+
+    fun completeFirstTimeSetup() {
+        isFirstTimeSetupCompleted = true
+        showOnboardingSetupOverlay = false
+        storage.setFirstTimeSetupCompleted(true)
+    }
+
+    fun skipFirstTimeSetup() {
+        completeFirstTimeSetup()
+    }
+
+    fun openOnboardingSetup() {
+        showOnboardingSetupOverlay = true
     }
 
     fun updateAnimeOnlyMode(enabled: Boolean) {

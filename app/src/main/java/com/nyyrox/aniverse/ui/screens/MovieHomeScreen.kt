@@ -51,6 +51,9 @@ import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.toAnime
 import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
 import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
+import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.ZenkaStateView
+import com.nyyrox.aniverse.ui.components.rememberZenkaErrorExpression
 import com.nyyrox.aniverse.ui.theme.GlassBackdropHost
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.CancellationException
@@ -242,25 +245,21 @@ fun MovieHomeScreen(
             }
 
             if (hasError && !hasContent) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(text = "Could not load movies and series", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.accentBrush)
-                            .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                            .clickable { loadData() }
-                            .padding(horizontal = 20.dp, vertical = 9.dp)
-                    ) {
-                        Text(text = "Try Again", color = p.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
+                val errExpr = rememberZenkaErrorExpression(null)
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ZenkaStateView(
+                        expression = errExpr,
+                        badgeLabel = if (errExpr == ZenkaExpression.NO_INTERNET) "OFFLINE" else "404 • ERROR",
+                        title = if (errExpr == ZenkaExpression.NO_INTERNET) "No Internet Connection" else "Could Not Load Catalog",
+                        subtitle = if (errExpr == ZenkaExpression.NO_INTERNET) {
+                            "Check your Wi-Fi or mobile data and try loading movies & series again."
+                        } else {
+                            "Zenka couldn't reach the movies and series catalog right now."
+                        },
+                        accentColor = p.accentA,
+                        primaryActionLabel = "Try Again",
+                        onPrimaryAction = { loadData() }
+                    )
                 }
                 return@Box
             }

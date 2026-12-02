@@ -126,6 +126,7 @@ import com.nyyrox.aniverse.ui.screens.PlayerScreen
 import com.nyyrox.aniverse.ui.screens.ProfileScreen
 import com.nyyrox.aniverse.ui.screens.PublicProfileScreen
 import com.nyyrox.aniverse.ui.screens.WatchlistScreen
+import com.nyyrox.aniverse.ui.screens.ZenkaiOnboardingOverlay
 import com.nyyrox.aniverse.ui.screens.ZenkaiSplashScreen
 import com.nyyrox.aniverse.ui.screens.ZenkaiUpdateDialog
 import com.nyyrox.aniverse.ui.screens.ZenkaiRelease
@@ -201,11 +202,20 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val chrome = rememberChromeScrollState()
     LaunchedEffect(currentRoute) { chrome.reset() }
     var isDrawerOpen by remember { mutableStateOf(false) }
+    var showGlobalPluginsSheet by remember { mutableStateOf(false) }
     val sharedPosterCoordinator = rememberSharedPosterCoordinator()
 
     val isDetailOverlayOpen = vm.activeDetailAnimeId != null || vm.activeDetailMangaId != null || vm.activeDetailNovelSlug != null
-    val isDetailRoute = currentRoute.startsWith("detail:") || currentRoute.startsWith("manga_detail:") || currentRoute.startsWith("novel_detail:") || currentRoute.startsWith("movie_detail:")
-    val isPlayerRoute = currentRoute.startsWith("player:") || currentRoute.startsWith("movie_player:") || currentRoute.startsWith("manga_reader:") || currentRoute.startsWith("novel_reader:")
+    val isDetailRoute = currentRoute.startsWith("detail:") ||
+        currentRoute.startsWith("manga_detail:") ||
+        currentRoute.startsWith("novel_detail:") ||
+        currentRoute.startsWith("movie_detail:") ||
+        currentRoute.startsWith("movie_detail_ext:")
+    val isPlayerRoute = currentRoute.startsWith("player:") ||
+        currentRoute.startsWith("movie_player:") ||
+        currentRoute.startsWith("movie_player_ext:") ||
+        currentRoute.startsWith("manga_reader:") ||
+        currentRoute.startsWith("novel_reader:")
     val isRootRoute = listOf("home", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
     val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 
@@ -236,6 +246,18 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     val moviePlayerPartyRoomId = if (!moviePlayerPartyParam.isNullOrBlank() && moviePlayerPartyParam != "host") moviePlayerPartyParam.trim().lowercase() else null
     val moviePlayerHostPartyOnStart = moviePlayerPartyParam == "host"
 
+    val isExtMoviePlayer = currentRoute.startsWith("movie_player_ext:")
+    val extMoviePlayerParts = if (isExtMoviePlayer) {
+        currentRoute.removePrefix("movie_player_ext:").split(":")
+    } else emptyList()
+    val extPlayerToken = extMoviePlayerParts.getOrNull(0)?.takeIf { it.isNotBlank() }
+    val extPlayerSeason = extMoviePlayerParts.getOrNull(1)?.toIntOrNull() ?: 1
+    val extPlayerEpisode = extMoviePlayerParts.getOrNull(2)?.toIntOrNull() ?: 1
+    val extPlayerAudio = extMoviePlayerParts.getOrNull(3)?.takeIf { it.isNotBlank() }
+    val extPlayerReq = remember(extPlayerToken) {
+        com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(extPlayerToken)
+    }
+
     val mangaReaderParts = if (currentRoute.startsWith("manga_reader:")) {
         val payload = currentRoute.removePrefix("manga_reader:")
         val lastColon = payload.lastIndexOf(':')
@@ -265,6 +287,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     fun push(route: String) {
         if (!route.startsWith("player:")) {
             playerOpenedFromDetail = false
+        }
+        if (route.startsWith("search") && navStack.lastOrNull() != route) {
+            vm.discoverSearchSession.reset()
         }
         navStack = navStack + route
     }
@@ -639,7 +664,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     }
 
     ThemeEngineProvider(settings = vm.themeSettings) {
-        val currentThemeColors = getThemeColors(vm.themeSettings.theme)
+        val currentThemeColors = getThemeColors(vm.themeSettings)
         val isReducedMotion = vm.themeSettings.isReducedMotionEnabled
         val appBackdropLayer = com.styropyr0.prismal.sources.rememberPrismalGlassLayer()
         val glassEnabled = rememberGlassEnabled()
@@ -657,7 +682,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             LocalAnimeOnlyMode provides vm.isAnimeOnlyMode,
             LocalZenkaiDeviceProfile provides deviceProfile
         ) {
-            AniverseTheme {
+            AniverseTheme(settings = vm.themeSettings) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = currentThemeColors.bg
@@ -796,11 +821,17 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
-                                screen == "browse" -> {
+                                screen == "browse" || screen.startsWith("browse:") -> {
+                                    val isBrowseExt = screen.startsWith("browse:extensions")
+                                    val extIdArg = screen.removePrefix("browse:extensions:").takeIf {
+                                        screen.startsWith("browse:extensions:") && it.isNotBlank()
+                                    }
                                     DiscoverScreen(
                                         vm = vm,
-                                        initialTab = "anime",
-                                        onBack = if (navStack.size > 1 && navStack.last() == "browse") { { pop() } } else null,
+                                        initialTab = if (isBrowseExt) "extensions" else "anime",
+                                        initialExtensionId = extIdArg,
+                                        session = vm.discoverBrowseSession,
+                                        onBack = if (navStack.size > 1 && navStack.last().startsWith("browse")) { { pop() } } else null,
                                         onAnimeClick = { vm.openAnimeDetail(it) },
                                         onMovieClick = { id, type, title, poster ->
                                             vm.openMovieDetail(id, type, title, poster)
@@ -808,12 +839,21 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
+                                        onExtensionItemClick = { item ->
+                                            val tok = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(item)
+                                            push("movie_detail_ext:$tok")
+                                        },
+                                        onOpenPlugins = { showGlobalPluginsSheet = true },
                                         bottomPadding = if (deviceProfile.usesRail) 28.dp else 100.dp,
                                     )
                                 }
 
                                 screen.startsWith("search") -> {
+                                    val searchExtArg = screen.removePrefix("search:extensions:").takeIf {
+                                        screen.startsWith("search:extensions:") && it.isNotBlank()
+                                    }
                                     val initialTab = when {
+                                        screen.startsWith("search:extensions") || screen.endsWith(":ext") -> "extensions"
                                         screen.endsWith(":manga") -> "manga"
                                         screen.endsWith(":novel") -> "novel"
                                         !vm.isAnimeOnlyMode && (screen.endsWith(":movie") || screen.endsWith(":movies")) -> "movies"
@@ -823,6 +863,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     DiscoverScreen(
                                         vm = vm,
                                         initialTab = initialTab,
+                                        initialExtensionId = searchExtArg,
+                                        session = vm.discoverSearchSession,
                                         onBack = { pop() },
                                         onAnimeClick = { vm.openAnimeDetail(it) },
                                         onMovieClick = { id, type, title, poster ->
@@ -831,6 +873,11 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onMangaClick = { id, title, poster -> vm.openMangaDetail(id, title, poster) },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
+                                        onExtensionItemClick = { item ->
+                                            val tok = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(item)
+                                            push("movie_detail_ext:$tok")
+                                        },
+                                        onOpenPlugins = { showGlobalPluginsSheet = true },
                                         bottomPadding = if (deviceProfile.usesRail) 28.dp else 100.dp,
                                     )
                                 }
@@ -859,6 +906,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onOpenNotifications = { push("notifications") },
                                         onOpenRankings = { push("community_rankings") },
                                         onOpenUserProfile = { push("public_profile:$it") },
+                                        onBrowseExtension = { ext ->
+                                            push("browse:extensions:${ext.serverId}")
+                                        },
                                         onNavigate = { target ->
                                             if (listOf("home", "browse", "manga", "novel", "profile").contains(target)) {
                                                 switchTab(target)
@@ -1121,6 +1171,47 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     }
                                 }
 
+                                screen.startsWith("movie_detail_ext:") -> {
+                                    val extToken = screen.removePrefix("movie_detail_ext:")
+                                    val extReq = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(extToken)
+                                    val synthId = extReq?.let {
+                                        it.item.tmdbIdHint?.takeIf { tid -> tid > 0 }
+                                            ?: com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.stableSyntheticMovieId(
+                                                it.item.serverId, it.item.url, it.item.title
+                                            )
+                                    } ?: 0
+                                    val extType = extReq?.item?.type ?: "movie"
+                                    val isMovieCovered = currentRoute.startsWith("player:") ||
+                                        currentRoute.startsWith("movie_player:") ||
+                                        currentRoute.startsWith("movie_player_ext:") ||
+                                        currentRoute.startsWith("manga_reader:") ||
+                                        currentRoute.startsWith("novel_reader:") ||
+                                        vm.activeDetailAnimeId != null ||
+                                        vm.activeDetailMangaId != null ||
+                                        vm.activeDetailNovelSlug != null
+                                    MovieDetailsScreen(
+                                        id = synthId,
+                                        type = extType,
+                                        onBack = { pop() },
+                                        onPlay = { mId, mType, s, e -> push("movie_player:$mId:$mType:$s:$e") },
+                                        onMovieClick = { mId, mType, mTitle, mPoster ->
+                                            vm.openMovieDetail(mId, mType, mTitle, mPoster)
+                                            push("movie_detail:$mId:$mType")
+                                        },
+                                        cachedTitle = extReq?.item?.title,
+                                        cachedPoster = extReq?.item?.posterUrl,
+                                        isCovered = isMovieCovered,
+                                        extensionRequestToken = extToken,
+                                        onPlayExtension = { tok, s, e, aud ->
+                                            push("movie_player_ext:$tok:$s:$e:${aud.orEmpty()}")
+                                        },
+                                        onExtensionMovieClick = { nextItem ->
+                                            val nextTok = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(nextItem)
+                                            push("movie_detail_ext:$nextTok")
+                                        }
+                                    )
+                                }
+
                                 screen.startsWith("movie_detail:") -> {
                                     val payload = screen.removePrefix("movie_detail:")
                                     val parts = payload.split(":")
@@ -1132,6 +1223,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     val cachedPoster = vm.pendingMoviePosterHint ?: knownItem?.cover ?: knownHistory?.poster
                                     val isMovieCovered = currentRoute.startsWith("player:") ||
                                         currentRoute.startsWith("movie_player:") ||
+                                        currentRoute.startsWith("movie_player_ext:") ||
                                         currentRoute.startsWith("manga_reader:") ||
                                         currentRoute.startsWith("novel_reader:") ||
                                         vm.activeDetailAnimeId != null ||
@@ -1157,6 +1249,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
 
                                 screen.startsWith("player:") ||
                                 screen.startsWith("movie_player:") ||
+                                screen.startsWith("movie_player_ext:") ||
                                 screen.startsWith("manga_reader:") ||
                                 screen.startsWith("novel_reader:") -> {
                                     // Fullscreen media player and readers are rendered in the dedicated top layer above detail overlays
@@ -1170,6 +1263,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val activeAnimeId = vm.activeDetailAnimeId
                         val isDetailCovered = currentRoute.startsWith("player:") ||
                             currentRoute.startsWith("movie_player:") ||
+                            currentRoute.startsWith("movie_player_ext:") ||
                             currentRoute.startsWith("manga_reader:") ||
                             currentRoute.startsWith("novel_reader:") ||
                             vm.activeDetailMangaId != null ||
@@ -1308,23 +1402,46 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
 
                         // 1b. Movie CinePlayer Screen
-                        val isMoviePlayerActive = currentRoute.startsWith("movie_player:")
+                        val isMoviePlayerActive = currentRoute.startsWith("movie_player:") || currentRoute.startsWith("movie_player_ext:")
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isMoviePlayerActive,
                             enter = fadeIn(tween(220)),
                             exit = androidx.compose.animation.ExitTransition.None
                         ) {
                             if (isMoviePlayerActive) {
-                                MoviePlayerScreen(
-                                    id = moviePlayerId,
-                                    type = moviePlayerType,
-                                    initialSeason = moviePlayerSeason,
-                                    initialEpisode = moviePlayerEpisode,
-                                    partyRoomId = moviePlayerPartyRoomId,
-                                    hostPartyOnStart = moviePlayerHostPartyOnStart,
-                                    onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
-                                    onBack = { pop() }
-                                )
+                                if (isExtMoviePlayer && extPlayerToken != null) {
+                                    val cachedState = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getCachedDetailState(extPlayerToken)
+                                    val synthId = cachedState?.details?.id?.takeIf { it != 0 }
+                                        ?: extPlayerReq?.let {
+                                            it.item.tmdbIdHint?.takeIf { tid -> tid > 0 }
+                                                ?: com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.stableSyntheticMovieId(
+                                                    it.item.serverId, it.item.url, it.item.title
+                                                )
+                                        }
+                                        ?: 0
+                                    val effType = cachedState?.details?.type ?: extPlayerReq?.item?.type ?: "movie"
+                                    MoviePlayerScreen(
+                                        id = synthId,
+                                        type = effType,
+                                        initialSeason = extPlayerSeason,
+                                        initialEpisode = extPlayerEpisode,
+                                        onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
+                                        extensionRequestToken = extPlayerToken,
+                                        initialAudio = extPlayerAudio,
+                                        onBack = { pop() }
+                                    )
+                                } else {
+                                    MoviePlayerScreen(
+                                        id = moviePlayerId,
+                                        type = moviePlayerType,
+                                        initialSeason = moviePlayerSeason,
+                                        initialEpisode = moviePlayerEpisode,
+                                        partyRoomId = moviePlayerPartyRoomId,
+                                        hostPartyOnStart = moviePlayerHostPartyOnStart,
+                                        onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
+                                        onBack = { pop() }
+                                    )
+                                }
                             }
                         }
 
@@ -1438,8 +1555,10 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
                     }
 
+                    val showZenkaOnboarding = (!vm.isFirstTimeSetupCompleted && !isFullscreenOverlayRoute) || vm.showOnboardingSetupOverlay
+
                     // Compulsory username setup overlay for logged in users who do not have a username yet
-                    if (vm.authState is AuthState.LoggedIn && (vm.isUsernameSetupRequired || vm.userProfile.username.isBlank()) && !vm.authLoading && currentRoute != "login") {
+                    if (!showZenkaOnboarding && vm.authState is AuthState.LoggedIn && (vm.isUsernameSetupRequired || vm.userProfile.username.isBlank()) && !vm.authLoading && currentRoute != "login") {
                         CompulsoryUsernameDialog(
                             vm = vm,
                             onUsernameSet = { }
@@ -1466,6 +1585,31 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         currentRoute.startsWith("movie_player") ||
                         currentRoute.startsWith("manga_reader") ||
                         currentRoute.startsWith("novel_reader")
+                    if (showGlobalPluginsSheet) {
+                        com.nyyrox.aniverse.ui.components.PluginsSheet(
+                            onDismiss = { showGlobalPluginsSheet = false },
+                            onBrowseExtension = { ext ->
+                                showGlobalPluginsSheet = false
+                                push("browse:extensions:${ext.serverId}")
+                            }
+                        )
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showZenkaOnboarding,
+                        enter = slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 6 } +
+                            scaleIn(initialScale = 0.94f, animationSpec = tween(360, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(300)),
+                        exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
+                            scaleOut(targetScale = 0.96f, animationSpec = tween(240)) +
+                            fadeOut(tween(220))
+                    ) {
+                        ZenkaiOnboardingOverlay(
+                            vm = vm,
+                            onOpenFullPluginsSheet = { showGlobalPluginsSheet = true },
+                            onFinished = { }
+                        )
+                    }
                     if (pendingUpdateRelease == null && !isPlayerOrReaderRoute) {
                         postUpdateChangelogRelease?.let { installedRelease ->
                             val ackPostUpdate = {

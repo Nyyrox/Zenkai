@@ -1682,8 +1682,8 @@ fun PlayerScreen(
     val playerTextMuted = if (isDark) Color(0xFF737373) else Color(0xFF737373)
     val playerActiveBg = if (isDark) Color.White else Color.Black
     val playerActiveContent = if (isDark) Color.Black else Color.White
-    // Brand accent: use sparingly (active bar, progress, active dot, equalizer). Same in light and dark.
-    val playerAccent = Color(0xFFDC143C)
+    // Brand accent follows active AppTheme / custom combo
+    val playerAccent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
 
     Box(
         modifier = Modifier
@@ -3978,7 +3978,7 @@ fun PlayerEpisodeRow(
     val textPrimary = if (isDark) Color.White else Color(0xFF0A0A0A)
     val textMuted = Color(0xFF737373)
     val borderCol = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
-    val accent = Color(0xFFDC143C)
+    val accent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
     val rowBg = if (isSelected) (if (isDark) Color(0x0FFFFFFF) else Color(0x0A000000)) else Color.Transparent
 
     Row(

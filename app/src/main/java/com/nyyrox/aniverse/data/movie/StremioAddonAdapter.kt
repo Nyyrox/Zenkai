@@ -305,7 +305,8 @@ object StremioAddonAdapter {
     internal data class ParsedStreamsOutcome(
         val streams: List<ParsedStremioStream>,
         val torrentInfoHashCount: Int = 0,
-        val youtubeIdCount: Int = 0
+        val youtubeIdCount: Int = 0,
+        val torrentUris: List<String> = emptyList()
     )
 
     internal fun parseStreamsResponse(
@@ -322,6 +323,7 @@ object StremioAddonAdapter {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return ParsedStreamsOutcome(emptyList())
         val arr = root.optJSONArray("streams") ?: return ParsedStreamsOutcome(emptyList())
         val out = mutableListOf<ParsedStremioStream>()
+        val collectedTorrents = linkedSetOf<String>()
         var torrentCount = 0
         var ytCount = 0
 
@@ -329,8 +331,32 @@ object StremioAddonAdapter {
             val obj = arr.optJSONObject(i) ?: continue
             val directUrl = obj.optString("url").trim()
                 .ifBlank { obj.optString("externalUrl").trim() }
+            if (directUrl.startsWith("magnet:", ignoreCase = true) ||
+                directUrl.substringBefore("?").endsWith(".torrent", ignoreCase = true)
+            ) {
+                torrentCount++
+                collectedTorrents += directUrl
+                continue
+            }
             if (!directUrl.startsWith("http")) {
-                if (obj.optString("infoHash").isNotBlank()) torrentCount++
+                val infoHash = obj.optString("infoHash").trim()
+                if (infoHash.isNotBlank()) {
+                    torrentCount++
+                    val displayName = obj.optString("title").ifBlank { obj.optString("name") }.ifBlank { titleHint }
+                    val dnParam = if (displayName.isNotBlank()) "&dn=${URLEncoder.encode(displayName, "UTF-8")}" else ""
+                    val trackers = buildString {
+                        val srcs = obj.optJSONArray("sources")
+                        if (srcs != null) {
+                            for (tIdx in 0 until srcs.length()) {
+                                val tr = srcs.optString(tIdx).removePrefix("tracker:").trim()
+                                if (tr.startsWith("udp://", true) || tr.startsWith("http", true) || tr.startsWith("ws", true)) {
+                                    append("&tr=").append(URLEncoder.encode(tr, "UTF-8"))
+                                }
+                            }
+                        }
+                    }
+                    collectedTorrents += "magnet:?xt=urn:btih:$infoHash$dnParam$trackers"
+                }
                 if (obj.optString("ytId").isNotBlank()) ytCount++
                 continue
             }
@@ -397,7 +423,8 @@ object StremioAddonAdapter {
         return ParsedStreamsOutcome(
             streams = out.distinctBy { it.url },
             torrentInfoHashCount = torrentCount,
-            youtubeIdCount = ytCount
+            youtubeIdCount = ytCount,
+            torrentUris = collectedTorrents.toList()
         )
     }
 
@@ -563,7 +590,8 @@ object StremioAddonAdapter {
         anilistId: Int? = null,
         malId: Int? = null,
         kitsuId: Int? = null,
-        animeEpisode: Int? = null
+        animeEpisode: Int? = null,
+        preferredVideoId: String? = null
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
         // Check if this addon actually supports streaming
         val hasStreamSupport = addon.types.contains("stream_supported") ||
@@ -581,7 +609,8 @@ object StremioAddonAdapter {
         }
 
         val stremioType = when {
-            type.equals("movie", ignoreCase = true) || type.equals("anime_movie", ignoreCase = true) -> "movie"
+            type.equals("live", ignoreCase = true) || type.equals("channel", ignoreCase = true) -> "tv"
+            type.equals("movie", ignoreCase = true) || type.equals("anime_movie", ignoreCase = true) || type.equals("torrent", ignoreCase = true) -> "movie"
             type.equals("anime", ignoreCase = true) && addon.types.any { it.equals("anime", ignoreCase = true) } -> "anime"
             type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true) || type.equals("anime", ignoreCase = true) -> "series"
             else -> "movie"
@@ -598,7 +627,7 @@ object StremioAddonAdapter {
         val resolvedImdb = imdbId?.takeIf { it.startsWith("tt") }
             ?: animeIds?.imdbId
             ?: if (tmdbId > 0) CloudStreamMovieProviders.lookupImdbId(tmdbId, if (stremioType == "movie") "movie" else "tv") else null
-        val mediaIds = buildCandidateMediaIds(
+        val builtIds = buildCandidateMediaIds(
             addon = addon,
             tmdbId = tmdbId,
             type = type,
@@ -610,6 +639,8 @@ object StremioAddonAdapter {
             kitsuId = effKitsuId,
             animeEpisode = animeEpisode
         )
+        val mediaIds = listOfNotNull(preferredVideoId?.takeIf { it.isNotBlank() }) +
+            builtIds.filterNot { it == preferredVideoId }
         if (mediaIds.isEmpty() && title.isNullOrBlank()) return@withContext null
 
         val queryTail = addon.manifestUrl.substringAfter("?", "").takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
@@ -617,6 +648,7 @@ object StremioAddonAdapter {
         val extraSubs = mutableListOf<MovieSubtitle>()
         var totalTorrentCount = 0
         var totalYtCount = 0
+        val collectedTorrentUris = linkedSetOf<String>()
         val triedIds = mutableListOf<String>()
 
         suspend fun queryMediaIds(candidateIds: List<String>, targetType: String = stremioType) {
@@ -664,6 +696,7 @@ object StremioAddonAdapter {
                 }
                 totalTorrentCount += outcome.torrentInfoHashCount
                 totalYtCount += outcome.youtubeIdCount
+                collectedTorrentUris += outcome.torrentUris
                 if (outcome.streams.isNotEmpty()) {
                     parsedStreams = outcome.streams
                     break
@@ -704,20 +737,23 @@ object StremioAddonAdapter {
 
         if (parsedStreams.isEmpty()) {
             val triedText = triedIds.joinToString(", ")
+            val torrentUris = collectedTorrentUris.toList()
             val errMsg = when {
                 totalTorrentCount > 0 ->
-                    "${addon.name} returned $totalTorrentCount P2P torrent stream(s) (infoHash) without HTTP URLs. Configure Real-Debrid, AllDebrid, or TorBox in your addon URL for direct streaming."
+                    "${addon.name} returned $totalTorrentCount P2P torrent stream(s) without direct HTTP URLs. Configure Real-Debrid/TorBox in your addon URL or open the magnet link externally."
                 totalYtCount > 0 ->
                     "${addon.name} only returned YouTube trailer IDs (ytId) for this title."
                 else ->
-                    "${addon.name} returned no streams for this title (tried: $triedText). The addon may not have this title or requires catalog search/configuration."
+                    "${addon.name} returned no streams for this title (tried: $triedText)."
             }
             return@withContext MovieStreamResult(
                 success = false,
                 server = addon.name,
                 title = title ?: "",
                 streamUrl = "",
-                quality = "N/A",
+                quality = if (torrentUris.isNotEmpty()) "Torrent" else "N/A",
+                format = if (torrentUris.isNotEmpty()) "torrent" else "mp4",
+                externalTorrentUris = torrentUris,
                 error = errMsg
             )
         }

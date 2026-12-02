@@ -351,6 +351,7 @@ internal fun extractedVideoToExtractorLink(
     )
 }
 
+@OptIn(ExperimentalUuidApi::class)
 internal fun normalizeEmittedExtractorLink(link: ExtractorLink): ExtractorLink? {
     val unwrapped = com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.unwrapRedirectWrapperUrl(link.url)
     val cleanNoQuery = unwrapped.substringBefore("?").lowercase()
@@ -366,6 +367,25 @@ internal fun normalizeEmittedExtractorLink(link: ExtractorLink): ExtractorLink? 
         link.type = resolvedType
         return link
     }
+    if (link is DrmExtractorLink) {
+        return DrmExtractorLink(
+            source = link.source,
+            name = link.name,
+            url = unwrapped,
+            referer = link.referer,
+            quality = link.quality,
+            headers = cleanHeaders,
+            extractorData = link.extractorData,
+            type = resolvedType,
+            kid = link.kid,
+            key = link.key,
+            uuid = link.uuid,
+            kty = link.kty,
+            keyRequestParameters = link.keyRequestParameters,
+            licenseUrl = link.licenseUrl,
+            audioTracks = link.audioTracks
+        )
+    }
     return ExtractorLink(
         source = link.source,
         name = link.name,
@@ -377,6 +397,19 @@ internal fun normalizeEmittedExtractorLink(link: ExtractorLink): ExtractorLink? 
         type = resolvedType,
         audioTracks = link.audioTracks
     )
+}
+
+internal fun isPlayableRemoteStreamUrl(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    return lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower.startsWith("rtsp://") ||
+        lower.startsWith("rtmp://") ||
+        lower.startsWith("rtmps://") ||
+        lower.startsWith("udp://") ||
+        lower.startsWith("rtp://") ||
+        lower.startsWith("srt://") ||
+        lower.startsWith("mms://")
 }
 
 suspend fun loadExtractor(
@@ -392,15 +425,17 @@ suspend fun loadExtractor(
     var emitted = false
     val wrappedCallback: (ExtractorLink) -> Unit = { rawLink ->
         val normalized = normalizeEmittedExtractorLink(rawLink)
-        if (normalized != null && normalized.url.startsWith("http", ignoreCase = true)) {
+        if (normalized != null && isPlayableRemoteStreamUrl(normalized.url)) {
             emitted = true
             callback(normalized)
         }
     }
 
     val matchingApis = extractorApis.filter { apiMatchesUrl(it, cleanUrl) }
-    for (api in matchingApis) {
-        if (api is com.lagradost.cloudstream3.extractors.ZenkaiDelegatedExtractor) continue
+    val customFirst = matchingApis.filter {
+        it !is com.lagradost.cloudstream3.extractors.ZenkaiDelegatedExtractor
+    }.reversed()
+    for (api in customFirst) {
         try {
             api.getUrl(cleanUrl, referer, subtitleCallback, wrappedCallback)
         } catch (t: Throwable) {
@@ -409,12 +444,15 @@ suspend fun loadExtractor(
         if (emitted) return true
     }
 
+    val delegatedHint = matchingApis.filterIsInstance<com.lagradost.cloudstream3.extractors.ZenkaiDelegatedExtractor>()
+        .firstOrNull()?.name
     val extracted = runCatching {
         com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.extractAny(
             sourceName = matchingApis.firstOrNull()?.name ?: extractHostBrand(cleanUrl).ifBlank { "Stream" },
             rawUrl = cleanUrl,
             referer = referer.orEmpty(),
-            depth = 0
+            depth = 0,
+            extractorHint = delegatedHint
         )
     }.getOrDefault(emptyList())
 
@@ -433,5 +471,45 @@ suspend fun loadExtractor(
         }
         if (emitted) return true
     }
-    return false
+
+    val cleanNoQuery = cleanUrl.substringBefore("?").lowercase()
+    val isStaticBinary = cleanNoQuery.endsWith(".zip") || cleanNoQuery.endsWith(".rar") ||
+        cleanNoQuery.endsWith(".7z") || cleanNoQuery.endsWith(".apk") ||
+        cleanNoQuery.endsWith(".torrent")
+    if (!isStaticBinary) {
+        val hdrs = buildMap {
+            if (!referer.isNullOrBlank()) put("Referer", referer)
+        }
+        val sniffed = kotlinx.coroutines.withTimeoutOrNull(8_500L) {
+            com.lagradost.cloudstream3.network.WebViewResolver(
+                interceptUrl = Regex("""(?i)(?:\.(?:m3u8|mp4|mkv|mpd|webm)(?:\?|#|$)|googleusercontent\.com/videoplayback|video-downloads\.googleusercontent\.com|/api/file/|\.r2\.dev/|\.r2\.cloudflarestorage\.com/|/master\.(?:txt|json)|/playlist\.m3u8|abysscdn|iamcdn|hydrax|neocdn|vidsrc|cloudnestra|vidstack|p2pstream)"""),
+                timeout = 8_500L
+            ).withMediaContentTypeDetection().resolveUsingWebView(cleanUrl, referer, hdrs).first
+        }
+        if (sniffed != null) {
+            val sniffUrl = sniffed.url.toString()
+            val outHeaders = linkedMapOf<String, String>()
+            sniffed.headers.forEach { (k, v) -> outHeaders[k] = v }
+            if (!referer.isNullOrBlank() && outHeaders.keys.none { it.equals("Referer", true) }) {
+                outHeaders["Referer"] = referer
+            }
+            val inferred = if (sniffUrl.contains(".m3u8", ignoreCase = true)) {
+                ExtractorLinkType.M3U8
+            } else {
+                inferTypeFromUrl(sniffUrl)
+            }
+            wrappedCallback(
+                ExtractorLink(
+                    source = matchingApis.firstOrNull()?.name ?: extractHostBrand(cleanUrl).ifBlank { "Stream" },
+                    name = matchingApis.firstOrNull()?.name ?: extractHostBrand(cleanUrl).ifBlank { "Stream" },
+                    url = sniffUrl,
+                    referer = outHeaders["Referer"] ?: referer.orEmpty(),
+                    quality = Qualities.Unknown.value,
+                    type = inferred,
+                    headers = outHeaders
+                )
+            )
+        }
+    }
+    return emitted
 }

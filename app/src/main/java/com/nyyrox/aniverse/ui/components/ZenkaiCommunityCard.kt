@@ -113,20 +113,22 @@ fun ZenkaiCommunityCard(
         label = "border_pulse"
     )
 
+    val cardBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+    val cardBrandSecondary = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brandSecondary
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .offset(y = (-10).dp)
             .clip(RoundedCornerShape(22.dp))
-            .shadow(12.dp, RoundedCornerShape(22.dp), spotColor = Color(0x60FF1E27))
+            .shadow(12.dp, RoundedCornerShape(22.dp), spotColor = cardBrand.copy(alpha = 0.38f))
             .border(
                 width = 1.3.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        Color(0xFFFF1E27).copy(alpha = borderPulse),
+                        cardBrand.copy(alpha = borderPulse),
                         Color(0x70FFFFFF).copy(alpha = borderPulse),
-                        Color(0xFFFF1E27).copy(alpha = borderPulse)
+                        cardBrandSecondary.copy(alpha = borderPulse)
                     )
                 ),
                 shape = RoundedCornerShape(22.dp)
@@ -265,7 +267,7 @@ fun ZenkaiCommunityCard(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .border(1.dp, Color(0x90FF1E27), CircleShape),
+                        .border(1.dp, cardBrand.copy(alpha = 0.56f), CircleShape),
                     contentScale = ContentScale.Crop
                 )
 
@@ -284,15 +286,15 @@ fun ZenkaiCommunityCard(
                     Row(
                         modifier = Modifier
                             .clip(OttPillShape)
-                            .background(Color(0x30FF1E27))
-                            .border(0.6.dp, Color(0x60FF1E27), OttPillShape)
+                            .background(cardBrand.copy(alpha = 0.19f))
+                            .border(0.6.dp, cardBrand.copy(alpha = 0.38f), OttPillShape)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             Icons.Default.Star,
                             contentDescription = null,
-                            tint = Color(0xFFFF4D55),
+                            tint = cardBrand,
                             modifier = Modifier.size(9.dp)
                         )
                         Spacer(Modifier.size(3.dp))

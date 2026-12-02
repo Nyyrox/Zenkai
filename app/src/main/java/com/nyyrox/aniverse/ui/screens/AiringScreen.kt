@@ -654,18 +654,20 @@ private fun AiringCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val airingBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+                    val airingOnBrand = com.nyyrox.aniverse.ui.components.contrastOnAccent(airingBrand)
                     // Episode Pill
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFFDC143C))
+                            .background(airingBrand)
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "EP ${airing.episode}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = airingOnBrand
                         )
                     }
 
@@ -702,12 +704,13 @@ private fun AiringCard(
 
                 Spacer(Modifier.height(6.dp))
 
+                val statusBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             when {
-                                isAiringNow -> Color(0x22DC143C)
+                                isAiringNow -> statusBrand.copy(alpha = 0.14f)
                                 isAired -> if (p.dark) Color(0x16FFFFFF) else Color(0x0E000000)
                                 else -> if (p.dark) Color(0x26FFFFFF) else Color(0x18000000)
                             }
@@ -720,7 +723,7 @@ private fun AiringCard(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFDC143C))
+                                    .background(statusBrand)
                             )
                             Spacer(Modifier.width(4.dp))
                         }
@@ -729,7 +732,7 @@ private fun AiringCard(
                             fontSize = 10.5.sp,
                             fontWeight = if (isAiringNow) FontWeight.Bold else FontWeight.Medium,
                             color = when {
-                                isAiringNow -> Color(0xFFDC143C)
+                                isAiringNow -> statusBrand
                                 isAired -> p.textMuted
                                 else -> p.textSub
                             }

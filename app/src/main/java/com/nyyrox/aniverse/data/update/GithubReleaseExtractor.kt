@@ -43,16 +43,10 @@ object GithubReleaseExtractor {
     private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val BUILTIN_CURRENT_RELEASE_NOTES = """
-        ### Universal Extension Extraction, Streaming & Seeking Fixes
-        - Added DoH DNS resolution and cross-subdomain session cookie sharing (`SharedPluginCookieJar`) across `.cs3` extensions, built-in extractors, playback, and range seeking.
-        - Fixed `.cs3` universal search variant fallback, TMDB metadata-provider load fallback, release-tag headline cleanup, multi-episode quality preservation, wildcard extractor URL matching, and extensionless direct video playback.
-        - Rejected fake archive/ZIP links (e.g. `.mkv.zip`), unwrapped HTML redirect wrappers (`?url=` / `?link=`), hardened link probing (`405`/`416`/token-locked CDNs), and fixed blocked seeking on seekable streams and proxies.
-
-        ### Downloads, Audio Selection, Updater & Fullscreen Polish
-        - Defaulted HLS downloads (including `FlixCloud`) to single-track audio selection and fixed `FlixCloud` subbed downloads missing `"native"` / Japanese audio tracks.
-        - Fixed cancelled downloads leaving partial files/allocated storage behind on disk and fixed pause/resume accidentally overwriting partial downloads.
-        - Replaced `"Later"` in the Update Available modal with `"Don't remind today"` (24-hour automatic update reminder suppression).
-        - Enabled true edge-to-edge camera cutout fullscreen in the video player with persistent hidden status/navigation bars across sheets, dialogs, and phone landscape rotation.
+        ### Zenkai v1.7.5 Release
+        - **Custom Dual-Color Themes & Live Sync**: Added anime theme presets and custom primary + secondary color combinations in Profile Preferences, synced across `CinePlayer`, Anime/Movie players, Zenkai Lounge, Ascension, Airing, Extensions, and Navigation.
+        - **Universal Extension Extraction & Streaming**: Added DoH DNS resolution and cross-subdomain cookie sharing across `.cs3` extensions, built-in extractors, Stremio addons, adaptive quality step-down, and range seeking.
+        - **Downloads, Updater & Fullscreen Polish**: Fixed partial download cleanup/resume handling, single-track HLS subbed downloads, 24-hour update reminder snooze, and true edge-to-edge fullscreen playback.
     """.trimIndent()
 
     private val apiClient = OkHttpClient.Builder()

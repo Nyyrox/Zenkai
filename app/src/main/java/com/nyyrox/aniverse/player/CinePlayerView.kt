@@ -708,12 +708,24 @@ internal fun applyPlayerFullscreenWindowBars(activity: ComponentActivity, fullsc
         }
     }
     val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-    insetsController.systemBarsBehavior =
-        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     if (fullscreen) {
+        insetsController.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
     } else {
+        insetsController.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        androidx.core.view.ViewCompat.requestApplyInsets(window.decorView)
+        window.decorView.post {
+            if (!activity.isDestroyed && !activity.isFinishing) {
+                val ctrl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                ctrl.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                ctrl.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                androidx.core.view.ViewCompat.requestApplyInsets(window.decorView)
+            }
+        }
     }
 }
 
@@ -768,6 +780,11 @@ internal fun PlayerFullscreenWindowEffect(
             val act = activity ?: return@onDispose
             act.requestedOrientation = defaultOrientation
             applyPlayerFullscreenWindowBars(act, false)
+            act.window?.decorView?.postDelayed({
+                if (!act.isDestroyed && !act.isFinishing && act.requestedOrientation == defaultOrientation) {
+                    applyPlayerFullscreenWindowBars(act, false)
+                }
+            }, 180L)
         }
     }
 }
@@ -813,6 +830,7 @@ data class CinePlayerProps(
     val onToggleAutoServer: ((Boolean) -> Unit)? = null,
     val onProgressUpdate: (currentMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     val onPlaybackFailed: () -> Unit = {},
+    val onRefreshLiveStream: (() -> Unit)? = null,
     val availableServers: List<StreamServerOption> = emptyList(),
     val onSelectServer: ((StreamServerOption) -> Unit)? = null,
     val onSearchMatchClick: (() -> Unit)? = null,
@@ -845,6 +863,14 @@ data class CinePlayerProps(
     val isTrailerMode: Boolean = false,
     val isMovie: Boolean = false,
     val isSeries: Boolean = false,
+    val isLiveStream: Boolean = false,
+    val useStreamProxy: Boolean = false,
+    val isDash: Boolean = false,
+    val drmScheme: String? = null,
+    val drmKeyId: String? = null,
+    val drmKey: String? = null,
+    val drmLicenseUrl: String? = null,
+    val drmHeaders: Map<String, String> = emptyMap(),
     val tmdbId: Int = 0,
     val imdbId: String? = null,
     val preferBestQuality: Boolean = true,
@@ -1150,6 +1176,10 @@ fun CinePlayerView(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var showTimeRemaining by remember { mutableStateOf(false) }
+    var isExoLive by remember(streamUrl) { mutableStateOf(false) }
+    var isExoSeekable by remember(streamUrl) { mutableStateOf(true) }
+    var liveBehindMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    val isEffectiveLive = !isTrailerMode && (props.isLiveStream || isExoLive)
     var streamChangeResumeMs by remember { mutableStateOf<Long?>(null) }
     var hasAppliedInitialSeek by remember(episode, streamUrl) { mutableStateOf(false) }
     var resumeToastText by remember(episode, streamUrl) { mutableStateOf<String?>(null) }
@@ -1450,43 +1480,8 @@ fun CinePlayerView(
             }
         }
 
-        val currentPlayUrl = latestSniffedStream?.streamUrl ?: streamUrl
-        val extOpts = latestExternalQualities
-        val autoExtSwitch = latestOnAutoSwitchQualityTrack ?: latestOnSelectQualityTrack
-        if (extOpts.size > 1 && autoExtSwitch != null) {
-            val curOpt = extOpts.firstOrNull { it.isSelected || (it.streamUrl != null && it.streamUrl == currentPlayUrl) }
-            val curRes = curOpt?.resolutionNum ?: parseHeightNum(curOpt?.id) ?: 1080
-            val curSize = curOpt?.sizeBytes ?: Long.MAX_VALUE
-            val candidates = extOpts.filter { opt ->
-                opt.id != curOpt?.id &&
-                    (opt.streamUrl == null || (opt.streamUrl != currentPlayUrl && opt.streamUrl !in autoLoweredUrls))
-            }
-            val strictlyLower = candidates
-                .filter { (it.resolutionNum ?: parseHeightNum(it.id) ?: 0) < curRes }
-                .sortedWith(
-                    compareByDescending<CinePlayerQualityOption> { it.resolutionNum ?: parseHeightNum(it.id) ?: 0 }
-                        .thenBy { it.sizeBytes ?: Long.MAX_VALUE }
-                )
-                .firstOrNull()
-            val lighterSameRes = candidates
-                .filter { (it.resolutionNum ?: parseHeightNum(it.id) ?: curRes) <= curRes && (it.sizeBytes ?: Long.MAX_VALUE) < (curSize * 0.78).toLong() }
-                .minByOrNull { it.sizeBytes ?: Long.MAX_VALUE }
-            val nextOpt = strictlyLower ?: lighterSameRes
-            if (nextOpt != null) {
-                hasSteppedDownCurrentUrl = true
-                autoLoweredUrls = autoLoweredUrls + currentPlayUrl
-                if (player.currentPosition > 1000L) streamChangeResumeMs = player.currentPosition
-                val note = "Buffering · Adjusting to ${nextOpt.id}"
-                resumeToastText = note
-                scope.launch {
-                    delay(3200)
-                    if (resumeToastText == note) resumeToastText = null
-                }
-                autoExtSwitch(nextOpt)
-                return@LaunchedEffect
-            }
-        }
-
+        // Never auto-switch discrete external server/mirror streams down on buffering delays;
+        // external mirrors are distinct sources/hosts (switching mirrors mid-watch disrupts playback).
         val hlsTracks = latestQualityTracks
         if (hlsTracks.size > 1) {
             val curH = player.videoSize.height.takeIf { it > 0 }
@@ -2101,60 +2096,61 @@ fun CinePlayerView(
                 rawPlayUrl.startsWith("content://", ignoreCase = true)
             val isProxyRaw = rawPlayUrl.startsWith("http://127.0.0.1") || rawPlayUrl.startsWith("http://localhost")
             val isGoogleUserContent = !isLocalRaw && !isProxyRaw && rawPlayUrl.contains("googleusercontent.com", ignoreCase = true)
-            val isUnseekableRemote = if (!isLocalRaw && !isProxyRaw && !props.isHls && !stream.isHls) {
-                if (!props.isSeekable) {
-                    true
-                } else if (isGoogleUserContent) {
-                    // Quick non-blocking Range capability verification for unprobed googleusercontent URLs (e.g. .cs3 streams):
-                    // enable MKV Cues seeking whenever the CDN returns 206 Partial Content!
-                    val supportsPartial = kotlinx.coroutines.withTimeoutOrNull(1400L) {
-                        kotlinx.coroutines.withContext(Dispatchers.IO) {
-                            runCatching {
-                                val probeReq = okhttp3.Request.Builder()
-                                    .url(rawPlayUrl)
-                                    .header("Range", "bytes=0-63")
-                                    .header("Accept-Encoding", "identity")
-                                    .apply {
-                                        effectiveHeaders.forEach { (k, v) ->
-                                            if (!k.equals("range", true) && !k.equals("accept-encoding", true) && v.isNotBlank()) {
-                                                header(k, v)
-                                            }
+            val isUnseekableRemote = if (!isLocalRaw && !isProxyRaw && !props.isLiveStream && !props.isHls && !stream.isHls && (!props.isSeekable || isGoogleUserContent)) {
+                // Non-blocking non-zero Range verification (bytes=1024-1279):
+                // keep full MKV Cues seeking enabled unless upstream explicitly ignores Range with 200 OK & no Content-Range.
+                val supportsRange = kotlinx.coroutines.withTimeoutOrNull(2600L) {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        runCatching {
+                            val probeReq = okhttp3.Request.Builder()
+                                .url(rawPlayUrl)
+                                .header("Range", "bytes=1024-1279")
+                                .header("Accept-Encoding", "identity")
+                                .apply {
+                                    effectiveHeaders.forEach { (k, v) ->
+                                        if (!k.equals("range", true) && !k.equals("accept-encoding", true) && v.isNotBlank()) {
+                                            header(k, v)
                                         }
                                     }
-                                    .build()
-                                ZenkaiPlayerEngine.sharedOkHttpClient.newCall(probeReq).execute().use { resp ->
-                                    resp.code == 206 || resp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
                                 }
-                            }.getOrDefault(false)
-                        }
-                    } ?: false
-                    !supportsPartial
-                } else {
-                    false
-                }
+                                .build()
+                            ZenkaiPlayerEngine.sharedOkHttpClient.newCall(probeReq).execute().use { resp ->
+                                val hasRange = resp.code == 206 ||
+                                    resp.header("Content-Range").orEmpty().startsWith("bytes", ignoreCase = true) ||
+                                    resp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                                when {
+                                    hasRange -> true
+                                    resp.code == 200 -> false
+                                    else -> true
+                                }
+                            }
+                        }.getOrDefault(true)
+                    }
+                } ?: true
+                !supportsRange
             } else {
                 false
             }
             val dataSourceFactory = ZenkaiPlayerEngine.createDataSourceFactory(
                 context = context,
                 headers = effectiveHeaders,
-                userAgent = effectiveHeaders["User-Agent"] ?: StreamSniffer.TARGET_UA,
-                useCache = !isLocalRaw && !isTrailerMode && !isProxyRaw && !isUnseekableRemote
+                userAgent = ZenkaiPlayerEngine.headerIgnoreCase(effectiveHeaders, "User-Agent") ?: StreamSniffer.TARGET_UA,
+                useCache = !isLocalRaw && !isTrailerMode && !isProxyRaw && !props.isLiveStream && !props.isDash && props.drmScheme.isNullOrBlank()
             )
             val extractorsFactory = ZenkaiPlayerEngine.createExtractorsFactory(
                 disableMatroskaCueSeek = isUnseekableRemote
             )
 
-            // CloudStream-tuned LoadControl + adaptive TrackSelector + balanced initial bitrate
+            // CloudStream-tuned LoadControl + live-edge low-latency buffer thresholds when playing live streams
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 15_000,
-                    /* maxBufferMs = */ 50_000,
+                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 15_000,
+                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 50_000,
                     /* bufferForPlaybackMs = */ 500,
                     /* bufferForPlaybackAfterRebufferMs = */ 1_500
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(30_000, true)
+                .setBackBuffer(if (props.isLiveStream) 5_000 else 30_000, !props.isLiveStream)
                 .build()
 
             val renderersFactory = ZenkaiPlayerEngine.createRenderersFactory(context)
@@ -2202,9 +2198,14 @@ fun CinePlayerView(
             val isContentUri = playUrl.startsWith("content://", ignoreCase = true)
             val isLocalFile = playUrl.startsWith("/") || playUrl.startsWith("file://") || isContentUri
             val isAlreadyProxy = playUrl.startsWith("http://127.0.0.1") || playUrl.startsWith("http://localhost")
-            val isHlsStream = props.isHls || stream.isHls || playUrl.contains(".m3u8", ignoreCase = true)
-            val isMp4Stream = !isHlsStream
-            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isDirectStream || isMp4Stream || isTrailerMode) {
+            val cleanPlayUrl = playUrl.substringBefore("?")
+            val isDashStream = props.isDash || cleanPlayUrl.endsWith(".mpd", ignoreCase = true) || playUrl.contains(".mpd", ignoreCase = true)
+            val isRtspStream = playUrl.startsWith("rtsp://", ignoreCase = true)
+            val hasDrm = !props.drmScheme.isNullOrBlank()
+            val isHlsStream = !isDashStream && (props.isHls || stream.isHls || playUrl.contains(".m3u8", ignoreCase = true))
+            val isMp4Stream = !isHlsStream && !isDashStream && !isRtspStream
+            val useProxyForStream = !isDashStream && !isRtspStream && !hasDrm && (props.useStreamProxy || (!isDirectStream && !isMp4Stream))
+            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isTrailerMode || (!useProxyForStream && (isDirectStream || isMp4Stream || isDashStream || isRtspStream || hasDrm))) {
                 playUrl
             } else {
                 val hlsHeaders = if (isHlsStream) effectiveHeaders + ("X-Is-Hls" to "1") else effectiveHeaders
@@ -2214,6 +2215,8 @@ fun CinePlayerView(
                 !finalPlayUrl.startsWith("http://127.0.0.1") && !finalPlayUrl.startsWith("http://localhost")
             var triedProxyTransport = !isLocalFile && !isTrailerMode &&
                 (finalPlayUrl.startsWith("http://127.0.0.1") || finalPlayUrl.startsWith("http://localhost"))
+            var liveSameUrlRetries = 0
+            var liveReadySinceMs = 0L
             val mediaUri = when {
                 isContentUri -> Uri.parse(playUrl)
                 isLocalFile -> {
@@ -2224,15 +2227,31 @@ fun CinePlayerView(
             }
 
             val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
-            val cleanPlayUrl = playUrl.substringBefore("?")
-            if (cleanPlayUrl.endsWith(".ts", ignoreCase = true)) {
+            if (isDashStream) {
+                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+            } else if (cleanPlayUrl.endsWith(".ts", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP2T)
             } else if (cleanPlayUrl.endsWith(".mkv", ignoreCase = true) || playUrl.contains(".mkv", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MATROSKA)
-            } else if (cleanPlayUrl.endsWith(".mp4", ignoreCase = true) || playUrl.contains(".mp4", ignoreCase = true)) {
+            } else if (!isHlsStream && (cleanPlayUrl.endsWith(".mp4", ignoreCase = true) || playUrl.contains(".mp4", ignoreCase = true))) {
                 mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP4)
             } else if (isHlsStream) {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+            if (props.drmScheme.equals("widevine", ignoreCase = true) && !props.drmLicenseUrl.isNullOrBlank()) {
+                mediaItemBuilder.setDrmConfiguration(
+                    MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                        .setLicenseUri(props.drmLicenseUrl)
+                        .apply { if (props.drmHeaders.isNotEmpty()) setLicenseRequestHeaders(props.drmHeaders) }
+                        .build()
+                )
+            } else if (props.drmScheme.equals("playready", ignoreCase = true) && !props.drmLicenseUrl.isNullOrBlank()) {
+                mediaItemBuilder.setDrmConfiguration(
+                    MediaItem.DrmConfiguration.Builder(C.PLAYREADY_UUID)
+                        .setLicenseUri(props.drmLicenseUrl)
+                        .apply { if (props.drmHeaders.isNotEmpty()) setLicenseRequestHeaders(props.drmHeaders) }
+                        .build()
+                )
             }
             if (subtitleConfigs.isNotEmpty()) {
                 mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
@@ -2327,48 +2346,71 @@ fun CinePlayerView(
                 }
             }
 
+            val clearKeyDrmProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider? =
+                if (props.drmScheme.equals("clearkey", ignoreCase = true) &&
+                    !props.drmKeyId.isNullOrBlank() && !props.drmKey.isNullOrBlank()
+                ) {
+                    val jwkJson = ZenkaiPlayerEngine.buildClearKeyJwkJson(props.drmKeyId, props.drmKey)
+                    val callback = androidx.media3.exoplayer.drm.LocalMediaDrmCallback(jwkJson.toByteArray(Charsets.UTF_8))
+                    androidx.media3.exoplayer.drm.DrmSessionManagerProvider {
+                        androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                            .setUuidAndExoMediaDrmProvider(
+                                C.CLEARKEY_UUID,
+                                androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER
+                            )
+                            .build(callback)
+                    }
+                } else null
+
             val buildPlayableSource: (MediaItem, androidx.media3.datasource.DataSource.Factory, Boolean) -> androidx.media3.exoplayer.source.MediaSource =
                 { item, factory, useHls ->
-                    if (useHls) {
-                        androidx.media3.exoplayer.hls.HlsMediaSource.Factory(factory)
+                    when {
+                        isRtspStream -> androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory().createMediaSource(item)
+                        isDashStream -> androidx.media3.exoplayer.dash.DashMediaSource.Factory(factory)
+                            .apply { clearKeyDrmProvider?.let { setDrmSessionManagerProvider(it) } }
+                            .createMediaSource(item)
+                        useHls -> androidx.media3.exoplayer.hls.HlsMediaSource.Factory(factory)
                             .setAllowChunklessPreparation(!isLocalFile)
+                            .apply { clearKeyDrmProvider?.let { setDrmSessionManagerProvider(it) } }
                             .createMediaSource(item)
-                    } else {
-                        val videoFactory = if (isChunkedAdaptiveVideo && isDirectStream && !isLocalFile) {
-                            com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(factory)
-                        } else {
-                            factory
-                        }
-                        val videoSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(videoFactory, extractorsFactory)
-                            .createMediaSource(item)
-                        val activeAudioUrl = externalAudioUrl?.takeIf { it.isNotBlank() && isDirectStream && !isLocalFile }
-                        if (activeAudioUrl != null) {
-                            val audioBaseFactory = if (!externalAudioUserAgent.isNullOrBlank()) {
-                                ZenkaiPlayerEngine.createDataSourceFactory(
-                                    context = context,
-                                    headers = emptyMap(),
-                                    userAgent = externalAudioUserAgent,
-                                    useCache = true
-                                )
+                        else -> {
+                            val videoFactory = if (isChunkedAdaptiveVideo && isDirectStream && !isLocalFile) {
+                                com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(factory)
                             } else {
                                 factory
                             }
-                            val audioFactory = if (externalAudioTrackOnly) {
-                                audioBaseFactory
+                            val videoSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(videoFactory, extractorsFactory)
+                                .apply { clearKeyDrmProvider?.let { setDrmSessionManagerProvider(it) } }
+                                .createMediaSource(item)
+                            val activeAudioUrl = externalAudioUrl?.takeIf { it.isNotBlank() && isDirectStream && !isLocalFile }
+                            if (activeAudioUrl != null) {
+                                val audioBaseFactory = if (!externalAudioUserAgent.isNullOrBlank()) {
+                                    ZenkaiPlayerEngine.createDataSourceFactory(
+                                        context = context,
+                                        headers = emptyMap(),
+                                        userAgent = externalAudioUserAgent,
+                                        useCache = true
+                                    )
+                                } else {
+                                    factory
+                                }
+                                val audioFactory = if (externalAudioTrackOnly) {
+                                    audioBaseFactory
+                                } else {
+                                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(audioBaseFactory)
+                                }
+                                val audioItem = MediaItem.Builder().setUri(Uri.parse(activeAudioUrl)).build()
+                                val rawAudioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(audioFactory)
+                                    .createMediaSource(audioItem)
+                                val audioSource: androidx.media3.exoplayer.source.MediaSource = if (externalAudioTrackOnly) {
+                                    androidx.media3.exoplayer.source.FilteringMediaSource(rawAudioSource, C.TRACK_TYPE_AUDIO)
+                                } else {
+                                    rawAudioSource
+                                }
+                                androidx.media3.exoplayer.source.MergingMediaSource(true, false, videoSource, audioSource)
                             } else {
-                                com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(audioBaseFactory)
+                                videoSource
                             }
-                            val audioItem = MediaItem.Builder().setUri(Uri.parse(activeAudioUrl)).build()
-                            val rawAudioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(audioFactory)
-                                .createMediaSource(audioItem)
-                            val audioSource: androidx.media3.exoplayer.source.MediaSource = if (externalAudioTrackOnly) {
-                                androidx.media3.exoplayer.source.FilteringMediaSource(rawAudioSource, C.TRACK_TYPE_AUDIO)
-                            } else {
-                                rawAudioSource
-                            }
-                            androidx.media3.exoplayer.source.MergingMediaSource(true, false, videoSource, audioSource)
-                        } else {
-                            videoSource
                         }
                     }
                 }
@@ -2418,11 +2460,15 @@ fun CinePlayerView(
                     if (d != C.TIME_UNSET && d > 0L) {
                         durationMs = d
                     }
+                    isExoLive = player.isCurrentMediaItemLive
+                    isExoSeekable = player.isCurrentMediaItemSeekable
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
                     isPlaying = PlayerPlaybackPlugin.isPlayingOrIntended(player)
+                    isExoLive = player.isCurrentMediaItemLive
+                    isExoSeekable = player.isCurrentMediaItemSeekable
                     val d = player.duration
                     if (d != C.TIME_UNSET && d > 0L) {
                         durationMs = d
@@ -2430,9 +2476,10 @@ fun CinePlayerView(
                     if (state == Player.STATE_READY) {
                         hasStartedPlayback = true
                         isBuffering = false
+                        if (liveReadySinceMs == 0L) liveReadySinceMs = System.currentTimeMillis()
                         durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs
                         val targetResume = streamChangeResumeMs ?: if (!hasAppliedInitialSeek) initialTimeMs else null
-                        if (targetResume != null && targetResume > 1000L) {
+                        if (targetResume != null && targetResume > 1000L && !isEffectiveLive) {
                             val isNearEnd = durationMs > 0L && (targetResume >= durationMs - 25_000L || targetResume >= (durationMs * 0.90f).toLong())
                             if (!isNearEnd) {
                                 PlayerPlaybackPlugin.seekTo(player, targetResume)
@@ -2450,15 +2497,34 @@ fun CinePlayerView(
                             hasAppliedInitialSeek = true
                         }
                     } else if (state == Player.STATE_ENDED) {
-                        isPlaying = false
-                        // Auto Play Next Episode (unless sleep timer set to stop after episode)
-                        val validEnded = (player.duration > 10_000L && player.currentPosition > 5_000L) || (durationMs > 10_000L && currentPositionMs > 5_000L)
-                        if (sleepTimerNow == -1 && validEnded) {
-                            sleepTimerMinutes = 0
-                            android.widget.Toast.makeText(context, "Sleep timer paused at end of episode", android.widget.Toast.LENGTH_SHORT).show()
-                        } else if (exoPlayer === player && hasNextNow && autoPlayNow && !isNextTriggered && validEnded) {
-                            isNextTriggered = true
-                            onNextNow()
+                        if (isEffectiveLive && exoPlayer === player) {
+                            val playedLongEnough = liveReadySinceMs > 0L && (System.currentTimeMillis() - liveReadySinceMs > 15_000L)
+                            if (playedLongEnough) {
+                                liveSameUrlRetries = 0
+                                liveReadySinceMs = 0L
+                            }
+                            if (liveSameUrlRetries < 2) {
+                                liveSameUrlRetries++
+                                isBuffering = true
+                                player.seekToDefaultPosition()
+                                player.prepare()
+                                player.playWhenReady = true
+                            } else if (props.onRefreshLiveStream != null) {
+                                props.onRefreshLiveStream.invoke()
+                            } else {
+                                isPlaying = false
+                            }
+                        } else {
+                            isPlaying = false
+                            // Auto Play Next Episode (unless sleep timer set to stop after episode)
+                            val validEnded = (player.duration > 10_000L && player.currentPosition > 5_000L) || (durationMs > 10_000L && currentPositionMs > 5_000L)
+                            if (sleepTimerNow == -1 && validEnded) {
+                                sleepTimerMinutes = 0
+                                android.widget.Toast.makeText(context, "Sleep timer paused at end of episode", android.widget.Toast.LENGTH_SHORT).show()
+                            } else if (exoPlayer === player && hasNextNow && autoPlayNow && !isNextTriggered && validEnded) {
+                                isNextTriggered = true
+                                onNextNow()
+                            }
                         }
                     }
                 }
@@ -2715,6 +2781,25 @@ fun CinePlayerView(
                     playbackErrorInfo = issueMsg
                     android.util.Log.e("CinePlayerView", "Player error: $codeName ($code): $issueMsg", error)
 
+                    // Live sliding DVR window advanced past buffered segment -> re-sync to default live edge immediately
+                    if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        val playedLongEnough = liveReadySinceMs > 0L && (System.currentTimeMillis() - liveReadySinceMs > 15_000L)
+                        if (playedLongEnough) {
+                            liveSameUrlRetries = 0
+                            liveReadySinceMs = 0L
+                        }
+                        if (liveSameUrlRetries < 3) {
+                            liveSameUrlRetries++
+                            playbackErrorCode = null
+                            playbackErrorInfo = null
+                            isBuffering = true
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            player.playWhenReady = true
+                            return
+                        }
+                    }
+
                     // If stream fails with network, timeout, bad HTTP status, or HTML masquerading as media, try alternate transport at most once (Proxy <-> Direct)
                     val retryableTransportError = code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                         code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
@@ -2722,7 +2807,7 @@ fun CinePlayerView(
                         code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                         code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                         code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-                    if (!isLocalFile && !isAlreadyProxy && retryableTransportError) {
+                    if (!isLocalFile && !isAlreadyProxy && !isDashStream && !isRtspStream && !hasDrm && retryableTransportError) {
                         val currentPlayUri = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                         val currentlyProxied = currentPlayUri.startsWith("http://127.0.0.1") || currentPlayUri.startsWith("http://localhost")
                         if (currentlyProxied) {
@@ -2745,14 +2830,28 @@ fun CinePlayerView(
                             triedDirectTransport = true
                             if (!triedProxyTransport) {
                                 triedProxyTransport = true
-                                val proxyHdrs = if (isHlsStream) effectiveHeaders + ("X-Is-Hls" to "1") else effectiveHeaders
+                                val retryAsHls = isHlsStream ||
+                                    ((code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                                        code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) &&
+                                        !playUrl.contains(".mp4", ignoreCase = true) &&
+                                        !playUrl.contains(".mkv", ignoreCase = true))
+                                val proxyHdrs = buildMap {
+                                    putAll(effectiveHeaders)
+                                    if (retryAsHls) put("X-Is-Hls", "1")
+                                    put("X-Cs3-Stream", "1")
+                                }
                                 val proxyUrl = StreamProxyServer.buildProxyUrl(playUrl, proxyHdrs)
-                                android.util.Log.w("CinePlayerView", "Direct stream failed ($code), trying fallback via StreamProxyServer once: $proxyUrl")
-                                val fallbackItem = mediaItem.buildUpon().setUri(Uri.parse(proxyUrl)).build()
+                                android.util.Log.w("CinePlayerView", "Direct stream failed ($code), trying fallback via StreamProxyServer once (hls=$retryAsHls): $proxyUrl")
+                                val fallbackItem = mediaItem.buildUpon()
+                                    .setUri(Uri.parse(proxyUrl))
+                                    .apply {
+                                        if (retryAsHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                                    }
+                                    .build()
                                 val fallbackSource = buildPlayableSource(
                                     fallbackItem,
                                     ZenkaiPlayerEngine.createDataSourceFactory(context, emptyMap(), StreamSniffer.TARGET_UA, useCache = false),
-                                    isHlsStream
+                                    retryAsHls
                                 )
                                 playbackErrorCode = null
                                 playbackErrorInfo = null
@@ -2763,6 +2862,23 @@ fun CinePlayerView(
                                 return
                             }
                         }
+                    }
+
+                    // Live stream transient dropout recovery (seek to live edge & re-prepare once before escalating to URL refresh/fallback)
+                    if (isEffectiveLive &&
+                        code != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                        retryableTransportError &&
+                        liveSameUrlRetries < 1
+                    ) {
+                        liveSameUrlRetries++
+                        liveReadySinceMs = 0L
+                        playbackErrorCode = null
+                        playbackErrorInfo = null
+                        isBuffering = true
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.playWhenReady = true
+                        return
                     }
 
                     // If ExoPlayer fails on a sniffed stream (e.g. HTTP 403 / 2004 or CDN CORS token expired), fallback to Iframe player
@@ -2864,6 +2980,9 @@ fun CinePlayerView(
                     hasStartedPlayback = true
                 }
                 val liveDur = p.duration
+                isExoLive = p.isCurrentMediaItemLive
+                isExoSeekable = p.isCurrentMediaItemSeekable
+                liveBehindMs = p.currentLiveOffset.takeIf { it != C.TIME_UNSET && it >= 0L } ?: 0L
                 if (liveDur != C.TIME_UNSET && liveDur > 0L && liveDur != durationMs) {
                     durationMs = liveDur
                 }
@@ -2873,11 +2992,14 @@ fun CinePlayerView(
                     lastUiTimeSyncMs = now
                     if (liveDur != C.TIME_UNSET && liveDur > 0L) {
                         durationMs = liveDur
-                        if (livePos > 0L && (now - lastProgressReport >= 1000L)) {
+                        if (!isEffectiveLive && livePos > 0L && (now - lastProgressReport >= 1000L)) {
                             onProgressUpdate(livePos, durationMs)
                             refreshStreamInfo(p)
                             lastProgressReport = now
                         }
+                    } else if (isEffectiveLive && (now - lastProgressReport >= 1000L)) {
+                        refreshStreamInfo(p)
+                        lastProgressReport = now
                     }
                 }
 
@@ -3193,7 +3315,7 @@ fun CinePlayerView(
                     contentAlignment = Alignment.Center
                 ) {
                     CxLoader(
-                        accentColor = playerCustomization.accentColor.color,
+                        accentColor = playerCustomization.accentColor.resolvedColor(),
                         subtitle = if (isDirectStream) "Loading..." else null
                     )
                 }
@@ -4341,8 +4463,13 @@ fun CinePlayerView(
                                                 .clickable {
                                                     playbackErrorCode = null
                                                     playbackErrorInfo = null
-                                                    exoPlayer?.prepare()
-                                                    exoPlayer?.play()
+                                                    if (isEffectiveLive && props.onRefreshLiveStream != null) {
+                                                        props.onRefreshLiveStream.invoke()
+                                                    } else {
+                                                        if (isEffectiveLive) exoPlayer?.seekToDefaultPosition()
+                                                        exoPlayer?.prepare()
+                                                        exoPlayer?.play()
+                                                    }
                                                 }
                                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -4517,7 +4644,7 @@ fun CinePlayerView(
                         if (!hasStartedPlayback) {
                             CxLoader(
                                 modifier = Modifier.align(Alignment.Center),
-                                accentColor = playerCustomization.accentColor.color,
+                                accentColor = playerCustomization.accentColor.resolvedColor(),
                                 subtitle = if (isDirectStream) "Loading..." else null
                             )
                         } else {
@@ -4525,7 +4652,7 @@ fun CinePlayerView(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .size(42.dp),
-                                color = playerCustomization.accentColor.color,
+                                color = playerCustomization.accentColor.resolvedColor(),
                                 trackColor = Color.White.copy(alpha = 0.18f),
                                 strokeWidth = 3.2.dp
                             )
@@ -4620,7 +4747,38 @@ fun CinePlayerView(
                                     }
                                 }
 
-                                if (isFullscreen && !isTrailerMode) {
+                                if (isEffectiveLive) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFEF4444))
+                                        )
+                                        Text(
+                                            text = "LIVE",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.7.sp
+                                        )
+                                    }
+                                    if (isFullscreen) {
+                                        Text(
+                                            text = title,
+                                            color = Color.White,
+                                            fontSize = if (deviceProfile.isTablet || deviceProfile.isTv) 15.sp else 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(end = 12.dp)
+                                        )
+                                    }
+                                } else if (isFullscreen && !isTrailerMode) {
                                     val fsSub = when {
                                         isMovie -> null
                                         isSeries -> "S$season · Ep $episode"
@@ -4764,7 +4922,7 @@ fun CinePlayerView(
                             .offset(y = playerCustomization.placement.centerOffsetY.dp)
                     ) {
                         val centerLayout = playerCustomization.placement.centerLayout
-                        val showMobileSeekButtons = deviceProfile.isTablet || deviceProfile.isTv
+                        val showMobileSeekButtons = (deviceProfile.isTablet || deviceProfile.isTv) && (!isEffectiveLive || isExoSeekable)
                         val heroSize = when {
                             deviceProfile.isTablet || deviceProfile.isTv -> 62.dp
                             isFullscreen -> 56.dp
@@ -4786,7 +4944,7 @@ fun CinePlayerView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
                         ) {
-                            if (!isTrailerMode && !isMovie && centerLayout != CenterControlsLayout.PLAY_ONLY) {
+                            if (!isTrailerMode && !isMovie && !isEffectiveLive && centerLayout != CenterControlsLayout.PLAY_ONLY) {
                                 CxIconButton(
                                     onClick = {
                                         if (isPartyGuest) {
@@ -4922,7 +5080,7 @@ fun CinePlayerView(
                                 }
                             }
 
-                            if (!isTrailerMode && !isMovie && centerLayout != CenterControlsLayout.PLAY_ONLY) {
+                            if (!isTrailerMode && !isMovie && !isEffectiveLive && centerLayout != CenterControlsLayout.PLAY_ONLY) {
                                 CxIconButton(
                                     onClick = {
                                         if (isPartyGuest) {
@@ -5001,168 +5159,258 @@ fun CinePlayerView(
                                 label = "animatedSeekbarHeight"
                             )
 
-                            // Timeline row: elapsed | seekbar | remaining/total
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = formatTime(if (isScrubbing) scrubPositionMs else currentPositionMs, durationMs >= 3600_000L),
-                                    fontSize = 11.5.sp,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.graphicsLayer { alpha = timeTextAlpha }
-                                )
-
-                                BoxWithConstraints(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(26.dp),
-                                    contentAlignment = Alignment.CenterStart
+                            // Timeline row: Live status bar vs VOD elapsed | seekbar | remaining/total
+                            if (isEffectiveLive && (!isExoSeekable || durationMs <= 0L)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(26.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    val totalWidth = maxWidth
-                                    val activePosMs = if (isScrubbing) scrubPositionMs else currentPositionMs
-                                    val playedFrac = if (durationMs > 0L) (activePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                    val bufferedFrac = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-
-                                    CxSeekbar(
-                                        style = playerCustomization.seekbarStyle,
-                                        palette = themePalette,
-                                        accentColor = playerCustomization.accentColor.color,
-                                        playedFrac = playedFrac,
-                                        bufferedFrac = bufferedFrac,
-                                        isScrubbing = isScrubbing,
-                                        heightDp = animatedSeekbarHeight,
-                                        modifier = Modifier.fillMaxWidth()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFEF4444))
+                                        )
+                                        Text(
+                                            text = "LIVE",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            letterSpacing = 0.7.sp
+                                        )
+                                    }
+                                    val cueBrand = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+                                    val cueSecondary = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brandSecondary
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(cueSecondary)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth()
+                                                .background(
+                                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                        listOf(cueBrand, cueSecondary)
+                                                    )
+                                                )
+                                        )
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            if (props.isHls || streamUrl.contains(".m3u8", ignoreCase = true) || sniffedStream?.isHls == true) {
+                                                append("HLS")
+                                            } else {
+                                                append("STREAM")
+                                            }
+                                            if (streamPlaybackInfo.height > 0) {
+                                                append(" · ${streamPlaybackInfo.height}p")
+                                            }
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFE5E7EB)
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = formatTime(if (isScrubbing) scrubPositionMs else currentPositionMs, durationMs >= 3600_000L),
+                                        fontSize = 11.5.sp,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.graphicsLayer { alpha = timeTextAlpha }
                                     )
 
-                                    if (durationMs > 0L && skipIntervals.isNotEmpty()) {
-                                        skipIntervals.forEach { interval ->
-                                            val startFrac = (interval.startTimeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                                            val endFrac = (interval.endTimeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                                            val widthFrac = (endFrac - startFrac).coerceAtLeast(0f)
-                                            if (widthFrac > 0.005f) {
-                                                val t = interval.skipType.lowercase(Locale.US)
-                                                val isIntro = t == "op" || t == "mixed-op" || t == "intro" || t == "recap"
-                                                Box(
-                                                    modifier = Modifier
-                                                        .padding(start = totalWidth * startFrac)
-                                                        .width(totalWidth * widthFrac)
-                                                        .height(playerCustomization.placement.seekbarHeightDp.dp)
-                                                        .clip(RoundedCornerShape(1.dp))
-                                                        .background(if (isIntro) Color(0x60FFFFFF) else Color(0x35FFFFFF))
+                                    BoxWithConstraints(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(26.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        val totalWidth = maxWidth
+                                        val activePosMs = if (isScrubbing) scrubPositionMs else currentPositionMs
+                                        val playedFrac = if (durationMs > 0L) (activePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                        val bufferedFrac = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+                                        CxSeekbar(
+                                            style = playerCustomization.seekbarStyle,
+                                            palette = themePalette,
+                                            accentColor = if (isEffectiveLive) Color(0xFFDC2626) else playerCustomization.accentColor.resolvedColor(),
+                                            playedFrac = playedFrac,
+                                            bufferedFrac = bufferedFrac,
+                                            isScrubbing = isScrubbing,
+                                            heightDp = animatedSeekbarHeight,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+
+                                        if (durationMs > 0L && skipIntervals.isNotEmpty() && !isEffectiveLive) {
+                                            skipIntervals.forEach { interval ->
+                                                val startFrac = (interval.startTimeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                                val endFrac = (interval.endTimeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                                val widthFrac = (endFrac - startFrac).coerceAtLeast(0f)
+                                                if (widthFrac > 0.005f) {
+                                                    val t = interval.skipType.lowercase(Locale.US)
+                                                    val isIntro = t == "op" || t == "mixed-op" || t == "intro" || t == "recap"
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(start = totalWidth * startFrac)
+                                                            .width(totalWidth * widthFrac)
+                                                            .height(playerCustomization.placement.seekbarHeightDp.dp)
+                                                            .clip(RoundedCornerShape(1.dp))
+                                                            .background(if (isIntro) Color(0x60FFFFFF) else Color(0x35FFFFFF))
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (isScrubbing && durationMs > 0L) {
+                                            val bubbleOffset = (totalWidth * playedFrac) - 24.dp
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(start = bubbleOffset.coerceAtLeast(0.dp))
+                                                    .align(Alignment.TopStart)
+                                                    .offset(y = (-14).dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xEB050506))
+                                                    .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = formatTime(scrubPositionMs, durationMs >= 3600_000L),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White.copy(alpha = 0.92f)
                                                 )
                                             }
                                         }
-                                    }
 
-                                    if (isScrubbing && durationMs > 0L) {
-                                        val bubbleOffset = (totalWidth * playedFrac) - 24.dp
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(start = bubbleOffset.coerceAtLeast(0.dp))
-                                                .align(Alignment.TopStart)
-                                                .offset(y = (-14).dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0xEB050506))
-                                                .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = formatTime(scrubPositionMs, durationMs >= 3600_000L),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White.copy(alpha = 0.92f)
+                                        Slider(
+                                            value = playedFrac,
+                                            enabled = !isPartyGuest && durationMs > 0L,
+                                            onValueChange = { frac ->
+                                                if (isPartyGuest) {
+                                                    android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                    return@Slider
+                                                }
+                                                val effDur = durationMs.takeIf { it > 0L }
+                                                    ?: exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                                                    ?: 0L
+                                                if (effDur <= 0L) return@Slider
+                                                controlsTimeoutKey++
+                                                isScrubbing = true
+                                                val newScrubMs = (frac * effDur).toLong().coerceIn(0L, effDur)
+                                                scrubPositionMs = newScrubMs
+                                                if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
+                                                    val pos = (newScrubMs - subSyncMs).coerceAtLeast(0L)
+                                                    val activeCues = findActiveCuesAt(activeLoadedCues, pos)
+                                                    activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
+                                                }
+                                            },
+                                            onValueChangeFinished = {
+                                                if (isPartyGuest) {
+                                                    isScrubbing = false
+                                                    return@Slider
+                                                }
+                                                isScrubbing = false
+                                                val p = exoPlayer
+                                                if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
+                                                    if (!hasShownUnseekableHint) {
+                                                        hasShownUnseekableHint = true
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                                            android.widget.Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                    controlsTimeoutKey++
+                                                    return@Slider
+                                                }
+                                                currentPositionMs = scrubPositionMs
+                                                PlayerPlaybackPlugin.seekTo(p, scrubPositionMs)
+                                                controlsTimeoutKey++
+                                                if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
+                                                    val pos = (scrubPositionMs - subSyncMs).coerceAtLeast(0L)
+                                                    val activeCues = findActiveCuesAt(activeLoadedCues, pos)
+                                                    activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
+                                                }
+                                            },
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.Transparent,
+                                                activeTrackColor = Color.Transparent,
+                                                inactiveTrackColor = Color.Transparent
+                                            ),
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (isPartyGuest) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clickable(
+                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                        indication = null
+                                                    ) {
+                                                        android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
                                             )
                                         }
                                     }
 
-                                    Slider(
-                                        value = playedFrac,
-                                        enabled = !isPartyGuest && durationMs > 0L,
-                                        onValueChange = { frac ->
-                                            if (isPartyGuest) {
-                                                android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
-                                                return@Slider
-                                            }
-                                            val effDur = durationMs.takeIf { it > 0L }
-                                                ?: exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
-                                                ?: 0L
-                                            if (effDur <= 0L) return@Slider
-                                            controlsTimeoutKey++
-                                            isScrubbing = true
-                                            val newScrubMs = (frac * effDur).toLong().coerceIn(0L, effDur)
-                                            scrubPositionMs = newScrubMs
-                                            if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
-                                                val pos = (newScrubMs - subSyncMs).coerceAtLeast(0L)
-                                                val activeCues = findActiveCuesAt(activeLoadedCues, pos)
-                                                activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
-                                            }
-                                        },
-                                        onValueChangeFinished = {
-                                            if (isPartyGuest) {
-                                                isScrubbing = false
-                                                return@Slider
-                                            }
-                                            isScrubbing = false
-                                            val p = exoPlayer
-                                            if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
-                                                if (!hasShownUnseekableHint) {
-                                                    hasShownUnseekableHint = true
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        "This mirror doesn't support seeking — switch mirror in Quality or Server",
-                                                        android.widget.Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                                controlsTimeoutKey++
-                                                return@Slider
-                                            }
-                                            currentPositionMs = scrubPositionMs
-                                            PlayerPlaybackPlugin.seekTo(p, scrubPositionMs)
-                                            controlsTimeoutKey++
-                                            if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
-                                                val pos = (scrubPositionMs - subSyncMs).coerceAtLeast(0L)
-                                                val activeCues = findActiveCuesAt(activeLoadedCues, pos)
-                                                activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
-                                            }
-                                        },
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.Transparent,
-                                            activeTrackColor = Color.Transparent,
-                                            inactiveTrackColor = Color.Transparent
-                                        ),
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    if (isPartyGuest) {
-                                        Box(
+                                    if (isEffectiveLive) {
+                                        val isAtLiveEdge = liveBehindMs <= 8_000L
+                                        Row(
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .clickable(
-                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                    indication = null
-                                                ) {
-                                                    android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    controlsTimeoutKey++
+                                                    exoPlayer?.seekToDefaultPosition()
                                                 }
+                                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isAtLiveEdge) Color(0xFFEF4444) else Color(0xFF9CA3AF))
+                                            )
+                                            Text(
+                                                text = if (isAtLiveEdge) "LIVE" else "GO LIVE",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (showTimeRemaining && durationMs > 0L) {
+                                                val rem = (durationMs - (if (isScrubbing) scrubPositionMs else currentPositionMs)).coerceAtLeast(0L)
+                                                "-${formatTime(rem, durationMs >= 3600_000L)}"
+                                            } else {
+                                                formatTime(durationMs, durationMs >= 3600_000L)
+                                            },
+                                            fontSize = 11.5.sp,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .graphicsLayer { alpha = timeTextAlpha }
+                                                .clickable { showTimeRemaining = !showTimeRemaining }
                                         )
                                     }
                                 }
-
-                                Text(
-                                    text = if (showTimeRemaining && durationMs > 0L) {
-                                        val rem = (durationMs - (if (isScrubbing) scrubPositionMs else currentPositionMs)).coerceAtLeast(0L)
-                                        "-${formatTime(rem, durationMs >= 3600_000L)}"
-                                    } else {
-                                        formatTime(durationMs, durationMs >= 3600_000L)
-                                    },
-                                    fontSize = 11.5.sp,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .graphicsLayer { alpha = timeTextAlpha }
-                                        .clickable { showTimeRemaining = !showTimeRemaining }
-                                )
                             }
 
                             Spacer(Modifier.height(2.dp))
@@ -5214,7 +5462,7 @@ fun CinePlayerView(
                                             Icon(
                                                 imageVector = Icons.Outlined.Subtitles,
                                                 contentDescription = "Audio & Subtitles",
-                                                tint = if (isCcOrAudioActive) playerCustomization.accentColor.color else Color.White,
+                                                tint = if (isCcOrAudioActive) playerCustomization.accentColor.resolvedColor() else Color.White,
                                                 modifier = Modifier.size(actionIconSize)
                                             )
                                         }
@@ -5277,7 +5525,7 @@ fun CinePlayerView(
                                         Icon(
                                             imageVector = Icons.Default.AspectRatio,
                                             contentDescription = "Aspect Ratio",
-                                            tint = if (resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) playerCustomization.accentColor.color else Color.White,
+                                            tint = if (resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) playerCustomization.accentColor.resolvedColor() else Color.White,
                                             modifier = Modifier.size(actionIconSize)
                                         )
                                     }
@@ -5299,7 +5547,7 @@ fun CinePlayerView(
                                             Icon(
                                                 imageVector = Icons.Outlined.HighQuality,
                                                 contentDescription = "Quality",
-                                                tint = if (isQualityManual) playerCustomization.accentColor.color else Color.White,
+                                                tint = if (isQualityManual) playerCustomization.accentColor.resolvedColor() else Color.White,
                                                 modifier = Modifier.size(actionIconSize)
                                             )
                                         }
@@ -5333,7 +5581,7 @@ fun CinePlayerView(
                         exit = fadeOut(tween(140)),
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
-                        YtBottomLoadingBar(accentColor = playerCustomization.accentColor.color)
+                        YtBottomLoadingBar(accentColor = playerCustomization.accentColor.resolvedColor())
                     }
                 }
                 }
@@ -5372,6 +5620,7 @@ fun CinePlayerView(
             activeTab = activeSettingsTab,
             onTabChange = { tab: PlayerSettingsTab -> activeSettingsTab = tab },
             isTrailerMode = isTrailerMode,
+            isLiveMedia = isEffectiveLive,
             onDismiss = {
                 showPlayerSettingsModal = false
                 activeSettingsTab = PlayerSettingsTab.MAIN
@@ -6311,14 +6560,16 @@ private fun DialoguePanelModal(
                     ) {
                         itemsIndexed(displayCues, key = { _, pair -> "${pair.first}_${pair.second.startMs}" }) { _, (originalIndex, cue) ->
                             val isActive = originalIndex == activeCueIndex
+                            val cueAccent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+                            val cueOnAccent = com.nyyrox.aniverse.ui.components.contrastOnAccent(cueAccent)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isActive) Color(0x33E50914) else Color(0x10FFFFFF))
+                                    .background(if (isActive) cueAccent.copy(alpha = 0.20f) else Color(0x10FFFFFF))
                                     .border(
                                         width = if (isActive) 1.5.dp else 0.5.dp,
-                                        color = if (isActive) Color(0xFFE50914) else Color(0x16FFFFFF),
+                                        color = if (isActive) cueAccent else Color(0x16FFFFFF),
                                         shape = RoundedCornerShape(8.dp)
                                     )
                                     .clickable {
@@ -6332,12 +6583,12 @@ private fun DialoguePanelModal(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(if (isActive) Color(0xFFE50914) else Color(0x22FFFFFF))
+                                        .background(if (isActive) cueAccent else Color(0x22FFFFFF))
                                         .padding(horizontal = 5.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = formatTime(cue.startMs),
-                                        color = if (isActive) Color.White else OttTextSecondary,
+                                        color = if (isActive) cueOnAccent else OttTextSecondary,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -6361,8 +6612,8 @@ private fun DialoguePanelModal(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isActive) Color(0x44E50914) else Color(0x18FFFFFF))
-                                        .border(0.5.dp, if (isActive) Color(0xFFE50914) else Color(0x25FFFFFF), RoundedCornerShape(6.dp))
+                                        .background(if (isActive) cueAccent.copy(alpha = 0.25f) else Color(0x18FFFFFF))
+                                        .border(0.5.dp, if (isActive) cueAccent else Color(0x25FFFFFF), RoundedCornerShape(6.dp))
                                         .clickable {
                                             val diff = currentPositionMs - cue.startMs
                                             onSubSyncChange(diff)
@@ -6476,6 +6727,7 @@ private fun PlayerSettingsModal(
     castSummary: String = "",
     onOpenCast: () -> Unit = {},
     isTrailerMode: Boolean = false,
+    isLiveMedia: Boolean = false,
     preferBestQuality: Boolean = true,
     onTogglePreferBestQuality: (Boolean) -> Unit = {},
     hdrSurfaceEnabled: Boolean = true,
@@ -6552,6 +6804,10 @@ private fun PlayerSettingsModal(
                         ) {
                             if (isTrailerMode) {
                                 QuickTile(Icons.Outlined.Speed, "${playbackSpeed}x", { onTabChange(PlayerSettingsTab.SPEED) }, Modifier.weight(1f))
+                                QuickTile(Icons.Outlined.HighQuality, "Quality", { onTabChange(PlayerSettingsTab.QUALITY) }, Modifier.weight(1f))
+                                QuickTile(Icons.Default.AspectRatio, "Aspect", { onTabChange(PlayerSettingsTab.ORIENTATION) }, Modifier.weight(1f))
+                            } else if (isLiveMedia) {
+                                QuickTile(Icons.Outlined.Subtitles, "Audio & CC", { onOpenCaptions() }, Modifier.weight(1f))
                                 QuickTile(Icons.Outlined.HighQuality, "Quality", { onTabChange(PlayerSettingsTab.QUALITY) }, Modifier.weight(1f))
                                 QuickTile(Icons.Default.AspectRatio, "Aspect", { onTabChange(PlayerSettingsTab.ORIENTATION) }, Modifier.weight(1f))
                             } else {
@@ -6649,6 +6905,7 @@ private fun PlayerSettingsModal(
                                 onClick = { onTabChange(PlayerSettingsTab.THEME_PACKS) }
                             )
 
+                            if (!isLiveMedia) {
                             // 10. Auto-Play Next
                             Row(
                                 modifier = Modifier
@@ -6772,6 +7029,7 @@ private fun PlayerSettingsModal(
                                     checked = autoSkipIntroOutroEnabled,
                                     onCheckedChange = { onToggleAutoSkipIntroOutro(it) }
                                 )
+                            }
                             }
 
                             // 12. Video Information (opens inside exact same Player Settings UI)
@@ -7719,7 +7977,7 @@ private fun PlayerSettingsModal(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) currentCustomization.accentColor.color.copy(alpha = 0.20f) else Color.Transparent)
+                                    .background(if (isSelected) currentCustomization.accentColor.resolvedColor().copy(alpha = 0.20f) else Color.Transparent)
                                     .clickable {
                                         val newSettings = pack.applyTo(currentCustomization)
                                         onApplyCustomization(newSettings)
@@ -7806,11 +8064,26 @@ private fun PlayerSettingsModal(
                         ) {
                             PlayerAccentColor.entries.forEach { accent ->
                                 val isColorSelected = currentCustomization.accentColor == accent
+                                val swatchColor = accent.resolvedColor()
+                                val swatchInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(swatchColor)
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(accent.color)
+                                        .then(
+                                            if (accent == PlayerAccentColor.THEME_SYNC) {
+                                                Modifier.background(
+                                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                                        listOf(
+                                                            com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand,
+                                                            com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brandSecondary
+                                                        )
+                                                    )
+                                                )
+                                            } else {
+                                                Modifier.background(swatchColor)
+                                            }
+                                        )
                                         .border(
                                             width = if (isColorSelected) 2.5.dp else 1.dp,
                                             color = if (isColorSelected) Color.White else Color(0x35FFFFFF),
@@ -7826,7 +8099,7 @@ private fun PlayerSettingsModal(
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = accent.displayName,
-                                            tint = if (accent == PlayerAccentColor.PURE_WHITE) Color.Black else Color.White,
+                                            tint = swatchInk,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }

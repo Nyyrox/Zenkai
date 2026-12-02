@@ -48,6 +48,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
@@ -58,9 +59,14 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberUpdatedState
 import com.nyyrox.aniverse.data.CurrentActivityMode
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -88,6 +95,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -95,17 +104,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.detectTapGestures
 import com.nyyrox.aniverse.data.novel.NovelChapter
 import com.nyyrox.aniverse.data.novel.NovelFontFamily
 import com.nyyrox.aniverse.data.novel.NovelPageStyle
 import com.nyyrox.aniverse.data.novel.NovelReaderSettings
 import com.nyyrox.aniverse.data.novel.NovelReaderTheme
 import com.nyyrox.aniverse.data.novel.NovelTextColor
+import com.nyyrox.aniverse.data.novel.NovelTtsController
 import com.nyyrox.aniverse.ui.theme.OttAccentGold
 import com.nyyrox.aniverse.ui.theme.OttPillShape
 import com.nyyrox.aniverse.ui.theme.OttPrimary
@@ -359,15 +373,112 @@ fun NovelReaderScreen(
     }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showChapterDrawer by remember { mutableStateOf(false) }
+    var showTtsSheet by remember { mutableStateOf(false) }
     var hudVisible by remember { mutableStateOf(true) }
 
     val paragraphCount = content?.paragraphs?.size ?: 0
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val pagerState = rememberPagerState(pageCount = { paragraphCount })
     var isAutoScrolling by remember { mutableStateOf(false) }
     var autoScrollSpeed by remember { mutableFloatStateOf(2.0f) }
     var autoFlipSeconds by remember { mutableIntStateOf(5) }
+
+    val latestOnSelectChapter by rememberUpdatedState(onSelectChapter)
+    val ttsController = remember {
+        NovelTtsController(
+            context = context,
+            onAutoAdvanceChapter = { nextSlug -> latestOnSelectChapter(nextSlug) }
+        )
+    }
+    DisposableEffect(ttsController) {
+        onDispose { ttsController.release() }
+    }
+    val ttsState by ttsController.state.collectAsState()
+
+    LaunchedEffect(
+        settings.ttsSpeed,
+        settings.ttsPitch,
+        settings.ttsVoiceName,
+        settings.ttsAutoNextChapter,
+        settings.ttsSpeakChapterTitle
+    ) {
+        ttsController.updateSettings(
+            speed = settings.ttsSpeed,
+            pitch = settings.ttsPitch,
+            voiceName = settings.ttsVoiceName,
+            autoNextChapter = settings.ttsAutoNextChapter,
+            speakChapterTitle = settings.ttsSpeakChapterTitle
+        )
+    }
+
+    LaunchedEffect(content?.chapterSlug, content) {
+        if (content != null) {
+            ttsController.bindChapter(
+                chapterSlug = content.chapterSlug,
+                title = content.title,
+                paragraphs = content.paragraphs,
+                nextChapterSlug = content.nextChapterSlug
+            )
+        }
+    }
+
+    LaunchedEffect(showTtsSheet) {
+        if (showTtsSheet) ttsController.ensureInitialized()
+    }
+
+    LaunchedEffect(ttsState.isActive) {
+        if (ttsState.isActive) isAutoScrolling = false
+    }
+
+    LaunchedEffect(isAutoScrolling) {
+        if (isAutoScrolling && ttsState.isSpeaking) {
+            ttsController.pause()
+        }
+    }
+
+    LaunchedEffect(ttsState.activeParagraphIndex, ttsState.isActive, settings.isContinuousScroll) {
+        val activeIdx = ttsState.activeParagraphIndex ?: return@LaunchedEffect
+        if (!ttsState.isActive) return@LaunchedEffect
+        if (settings.isContinuousScroll) {
+            val targetLazyIdx = activeIdx + 1
+            val layoutInfo = listState.layoutInfo
+            val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetLazyIdx }
+            val viewportHeight = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+            val outOfComfortZone = visibleItem == null ||
+                visibleItem.offset < layoutInfo.viewportStartOffset + 60 ||
+                visibleItem.offset > layoutInfo.viewportStartOffset + (viewportHeight * 0.65f).toInt()
+            if (outOfComfortZone) {
+                try {
+                    listState.animateScrollToItem(targetLazyIdx, scrollOffset = -120)
+                } catch (_: Exception) {}
+            }
+        } else {
+            val total = pagerState.pageCount
+            if (activeIdx in 0 until total && pagerState.currentPage != activeIdx) {
+                try {
+                    pagerState.animateScrollToPage(activeIdx)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    val toggleOrStartTts = {
+        if (ttsState.isActive) {
+            ttsController.togglePlayPause()
+        } else {
+            val startPara = if (settings.isContinuousScroll) {
+                (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+            } else {
+                pagerState.currentPage.coerceAtLeast(0)
+            }
+            ttsController.startFromParagraph(
+                requestedIndex = startPara,
+                speakTitlePrefix = startPara == 0 && settings.ttsSpeakChapterTitle
+            )
+        }
+    }
 
     LaunchedEffect(isAutoScrolling, autoScrollSpeed, settings.isContinuousScroll) {
         if (isAutoScrolling && settings.isContinuousScroll) {
@@ -411,6 +522,7 @@ fun NovelReaderScreen(
 
     androidx.activity.compose.BackHandler(enabled = true) {
         when {
+            showTtsSheet -> showTtsSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showChapterDrawer -> showChapterDrawer = false
             !settings.isContinuousScroll && pagerState.currentPage > 0 -> {
@@ -553,7 +665,7 @@ fun NovelReaderScreen(
                     .fillMaxSize()
                     .focusable()
                     .onPreviewKeyEvent { ev ->
-                        if (ev.type != KeyEventType.KeyDown || showChapterDrawer || showSettingsSheet) return@onPreviewKeyEvent false
+                        if (ev.type != KeyEventType.KeyDown || showChapterDrawer || showSettingsSheet || showTtsSheet) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.DirectionCenter, Key.Enter, Key.Menu -> {
                                 if (!hudVisible) {
@@ -629,7 +741,7 @@ fun NovelReaderScreen(
                         }
 
                         // Paragraphs or inline chapter illustrations
-                        items(content.paragraphs) { paragraph ->
+                        itemsIndexed(content.paragraphs) { idx, paragraph ->
                             if (paragraph.startsWith("[img]") && paragraph.endsWith("[/img]")) {
                                 val imgUrl = paragraph.removeSurrounding("[img]", "[/img]")
                                 AsyncImage(
@@ -642,6 +754,8 @@ fun NovelReaderScreen(
                                     contentScale = ContentScale.FillWidth
                                 )
                             } else {
+                                val isSpokenParagraph = ttsState.isActive && ttsState.activeParagraphIndex == idx
+                                val accentTint = settings.theme.accentColor
                                 val textToDisplay = if (settings.indentParagraphs) "    $paragraph" else paragraph
                                 Text(
                                     text = textToDisplay,
@@ -649,7 +763,30 @@ fun NovelReaderScreen(
                                     fontFamily = settings.fontFamily.fontFamily,
                                     lineHeight = (settings.fontSize * settings.lineHeight).sp,
                                     color = effectiveTextColor,
-                                    textAlign = TextAlign.Start
+                                    textAlign = TextAlign.Start,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isSpokenParagraph) {
+                                                Modifier.drawBehind {
+                                                    drawRoundRect(
+                                                        color = accentTint.copy(alpha = 0.14f),
+                                                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                                    )
+                                                    drawRect(
+                                                        color = accentTint,
+                                                        size = Size(3.dp.toPx(), size.height)
+                                                    )
+                                                }
+                                            } else Modifier
+                                        )
+                                        .pointerInput(idx) {
+                                            detectTapGestures(
+                                                onTap = { hudVisible = !hudVisible },
+                                                onLongPress = { ttsController.startFromParagraph(idx) }
+                                            )
+                                        }
+                                        .padding(vertical = 2.dp)
                                 )
                             }
                         }
@@ -726,12 +863,33 @@ fun NovelReaderScreen(
                                     contentScale = ContentScale.Fit
                                 )
                             } else {
+                                val isSpokenParagraph = ttsState.isActive && ttsState.activeParagraphIndex == pageIndex
+                                val accentTint = settings.theme.accentColor
                                 Text(
                                     text = if (settings.indentParagraphs) "    $para" else para,
                                     fontSize = (settings.fontSize * 1.1f).sp,
                                     fontFamily = settings.fontFamily.fontFamily,
                                     lineHeight = (settings.fontSize * settings.lineHeight * 1.15f).sp,
-                                    color = effectiveTextColor
+                                    color = effectiveTextColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isSpokenParagraph) {
+                                                Modifier.drawBehind {
+                                                    drawRoundRect(
+                                                        color = accentTint.copy(alpha = 0.14f),
+                                                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                                                    )
+                                                }
+                                            } else Modifier
+                                        )
+                                        .pointerInput(pageIndex) {
+                                            detectTapGestures(
+                                                onTap = { hudVisible = !hudVisible },
+                                                onLongPress = { ttsController.startFromParagraph(pageIndex) }
+                                            )
+                                        }
+                                        .padding(vertical = 4.dp)
                                 )
                             }
                         }
@@ -797,6 +955,22 @@ fun NovelReaderScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Google Built-in TTS Read-Aloud Button
+                        IconButton(
+                            onClick = toggleOrStartTts,
+                            modifier = Modifier.zenkaiFocus(CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = if (ttsState.isSpeaking) Icons.Default.GraphicEq else Icons.Default.RecordVoiceOver,
+                                contentDescription = if (ttsState.isSpeaking) "Pause Read Aloud" else "Read Aloud",
+                                tint = when {
+                                    ttsState.isSpeaking -> settings.theme.accentColor
+                                    ttsState.isActive -> OttAccentGold
+                                    else -> Color.White
+                                }
+                            )
+                        }
+
                         // Download Chapter Button
                         val isChapterDownloaded = remember(downloadTasks, chapterSlug) {
                             vm.downloadManager.isNovelChapterDownloaded(novelSlug, chapterSlug)
@@ -963,6 +1137,167 @@ fun NovelReaderScreen(
                 }
             }
 
+            // Floating Google TTS Narration Mini-Player Pill
+            AnimatedVisibility(
+                visible = ttsState.isActive || ttsState.errorMessage != null,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = if (hudVisible) 80.dp else 24.dp)
+            ) {
+                if (ttsState.errorMessage != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xF0181316))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = ttsState.errorMessage ?: "TTS unavailable",
+                            color = Color(0xFFFFB4B4),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = "TTS Settings",
+                            color = settings.theme.accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { ttsController.openSystemTtsSettings() }
+                        )
+                        IconButton(
+                            onClick = { ttsController.stop() },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Dismiss TTS error",
+                                tint = Color.LightGray,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xF212151E))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = { ttsController.prevParagraph() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.SkipPrevious,
+                                contentDescription = "Previous Paragraph",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(settings.theme.accentColor)
+                                .clickable { ttsController.togglePlayPause() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (ttsState.isInitializing) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (ttsState.isSpeaking) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (ttsState.isSpeaking) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { ttsController.nextParagraph() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.SkipNext,
+                                contentDescription = "Next Paragraph",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        val activeNum = (ttsState.activeParagraphIndex ?: 0) + 1
+                        val totalNum = ttsState.totalParagraphs.coerceAtLeast(1)
+                        Text(
+                            text = "$activeNum/$totalNum",
+                            color = OttTextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+
+                        val speedSteps = listOf(0.85f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                        val speedLabel = if ((settings.ttsSpeed * 100).toInt() % 100 == 0) {
+                            "${settings.ttsSpeed.toInt()}x"
+                        } else {
+                            "%.2gx".format(java.util.Locale.US, settings.ttsSpeed)
+                        }
+                        Text(
+                            text = speedLabel,
+                            color = OttAccentGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val nextSpeed = speedSteps.firstOrNull { it > settings.ttsSpeed + 0.05f }
+                                        ?: speedSteps.first()
+                                    vm.updateNovelReaderSettings(settings.copy(ttsSpeed = nextSpeed))
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+
+                        IconButton(
+                            onClick = { showTtsSheet = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = "Voice & TTS Settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { ttsController.stop() },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Stop Read Aloud",
+                                tint = Color.LightGray,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bottom Navigation HUD Overlay
             AnimatedVisibility(
                 visible = hudVisible,
@@ -1103,6 +1438,7 @@ fun NovelReaderScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 22.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
@@ -1470,6 +1806,52 @@ fun NovelReaderScreen(
                             )
                         }
 
+                        // 10. Read Aloud (Google Built-in TTS) Shortcut
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x16FFFFFF))
+                                .clickable {
+                                    showSettingsSheet = false
+                                    showTtsSheet = true
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = settings.theme.accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Read Aloud (Google TTS)",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Voice speed, pitch & narration controls",
+                                        fontSize = 10.sp,
+                                        color = OttTextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = OttTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
                         Spacer(Modifier.height(10.dp))
                     }
                 }
@@ -1528,6 +1910,286 @@ fun NovelReaderScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ── Google Built-in TTS Voice & Narration Settings Sheet ────────
+        if (showTtsSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showTtsSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = Color(0xFF12151E),
+                contentColor = Color.White
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Read Aloud",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Engine: ${ttsState.engineLabel}",
+                                fontSize = 11.sp,
+                                color = OttTextSecondary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(OttPillShape)
+                                    .background(Color(0x1EFFFFFF))
+                                    .clickable { ttsController.openSystemTtsSettings() }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "TTS Settings",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(OttPillShape)
+                                    .background(settings.theme.accentColor)
+                                    .clickable {
+                                        showTtsSheet = false
+                                        toggleOrStartTts()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = if (ttsState.isSpeaking) "Pause" else if (ttsState.isActive) "Resume" else "Listen Now",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Tip: Long-press any paragraph in the chapter to start reading from there.",
+                        fontSize = 11.sp,
+                        color = OttTextSecondary
+                    )
+
+                    // Speech Rate
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Reading Speed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
+                            Text(
+                                text = "%.2fx".format(java.util.Locale.US, settings.ttsSpeed),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        Slider(
+                            value = settings.ttsSpeed,
+                            onValueChange = { raw ->
+                                val snapped = ((raw * 20f).toInt() / 20f).coerceIn(0.6f, 2.2f)
+                                vm.updateNovelReaderSettings(settings.copy(ttsSpeed = snapped))
+                            },
+                            valueRange = 0.6f..2.2f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = settings.theme.accentColor,
+                                activeTrackColor = settings.theme.accentColor,
+                                inactiveTrackColor = Color(0x30FFFFFF)
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0.85f, 1.0f, 1.25f, 1.5f, 1.8f).forEach { preset ->
+                                val selected = kotlin.math.abs(settings.ttsSpeed - preset) < 0.04f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(OttPillShape)
+                                        .background(if (selected) settings.theme.accentColor else Color(0x18FFFFFF))
+                                        .clickable {
+                                            vm.updateNovelReaderSettings(settings.copy(ttsSpeed = preset))
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (preset == 1.0f) "1.0x" else "%.2gx".format(java.util.Locale.US, preset),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else OttTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Voice Pitch
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Voice Pitch", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
+                            Text(
+                                text = "%.2fx".format(java.util.Locale.US, settings.ttsPitch),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        Slider(
+                            value = settings.ttsPitch,
+                            onValueChange = { raw ->
+                                val snapped = ((raw * 20f).toInt() / 20f).coerceIn(0.7f, 1.4f)
+                                vm.updateNovelReaderSettings(settings.copy(ttsPitch = snapped))
+                            },
+                            valueRange = 0.7f..1.4f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = settings.theme.accentColor,
+                                activeTrackColor = settings.theme.accentColor,
+                                inactiveTrackColor = Color(0x30FFFFFF)
+                            )
+                        )
+                    }
+
+                    // Auto-Advance Next Chapter
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-Next Chapter", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Continue reading next chapter automatically", fontSize = 10.sp, color = OttTextSecondary)
+                        }
+                        Switch(
+                            checked = settings.ttsAutoNextChapter,
+                            onCheckedChange = {
+                                vm.updateNovelReaderSettings(settings.copy(ttsAutoNextChapter = it))
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = settings.theme.accentColor
+                            )
+                        )
+                    }
+
+                    // Announce Chapter Title
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Read Chapter Title", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Announce chapter title before first paragraph", fontSize = 10.sp, color = OttTextSecondary)
+                        }
+                        Switch(
+                            checked = settings.ttsSpeakChapterTitle,
+                            onCheckedChange = {
+                                vm.updateNovelReaderSettings(settings.copy(ttsSpeakChapterTitle = it))
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = settings.theme.accentColor
+                            )
+                        )
+                    }
+
+                    // Available Voices List
+                    Column {
+                        Text(
+                            text = if (ttsState.availableVoices.isEmpty()) "Voices (Initializing...)" else "Available Voices (${ttsState.availableVoices.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OttTextSecondary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (ttsState.isInitializing && ttsState.availableVoices.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = settings.theme.accentColor,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else if (ttsState.availableVoices.isEmpty()) {
+                            Text(
+                                text = "Using system default voice. Tap 'TTS Settings' above to install or manage Google offline voices.",
+                                fontSize = 11.sp,
+                                color = OttTextSecondary
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(ttsState.availableVoices, key = { it.name }) { voice ->
+                                    val isSelected = (settings.ttsVoiceName ?: ttsState.selectedVoiceName) == voice.name
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isSelected) settings.theme.accentColor.copy(alpha = 0.22f)
+                                                else Color(0x10FFFFFF)
+                                            )
+                                            .clickable {
+                                                vm.updateNovelReaderSettings(settings.copy(ttsVoiceName = voice.name))
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = voice.displayName,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) Color.White else OttTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Text(
+                                                text = "Active",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = settings.theme.accentColor
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }

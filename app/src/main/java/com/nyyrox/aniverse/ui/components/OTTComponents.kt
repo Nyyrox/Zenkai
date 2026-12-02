@@ -1815,11 +1815,12 @@ fun OttEpisodeCardItem(
         )
     }
 
+    val glassColors = com.nyyrox.aniverse.ui.theme.LocalAppColors.current
     val borderBrush = if (isSelected) {
         Brush.verticalGradient(
             listOf(
                 Color(0x95FFFFFF),
-                Color(0x40FF1E27),
+                glassColors.brand.copy(alpha = 0.25f),
                 Color(0x25FFFFFF)
             )
         )

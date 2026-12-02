@@ -504,7 +504,7 @@ private fun MiniPlayerContent(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth(frac)
                     .height(2.5.dp)
-                    .background(Color(0xFFE50914))
+                    .background(com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand)
             )
         }
     }
