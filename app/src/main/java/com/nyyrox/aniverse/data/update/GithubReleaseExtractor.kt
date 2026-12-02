@@ -43,7 +43,7 @@ object GithubReleaseExtractor {
     private const val CHECK_COOLDOWN_MS = 60 * 1000L
 
     private val BUILTIN_CURRENT_RELEASE_NOTES = """
-        ### Zenkai v1.7.5 Release
+        ### Zenkai v1.7.6 Release
         - **Custom Dual-Color Themes & Live Sync**: Added anime theme presets and custom primary + secondary color combinations in Profile Preferences, synced across `CinePlayer`, Anime/Movie players, Zenkai Lounge, Ascension, Airing, Extensions, and Navigation.
         - **Universal Extension Extraction & Streaming**: Added DoH DNS resolution and cross-subdomain cookie sharing across `.cs3` extensions, built-in extractors, Stremio addons, adaptive quality step-down, and range seeking.
         - **Downloads, Updater & Fullscreen Polish**: Fixed partial download cleanup/resume handling, single-track HLS subbed downloads, 24-hour update reminder snooze, and true edge-to-edge fullscreen playback.
