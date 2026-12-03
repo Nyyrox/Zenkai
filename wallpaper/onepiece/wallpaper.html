@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Piece — Gear 5 Awakening</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Cinzel+Decorative:wght@700;900&family=Playfair+Display:ital,wght@0,600;1,600;1,700&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:#04060c; overflow:hidden; user-select:none; }
+  .hero { position:relative; width:100vw; height:100vh; overflow:hidden; }
+
+  .hero::before {
+    content:''; position:absolute; top:0; left:0; right:0; height:2px; z-index:30;
+    background:linear-gradient(90deg, transparent 4%, rgba(244,196,48,0.85) 26%, #e11d48 50%, rgba(192,132,252,0.92) 74%, transparent 96%);
+    opacity:0.85;
+  }
+
+  .hero-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; z-index:0; }
+
+  .vignette {
+    position:absolute; inset:0; z-index:5; pointer-events:none;
+    background:
+      linear-gradient(90deg, rgba(4,6,14,0.36) 0%, rgba(4,6,14,0.08) 38%, rgba(4,6,14,0) 60%),
+      radial-gradient(ellipse at 64% 46%, rgba(0,0,0,0) 45%, rgba(4,6,14,0.52) 100%);
+  }
+
+  /* Open-sky Editorial Stage (sits cleanly at x=25%..42% between desktop icons and Luffy) */
+  .editorial-stage {
+    position:absolute; left:33.5%; top:39%; transform:translate(-50%, -50%);
+    width:min(330px, 24vw); z-index:20; pointer-events:none;
+    display:flex; flex-direction:column; align-items:center; gap:12px;
+    transition:opacity .45s ease;
+  }
+
+  /* Fancy Ink-Black Title Ribbon (appears on Awakening / Load before quote fades in) */
+  .awaken-banner {
+    width:100%; text-align:center;
+    padding:12px 18px 11px;
+    border-radius:10px;
+    background:linear-gradient(135deg, rgba(252,248,240,0.92), rgba(238,230,214,0.86));
+    border:1px solid rgba(18,18,24,0.22);
+    box-shadow:0 14px 36px rgba(0,0,0,0.48), 0 0 28px rgba(244,196,48,0.22), inset 0 1px 0 rgba(255,255,255,0.9);
+    opacity:0; transform:translateY(10px) scale(0.95);
+    transition:opacity .5s cubic-bezier(.16,1,.3,1), transform .55s cubic-bezier(.16,1,.3,1);
+  }
+  .awakened .awaken-banner {
+    background:linear-gradient(135deg, rgba(252,250,255,0.94), rgba(236,228,252,0.88));
+    box-shadow:0 14px 40px rgba(0,0,0,0.52), 0 0 34px rgba(185,130,255,0.34), inset 0 1px 0 rgba(255,255,255,0.95);
+  }
+  .awaken-banner.show {
+    opacity:1; transform:translateY(0) scale(1);
+  }
+  .awaken-banner .kicker {
+    font-family:'Cinzel Decorative', Georgia, serif; font-weight:700;
+    font-size:10px; letter-spacing:0.34em; text-transform:uppercase;
+    color:#8b1024;
+  }
+  .awakened .awaken-banner .kicker { color:#5a23a6; }
+  .awaken-banner .headline {
+    margin-top:3px;
+    font-family:'Cinzel Decorative', Georgia, serif; font-weight:900;
+    font-size:28px; line-height:1.08; letter-spacing:0.06em; text-transform:uppercase;
+    color:#0a0b10;
+    text-shadow:0 1px 0 rgba(255,255,255,0.7);
+  }
+  .awaken-banner .rule {
+    width:68%; height:1.5px; margin:7px auto 0;
+    background:linear-gradient(90deg, transparent, #0a0b10 35%, #b8860b 50%, #0a0b10 65%, transparent);
+    opacity:0.75;
+  }
+
+  /* Fancy Black Calligraphy Quote Card (shown right after title / Drums of Liberation) */
+  .quote-card {
+    position:relative; width:100%;
+    padding:16px 20px 14px; border-radius:12px;
+    background:linear-gradient(145deg, rgba(253,249,242,0.91), rgba(241,233,218,0.85));
+    border:1px solid rgba(15,15,22,0.22);
+    backdrop-filter:blur(12px);
+    box-shadow:0 16px 42px rgba(0,0,0,0.50), 0 0 24px rgba(244,196,48,0.16), inset 0 1px 0 rgba(255,255,255,0.92);
+    opacity:0; transform:translateY(12px);
+    transition:opacity .65s ease, transform .65s cubic-bezier(.16,1,.3,1), box-shadow .5s ease;
+  }
+  .awakened .quote-card {
+    background:linear-gradient(145deg, rgba(252,249,255,0.93), rgba(235,227,250,0.87));
+    box-shadow:0 16px 44px rgba(0,0,0,0.52), 0 0 30px rgba(185,130,255,0.26), inset 0 1px 0 rgba(255,255,255,0.95);
+  }
+  .quote-card.show {
+    opacity:1; transform:translateY(0);
+  }
+  .quote-card::before, .quote-card::after {
+    content:''; position:absolute; width:12px; height:12px; pointer-events:none;
+    border-color:rgba(12,13,18,0.55); border-style:solid;
+  }
+  .quote-card::before { top:6px; left:6px; border-width:1.5px 0 0 1.5px; border-radius:2px 0 0 0; }
+  .quote-card::after  { bottom:6px; right:6px; border-width:0 1.5px 1.5px 0; border-radius:0 0 2px 0; }
+
+  .quote-mark {
+    position:absolute; top:2px; left:14px;
+    font-family:'Playfair Display', Georgia, serif; font-style:italic; font-weight:700;
+    font-size:44px; line-height:1; color:rgba(139,16,36,0.22); pointer-events:none;
+  }
+  .awakened .quote-mark { color:rgba(90,35,166,0.24); }
+
+  .quote-text {
+    position:relative; z-index:1;
+    font-family:'Playfair Display', Georgia, serif; font-style:italic; font-weight:600;
+    font-size:15.5px; line-height:1.52; color:#0b0c12;
+    text-align:center; letter-spacing:0.01em;
+    text-shadow:0 1px 0 rgba(255,255,255,0.6);
+  }
+  .quote-footer {
+    margin-top:10px; padding-top:8px;
+    border-top:1px solid rgba(10,12,18,0.14);
+    display:flex; align-items:center; justify-content:center; gap:8px;
+  }
+  .quote-seal {
+    width:6px; height:6px; border-radius:50%; background:#9e1129;
+    box-shadow:0 0 8px rgba(158,17,41,0.45);
+  }
+  .awakened .quote-seal { background:#5a23a6; box-shadow:0 0 8px rgba(90,35,166,0.55); }
+  .quote-author {
+    font-family:'Cinzel Decorative', Georgia, serif; font-weight:700;
+    font-size:10px; letter-spacing:0.24em; text-transform:uppercase; color:#11131a;
+  }
+
+  /* Bottom-right sleek Glass Telemetry HUD */
+  .corner-hud {
+    position:absolute; right:28px; bottom:56px; z-index:16; pointer-events:none;
+    display:flex; flex-direction:column; align-items:flex-end; gap:7px;
+    transition:opacity .4s ease;
+  }
+  .hud-card {
+    display:flex; align-items:center; gap:14px;
+    padding:10px 16px 9px; border-radius:12px;
+    background:linear-gradient(135deg, rgba(10,12,24,0.64), rgba(18,12,28,0.50));
+    border:1px solid rgba(255,255,255,0.14);
+    backdrop-filter:blur(12px);
+    box-shadow:0 12px 34px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
+    transition:border-color .5s ease, box-shadow .5s ease;
+  }
+  .awakened .hud-card {
+    border-color:rgba(205,155,255,0.34);
+    box-shadow:0 12px 36px rgba(105,45,210,0.28), inset 0 1px 0 rgba(255,255,255,0.14);
+  }
+
+  .hud-bars {
+    display:flex; align-items:flex-end; gap:3px; height:28px; padding-right:10px;
+    border-right:1px solid rgba(255,255,255,0.12);
+  }
+  .hud-bar {
+    width:3px; height:8px; border-radius:2px;
+    background:linear-gradient(180deg, #f7d446, #e11d48);
+    box-shadow:0 0 8px rgba(244,196,48,0.45);
+    transition:height 0.08s ease-out, background 0.4s ease;
+  }
+  .awakened .hud-bar {
+    background:linear-gradient(180deg, #ffffff, #b57bff);
+    box-shadow:0 0 10px rgba(196,138,255,0.7);
+  }
+
+  .clock-block { display:flex; flex-direction:column; align-items:flex-end; }
+  .clock-row { display:flex; align-items:baseline; gap:9px; }
+  .clock-time {
+    font-family:'Bebas Neue', Impact, sans-serif; font-size:38px; line-height:0.9;
+    letter-spacing:0.06em; color:#fff; font-variant-numeric:tabular-nums;
+    text-shadow:0 2px 14px rgba(0,0,0,0.75);
+  }
+  .clock-date {
+    font-family:'Bebas Neue', Impact, sans-serif; font-size:12px; letter-spacing:0.24em;
+    color:rgba(244,196,48,0.92); transition:color .5s ease;
+  }
+  .awakened .clock-date { color:#dfc2ff; }
+
+  .hud-form {
+    margin-top:2px; display:inline-flex; align-items:center; gap:6px;
+    font-family:'Bebas Neue', Impact, sans-serif; font-size:11px; letter-spacing:0.28em;
+    color:rgba(255,255,255,0.78);
+  }
+  .status-dot {
+    width:6px; height:6px; border-radius:50%; background:#f4c430;
+    box-shadow:0 0 9px #f4c430;
+    animation:pulseDot 1.4s ease-in-out infinite;
+  }
+  .awakened .status-dot {
+    background:#ffffff;
+    box-shadow:0 0 10px #d7a6ff, 0 0 18px #9b4dff;
+  }
+  @keyframes pulseDot {
+    0%, 100% { transform:scale(1); opacity:0.8; }
+    50% { transform:scale(1.45); opacity:1; }
+  }
+
+  .status-pill-only {
+    display:none; align-items:center; gap:7px;
+    padding:6px 13px; border-radius:999px;
+    background:rgba(8,10,20,0.56); border:1px solid rgba(255,255,255,0.14);
+    backdrop-filter:blur(8px);
+    font-family:'Bebas Neue', Impact, sans-serif; font-size:12px; letter-spacing:0.24em;
+    color:rgba(255,255,255,0.88);
+  }
+
+  .sub-hint {
+    font-family:'Bebas Neue', Impact, sans-serif; font-size:11px; letter-spacing:0.22em;
+    color:rgba(255,255,255,0.52); text-shadow:0 1px 6px rgba(0,0,0,0.95);
+    transition:opacity .7s ease;
+  }
+
+  /* HUD visibility modes */
+  .hud-emblem .hud-card, .hud-emblem .sub-hint { display:none; }
+  .hud-emblem .status-pill-only { display:inline-flex; }
+  .hud-none .corner-hud, .hud-none .editorial-stage { opacity:0 !important; }
+  .quotes-off .quote-card { opacity:0 !important; pointer-events:none; }
+</style>
+</head>
+<body>
+<div class="hero hud-clean" id="hero">
+  <canvas class="hero-canvas" id="cv"></canvas>
+  <div class="vignette"></div>
+
+  <div class="editorial-stage" id="editorialStage">
+    <div class="awaken-banner" id="awakenBanner">
+      <div class="kicker" id="awakenKicker">DRUMS OF LIBERATION</div>
+      <div class="headline" id="awakenHeadline">GEAR FIVE</div>
+      <div class="rule"></div>
+    </div>
+
+    <div class="quote-card" id="quoteCard">
+      <div class="quote-mark">&ldquo;</div>
+      <div class="quote-text" id="quoteText"></div>
+      <div class="quote-footer">
+        <span class="quote-seal"></span>
+        <span class="quote-author" id="quoteAuthor"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="corner-hud" id="cornerHud">
+    <div class="hud-card">
+      <div class="hud-bars" id="hudBars">
+        <div class="hud-bar"></div><div class="hud-bar"></div><div class="hud-bar"></div>
+        <div class="hud-bar"></div><div class="hud-bar"></div><div class="hud-bar"></div>
+        <div class="hud-bar"></div>
+      </div>
+      <div class="clock-block">
+        <div class="clock-row">
+          <div class="clock-time" id="clockTime">--:--</div>
+          <div class="clock-date" id="clockDate">---</div>
+        </div>
+        <div class="hud-form">
+          <span class="status-dot"></span>
+          <span id="statusText">MONKEY D. LUFFY &middot; STRAW HAT</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-pill-only">
+      <span class="status-dot"></span>
+      <span id="pillText">MONKEY D. LUFFY &middot; STRAW HAT</span>
+    </div>
+
+    <div class="sub-hint" id="subHint">HOVER TO TRANSFORM &nbsp;&middot;&nbsp; CLICK: HAKI SHOCKWAVE &nbsp;&middot;&nbsp; DOUBLE-CLICK: GEAR 5</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const hero = document.getElementById('hero');
+  const canvas = document.getElementById('cv');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const statusText = document.getElementById('statusText');
+  const pillText = document.getElementById('pillText');
+  const subHint = document.getElementById('subHint');
+  const clockTime = document.getElementById('clockTime');
+  const clockDate = document.getElementById('clockDate');
+  const barEls = Array.prototype.slice.call(document.querySelectorAll('.hud-bar'));
+  const awakenBanner = document.getElementById('awakenBanner');
+  const awakenKicker = document.getElementById('awakenKicker');
+  const awakenHeadline = document.getElementById('awakenHeadline');
+  const quoteCard = document.getElementById('quoteCard');
+  const quoteText = document.getElementById('quoteText');
+  const quoteAuthor = document.getElementById('quoteAuthor');
+
+  const params = new URLSearchParams(window.location.search);
+  const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+
+  let mode = params.get('mode') || 'rift'; // 'rift' | 'awakened' | 'pulse'
+  let hudMode = params.get('hud') || 'clean'; // 'clean' | 'emblem' | 'none'
+  let showQuotes = params.get('quotes') !== '0';
+  let vfxHigh = params.get('vfx') !== 'balanced';
+  let paused = false;
+
+  const QUOTES_GEAR5 = [
+    { q: "This is my peak! Hear the Drums of Liberation!", a: "Joy Boy · Gear Five" },
+    { q: "I can do everything I've ever wanted — laughter bends the world!", a: "Sun God Nika" },
+    { q: "When the heartbeat of freedom echoes, no chains can hold the sea.", a: "Drums of Liberation" },
+    { q: "Turn fear into laughter and fight as free as the wind.", a: "Warrior of Liberation" }
+  ];
+  const QUOTES_BASE = [
+    { q: "I'm gonna be King of the Pirates!", a: "Monkey D. Luffy" },
+    { q: "As long as I live, there are infinite chances.", a: "Monkey D. Luffy" },
+    { q: "If you don't take risks, you can't create a future.", a: "Monkey D. Luffy" },
+    { q: "Power isn't determined by your size, but the size of your heart and dreams.", a: "Monkey D. Luffy" },
+    { q: "No matter how hard or impossible it is, never lose sight of your goal.", a: "Straw Hat Pirates" }
+  ];
+
+  let W = 1280, H = 720;
+  let BASE_RADIUS = 190;
+  const TRAIL_LEN = 32;
+
+  const targetCursor = { x: -9999, y: -9999, nx: 0.5, ny: 0.5 };
+  const smooth = { x: -9999, y: -9999 };
+  let hasMoved = false;
+  let lastMoveTime = 0;
+  let cursorSpeed = 0;
+  let energyBurst = 0;
+  let camX = 0, camY = 0;
+  let shake = 0;
+  let flashAlpha = 0;
+  let flashColor = '255,245,220';
+
+  let awakenProgress = (mode === 'awakened') ? 1 : 0;
+  let awakenTarget = awakenProgress;
+  let waveTransition = null;
+  let sequenceTimer = 0;
+  let quoteCycleTimer = 0;
+  let lastQuoteIdx = -1;
+
+  let trail = [];
+  const sparks = [];
+  const steamPuffs = [];
+  const lightningBolts = [];
+  const shockwaves = [];
+  const ambientMotes = [];
+  const mistClouds = [];
+
+  const gear5Img = new Image();
+  const baseImg = new Image();
+  gear5Img.src = './assets/gear5_hd.jpg';
+  baseImg.src = './assets/base_hd.jpg';
+
+  const off = document.createElement('canvas');
+  const offc = off.getContext('2d');
+
+  // Pre-baked soft brushes (eliminates expensive per-frame ctx.filter Gaussian blurs!)
+  const smokeBrush = document.createElement('canvas');
+  smokeBrush.width = 256; smokeBrush.height = 256;
+  (function() {
+    const sc = smokeBrush.getContext('2d');
+    const g = sc.createRadialGradient(128, 128, 28, 128, 128, 126);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.88)');
+    g.addColorStop(0.82, 'rgba(0,0,0,0.32)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    sc.fillStyle = g;
+    sc.fillRect(0, 0, 256, 256);
+  })();
+
+  function makeGlowSprite(rgb) {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    const g = c.getContext('2d');
+    const rg = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    rg.addColorStop(0, 'rgba(' + rgb + ',1)');
+    rg.addColorStop(0.45, 'rgba(' + rgb + ',0.38)');
+    rg.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 256, 256);
+    return c;
+  }
+  const mistDarkSprite = makeGlowSprite('90,115,175');
+  const mistNikaSprite = makeGlowSprite('175,130,248');
+
+  // Clock
+  const DAYS = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+  const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  function updateClock() {
+    const d = new Date();
+    clockTime.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    clockDate.textContent = DAYS[d.getDay()] + ' \u00B7 ' + MONTHS[d.getMonth()] + ' ' + String(d.getDate()).padStart(2, '0');
+  }
+  updateClock();
+  setInterval(updateClock, 5000);
+
+  function pickRandomQuote(isGear5) {
+    const pool = isGear5 ? QUOTES_GEAR5 : QUOTES_BASE;
+    let idx = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && idx === lastQuoteIdx) idx = (idx + 1) % pool.length;
+    lastQuoteIdx = idx;
+    return pool[idx];
+  }
+
+  function showNextQuote(isGear5) {
+    if (!showQuotes || hudMode === 'none') return;
+    quoteCard.classList.remove('show');
+    setTimeout(function() {
+      const item = pickRandomQuote(isGear5);
+      quoteText.textContent = item.q;
+      quoteAuthor.textContent = item.a;
+      quoteCard.classList.add('show');
+    }, 240);
+  }
+
+  // Name/Title goes on first -> then Random Quote follows cleanly!
+  function playNameThenQuote(toGear5) {
+    if (hudMode === 'none') return;
+    clearTimeout(sequenceTimer);
+    clearInterval(quoteCycleTimer);
+
+    awakenKicker.textContent = toGear5 ? 'DRUMS OF LIBERATION' : 'STRAW HAT PIRATES';
+    awakenHeadline.textContent = toGear5 ? 'GEAR FIVE' : 'MONKEY D. LUFFY';
+    awakenBanner.classList.add('show');
+    quoteCard.classList.remove('show');
+
+    sequenceTimer = setTimeout(function() {
+      if (showQuotes) {
+        const item = pickRandomQuote(toGear5);
+        quoteText.textContent = item.q;
+        quoteAuthor.textContent = item.a;
+        quoteCard.classList.add('show');
+      }
+      // Keep title gently visible for a moment alongside quote, or fade cleanly after quote enters
+      setTimeout(function() {
+        awakenBanner.classList.remove('show');
+      }, 1700);
+    }, 1050);
+
+    quoteCycleTimer = setInterval(function() {
+      showNextQuote(awakenTarget > 0.5 || mode === 'pulse');
+    }, 18000);
+  }
+
+  function syncHudClasses() {
+    hero.classList.remove('hud-clean', 'hud-emblem', 'hud-none', 'awakened', 'quotes-off');
+    hero.classList.add('hud-' + hudMode);
+    if (!showQuotes) hero.classList.add('quotes-off');
+    const isAwakened = awakenTarget > 0.5;
+    if (isAwakened) hero.classList.add('awakened');
+
+    let label = 'MONKEY D. LUFFY \u00B7 STRAW HAT';
+    if (mode === 'pulse') label = 'DRUMS OF LIBERATION \u00B7 AUTO PULSE';
+    else if (isAwakened) label = 'JOY BOY \u00B7 GEAR FIVE AWAKENED';
+    statusText.textContent = label;
+    pillText.textContent = label;
+  }
+  syncHudClasses();
+  setTimeout(function() { playNameThenQuote(awakenTarget > 0.5); }, 450);
+
+  function initAtmosphere() {
+    ambientMotes.length = 0;
+    const count = vfxHigh ? 58 : 28;
+    for (let i = 0; i < count; i++) {
+      ambientMotes.push({
+        x: Math.random(), y: Math.random(),
+        vx: (Math.random() - 0.35) * 0.018,
+        vy: -(0.014 + Math.random() * 0.045),
+        size: 1.0 + Math.random() * 2.4,
+        depth: 0.4 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        kind: Math.random() < 0.40 ? 'gold' : (Math.random() < 0.5 ? 'crimson' : 'violet')
+      });
+    }
+
+    mistClouds.length = 0;
+    const mistCount = vfxHigh ? 8 : 4;
+    for (let i = 0; i < mistCount; i++) {
+      mistClouds.push({
+        x: Math.random(),
+        y: 0.18 + Math.random() * 0.72,
+        vx: 0.009 + Math.random() * 0.014,
+        rx: 0.22 + Math.random() * 0.18,
+        ry: 0.11 + Math.random() * 0.09,
+        alpha: 0.055 + Math.random() * 0.045,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  function resize() {
+    W = hero.offsetWidth || window.innerWidth;
+    H = hero.offsetHeight || window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    off.width = Math.round(W * DPR);
+    off.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    offc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    BASE_RADIUS = Math.max(135, Math.min(W, H) * 0.225);
+  }
+  resize();
+  initAtmosphere();
+  window.addEventListener('resize', resize);
+
+  function coverScaled(img, cw, ch, zoom, ox, oy) {
+    const ir = img.width / img.height;
+    const cr = cw / ch;
+    let w, h;
+    if (ir > cr) { h = ch * zoom; w = h * ir; }
+    else { w = cw * zoom; h = w / ir; }
+    return [(cw - w) / 2 + ox, (ch - h) / 2 + oy, w, h];
+  }
+
+  function spawnBolt(x1, y1, x2, y2, colorCore, colorGlow, width, life, jaggedness, branchChance) {
+    const pts = [{ x: x1, y: y1 }];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy) || 1;
+    const steps = Math.max(7, Math.min(16, Math.floor(dist / 15)));
+    const nx = -dy / dist;
+    const ny = dx / dist;
+
+    let offset = 0;
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      offset = offset * 0.45 + (Math.random() - 0.5) * dist * jaggedness * 0.65;
+      pts.push({
+        x: x1 + dx * f + nx * offset * Math.sin(f * Math.PI),
+        y: y1 + dy * f + ny * offset * Math.sin(f * Math.PI)
+      });
+    }
+    pts.push({ x: x2, y: y2 });
+
+    const branches = [];
+    if (branchChance > 0 && pts.length > 4) {
+      for (let i = 2; i < pts.length - 2; i++) {
+        if (Math.random() < branchChance) {
+          const p = pts[i];
+          const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.5;
+          const blen = dist * (0.18 + Math.random() * 0.28);
+          const bpts = [p];
+          let bo = 0;
+          for (let s = 1; s <= 4; s++) {
+            const bf = s / 4;
+            bo = bo * 0.4 + (Math.random() - 0.5) * blen * 0.24;
+            bpts.push({
+              x: p.x + Math.cos(ang) * blen * bf - Math.sin(ang) * bo,
+              y: p.y + Math.sin(ang) * blen * bf + Math.cos(ang) * bo
+            });
+          }
+          branches.push(bpts);
+        }
+      }
+    }
+
+    lightningBolts.push({
+      pts, branches,
+      colorCore: colorCore || '#ffffff',
+      colorGlow: colorGlow || 'rgba(180,115,255,0.9)',
+      width: width || 1.4,
+      life: life || 0.20,
+      maxLife: life || 0.20
+    });
+  }
+
+  function spawnSpark(x, y, vx, vy, color, size, life, star) {
+    sparks.push({ x, y, vx, vy, color, size, life, maxLife: life, star: !!star, rot: Math.random() * Math.PI });
+  }
+
+  function spawnSteam(x, y, vx, vy, r, life, violetTint) {
+    steamPuffs.push({ x, y, vx, vy, r, life, maxLife: life, violetTint: !!violetTint });
+  }
+
+  function triggerShockwave(x, y, isAwakening) {
+    const awakened = isAwakening ? true : (awakenTarget > 0.5);
+    shockwaves.push({
+      x, y, r: 22,
+      maxR: isAwakening ? Math.hypot(W, H) * 0.78 : Math.max(W, H) * 0.36,
+      speed: isAwakening ? 2150 : 1480,
+      life: isAwakening ? 0.85 : 0.52,
+      maxLife: isAwakening ? 0.85 : 0.52,
+      awakened: awakened
+    });
+
+    shake = Math.min(18, shake + (isAwakening ? 14 : 7));
+    flashAlpha = Math.max(flashAlpha, isAwakening ? 0.30 : 0.12);
+    flashColor = awakened ? '215,180,255' : '255,55,75';
+    energyBurst = 1.0;
+
+    const boltCount = isAwakening ? (vfxHigh ? 14 : 8) : (vfxHigh ? 9 : 5);
+    for (let i = 0; i < boltCount; i++) {
+      const ang = (i / boltCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const startR = isAwakening ? 64 : 52;
+      const len = (isAwakening ? 340 : 200) + Math.random() * 190;
+      const isHaki = !awakened && (i % 2 === 0);
+      spawnBolt(
+        x + Math.cos(ang) * startR,
+        y + Math.sin(ang) * startR,
+        x + Math.cos(ang) * len,
+        y + Math.sin(ang) * len,
+        isHaki ? '#140208' : '#ffffff',
+        isHaki ? 'rgba(235,20,55,0.85)' : (awakened ? 'rgba(185,120,255,0.9)' : 'rgba(255,215,90,0.85)'),
+        isAwakening ? 2.0 : 1.45,
+        0.28, 0.26, 0.45
+      );
+    }
+
+    const sparkCount = isAwakening ? 44 : 24;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 160 + Math.random() * 520;
+      const col = awakened
+        ? (Math.random() < 0.5 ? '#ffffff' : '#d5a6ff')
+        : (Math.random() < 0.5 ? '#ffdf6b' : '#ff3c55');
+      spawnSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, col, 2.0 + Math.random() * 3.4, 0.45 + Math.random() * 0.45, Math.random() < 0.45);
+    }
+  }
+
+  function triggerFullAwakening(x, y, forceState) {
+    const next = (typeof forceState === 'boolean') ? forceState : (awakenTarget < 0.5);
+    mode = next ? 'awakened' : 'rift';
+    awakenTarget = next ? 1 : 0;
+    waveTransition = {
+      x: x >= 0 ? x : W * 0.62,
+      y: y >= 0 ? y : H * 0.42,
+      r: 0,
+      maxR: Math.hypot(W, H) * 1.12,
+      toAwakened: next
+    };
+    triggerShockwave(waveTransition.x, waveTransition.y, true);
+    syncHudClasses();
+    playNameThenQuote(next);
+    if (subHint) subHint.style.opacity = '0';
+  }
+
+  function updateCursor(x, y, nx, ny) {
+    const prevX = targetCursor.x;
+    const prevY = targetCursor.y;
+    targetCursor.x = x;
+    targetCursor.y = y;
+    targetCursor.nx = nx;
+    targetCursor.ny = ny;
+    lastMoveTime = performance.now();
+
+    if (!hasMoved) {
+      hasMoved = true;
+      smooth.x = x;
+      smooth.y = y;
+      cursorSpeed = 0;
+    } else {
+      const d = Math.hypot(x - prevX, y - prevY);
+      cursorSpeed = Math.min(60, cursorSpeed * 0.65 + d * 0.45);
+    }
+    energyBurst = Math.max(energyBurst, Math.min(1, cursorSpeed / 26));
+
+    if (cursorSpeed > 5 && vfxHigh) {
+      if (Math.random() < 0.52) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = BASE_RADIUS * (0.45 + Math.random() * 0.45);
+        spawnSpark(
+          smooth.x + Math.cos(ang) * rad,
+          smooth.y + Math.sin(ang) * rad,
+          (Math.random() - 0.5) * 90,
+          -40 - Math.random() * 90,
+          (awakenTarget > 0.5) ? '#ff5a6e' : (Math.random() < 0.5 ? '#fff3c4' : '#d2a1ff'),
+          1.8 + Math.random() * 2.5,
+          0.45 + Math.random() * 0.35,
+          Math.random() < 0.5
+        );
+      }
+      if (Math.random() < 0.28) {
+        const ang = Math.random() * Math.PI * 2;
+        spawnSteam(
+          smooth.x + Math.cos(ang) * BASE_RADIUS * 0.72,
+          smooth.y + Math.sin(ang) * BASE_RADIUS * 0.72,
+          Math.cos(ang) * 24,
+          Math.sin(ang) * 24 - 20,
+          18 + Math.random() * 24,
+          0.65 + Math.random() * 0.35,
+          awakenTarget < 0.5
+        );
+      }
+    }
+  }
+
+  function handleClick(x, y, isDouble) {
+    if (subHint) subHint.style.opacity = '0';
+    if (isDouble) triggerFullAwakening(x, y);
+    else triggerShockwave(x, y, false);
+  }
+
+  let lastClickMs = 0;
+  window.addEventListener('mousemove', function(e) {
+    const r = hero.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    updateCursor(x, y, x / (r.width || 1), y / (r.height || 1));
+  });
+  window.addEventListener('mousedown', function(e) {
+    if (e.button !== 0) return;
+    const r = hero.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const now = performance.now();
+    const isDbl = (now - lastClickMs) < 360;
+    lastClickMs = isDbl ? 0 : now;
+    handleClick(x, y, isDbl);
+  });
+
+  function applyConfig(cfg) {
+    if (!cfg) return;
+    if (typeof cfg.mode === 'string' && cfg.mode !== mode) {
+      mode = cfg.mode;
+      if (mode === 'awakened') triggerFullAwakening(W * 0.62, H * 0.42, true);
+      else if (mode === 'rift') triggerFullAwakening(W * 0.62, H * 0.42, false);
+      else { awakenTarget = 0; syncHudClasses(); playNameThenQuote(true); }
+    }
+    if (typeof cfg.hudMode === 'string') {
+      hudMode = cfg.hudMode;
+      syncHudClasses();
+    }
+    if (typeof cfg.showQuotes === 'boolean') {
+      showQuotes = cfg.showQuotes;
+      syncHudClasses();
+    }
+    if (typeof cfg.vfxHigh === 'boolean' && cfg.vfxHigh !== vfxHigh) {
+      vfxHigh = cfg.vfxHigh;
+      initAtmosphere();
+    }
+    if (typeof cfg.paused === 'boolean') {
+      const wasPaused = paused;
+      paused = cfg.paused;
+      if (wasPaused && !paused && loaded === 2 && !rafId) {
+        lastFrame = 0;
+        rafId = requestAnimationFrame(draw);
+      }
+    }
+  }
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', function(ev) {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'cursor') updateCursor(msg.nx * W, msg.ny * H, msg.nx, msg.ny);
+      else if (msg.type === 'click') handleClick(msg.nx * W, msg.ny * H, !!msg.doubleClick);
+      else if (msg.type === 'awaken') triggerFullAwakening(W * 0.62, H * 0.42);
+      else if (msg.type === 'nextQuote') showNextQuote(awakenTarget > 0.5 || mode === 'pulse');
+      else if (msg.type === 'config') applyConfig(msg);
+    });
+  }
+
+  function buildOrganicBlobPath(c, cx, cy, r, t, seed) {
+    const segs = 72;
+    const pts = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const wobble = 1 + 0.08 * Math.sin(a * 5 + t * 3.2 + seed) + 0.05 * Math.cos(a * 8 - t * 4.4 + seed * 1.7);
+      const rr = r * wobble;
+      pts.push({ x: cx + Math.cos(a) * rr, y: cy + Math.sin(a) * rr });
+    }
+    c.beginPath();
+    c.moveTo((pts[segs - 1].x + pts[0].x) * 0.5, (pts[segs - 1].y + pts[0].y) * 0.5);
+    for (let i = 0; i < segs; i++) {
+      const curr = pts[i];
+      const next = pts[(i + 1) % segs];
+      c.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) * 0.5, (curr.y + next.y) * 0.5);
+    }
+    c.closePath();
+  }
+
+  // Fast pre-baked cloud-brush portal mask (zero expensive full-screen Gaussian blur!)
+  function drawCloudMask(c, cx, cy, headR, t, alpha) {
+    c.save();
+    c.globalAlpha = alpha;
+    // Center soft core
+    const mainD = headR * 2.1;
+    c.drawImage(smokeBrush, cx - mainD * 0.5, cy - mainD * 0.5, mainD, mainD);
+    // 7 orbiting Gear 5 billowing steam lobes around perimeter
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + t * 0.65;
+      const dist = headR * (0.42 + 0.14 * Math.sin(t * 2.4 + i * 1.7));
+      const lobeD = headR * (1.05 + 0.18 * Math.cos(t * 1.9 + i * 2.3));
+      c.drawImage(smokeBrush, cx + Math.cos(a) * dist - lobeD * 0.5, cy + Math.sin(a) * dist - lobeD * 0.5, lobeD, lobeD);
+    }
+    c.restore();
+  }
+
+  function drawStar(c, x, y, r, rot) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(rot);
+    c.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const x1 = Math.cos(a) * r;
+      const y1 = Math.sin(a) * r;
+      const x2 = Math.cos(a + Math.PI / 4) * (r * 0.28);
+      const y2 = Math.sin(a + Math.PI / 4) * (r * 0.28);
+      if (i === 0) c.moveTo(x1, y1); else c.lineTo(x1, y1);
+      c.lineTo(x2, y2);
+    }
+    c.closePath();
+    c.fill();
+    c.restore();
+  }
+
+  function drawGodRays(c, cx, cy, radius, timeSec, intensity) {
+    if (intensity <= 0.01) return;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.translate(cx, cy);
+    c.rotate(timeSec * 0.045);
+    const rayCount = 8;
+    for (let i = 0; i < rayCount; i++) {
+      const a = (i / rayCount) * Math.PI * 2;
+      const spread = 0.09 + 0.04 * Math.sin(timeSec * 0.9 + i);
+      const g = c.createRadialGradient(0, 0, radius * 0.08, 0, 0, radius);
+      g.addColorStop(0, 'rgba(255,245,215,' + (0.09 * intensity) + ')');
+      g.addColorStop(0.5, 'rgba(205,155,255,' + (0.045 * intensity) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.arc(0, 0, radius, a - spread, a + spread);
+      c.closePath();
+      c.fill();
+    }
+    c.restore();
+  }
+
+  let rafId = 0;
+  let lastFrame = 0;
+
+  function draw(now) {
+    rafId = 0;
+    if (paused) return;
+
+    const timeSec = (now || performance.now()) * 0.001;
+    const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : (1 / 60);
+    lastFrame = now || performance.now();
+
+    const parK = 1 - Math.pow(1 - 0.08, dt * 60);
+    const targetCamX = (targetCursor.nx - 0.5) * -20 + Math.sin(timeSec * 0.42) * 3.5;
+    const targetCamY = (targetCursor.ny - 0.5) * -13 + Math.cos(timeSec * 0.34) * 2.5;
+    camX += (targetCamX - camX) * parK;
+    camY += (targetCamY - camY) * parK;
+
+    if (shake > 0.1) shake *= Math.pow(0.84, dt * 60);
+    else shake = 0;
+    if (flashAlpha > 0.004) flashAlpha *= Math.pow(0.86, dt * 60);
+    else flashAlpha = 0;
+
+    energyBurst *= Math.pow(0.92, dt * 60);
+
+    const shakeX = shake ? (Math.random() - 0.5) * shake : 0;
+    const shakeY = shake ? (Math.random() - 0.5) * shake : 0;
+
+    const beatPhase = (timeSec % 2.2) / 2.2;
+    const beat1 = Math.exp(-Math.pow((beatPhase - 0.08) * 17, 2));
+    const beat2 = Math.exp(-Math.pow((beatPhase - 0.21) * 17, 2)) * 0.84;
+    const heartbeat = Math.max(beat1, beat2);
+
+    if (hudMode === 'clean') {
+      const activity = Math.max(heartbeat * 0.85, energyBurst);
+      for (let i = 0; i < barEls.length; i++) {
+        const wave = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * (3.2 + i * 0.4) + i * 0.9));
+        barEls[i].style.height = Math.round(5 + wave * (10 + activity * 14)) + 'px';
+      }
+    }
+
+    if (mode === 'pulse') {
+      awakenProgress = 0.5 + 0.5 * Math.sin(timeSec * 0.62);
+    } else if (waveTransition) {
+      waveTransition.r += 2450 * dt;
+      if (waveTransition.r >= waveTransition.maxR) {
+        awakenProgress = waveTransition.toAwakened ? 1 : 0;
+        waveTransition = null;
+      }
+    } else {
+      awakenProgress += (awakenTarget - awakenProgress) * Math.min(1, dt * 5);
+    }
+
+    cursorSpeed *= Math.pow(0.86, dt * 60);
+    if (hasMoved) {
+      const k = 1 - Math.pow(1 - 0.16, dt * 60);
+      smooth.x += (targetCursor.x - smooth.x) * k;
+      smooth.y += (targetCursor.y - smooth.y) * k;
+      trail.unshift({ x: smooth.x, y: smooth.y });
+      if (trail.length > TRAIL_LEN) trail.length = TRAIL_LEN;
+    }
+
+    const idleSecs = hasMoved ? (now - lastMoveTime) * 0.001 : 999;
+    const breathScale = 1.024 + Math.sin(timeSec * 0.65) * 0.005 + heartbeat * 0.007;
+    const ox = camX + shakeX;
+    const oy = camY + shakeY;
+
+    // 1. Primary Artwork
+    const primaryImg = (awakenProgress > 0.5 && !waveTransition) ? gear5Img : baseImg;
+    const cPrim = coverScaled(primaryImg, W, H, breathScale, ox, oy);
+    ctx.drawImage(primaryImg, cPrim[0], cPrim[1], cPrim[2], cPrim[3]);
+
+    if (mode === 'pulse') {
+      ctx.save();
+      ctx.globalAlpha = awakenProgress;
+      ctx.drawImage(gear5Img, cPrim[0], cPrim[1], cPrim[2], cPrim[3]);
+      ctx.restore();
+    }
+
+    // 2. Awakening wave transition
+    if (waveTransition) {
+      const wImg = waveTransition.toAwakened ? gear5Img : baseImg;
+      offc.clearRect(0, 0, W, H);
+      offc.globalCompositeOperation = 'source-over';
+      buildOrganicBlobPath(offc, waveTransition.x, waveTransition.y, waveTransition.r, timeSec * 1.4, 2.1);
+      offc.fillStyle = '#000';
+      offc.fill();
+      offc.globalCompositeOperation = 'source-in';
+      const cw = coverScaled(wImg, W, H, breathScale, ox, oy);
+      offc.drawImage(wImg, cw[0], cw[1], cw[2], cw[3]);
+      ctx.drawImage(off, 0, 0, W, H);
+    }
+
+    // 3. Fast cloud-brush Hover Morph Portal
+    const idleFade = (awakenProgress > 0.5 && idleSecs > 2.0) ? Math.max(0, 1 - (idleSecs - 2.0) / 1.8) : 1;
+    if (hasMoved && !waveTransition && mode !== 'pulse' && idleFade > 0.01) {
+      const altImg = (awakenProgress > 0.5) ? baseImg : gear5Img;
+      const idleShrink = idleSecs > 2.4 ? Math.max(0.76, 1 - (idleSecs - 2.4) * 0.06) : 1;
+      const headR = BASE_RADIUS * idleShrink * (1 + Math.min(0.28, cursorSpeed * 0.008) + heartbeat * 0.05);
+
+      offc.clearRect(0, 0, W, H);
+      offc.globalCompositeOperation = 'source-over';
+
+      for (let i = trail.length - 1; i >= 1; i--) {
+        const f = 1 - i / trail.length;
+        const p = trail[i];
+        const d = headR * 2 * (0.28 + 0.62 * f);
+        offc.globalAlpha = Math.pow(f, 1.55) * 0.9 * idleFade;
+        offc.drawImage(smokeBrush, p.x - d * 0.5, p.y - d * 0.5, d, d);
+      }
+      offc.globalAlpha = 1;
+      drawCloudMask(offc, smooth.x, smooth.y, headR, timeSec, idleFade);
+
+      offc.globalCompositeOperation = 'source-in';
+      const ca = coverScaled(altImg, W, H, breathScale, ox, oy);
+      offc.drawImage(altImg, ca[0], ca[1], ca[2], ca[3]);
+      ctx.drawImage(off, 0, 0, W, H);
+
+      // Soft aura glow around portal
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = idleFade;
+      const isDarkHakiRift = awakenProgress > 0.5;
+      const rimGlow = ctx.createRadialGradient(smooth.x, smooth.y, headR * 0.5, smooth.x, smooth.y, headR * 1.48);
+      if (isDarkHakiRift) {
+        rimGlow.addColorStop(0, 'rgba(255,40,70,0)');
+        rimGlow.addColorStop(0.55, 'rgba(220,18,52,0.18)');
+        rimGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      } else {
+        rimGlow.addColorStop(0, 'rgba(255,250,230,0.05)');
+        rimGlow.addColorStop(0.54, 'rgba(195,130,255,0.22)');
+        rimGlow.addColorStop(0.76, 'rgba(244,196,48,0.10)');
+        rimGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      }
+      ctx.beginPath();
+      ctx.arc(smooth.x, smooth.y, headR * 1.48, 0, Math.PI * 2);
+      ctx.fillStyle = rimGlow;
+      ctx.fill();
+      ctx.restore();
+
+      if (vfxHigh && Math.random() < (cursorSpeed > 4 ? 0.30 : 0.08)) {
+        const a1 = Math.random() * Math.PI * 2;
+        const a2 = a1 + (Math.random() - 0.5) * 1.3;
+        const r1 = headR * (0.86 + Math.random() * 0.14);
+        const r2 = headR * (0.94 + Math.random() * 0.34);
+        spawnBolt(
+          smooth.x + Math.cos(a1) * r1,
+          smooth.y + Math.sin(a1) * r1,
+          smooth.x + Math.cos(a2) * r2,
+          smooth.y + Math.sin(a2) * r2,
+          isDarkHakiRift ? '#180208' : '#ffffff',
+          isDarkHakiRift ? 'rgba(240,20,55,0.85)' : 'rgba(186,122,255,0.85)',
+          1.35, 0.18, 0.22, 0.25
+        );
+      }
+    }
+
+    // 4. Volumetric Nika Moon God-Rays
+    const moonX = W * 0.67 + ox * 0.85;
+    const moonY = H * 0.28 + oy * 0.85;
+    if (vfxHigh && awakenProgress > 0.05) {
+      drawGodRays(ctx, moonX, moonY, Math.max(W, H) * 0.68, timeSec, awakenProgress * (0.75 + heartbeat * 0.35));
+    }
+
+    // 5. Pre-baked Volumetric Storm Mist Clouds (zero per-frame gradient allocations!)
+    const mistSprite = awakenProgress > 0.5 ? mistNikaSprite : mistDarkSprite;
+    ctx.save();
+    for (let i = 0; i < mistClouds.length; i++) {
+      const mc = mistClouds[i];
+      mc.x += mc.vx * dt;
+      if (mc.x - mc.rx > 1.15) mc.x = -mc.rx;
+      const mx = mc.x * W + ox * 1.4;
+      const my = (mc.y + Math.sin(timeSec * 0.3 + mc.phase) * 0.015) * H + oy * 1.2;
+      const wM = mc.rx * W * 2;
+      const hM = mc.ry * H * 2.8;
+      ctx.globalAlpha = mc.alpha;
+      ctx.drawImage(mistSprite, mx - wM * 0.5, my - hM * 0.5, wM, hM);
+    }
+    ctx.restore();
+
+    // 6. Drums of Liberation heartbeat chest aura + eye flare
+    if (heartbeat > 0.04) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const chestX = W * 0.65 + ox;
+      const chestY = H * 0.64 + oy;
+      const hr = Math.min(W, H) * (0.34 + heartbeat * 0.22);
+      const hg = ctx.createRadialGradient(chestX, chestY, 0, chestX, chestY, hr);
+      if (awakenProgress > 0.5) {
+        hg.addColorStop(0, 'rgba(255,245,255,' + (0.13 * heartbeat) + ')');
+        hg.addColorStop(0.45, 'rgba(180,115,255,' + (0.09 * heartbeat) + ')');
+        hg.addColorStop(1, 'rgba(0,0,0,0)');
+      } else {
+        hg.addColorStop(0, 'rgba(244,196,48,' + (0.09 * heartbeat) + ')');
+        hg.addColorStop(0.48, 'rgba(210,20,45,' + (0.07 * heartbeat) + ')');
+        hg.addColorStop(1, 'rgba(0,0,0,0)');
+      }
+      ctx.fillStyle = hg;
+      ctx.fillRect(0, 0, W, H);
+
+      const eyeX = W * 0.688 + ox;
+      const eyeY = H * 0.352 + oy;
+      const eg = ctx.createRadialGradient(eyeX, eyeY, 0, eyeX, eyeY, 24 + heartbeat * 16);
+      eg.addColorStop(0, awakenProgress > 0.5 ? 'rgba(255,205,245,' + (0.35 * heartbeat) + ')' : 'rgba(255,140,120,' + (0.28 * heartbeat) + ')');
+      eg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(eyeX, eyeY, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 7. Ambient Conqueror's Haki / Nika Lightning
+    if (vfxHigh && Math.random() < (awakenProgress > 0.5 ? 0.08 : 0.035)) {
+      const sx = W * (0.45 + Math.random() * 0.48);
+      const sy = H * (0.14 + Math.random() * 0.66);
+      const ang = Math.random() * Math.PI * 2;
+      const len = 100 + Math.random() * 170;
+      const isAwk = awakenProgress > 0.5;
+      spawnBolt(
+        sx, sy, sx + Math.cos(ang) * len, sy + Math.sin(ang) * len,
+        isAwk ? '#ffffff' : '#120208',
+        isAwk ? 'rgba(180,115,255,0.85)' : 'rgba(220,20,50,0.85)',
+        1.4, 0.22, 0.26, 0.38
+      );
+    }
+
+    // 8. Ambient rising embers
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < ambientMotes.length; i++) {
+      const m = ambientMotes[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y < -0.05) { m.y = 1.05; m.x = Math.random(); }
+      if (m.x < -0.05) m.x = 1.05;
+      if (m.x > 1.05) m.x = -0.05;
+
+      const px = m.x * W + ox * m.depth * 1.1;
+      const py = m.y * H + oy * m.depth * 1.1;
+      const alpha = 0.24 + 0.48 * (0.5 + 0.5 * Math.sin(timeSec * 2.3 + m.phase));
+      ctx.fillStyle = m.kind === 'gold'
+        ? 'rgba(255,215,105,' + alpha + ')'
+        : (m.kind === 'violet'
+            ? 'rgba(205,155,255,' + alpha + ')'
+            : 'rgba(255,65,90,' + (alpha * 0.85) + ')');
+      ctx.beginPath();
+      ctx.arc(px, py, m.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 9. Steam puffs
+    for (let i = steamPuffs.length - 1; i >= 0; i--) {
+      const s = steamPuffs[i];
+      s.life -= dt;
+      if (s.life <= 0) { steamPuffs.splice(i, 1); continue; }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.r += 18 * dt;
+      const f = s.life / s.maxLife;
+      const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
+      const col = s.violetTint ? '225,205,255' : '255,248,235';
+      g.addColorStop(0, 'rgba(' + col + ',' + (0.20 * f) + ')');
+      g.addColorStop(0.6, 'rgba(' + col + ',' + (0.08 * f) + ')');
+      g.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 10. Sparks
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.life -= dt;
+      if (p.life <= 0) { sparks.splice(i, 1); continue; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.pow(0.92, dt * 60);
+      p.vy *= Math.pow(0.92, dt * 60);
+      const f = p.life / p.maxLife;
+      ctx.globalAlpha = f;
+      ctx.fillStyle = p.color;
+      if (p.star) drawStar(ctx, p.x, p.y, p.size * 2.1, p.rot + timeSec * 2);
+      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.restore();
+
+    // 11. Multi-band shockwaves (fast gradient ring, no shadowBlur!)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const sw = shockwaves[i];
+      sw.life -= dt;
+      sw.r += sw.speed * dt;
+      if (sw.life <= 0 || sw.r >= sw.maxR) { shockwaves.splice(i, 1); continue; }
+      const f = sw.life / sw.maxLife;
+      const innerR = Math.max(0, sw.r - 48);
+      const rg = ctx.createRadialGradient(sw.x, sw.y, innerR, sw.x, sw.y, sw.r + 8);
+      if (sw.awakened) {
+        rg.addColorStop(0, 'rgba(175,110,255,0)');
+        rg.addColorStop(0.72, 'rgba(195,140,255,' + (0.28 * f) + ')');
+        rg.addColorStop(0.90, 'rgba(255,248,255,' + (0.56 * f) + ')');
+        rg.addColorStop(1, 'rgba(175,110,255,0)');
+      } else {
+        rg.addColorStop(0, 'rgba(255,40,70,0)');
+        rg.addColorStop(0.72, 'rgba(255,50,75,' + (0.24 * f) + ')');
+        rg.addColorStop(0.90, 'rgba(255,220,105,' + (0.48 * f) + ')');
+        rg.addColorStop(1, 'rgba(255,40,70,0)');
+      }
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r + 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 12. Fast multi-pass lightning (wide soft glow pass + sharp core pass, zero shadowBlur!)
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = lightningBolts.length - 1; i >= 0; i--) {
+      const b = lightningBolts[i];
+      b.life -= dt;
+      if (b.life <= 0) { lightningBolts.splice(i, 1); continue; }
+      const f = b.life / b.maxLife;
+
+      ctx.beginPath();
+      ctx.moveTo(b.pts[0].x, b.pts[0].y);
+      for (let j = 1; j < b.pts.length; j++) ctx.lineTo(b.pts[j].x, b.pts[j].y);
+      for (let k = 0; k < b.branches.length; k++) {
+        const br = b.branches[k];
+        ctx.moveTo(br[0].x, br[0].y);
+        for (let m = 1; m < br.length; m++) ctx.lineTo(br[m].x, br[m].y);
+      }
+
+      ctx.globalAlpha = f * 0.35;
+      ctx.strokeStyle = b.colorGlow;
+      ctx.lineWidth = b.width * 5.2;
+      ctx.stroke();
+
+      ctx.globalAlpha = f * 0.65;
+      ctx.lineWidth = b.width * 2.4;
+      ctx.stroke();
+
+      ctx.globalAlpha = f;
+      ctx.strokeStyle = b.colorCore;
+      ctx.lineWidth = b.width * 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (flashAlpha > 0.005) {
+      ctx.fillStyle = 'rgba(' + flashColor + ',' + flashAlpha + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    rafId = requestAnimationFrame(draw);
+  }
+
+  let loaded = 0;
+  function startWhenReady() {
+    Promise.all([
+      gear5Img.decode ? gear5Img.decode().catch(function(){}) : Promise.resolve(),
+      baseImg.decode ? baseImg.decode().catch(function(){}) : Promise.resolve()
+    ]).then(function() {
+      if (!paused && !rafId) rafId = requestAnimationFrame(draw);
+    });
+  }
+  const onLoad = function() { if (++loaded === 2) startWhenReady(); };
+  gear5Img.onerror = function() { gear5Img.src = './assets/gear5.jpg'; };
+  baseImg.onerror = function() { baseImg.src = './assets/base.jpg'; };
+  gear5Img.onload = onLoad;
+  baseImg.onload = onLoad;
+})();
+</script>
+</body>
+</html>
