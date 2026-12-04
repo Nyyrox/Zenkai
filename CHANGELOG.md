@@ -1,5 +1,17 @@
 # Zenkai Changelog
 
+## Windows Desktop · v1.1.1-windows
+
+### ✨ What's New (Windows)
+- **Windows Release Sync & Auto App Extractor**: Replaces legacy static notes with live Windows version tracking (`v*-windows` / `win-v*` releases from `Nyyrox/Zenkai`), SHA-256 verified downloads, in-app auto-extraction/relaunch, direct `.exe` download, web download links, and multi-version changelog viewer.
+- **Direct Windows & APK Downloads**: Windows `.exe` builds and Android APKs are both surfaced directly on `/app` and in the Windows release hub.
+- **CS3 Provider & Playback Fixes**: Repaired `AllMovieLandProvider`, `AnimeDubHindi`, `OnePace AD` (`AnimeDekhoProvider`), `AniKoto`, `Anikage`, `AniPm`, and `AnimeSalt` with dedicated full-bleed player routing and healthy AAC/HLS stream selection.
+
+### 🙏 Credits
+- Core Electron desktop shell, updater framework, and foundational engineering credited to **[johan-droid/Zenkai-Desktop-](https://github.com/johan-droid/Zenkai-Desktop-)**.
+
+---
+
 ## v1.6.9
 
 ### ✨ What's New
