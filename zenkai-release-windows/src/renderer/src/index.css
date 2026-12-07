@@ -1,0 +1,1048 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- Custom Anime & Display Typography (Local woff2 fallbacks) ---------- */
+/* self-hosted like the rest (no third-party font request) */
+@font-face {
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded-700.woff2') format('woff2');
+  font-weight: 100 799;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded-900.woff2') format('woff2');
+  font-weight: 800 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('/fonts/bricolage-grotesque.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fraunces';
+  src: url('/fonts/fraunces-700.woff2') format('woff2');
+  font-weight: 100 799;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fraunces';
+  src: url('/fonts/fraunces-900.woff2') format('woff2');
+  font-weight: 800 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/space-grotesk.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Zen Antique';
+  src: url('/fonts/zen-antique.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dela Gothic One';
+  src: url('/fonts/dela-gothic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Cinzel Decorative';
+  src: url('/fonts/cinzel-decorative.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Orbitron';
+  src: url('/fonts/orbitron.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Reggae One';
+  src: url('/fonts/reggae-one.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Rampart One';
+  src: url('/fonts/rampart-one.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Chakra Petch';
+  src: url('/fonts/chakra-petch.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Syne';
+  src: url('/fonts/syne.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Rubik Glitch';
+  src: url('/fonts/rubik-glitch.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('/fonts/silkscreen.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Shojumaru';
+  src: url('/fonts/shojumaru.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Bebas Neue';
+  src: url('/fonts/bebas-neue.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Permanent Marker';
+  src: url('/fonts/permanent-marker.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Nosifer';
+  src: url('/fonts/nosifer.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Lacquer';
+  src: url('/fonts/lacquer.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---------- Theme tokens ---------- */
+:root {
+  --background: #050506;
+  --foreground: #f5f5f7;
+  --card: #09090b;
+  --card-2: #121215;
+  --border: rgba(255, 255, 255, 0.09);
+  --muted: rgba(245, 245, 247, 0.6);
+  --accent: #e8294c;
+  --accent-fg: #ffffff;
+  --glow: transparent;
+  --glass: rgba(8, 8, 10, 0.68);
+  color-scheme: dark;
+}
+
+.light {
+  --background: #ffffff;
+  --foreground: #0b0b0e;
+  --card: #ffffff;
+  --card-2: #ececf1;
+  --border: rgba(11, 11, 14, 0.1);
+  --muted: rgba(11, 11, 14, 0.62);
+  --accent: #dc143c;
+  --accent-fg: #ffffff;
+  --glow: transparent;
+  --glass: rgba(255, 255, 255, 0.72);
+  color-scheme: light;
+}
+
+.dark {
+  --background: #050506;
+  --foreground: #f5f5f7;
+  --card: #09090b;
+  --card-2: #121215;
+  --border: rgba(255, 255, 255, 0.09);
+  --muted: rgba(245, 245, 247, 0.6);
+  --accent: #e8294c;
+  --accent-fg: #ffffff;
+  --glow: transparent;
+  --glass: rgba(8, 8, 10, 0.68);
+  color-scheme: dark;
+}
+
+/* Anime, Manga and Novels share one theme: black & white with the crimson accent. Only Movies is pure monochrome. */
+
+/* Movies: plain black & white. Pure black in dark, pure white in light, ink / paper accent. */
+:root[data-section="movies"] { --background: #ffffff; --card: #fafafa; --card-2: #efefef; --accent: #0b0b0e; --accent-fg: #ffffff; --glow: transparent; --glass: rgba(255, 255, 255, 0.78); }
+.dark[data-section="movies"] { --background: #000000; --card: #0a0a0a; --card-2: #151515; --accent: #f5f5f7; --accent-fg: #0b0b0e; --glow: transparent; --glass: rgba(0, 0, 0, 0.7); }
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-2: var(--card-2);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-glass: var(--glass);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: "Outfit", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-snowy: "Mountains of Christmas", "Sniglet", cursive, sans-serif;
+  --font-cozy: "Comfortaa", "Fredoka", sans-serif;
+}
+
+/* ---------- Base ---------- */
+html {
+  -webkit-tap-highlight-color: transparent;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip; /* nothing may make the page wider than the screen */
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.3s ease, color 0.3s ease;
+  overflow-x: clip;
+  width: 100%;
+  max-width: 100%;
+}
+
+#root { width: 100%; max-width: 100%; min-width: 0; }
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+section[id] {
+  scroll-margin-top: 96px;
+}
+
+/* ---------- Typography & rhythm ----------
+   Inter for reading text, Outfit for headings. One scale, one set of line-heights and tracking,
+   so every section lines up. Lives in @layer base so Tailwind utilities (text-*, tracking-*, font-*) still win. */
+@layer base {
+  html {
+    font-size: 16px;
+    text-size-adjust: 100%;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-size: 1rem;
+    line-height: 1.6;
+    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+  h1 { line-height: 1.08; letter-spacing: -0.03em; }
+  h2 { line-height: 1.15; letter-spacing: -0.02em; }
+  h3 { line-height: 1.25; letter-spacing: -0.015em; }
+  h4, h5, h6 { line-height: 1.3; letter-spacing: -0.01em; }
+  p { text-wrap: pretty; }
+  button, input, select, textarea { font-family: inherit; }
+  code, pre, kbd { font-variant-ligatures: none; }
+}
+
+/* Section eyebrows (small uppercase label above a title) */
+.eyebrow {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- Theme switch (View Transitions circle reveal) ---------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ---------- Animations ---------- */
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100% - var(--gap, 1rem)));
+  }
+}
+.animate-marquee {
+  animation: marquee var(--duration, 40s) linear infinite;
+}
+
+@keyframes skeleton {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--card-2) 25%,
+    color-mix(in srgb, var(--foreground) 9%, var(--card-2)) 50%,
+    var(--card-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton 1.6s ease-in-out infinite;
+}
+
+@keyframes shine-text {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+.animate-shine-text {
+  animation: shine-text 3s linear infinite;
+}
+
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(7%, -5%, 0) scale(1.18);
+  }
+}
+.aurora-blob {
+  animation: drift 18s ease-in-out infinite;
+}
+
+@keyframes sweep {
+  0% {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  60%,
+  100% {
+    transform: translateX(450%) skewX(-20deg);
+  }
+}
+.animate-sweep {
+  animation: sweep 3.8s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Performance helpers ---------- */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 460px;
+}
+
+/* ---------- Motion added for hero / cards / buttons ---------- */
+@keyframes kenburns {
+  from { transform: scale(1.02) translate3d(0, 0, 0); }
+  to { transform: scale(1.12) translate3d(-1.2%, -1%, 0); }
+}
+.animate-kenburns {
+  animation: kenburns 16s ease-out forwards;
+}
+
+@keyframes card-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: none; }
+}
+.animate-card-in {
+  animation: card-in 0.45s ease-out both;
+}
+
+@keyframes hero-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* ---------- Community section: playful, transform/opacity only ---------- */
+@keyframes wiggle {
+  0%, 100% { transform: rotate(0) scale(1); }
+  20% { transform: rotate(-14deg) scale(1.1); }
+  40% { transform: rotate(11deg) scale(1.1); }
+  60% { transform: rotate(-7deg) scale(1.05); }
+  80% { transform: rotate(4deg) scale(1.02); }
+}
+@keyframes spark {
+  from { opacity: 1; transform: translate(-50%, -50%) rotate(var(--a)) translateX(0) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -50%) rotate(var(--a)) translateX(var(--d)) scale(0.2); }
+}
+.spark {
+  animation: spark 0.7s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+/* Magic UI "Meteors" */
+@keyframes meteor {
+  0% { transform: rotate(215deg) translateX(0); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: rotate(215deg) translateX(-560px); opacity: 0; }
+}
+.animate-meteor { animation: meteor var(--dur, 5s) linear infinite; }
+
+/* ---------- Opening page ---------- */
+@keyframes shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-8px, 0, 0) rotate(-0.8deg); }
+  40% { transform: translate3d(7px, 0, 0) rotate(0.6deg); }
+  60% { transform: translate3d(-5px, 0, 0); }
+  80% { transform: translate3d(3px, 0, 0); }
+}
+@keyframes bob {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -12px, 0); }
+}
+
+@keyframes zk-dot {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.zk-dot { animation: zk-dot 1.1s ease-in-out infinite; }
+
+/* Ghost buddy (error pages) */
+@keyframes zk-hop { 0%, 100% { transform: translateY(0) scale(1, 1); } 25% { transform: translateY(6px) scale(1.12, 0.86); } 55% { transform: translateY(-46px) scale(0.92, 1.1); } 80% { transform: translateY(0) scale(1.08, 0.92); } }
+@keyframes zk-twirl { to { transform: rotate(360deg) scale(1); } }
+@keyframes zk-pop { from { opacity: 0; transform: translateY(8px) scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes zk-spark { from { opacity: 1; transform: rotate(var(--a)) translateY(0) scale(1); } to { opacity: 0; transform: rotate(var(--a)) translateY(-70px) scale(0.3); } }
+@media (prefers-reduced-motion: reduce) { .zk-bob, .zk-act, .zk-spk { animation: none !important; } }
+
+/* ---------- Profile & settings: plain black and white (set on <html> only while /profile is open) ---------- */
+:root[data-zk-mono] { --background: #ffffff; --card: #fafafa; --card-2: #efefef; --border: rgba(0, 0, 0, 0.12); --accent: #0b0b0e; --accent-fg: #ffffff; --glow: rgba(0, 0, 0, 0.04); --glass: rgba(255, 255, 255, 0.78); }
+.dark[data-zk-mono] { --background: #000000; --card: #0a0a0a; --card-2: #151515; --border: rgba(255, 255, 255, 0.12); --accent: #f5f5f7; --accent-fg: #0b0b0e; --glow: rgba(255, 255, 255, 0.05); --glass: rgba(0, 0, 0, 0.7); }
+
+@keyframes zk-spin { to { transform: rotate(360deg); } }
+.zk-spin { animation: zk-spin 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .zk-spin { animation: none; } }
+
+.zk-range { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, var(--card-2)); outline: none; }
+.zk-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 999px; background: var(--accent); border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--accent); cursor: grab; }
+.zk-range::-moz-range-thumb { width: 18px; height: 18px; border-radius: 999px; background: var(--accent); border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--accent); cursor: grab; }
+.zk-range:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* ---- TV mode (smart TVs, boxes, ?tv=1): 10-foot UI + unmistakable D-pad focus ---- */
+html[data-tv] { font-size: 112.5%; scroll-padding-block: 120px; }
+html[data-tv] :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 0.75rem; }
+html[data-tv] a:focus-visible, html[data-tv] button:focus-visible { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* ---------- Player loading: logo fills from dim to full colour ---------- */
+.zk-logofill { position: relative; width: 42%; height: 42%; }
+.zk-logofill img { display: block; width: 100%; height: 100%; object-fit: contain; filter: brightness(0.25); }
+.zk-logofill .zk-lit { position: absolute; inset: 0; filter: none; animation: zk-logofill 4.5s ease-in-out infinite; }
+@keyframes zk-logofill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@media (prefers-reduced-motion: reduce) { .zk-logofill .zk-lit { animation: none; } }
+
+/* Page loader: fades in, shadow breathes with the ghost's bob */
+.zk-pageload { animation: zk-fade 0.25s ease-out; }
+.zk-shadow { animation: zk-shadow 1.6s ease-in-out infinite; }
+@keyframes zk-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes zk-shadow { 0%, 100% { transform: scaleX(1); opacity: 0.5; } 50% { transform: scaleX(0.6); opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .zk-shadow, .zk-pageload { animation: none; } }
+
+/* ---------- Fixed size system ----------
+   One root for the whole app: every rem (Tailwind spacing, type, radii) resolves from --root-fs, so a button,
+   a heading or a card is the same CSS size on a phone, tablet and laptop. Only the layout (columns) adapts.
+   Change --root-fs here to rescale the entire app at once. TV mode keeps its deliberate 10-foot scale. */
+:root {
+  --root-fs: 16px;
+  --ctl-h: 44px;      /* tap target: buttons, inputs, rows */
+  --ctl-h-sm: 36px;
+  --nav-h: 64px;
+  --dock-h: 64px;
+  --page-pad: 1rem;
+  --page-max: 80rem;
+}
+html {
+  font-size: var(--root-fs);
+  -webkit-text-size-adjust: 100%;
+  -moz-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html[data-tv] { font-size: calc(var(--root-fs) * 1.125); }
+body { min-width: 0; }
+input, select, textarea { font-size: max(16px, 1em); } /* stops iOS zooming into fields */
+
+@keyframes img-in {
+  from {
+    opacity: 0;
+  }
+}
+.img-in {
+  animation: img-in 0.5s ease both;
+}
+
+/* hero loader */
+@keyframes hl-bar { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) { .hl * { animation: none !important; } }
+
+/* Drawer open: freeze heavy looping animations behind it */
+html[data-drawer] .animate-kenburns,
+html[data-drawer] .animate-marquee,
+html[data-drawer] .animate-card-in,
+html[data-drawer] .animate-pulse {
+  animation-play-state: paused;
+}
+
+/* 60 FPS GPU Acceleration & Compositor Layer Optimization */
+.zp,
+[data-zk-player],
+aside[aria-label="Desktop Navigation"],
+.zp-sh,
+.zp-sw {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Reduce compositor strain during active video playback */
+[data-zk-player] .zp-b,
+[data-zk-player] .zp-bar {
+  contain: layout style paint;
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* ============================================================================
+   ZENKAI // ASCENSION — High-End Animated Typographic Surface Shaders
+   ============================================================================ */
+
+/* Liquid Melting Sag (Fluid Organic Wave) */
+@keyframes liquid-text-melt-sag {
+  0%, 100% {
+    transform: translateY(0) scaleY(1);
+  }
+  50% {
+    transform: translateY(1.5px) scaleY(1.03) scaleX(0.99);
+  }
+}
+
+/* 1. Diamond Shimmer (Luxury Metallic Specular Light Sweep) */
+@keyframes text-shimmer-sweep {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.effect-shimmer {
+  background: linear-gradient(
+    110deg,
+    #64748b 0%,
+    #94a3b8 20%,
+    #ffffff 38%,
+    #38bdf8 46%,
+    #ffffff 54%,
+    #cbd5e1 70%,
+    #475569 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: diamond-gleam-glide 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* ============================================================================
+   ZENKAI ASCENSION // HIGH-END TYPOGRAPHIC SURFACE SHADERS (AAA GAME QUALITY)
+   ============================================================================ */
+
+/* 1. Diamond Haute Horlogerie (Razor-Sharp 110° Platinum Specular Sweep) */
+@keyframes diamond-gleam-glide {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+/* 2. 100,000V High-Voltage Surge (Electric Plasma Arc with Tight Specular Corona) */
+@keyframes voltage-arc-flicker {
+  0%, 18%, 22%, 25%, 53%, 57%, 100% {
+    color: #ffffff;
+    text-shadow: 
+      0 0 2px #ffffff,
+      0 0 6px #00f0ff,
+      0 0 12px rgba(0, 240, 255, 0.7);
+  }
+  19%, 24%, 55% {
+    color: #e0e7ff;
+    text-shadow: 
+      0 0 1px #ffffff,
+      0 0 4px #818cf8,
+      0 0 8px rgba(99, 102, 241, 0.6);
+  }
+}
+.effect-electric {
+  animation: voltage-arc-flicker 2.4s ease-in-out infinite alternate;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 3. Imperial Kyoto Sakura Sheen (Blooming Silk Luster with Tight Blush) */
+@keyframes sakura-silk-glide {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.effect-sakura {
+  background: linear-gradient(
+    110deg,
+    #9f1239 0%,
+    #f43f5e 20%,
+    #fbcfe8 45%,
+    #ffffff 50%,
+    #f472b6 55%,
+    #fb7185 80%,
+    #881337 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: sakura-silk-glide 2.4s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 4. Volcanic Combustion Inferno (Multi-Layered Rising Combustion Flames) */
+@keyframes inferno-combustion-flicker {
+  0% {
+    color: #ffffff;
+    text-shadow: 
+      0 -1px 2px #ffffff,
+      0 -3px 6px #f59e0b,
+      0 -6px 12px rgba(239, 68, 68, 0.7);
+  }
+  50% {
+    color: #fffbeb;
+    text-shadow: 
+      0 -2px 3px #ffffff,
+      1px -4px 8px #fbbf24,
+      -1px -8px 14px rgba(249, 115, 22, 0.8);
+  }
+  100% {
+    color: #fef3c7;
+    text-shadow: 
+      0 -1px 2px #ffffff,
+      -1px -3px 6px #f59e0b,
+      1px -7px 12px rgba(234, 88, 12, 0.75);
+  }
+}
+.effect-inferno {
+  animation: inferno-combustion-flicker 1.5s ease-in-out infinite alternate;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 5. Astral Monarch Domain (Solo Leveling Sovereign Dark-Matter Plasma) */
+@keyframes astral-monarch-surge {
+  0%, 100% {
+    text-shadow: 
+      0 0 2px #ffffff,
+      0 0 6px #00f0ff,
+      0 0 12px rgba(168, 85, 247, 0.65);
+  }
+  50% {
+    text-shadow: 
+      0 0 3px #ffffff,
+      0 0 8px #38bdf8,
+      0 0 16px rgba(192, 132, 252, 0.8);
+  }
+}
+.effect-pulse {
+  color: #f5f3ff;
+  animation: astral-monarch-surge 2.4s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 6. Liquid Mercury Chrome (Hyper-Reflective Molten Liquid Metal) */
+@keyframes chrome-mercury-glide {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.effect-chrome {
+  background: linear-gradient(
+    135deg,
+    #0f172a 0%,
+    #94a3b8 20%,
+    #ffffff 35%,
+    #334155 48%,
+    #f8fafc 62%,
+    #64748b 80%,
+    #ffffff 100%
+  );
+  background-size: 250% 250%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: chrome-mercury-glide 3.6s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 7. Imperial 24K Sovereign Gold (Bullion Luster with High-Velocity Specular Sweep) */
+@keyframes gold-specular-glide {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.effect-gold-foil {
+  background: linear-gradient(
+    110deg,
+    #451a03 0%,
+    #b45309 18%,
+    #fef08a 40%,
+    #ffffff 50%,
+    #fde047 58%,
+    #d97706 75%,
+    #78350f 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: gold-specular-glide 3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 8. Tokyo Cyberpunk 2077 Neon (Dual-Gas Discharge Glass Tube) */
+@keyframes tokyo-neon-discharge {
+  0%, 100% {
+    text-shadow: 
+      0 0 2px #ffffff,
+      0 0 5px #ff007f,
+      0 0 10px rgba(255, 0, 127, 0.7);
+  }
+  48%, 52% {
+    text-shadow: 
+      0 0 2px #ffffff,
+      0 0 6px #fb7185,
+      0 0 12px rgba(244, 63, 94, 0.8);
+  }
+}
+.effect-tokyo-neon {
+  color: #fff1f2;
+  animation: tokyo-neon-discharge 2.2s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 9. Prismatic Secret Rare Foil (Continuous Diffraction Grating Iridescence) */
+@keyframes holo-diffraction-sweep {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.effect-holographic {
+  background: linear-gradient(
+    125deg,
+    #ff7675 0%,
+    #ffeaa7 20%,
+    #55efc4 40%,
+    #74b9ff 60%,
+    #a29bfe 80%,
+    #ff7675 100%
+  );
+  background-size: 300% 300%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: holo-diffraction-sweep 4.5s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 10. Absolute Zero Glacial Cryo (Crystalline Arctic Diamond) */
+@keyframes glacial-crystal-glide {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.effect-frostbite {
+  background: linear-gradient(
+    110deg,
+    #0369a1 0%,
+    #0284c7 20%,
+    #bae6fd 45%,
+    #ffffff 50%,
+    #38bdf8 55%,
+    #7dd3fc 80%,
+    #075985 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: glacial-crystal-glide 2.4s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 11. 80s Miami Outrun Synthwave (Sunset Metallic Horizon) */
+@keyframes synthwave-sunset-pulse {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.5px);
+  }
+}
+.effect-synthwave {
+  background: linear-gradient(180deg, #ffffff 0%, #fbcfe8 25%, #ff1177 48%, #1e1b4b 50%, #8b5cf6 68%, #00f0ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: synthwave-sunset-pulse 2s ease-in-out infinite alternate;
+  font-weight: 900;
+  font-style: italic;
+  display: inline-block;
+}
+
+/* 12. Matrix Overclock CRT (Green Phosphor Terminal Tube) */
+@keyframes matrix-crt-raster {
+  0% { background-position: 0% 0%; }
+  100% { background-position: 0% 200%; }
+}
+.effect-matrix {
+  background: linear-gradient(
+    180deg,
+    #15803d 0%,
+    #22c55e 25%,
+    #bbf7d0 45%,
+    #ffffff 50%,
+    #4ade80 55%,
+    #16a34a 75%,
+    #14532d 100%
+  );
+  background-size: 100% 200%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: matrix-crt-raster 1.6s linear infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 13. Spectral Phantom Mist (Haunting Translucent Ghost Shadows) */
+@keyframes phantom-mist-drift {
+  0%, 100% {
+    opacity: 0.85;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.effect-ghost-mist {
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 35%, #64748b 70%, #334155 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: phantom-mist-drift 2.2s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 14. Cosmic God Supernova (Galaxy Singularity Stellar Plasma) */
+@keyframes supernova-stellar-drift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.effect-supernova {
+  background: linear-gradient(270deg, #00f0ff, #c084fc, #ffd700, #f43f5e, #00f0ff);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: supernova-stellar-drift 3.5s ease infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* 15. RGB Cyber Glitch (APK Max) Container */
+.effect-glitch {
+  display: inline-block;
+  position: relative;
+}
+
+/* 16. Viscous Liquid Meltdown Animations (No Detached DOM Sticks) */
+@keyframes viscous-liquid-sag {
+  0% {
+    transform: scaleY(1) translateY(0);
+  }
+  50% {
+    transform: scaleY(1.05) translateY(2px);
+  }
+  100% {
+    transform: scaleY(1) translateY(0);
+  }
+}
+.effect-melt {
+  background: linear-gradient(180deg, #ffffff 0%, #ff4d6d 22%, #e11d48 48%, #9f1239 78%, #4c0519 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: viscous-liquid-sag 3.5s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+.effect-acid {
+  background: linear-gradient(180deg, #ffffff 0%, #d9f99d 22%, #84cc16 48%, #4d7c0f 78%, #1a2e05 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: viscous-liquid-sag 3.5s ease-in-out infinite;
+  font-weight: 900;
+  display: inline-block;
+}
+
+/* Free shaders: padded so glows never clip, gradients drift via background-position */
+@keyframes zk-drift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes zk-halo { 0%,100% { text-shadow: 0 0 6px rgba(199,210,254,.55), 0 0 14px rgba(129,140,248,.35); } 50% { text-shadow: 0 0 8px rgba(224,231,255,.8), 0 0 20px rgba(129,140,248,.5); } }
+.effect-aurora, .effect-sunset, .effect-frost, .effect-blossom {
+  display: inline-block; font-weight: 900; padding: .08em .12em; margin: -.08em -.12em;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+  animation: zk-drift 7s ease-in-out infinite;
+}
+.effect-aurora { background-image: linear-gradient(100deg, #2dd4bf, #60a5fa, #a78bfa, #f472b6, #2dd4bf); background-size: 300% 100%; }
+.effect-sunset { background-image: linear-gradient(100deg, #fbbf24, #fb7185, #c026d3, #6d28d9, #fb7185); background-size: 300% 100%; }
+.effect-frost { background-image: linear-gradient(100deg, #e0f2fe, #7dd3fc, #ffffff, #38bdf8, #e0f2fe); background-size: 300% 100%; animation-duration: 5s; }
+.effect-blossom { background-image: linear-gradient(100deg, #fbcfe8, #f9a8d4, #ffffff, #f472b6, #fbcfe8); background-size: 300% 100%; animation-duration: 9s; }
+.effect-halo { display: inline-block; color: #f5f7ff; font-weight: 900; animation: zk-halo 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .effect-aurora, .effect-sunset, .effect-frost, .effect-blossom, .effect-halo { animation: none; } }
+
+/* ---- Prism / Cyber Wave (free + low level) ---- */
+@keyframes zk-hue { to { filter: hue-rotate(360deg); } }
+@keyframes zk-glint { 0% { background-position: -150% 0, 0% 50%; } 100% { background-position: 150% 0, 100% 50%; } }
+.effect-prism, .effect-cyberwave, .effect-blossomstorm, .effect-starfall {
+  display: inline-block; position: relative; isolation: isolate; font-weight: 900; padding: .08em .12em; margin: -.08em -.12em;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+}
+.effect-prism { background-image: linear-gradient(100deg, #ff5f6d, #ffc371, #47e891, #3ac7ff, #a77bff, #ff5f6d); background-size: 300% 100%; animation: zk-drift 6s ease-in-out infinite, zk-hue 9s linear infinite; }
+.effect-cyberwave {
+  background-image: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.95) 50%, transparent 60%), linear-gradient(100deg, #22d3ee, #6366f1, #e879f9, #22d3ee);
+  background-size: 250% 100%, 300% 100%; animation: zk-glint 3.2s linear infinite; filter: drop-shadow(0 0 5px rgba(34,211,238,.45));
+}
+
+/* ---- Overlay petals / fog / stars: pseudo-layers sit outside the text box, so parents need padding (they have it) ---- */
+@keyframes zk-fall { from { background-position: 0 0; } to { background-position: 24px 60px; } }
+@keyframes zk-fall2 { from { background-position: 0 0; } to { background-position: -18px 50px; } }
+@keyframes zk-fog { from { background-position: 0 0, 40px 0; } to { background-position: 200px 0, -160px 0; } }
+@keyframes zk-twinkle { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes zk-corona { 0%,100% { text-shadow: 0 0 5px rgba(251,191,36,.85), 0 0 14px rgba(249,115,22,.5); } 50% { text-shadow: 0 0 8px rgba(253,224,71,.95), 0 0 22px rgba(249,115,22,.7); } }
+
+.effect-blossomstorm {
+  background-image: linear-gradient(100deg, #ffe4ef, #ffb7d1, #ff8fb8, #ffd1e3, #ffe4ef); background-size: 300% 100%;
+  animation: zk-drift 8s ease-in-out infinite; filter: drop-shadow(0 0 6px rgba(255,143,184,.4));
+}
+.effect-blossomstorm::before, .effect-blossomstorm::after, .effect-starfall::after, .effect-mistveil::before, .effect-mistveil::after {
+  content: ''; position: absolute; pointer-events: none; -webkit-text-fill-color: initial;
+}
+.effect-blossomstorm::before, .effect-blossomstorm::after { inset: -.5em -.7em; -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); }
+.effect-blossomstorm::before {
+  background-image:
+    radial-gradient(ellipse 2.6px 4.2px at 14% 22%, #ffc2d8 90%, transparent 100%),
+    radial-gradient(ellipse 2px 3.4px at 58% 64%, #ffb0cc 90%, transparent 100%),
+    radial-gradient(ellipse 3px 4.6px at 82% 18%, #ffd6e5 90%, transparent 100%),
+    radial-gradient(ellipse 2.2px 3.6px at 36% 84%, #ff9fc0 90%, transparent 100%);
+  background-size: 90px 60px; animation: zk-fall 6s linear infinite;
+}
+.effect-blossomstorm::after {
+  background-image:
+    radial-gradient(ellipse 2px 3.3px at 28% 40%, #ffe0ec 90%, transparent 100%),
+    radial-gradient(ellipse 2.8px 4.4px at 70% 76%, #ffa6c6 90%, transparent 100%),
+    radial-gradient(ellipse 1.8px 3px at 90% 50%, #ffc8dc 90%, transparent 100%);
+  background-size: 72px 50px; animation: zk-fall2 9s linear infinite; opacity: .85;
+}
+
+.effect-mistveil { display: inline-block; position: relative; isolation: isolate; font-weight: 900; padding: .08em .12em; margin: -.08em -.12em; color: #e8edf5; text-shadow: 0 0 10px rgba(203,213,225,.55); }
+.effect-mistveil::before, .effect-mistveil::after { inset: -.5em -.7em; filter: blur(4px); -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); }
+.effect-mistveil::before { z-index: -1; background-image: radial-gradient(ellipse 70px 42% at 30% 50%, rgba(203,213,225,.6), transparent 100%), radial-gradient(ellipse 90px 44% at 75% 50%, rgba(148,163,184,.55), transparent 100%); background-size: 160px 100%, 220px 100%; background-repeat: repeat-x; animation: zk-fog 14s linear infinite; }
+.effect-mistveil::after { background-image: radial-gradient(ellipse 80px 38% at 55% 50%, rgba(241,245,249,.35), transparent 100%); background-size: 170px 100%; background-repeat: repeat-x; animation: zk-fog 22s linear infinite reverse; mix-blend-mode: screen; }
+
+.effect-eclipse { display: inline-block; font-weight: 900; padding: .08em .12em; margin: -.08em -.12em; color: #07070d; -webkit-text-stroke: .6px rgba(253,224,71,.95); animation: zk-corona 3.4s ease-in-out infinite; }
+
+.effect-starfall { background-image: linear-gradient(100deg, #6366f1, #a5b4fc, #67e8f9, #c4b5fd, #6366f1); background-size: 300% 100%; animation: zk-drift 9s ease-in-out infinite; filter: drop-shadow(0 0 5px rgba(129,140,248,.55)); }
+.effect-starfall::after {
+  inset: -.5em -.7em; -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 35%, transparent 100%); animation: zk-twinkle 2.2s ease-in-out infinite;
+  background-image: radial-gradient(circle 1px at 12% 25%, #fff, transparent), radial-gradient(circle 1.2px at 47% 72%, #e0e7ff, transparent), radial-gradient(circle 1px at 83% 30%, #fff, transparent), radial-gradient(circle .9px at 66% 85%, #c7d2fe, transparent);
+  background-size: 80px 50px;
+}
+@media (prefers-reduced-motion: reduce) { .effect-prism, .effect-cyberwave, .effect-blossomstorm, .effect-blossomstorm::before, .effect-blossomstorm::after, .effect-mistveil::before, .effect-mistveil::after, .effect-eclipse, .effect-starfall, .effect-starfall::after { animation: none; } }
+
+.effect-blossomstorm, .effect-mistveil, .effect-starfall { overflow: visible !important; text-overflow: clip !important; }

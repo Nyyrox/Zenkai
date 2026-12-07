@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "desktop_repository": "https://github.com/johan-droid/Zenkai-Desktop-",
+  "desktop_branch": "main",
+  "desktop_integration_commit": "e945e2b",
+  "desktop_latest_release": "v1.1.0",
+  "upstream_repository": "https://github.com/nyyrox2/Zenkai",
+  "upstream_branch": "main",
+  "upstream_commit_sha": "376c1bd",
+  "last_synchronized_commit": "376c1bd",
+  "last_synchronized_at": "2026-12-02T12:00:00Z",
+  "repository_discrepancy_note": "https://github.com/johan-droid/Zenkai-web returns HTTP 404; https://github.com/johan-droid/Zenkai is stale at 2afe72f (2026-11-03). https://github.com/nyyrox2/Zenkai is the active canonical upstream web repository.",
+  "features": [
+    {
+      "feature_id": "UPSTREAM-COMMUNITY-01",
+      "title": "Community Replies, Rich Media Lightbox & 12 Fluent Emoji Reactions",
+      "upstream_commits": ["7132d81"],
+      "files_affected": [
+        "src/renderer/src/components/ChatMedia.tsx",
+        "src/renderer/src/components/ChatMenu.tsx",
+        "src/renderer/src/lib/supabase.ts",
+        "src/renderer/src/pages/CommunityPage.tsx",
+        "src/renderer/public/emoji/*.png"
+      ],
+      "compatibility_assessment": "B - Compatible after adaptation",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Adapted emoji asset URLs via import.meta.env.BASE_URL for file:// Electron ASAR loading and preserved authenticated session gating."
+    },
+    {
+      "feature_id": "UPSTREAM-ASCENSION-01",
+      "title": "Bundled Display Fonts & Cloud Quest Synchronization",
+      "upstream_commits": ["e3ea5dd", "7132d81"],
+      "files_affected": [
+        "src/renderer/public/fonts/*.woff2",
+        "src/renderer/src/lib/ascension/types.ts",
+        "src/renderer/src/lib/ascension/ascensionStore.ts",
+        "src/renderer/src/pages/AscensionPage.tsx",
+        "src/renderer/src/components/ProfileCustomizer.tsx",
+        "src/renderer/src/components/PublicProfileCard.tsx",
+        "src/renderer/src/components/NavDrawer.tsx",
+        "src/renderer/src/components/ListButton.tsx"
+      ],
+      "compatibility_assessment": "A - Directly compatible",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Bundled 7 missing .woff2 fonts locally; updated ascension-progression.test.ts for auto-claimed daily/weekly community quests."
+    },
+    {
+      "feature_id": "UPSTREAM-WEBRTC-01",
+      "title": "WebRTC ICE/TURN Fallback, Connect Watchdog & Party Host Promotion",
+      "upstream_commits": ["ad88e95", "7132d81"],
+      "files_affected": [
+        "src/renderer/src/lib/iceServers.ts",
+        "src/renderer/src/lib/microphone.ts",
+        "src/renderer/src/lib/webrtcVoiceCall.ts",
+        "src/renderer/src/lib/webrtcWatchTogether.ts",
+        "src/renderer/src/components/PartyChatPanel.tsx",
+        "src/renderer/src/components/WatchTogetherModal.tsx"
+      ],
+      "compatibility_assessment": "A - Directly compatible",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Preserved Electron media permissions and added unit test coverage for VITE_TURN_* env overrides and fallback."
+    },
+    {
+      "feature_id": "UPSTREAM-PLAYER-01",
+      "title": "CinePlayer Native Audio Tracks, streamFormat & Guest ownAv Toggle",
+      "upstream_commits": ["59cfc0e", "3c057d3", "376c1bd"],
+      "files_affected": [
+        "src/renderer/src/components/CinePlayer.tsx",
+        "src/renderer/src/components/ServerPopup.tsx",
+        "src/renderer/src/lib/servers.ts",
+        "src/renderer/src/pages/WatchPage.tsx"
+      ],
+      "compatibility_assessment": "B - Compatible after adaptation",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Preserved Anime4K WebGPU upscaler, v.crossOrigin guard, subtitle sanitization, native downloads, Discord RPC, and isSafeEmbedUrl quarantine; omitted Android intent:// and APK Helper prompts."
+    },
+    {
+      "feature_id": "UPSTREAM-MOVIES-01",
+      "title": "Regional MovieBox Search, Auto-Dub & Safe Embed Providers",
+      "upstream_commits": ["59cfc0e", "ecdb0c1"],
+      "files_affected": [
+        "server/handler.js",
+        "server/moviebox.js",
+        "src/renderer/src/lib/providers.ts",
+        "src/renderer/src/lib/embedGuard.ts",
+        "src/renderer/src/services/movies.ts",
+        "src/renderer/src/pages/MovieWatchPage.tsx"
+      ],
+      "compatibility_assessment": "C - Requires architectural adaptation",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Preserved async DNS assertSafeUrl SSRF guards and 5-hop redirect checks; omitted Android-Helper-APK-only servers; added sandbox attribute to embed iframe."
+    },
+    {
+      "feature_id": "UPSTREAM-HELPER-APK-01",
+      "title": "Android Helper APK & LAN Bridge Resolvers",
+      "upstream_commits": ["59cfc0e", "78482fa", "4e49024", "ecdb0c1"],
+      "files_affected": [],
+      "compatibility_assessment": "E - Incompatible / Not suitable for Desktop",
+      "implementation_status": "rejected",
+      "test_status": "n/a",
+      "migration_notes": "Desktop already runs native Electron IPC, local streaming proxy, and native download manager; Android APK prompts and HELPER_APK_REQUIRED resolvers are excluded."
+    },
+    {
+      "feature_id": "DESKTOP-OTA-01",
+      "title": "In-App Update Notification Popup, Persisted Dismissal & Direct OTA",
+      "upstream_commits": [],
+      "files_affected": [
+        "src/main/updater.ts",
+        "src/main/ipc/updater.ipc.ts",
+        "src/shared/ipc-contract.ts",
+        "src/renderer/src/lib/updateNotice.ts",
+        "src/renderer/src/components/UpdatePrompt.tsx"
+      ],
+      "compatibility_assessment": "D - Desktop-specific capability",
+      "implementation_status": "implemented",
+      "test_status": "passed",
+      "migration_notes": "Native Electron updater UX with Update Now, Later (per-version localStorage dismissal), View Release Notes, duplicate-event guards, and SHA-256/SHA-512 verification."
+    }
+  ]
+}

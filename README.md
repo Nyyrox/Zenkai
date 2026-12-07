@@ -82,23 +82,15 @@ Zenkai unifies **Anime streaming, Movies & TV Shows, Manga reading, and Light No
 
 ## 🖥️ Zenkai Desktop for Windows (v1.1.1)
 
-Native Windows build alongside Android APK — distributed as a standalone binary release with **no source code stored in this repository**.
+Native Windows build alongside Android APK — source code and `.env.example` configuration are available in [`zenkai-release-windows/`](zenkai-release-windows).
 
-- **Auto App Extractor & Updater**: Checks newly committed Windows releases (`v*-windows` / `win-v*`) from `Nyyrox/Zenkai`, downloads with SHA-256 verification, extracts/launches updates in-app, and exposes full changelogs & web download options.
+- **Auto App Extractor & Updater**: Checks newly committed Windows releases (`v*-windows` / `win-v*`) from `Nyyrox/Zenkai`, downloads with SHA-256 verification, extracts/launches updates in-app, and exposes full changelogs & download options.
 - **Direct Downloads**:
   - **[Download Windows Portable (.exe) →](https://github.com/Nyyrox/Zenkai/releases/download/v1.1.1-windows/Zenkai-Desktop-1.1.1-Portable-x64.exe)**
   - **[Download Windows Portable (.zip) →](https://github.com/Nyyrox/Zenkai/releases/download/v1.1.1-windows/Zenkai-Desktop-v1.1.1-Windows-x64-Portable.zip)**
   - **[View Windows v1.1.1 Release & Changelogs →](https://github.com/Nyyrox/Zenkai/releases/tag/v1.1.1-windows)**
 
 > 🙏 **Credits & Upstream Attribution**: Special thanks and full credit to **[`johan-droid/Zenkai-Desktop-`](https://github.com/johan-droid/Zenkai-Desktop-)** for the Electron desktop architecture, UI, updater pipeline, and foundational desktop work.
-
----
-
-## 🌐 Zenkai Web
-
-The Zenkai experience is also available directly in your browser.
-
-**[Open Zenkai Web →](https://zenkaii.pages.dev/)**
 
 ---
 

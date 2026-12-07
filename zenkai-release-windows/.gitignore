@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+services/update-control/node_modules/
+
+# Build & Release Outputs
+out/
+dist/**/*.AppImage
+dist/**/*.exe
+dist/**/*.zip
+dist/**/*.deb
+dist/**/*.rpm
+dist/**/*.blockmap
+release/
+release-test/
+squashfs-root/
+squashfs-root-verify/
+
+# Test Artifacts & Reports
+test-results/
+playwright-report/
+tests/e2e/fixtures/test-*.mp4
+
+# Agent & AI Tooling Caches
+.agents/
+.claude/
+.freebuff/
+.ruff_cache/
+skills-lock.json
+
+# Environment & Credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# System & Editor Caches
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

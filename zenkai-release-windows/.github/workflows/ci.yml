@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality-linux:
+    name: Quality Gates & Tests (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 12
+          run_install: false
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libnotify-bin libnotify-dev xvfb
+
+      - name: Install dependencies from frozen lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Gate A — Static TypeScript check
+        run: pnpm typecheck
+
+      - name: Gate A — ESLint analysis
+        run: pnpm lint
+
+      - name: Gate A — Secret & sensitive data scan
+        shell: bash
+        run: |
+          echo "Scanning for accidentally committed secrets or tokens..."
+          if grep -rnE "ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{82}|AIza[0-9A-Za-z-_]{35}|-----BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-----" src/ .github/ scripts/ 2>/dev/null; then
+            echo "::error::Potential secret detected in repository files!"
+            exit 1
+          fi
+          echo "Secret scan clean."
+
+      - name: Gate B — Zero-Mock Production Data Integrity Check
+        run: node scripts/verify-zero-mock.mjs
+
+      - name: Gate C — Unit & Integration tests
+        run: pnpm test
+
+      - name: Gate C — Build production electron bundles
+        run: pnpm build
+
+      - name: Gate D — Playwright E2E suite under xvfb
+        run: |
+          if [ -f tests/e2e/fixtures/test-720p.mp4 ]; then
+            xvfb-run -a pnpm e2e
+          else
+            echo "Local large hardware video fixtures (.gitignore) not present on CI; running software & UI E2E suite."
+            env -u ELECTRON_RUN_AS_NODE xvfb-run -a pnpm exec playwright test \
+              tests/e2e/app.spec.ts \
+              tests/e2e/home-layout.spec.ts \
+              tests/e2e/integrated-renderer.spec.ts \
+              tests/e2e/ota-updater-lifecycle.spec.ts \
+              tests/e2e/qa-workflows.spec.ts \
+              tests/e2e/shell.spec.ts \
+              tests/e2e/update-notification.spec.ts \
+              tests/e2e/webgpu-hardware.spec.ts \
+              tests/e2e/windows-ota-lifecycle.spec.ts
+          fi
+
+      - name: Collect Linux Failure Diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== Runner Diagnostics ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          uname -a | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h / | tee -a "$GITHUB_STEP_SUMMARY"
+          free -h | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Node: $(node -v) | pnpm: $(pnpm -v)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Playwright Failure Artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-linux-playwright-diagnostics-${{ github.run_id }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  quality-windows:
+    name: Quality Gates & Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 12
+          run_install: false
+
+      - name: Install dependencies from frozen lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Gate A — Static TypeScript check (Windows)
+        run: pnpm typecheck
+
+      - name: Gate B — Zero-Mock Production Data Integrity Check (Windows)
+        run: node scripts/verify-zero-mock.mjs
+
+      - name: Gate C — Unit tests (Windows)
+        run: pnpm test
+
+      - name: Gate C — Build production bundles (Windows)
+        run: pnpm build

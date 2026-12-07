@@ -1,0 +1,83 @@
+appId: app.zenkai.desktop
+productName: Zenkai
+directories:
+  output: release
+  buildResources: resources
+extraResources:
+  - from: resources/tray.png
+    to: tray.png
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/icon.ico
+    to: icon.ico
+  - from: resources/cs3-runtime
+    to: cs3-runtime
+files:
+  - out/**
+  - package.json
+asar: true
+publish:
+  provider: github
+  owner: Nyyrox
+  repo: Zenkai
+  releaseType: release
+afterSign: scripts/after-sign.mjs
+fileAssociations:
+  - ext: zenkaits
+    name: Zenkai Episode
+    role: Viewer
+
+win:
+  icon: resources/icon.ico
+  executableName: Zenkai
+  signExts: [".dll", ".node"]
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: "${productName}-Desktop-v${version}-Windows-${arch}-Portable.${ext}"
+  # §9 wrote signingHashAlgorithms at win level; electron-builder 26 schema
+  # (additionalProperties: false) nests it under signtoolOptions — same value.
+  signtoolOptions:
+    signingHashAlgorithms: [sha256]
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Zenkai Desktop
+  uninstallDisplayName: Zenkai Desktop
+  artifactName: "${productName}-Desktop-Setup-${version}-x64.${ext}"
+
+appImage:
+  artifactName: "${productName}-Desktop-${version}-x86_64.AppImage"
+
+mac:
+  category: public.app-category.entertainment
+  icon: resources/icon.icns
+  hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  artifactName: "${productName}-Desktop-v${version}-macOS-${arch}.${ext}"
+
+linux:
+  icon: resources/icon.png
+  category: AudioVideo
+  maintainer: maintainers@example.com
+  syncDesktopName: true # .desktop filename matches StartupWMClass/app_id (desktopName)
+  executableName: zenkai-desktop
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+    - target: rpm
+      arch: [x64]
+  artifactName: "${productName}-Desktop-v${version}-Linux-x64.${ext}"

@@ -1,0 +1,36 @@
+name: Upstream Sync Detection
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Weekly Monday 06:00 UTC check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    name: Check Upstream Web Parity Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check upstream web repository against sync-manifest.json
+        run: node scripts/check-upstream-sync.mjs --report-file upstream-change-report.md
+
+      - name: Upload upstream change report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-change-report
+          path: upstream-change-report.md
+          if-no-files-found: ignore
+          retention-days: 14

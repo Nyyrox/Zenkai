@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" class="dark" style="background-color: #050506; color-scheme: dark;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; worker-src 'self' blob:; child-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https: http://127.0.0.1:* http://localhost:*; media-src 'self' blob: https: http://127.0.0.1:* http://localhost:*; connect-src 'self' https: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* blob: data:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' blob: https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none';" />
+    <title>Zenkai — Watch Anime Online Free in HD · English Sub & Dub</title>
+    <meta name="description" content="Watch anime online free in HD with English Sub &amp; Dub, stream movies, and read manga &amp; novels in one sleek place. Fast multi-audio streaming, smart episode tracking, and zero clutter." />
+    <meta name="theme-color" content="#050506" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;600;700&family=Fredoka:wght@500;600;700&family=Mountains+of+Christmas:wght@700&family=Sniglet:wght@800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&family=Roboto:wght@400;500;700;900&family=Nunito:wght@400;500;700;900&family=Poppins:wght@400;500;700;900&family=Montserrat:wght@400;500;700;900&family=Oswald:wght@400;500;700&family=Merriweather:wght@400;700;900&family=Roboto+Mono:wght@400;500;700&family=Comic+Neue:wght@400;700&family=Atkinson+Hyperlegible:wght@400;700&family=Bebas+Neue&family=Bangers&family=Open+Sans:wght@400;500;700;800&family=Lato:wght@400;700;900&family=Playfair+Display:wght@400;500;700;900&family=Lora:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&family=Lobster&family=Permanent+Marker&family=Caveat:wght@400;500;700&family=Outfit:wght@400;500;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root, html, body {
+        background-color: #050506 !important;
+        color: #ffffff;
+        color-scheme: dark;
+        margin: 0;
+        padding: 0;
+      }
+      #root {
+        background-color: #050506;
+        min-height: 100vh;
+        width: 100%;
+      }
+      .zk-initial-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #050506;
+        z-index: 9999;
+      }
+      .zk-initial-logo {
+        width: 60px;
+        height: 60px;
+        border-radius: 14px;
+        animation: zk-initial-pulse 1.5s ease-in-out infinite;
+      }
+      @keyframes zk-initial-pulse {
+        0%, 100% { transform: scale(1); opacity: 0.8; }
+        50% { transform: scale(1.06); opacity: 1; }
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('zenkai-theme');
+          var dark = t ? t === 'dark' : true;
+          document.documentElement.classList.toggle('dark', dark);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body style="background-color: #050506; color: #ffffff; margin: 0;">
+    <div id="root">
+      <div class="zk-initial-splash">
+        <img class="zk-initial-logo" src="./logo.png" alt="Zenkai" width="60" height="60" onerror="this.style.display='none'" />
+      </div>
+    </div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>
