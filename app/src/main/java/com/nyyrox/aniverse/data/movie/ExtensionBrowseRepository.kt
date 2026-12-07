@@ -90,7 +90,8 @@ data class ExtensionDetailState(
     val tmdbIdHint: Int? = null,
     val imdbIdHint: String? = null,
     val mainApiClassName: String? = null,
-    val resolvedType: String? = null
+    val resolvedType: String? = null,
+    val sourceRequestUrl: String = itemUrl
 )
 
 data class ExtensionLaunchRequest(
@@ -151,6 +152,39 @@ object ExtensionBrowseRepository {
 
     fun getCachedDetailState(token: String?): ExtensionDetailState? =
         token?.let { loadedDetailCache[it] }
+
+    /**
+     * Pins an alternate picked candidate onto an existing extension session by minting a fresh
+     * request token for that item so detail/episode loading and playback never reuse stale caches.
+     */
+    fun pinCandidateRequest(
+        baseReq: ExtensionLaunchRequest,
+        candidate: MovieManualCandidate,
+        fallbackType: String
+    ): ExtensionLaunchRequest {
+        val updatedItem = baseReq.item.copy(
+            url = candidate.url.ifBlank { candidate.id },
+            title = candidate.title,
+            type = candidate.type.ifBlank { fallbackType },
+            posterUrl = candidate.posterUrl.ifBlank { baseReq.item.posterUrl },
+            year = candidate.year ?: baseReq.item.year,
+            imdbIdHint = candidate.imdbId ?: baseReq.item.imdbIdHint,
+            tmdbIdHint = candidate.tmdbId ?: baseReq.item.tmdbIdHint,
+            dataUrlOverride = null
+        )
+        val newToken = registerLaunchRequest(
+            item = updatedItem,
+            season = baseReq.season,
+            episode = baseReq.episode,
+            audio = baseReq.audio,
+            episodeDataUrl = null
+        )
+        return launchRequests[newToken] ?: baseReq.copy(
+            token = newToken,
+            item = updatedItem,
+            episodeDataUrl = null
+        )
+    }
 
     fun updateCachedEpisodeDataUrl(
         token: String,
@@ -862,9 +896,12 @@ object ExtensionBrowseRepository {
      * of its originating extension, with zero TMDB or other-extension fallback.
      */
     suspend fun loadExtensionDetails(requestToken: String): ExtensionDetailState? = withContext(Dispatchers.IO) {
-        loadedDetailCache[requestToken]?.let { return@withContext it }
         val req = launchRequests[requestToken] ?: return@withContext null
         val item = req.item
+        loadedDetailCache[requestToken]?.takeIf { cached ->
+            cached.sourceRequestUrl.equals(item.url, ignoreCase = true) ||
+                cached.itemUrl.equals(item.url, ignoreCase = true)
+        }?.let { return@withContext it }
         val ext = ZenkaiPluginManager.findInstalledByServerId(item.serverId) ?: return@withContext null
 
         val state = when (ext.kind) {
@@ -872,7 +909,7 @@ object ExtensionBrowseRepository {
             ExtensionKind.STREMIO_ADDON -> loadStremioDetailsState(requestToken, ext, item)
             ExtensionKind.JS_MOVIE_PROVIDER -> buildDirectItemDetailState(requestToken, item, ext.name, ext.serverId)
             ExtensionKind.JS_NOVEL_PLUGIN, ExtensionKind.JS_MANGA_PLUGIN -> null
-        }
+        }?.copy(sourceRequestUrl = item.url)
         if (state != null) {
             loadedDetailCache[requestToken] = state
         }
@@ -1108,7 +1145,10 @@ object ExtensionBrowseRepository {
         onPartialResult: ((MovieStreamResult) -> Unit)? = null
     ): MovieStreamResult = withContext(Dispatchers.IO) {
         val item = req.item
-        val cached = loadedDetailCache[req.token]
+        val cached = loadedDetailCache[req.token]?.takeIf { st ->
+            st.sourceRequestUrl.equals(item.url, ignoreCase = true) ||
+                st.itemUrl.equals(item.url, ignoreCase = true)
+        }
         val ext = ZenkaiPluginManager.findInstalledByServerId(item.serverId)
             ?: return@withContext MovieStreamResult(
                 success = false,
@@ -1120,9 +1160,16 @@ object ExtensionBrowseRepository {
             )
         val resolvedCached = cached ?: run {
             loadExtensionDetails(req.token)
-            loadedDetailCache[req.token]
+            loadedDetailCache[req.token]?.takeIf { st ->
+                st.sourceRequestUrl.equals(item.url, ignoreCase = true) ||
+                    st.itemUrl.equals(item.url, ignoreCase = true)
+            }
         }
-        val effDataUrl = updateCachedEpisodeDataUrl(req.token, dubId, season, episode, req.episodeDataUrl)
+        val effDataUrl = if (resolvedCached != null) {
+            updateCachedEpisodeDataUrl(req.token, dubId, season, episode, req.episodeDataUrl)
+        } else {
+            req.episodeDataUrl
+        }
         val resolvedType = resolvedCached?.resolvedType ?: resolvedCached?.details?.type ?: item.type
         val resolvedTitle = resolvedCached?.details?.title ?: item.title
 

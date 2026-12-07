@@ -92,6 +92,9 @@ object DownloadExporter {
         "mkv" -> "mkv"
         "webm" -> "webm"
         "ts" -> "ts"
+        "zip" -> "zip"
+        "rar" -> "rar"
+        "7z" -> "7z"
         else -> if (finalFile.extension.equals("m3u8", true) || finalFile.length() in 1L..2_097_152L) {
             val hasMap = runCatching { finalFile.readText().contains("#EXT-X-MAP") }.getOrDefault(false)
             if (hasMap) "mp4" else "ts"
@@ -103,6 +106,9 @@ object DownloadExporter {
         "mkv" -> "video/x-matroska"
         "webm" -> "video/webm"
         "ts" -> "video/mp2t"
+        "zip" -> "application/zip"
+        "rar" -> "application/vnd.rar"
+        "7z" -> "application/x-7z-compressed"
         else -> "video/mp4"
     }
 
@@ -149,8 +155,10 @@ object DownloadExporter {
         subtitleFiles: List<File> = emptyList(),
         onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): ExportResult {
+        val origContainer = containerFor(originalFile)
+        val isArchive = origContainer in setOf("zip", "rar", "7z")
         // If the episode has separate audio tracks, merge them with the video into one MP4 first.
-        val muxed = prepareMuxed(context, originalFile)
+        val muxed = if (isArchive) null else prepareMuxed(context, originalFile)
         try {
             val finalFile = muxed ?: originalFile
             val ext = if (muxed != null) "mp4" else containerFor(finalFile)
@@ -177,18 +185,20 @@ object DownloadExporter {
                     throw e
                 }
                 // Best-effort copy subtitles alongside into custom folder for external players (VLC/MX)
-                subtitleFiles.filter { it.exists() && it.length() in 1L..2_097_152L }.forEachIndexed { idx, subFile ->
-                    runCatching {
-                        val subExt = subFile.extension.lowercase().ifBlank { "vtt" }
-                        val subMime = if (subExt == "vtt") "text/vtt" else "application/x-subrip"
-                        val subSuffix = if (idx == 0) "" else "_${idx + 1}"
-                        val subName = "$safe$subSuffix.$subExt"
-                        root.findFile(subName)?.delete()
-                        val subDoc = root.createFile(subMime, subName)
-                        if (subDoc != null) {
-                            if (subDoc.name != subName) subDoc.renameTo(subName)
-                            context.contentResolver.openOutputStream(subDoc.uri, "w")?.use { out ->
-                                subFile.inputStream().use { it.copyTo(out) }
+                if (!isArchive) {
+                    subtitleFiles.filter { it.exists() && it.length() in 1L..2_097_152L }.forEachIndexed { idx, subFile ->
+                        runCatching {
+                            val subExt = subFile.extension.lowercase().ifBlank { "vtt" }
+                            val subMime = if (subExt == "vtt") "text/vtt" else "application/x-subrip"
+                            val subSuffix = if (idx == 0) "" else "_${idx + 1}"
+                            val subName = "$safe$subSuffix.$subExt"
+                            root.findFile(subName)?.delete()
+                            val subDoc = root.createFile(subMime, subName)
+                            if (subDoc != null) {
+                                if (subDoc.name != subName) subDoc.renameTo(subName)
+                                context.contentResolver.openOutputStream(subDoc.uri, "w")?.use { out ->
+                                    subFile.inputStream().use { it.copyTo(out) }
+                                }
                             }
                         }
                     }
@@ -200,9 +210,12 @@ object DownloadExporter {
                 )
             } else {
                 val (uriStr, writtenBytes) = exportToMovies(context, finalFile, fileName, mime, totalEstBytes, onProgress)
-                exportSubtitlesToMovies(context, safe, subtitleFiles)
+                if (!isArchive) {
+                    exportSubtitlesToMovies(context, safe, subtitleFiles)
+                }
+                val folderLabel = if (mime.startsWith("video/")) "Movies/Zenkai" else "Download/Zenkai"
                 ExportResult(
-                    displayPath = "Movies/Zenkai/$fileName",
+                    displayPath = "$folderLabel/$fileName",
                     contentUri = uriStr,
                     sizeBytes = writtenBytes
                 )
@@ -250,24 +263,27 @@ object DownloadExporter {
         totalEstBytes: Long,
         onProgress: ((Long, Long) -> Unit)? = null
     ): Pair<String, Long> {
+        val isVideo = mime.startsWith("video/")
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = context.contentResolver
+            val relPath = if (isVideo) "Movies/Zenkai" else "${Environment.DIRECTORY_DOWNLOADS}/Zenkai"
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, mime)
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Zenkai")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = try {
-                resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                val targetCollection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                resolver.insert(targetCollection, values)
             } catch (_: Exception) {
                 null
             } ?: run {
-                // Fallback for OEMs whose Video MediaStore rejects video/x-matroska or video/mp2t
+                // Fallback for OEMs whose Video/Download MediaStore rejects specific MIME types
                 val fallbackValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, if (mime == "video/x-matroska" || mime == "video/mp2t") "application/octet-stream" else "video/mp4")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Zenkai")
+                    put(MediaStore.MediaColumns.MIME_TYPE, if (isVideo && mime != "video/x-matroska" && mime != "video/mp2t") "video/mp4" else "application/octet-stream")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 resolver.insert(MediaStore.Files.getContentUri("external"), fallbackValues)
@@ -282,7 +298,10 @@ object DownloadExporter {
                 throw e
             }
         } else {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zenkai")
+            val baseDir = Environment.getExternalStoragePublicDirectory(
+                if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+            )
+            val dir = File(baseDir, "Zenkai")
             check(dir.exists() || dir.mkdirs()) { "Can't create ${dir.absolutePath}" }
             val dest = File(dir, fileName)
             val written = dest.outputStream().use { writeSingleFile(finalFile, it, totalEstBytes, onProgress) }
@@ -399,13 +418,14 @@ object DownloadExporter {
     // (listed in audio_playlist_N.m3u8). Copying video.ts alone gives a file with NO audio.
     // This builds one MP4 (video + all audio tracks) in cacheDir, then export() copies it out.
 
-    private class AudioSrc(val file: File, val isDefault: Boolean)
+    private class AudioSrc(val file: File, val isDefault: Boolean, val language: String?)
 
     /** Returns a muxed MP4 in cacheDir, or null when there is no separate audio / muxing failed. */
     private fun prepareMuxed(context: Context, videoFile: File): File? {
         val temps = mutableListOf<File>()
         try {
-            if (videoFile.extension.equals("m3u8", true)) return null
+            val vExt = videoFile.extension.lowercase()
+            if (vExt == "m3u8" || vExt == "mkv" || vExt == "webm") return null
             val dir = videoFile.parentFile ?: return null
             val master = File(dir, "playlist.m3u8")
             if (!master.exists()) return null
@@ -418,6 +438,7 @@ object DownloadExporter {
                 val plFile = resolve(dir, uri) ?: continue
                 val trackIdx = Regex("audio_playlist_(\\d+)").find(plFile.name)?.groupValues?.get(1) ?: continue
                 val isDefault = attr(line, "DEFAULT").equals("YES", true)
+                val langAttr = attr(line, "LANGUAGE")?.trim()?.takeIf { it.isNotBlank() }
 
                 val segFiles = plFile.readLines().map { it.trim() }
                     .filter { it.isNotEmpty() && !it.startsWith("#") }
@@ -425,18 +446,28 @@ object DownloadExporter {
                 if (segFiles.isEmpty()) continue
 
                 val initFile = File(dir, "segments/audio_${trackIdx}_init.mp4").takeIf { it.exists() }
-                val isFmp4 = segFiles.first().extension.equals("m4s", true)
-                if (isFmp4 && initFile == null) {
+                val firstSeg = segFiles.first()
+                val isFmp4 = firstSeg.extension.equals("m4s", true) || initFile != null
+                if (firstSeg.extension.equals("m4s", true) && initFile == null) {
                     Log.w(TAG, "Audio track $trackIdx is fMP4 but has no init segment (re-download needed)")
                     continue
                 }
-                val joined = File(context.cacheDir, "export_audio_$trackIdx.${if (isFmp4) "mp4" else "aac"}")
+                val isTsAudio = !isFmp4 && runCatching {
+                    val b = ByteArray(1)
+                    firstSeg.inputStream().use { it.read(b) == 1 && b[0] == 0x47.toByte() }
+                }.getOrDefault(false)
+                val joinedExt = when {
+                    isFmp4 -> "mp4"
+                    isTsAudio -> "ts"
+                    else -> "aac"
+                }
+                val joined = File(context.cacheDir, "export_audio_$trackIdx.$joinedExt")
                 temps += joined
                 joined.outputStream().buffered(256 * 1024).use { o ->
                     initFile?.inputStream()?.use { it.copyTo(o) }
                     segFiles.forEach { f -> f.inputStream().use { it.copyTo(o) } }
                 }
-                audios += AudioSrc(joined, isDefault)
+                audios += AudioSrc(joined, isDefault, langAttr)
             }
             if (audios.isEmpty()) return null
 
@@ -445,10 +476,17 @@ object DownloadExporter {
             val out = File(context.cacheDir, "export_muxed.mp4")
             if (out.exists()) out.delete()
             try {
-                muxToMp4(videoFile, ordered.map { it.file }, out)
+                muxToMp4(videoFile, ordered, out)
             } catch (e: Exception) {
-                out.delete()
-                throw e
+                if (ordered.size > 1) {
+                    // Fallback to primary compatible track rather than losing all audio on OEM muxers that reject multi-audio / E-AC3 secondary tracks
+                    Log.w(TAG, "Multi-audio mux failed (${e.message}), retrying with primary audio track")
+                    out.delete()
+                    muxToMp4(videoFile, listOf(ordered.first()), out)
+                } else {
+                    out.delete()
+                    throw e
+                }
             }
             return out
         } catch (e: Exception) {
@@ -460,39 +498,47 @@ object DownloadExporter {
         }
     }
 
-    private class MuxTrack(val ex: MediaExtractor, val dst: Int)
+    private class MuxTrack(val ex: MediaExtractor, val dst: Int, var lastPtsUs: Long = -1L)
 
-    private fun muxToMp4(video: File, audioFiles: List<File>, dest: File) {
+    private fun muxToMp4(video: File, audioSources: List<AudioSrc>, dest: File) {
         val muxer = MediaMuxer(dest.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val extractors = mutableListOf<MediaExtractor>()
         var started = false
         try {
             val tracks = mutableListOf<MuxTrack>()
 
-            fun addFirst(f: File, prefix: String, required: Boolean = true) {
+            fun addFirst(f: File, prefix: String, langHint: String? = null, required: Boolean = true): Boolean {
                 val ex = MediaExtractor()
                 try {
                     ex.setDataSource(f.absolutePath)
                     for (i in 0 until ex.trackCount) {
                         val fmt = ex.getTrackFormat(i)
                         if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) {
+                            if (prefix == "audio/" && !langHint.isNullOrBlank()) {
+                                val existingLang = runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
+                                if (existingLang.isNullOrBlank() || existingLang.equals("und", ignoreCase = true)) {
+                                    fmt.setString(MediaFormat.KEY_LANGUAGE, langHint)
+                                }
+                            }
                             ex.selectTrack(i)
                             val dstIdx = muxer.addTrack(fmt)
                             extractors += ex
                             tracks += MuxTrack(ex, dstIdx)
-                            return
+                            return true
                         }
                     }
+                    ex.release()
                     if (required) error("No $prefix track in ${f.name}")
                 } catch (e: Exception) {
                     runCatching { ex.release() }
                     if (required) throw e
                     Log.w(TAG, "Skipping incompatible $prefix track from ${f.name}: ${e.message}")
                 }
+                return false
             }
 
             addFirst(video, "video/", required = true)
-            audioFiles.forEach { addFirst(it, "audio/", required = false) }
+            audioSources.forEach { addFirst(it.file, "audio/", langHint = it.language, required = false) }
             if (tracks.count { it.dst >= 0 } < 2) {
                 // If external tracks couldn't be added, try preserving embedded audio from video file
                 addFirst(video, "audio/", required = false)
@@ -510,8 +556,11 @@ object DownloadExporter {
                 buf.clear()
                 val size = t.ex.readSampleData(buf, 0)
                 if (size < 0) { live.remove(t); continue }
+                val rawPts = maxOf(t.ex.sampleTime - base, 0L)
+                val safePts = if (t.lastPtsUs >= 0L && rawPts <= t.lastPtsUs) t.lastPtsUs + 1L else rawPts
+                t.lastPtsUs = safePts
                 info.set(
-                    0, size, maxOf(t.ex.sampleTime - base, 0L),
+                    0, size, safePts,
                     if (t.ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 )
                 muxer.writeSampleData(t.dst, buf, info)

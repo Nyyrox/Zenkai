@@ -471,7 +471,7 @@ fun DetailScreen(
         val tmdbMatch = prefId?.let { pid ->
             com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                 .firstOrNull { it.first.equals(pid, ignoreCase = true) }
-                ?.let { (k, label) -> Provider(k, label, "https://zenkaii.pages.dev", "Direct", isDirectStream = true, isMultiAudio = true) }
+                ?.let { (k, label) -> Provider(k, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "Direct", isDirectStream = true, isMultiAudio = true) }
         }
         val preferred = extMatch ?: tmdbMatch ?: prefId?.let { pid -> ALL_PROVIDERS.firstOrNull { it.id == pid } }
         mutableStateOf(preferred ?: availableDirectServers.firstOrNull() ?: SUB_PROVIDERS.first())
@@ -566,7 +566,7 @@ fun DetailScreen(
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Watch ${anime.displayTitle} on ZENKAI: https://zenkai-auth-worker.ammhfoo.workers.dev/s/anime/${anime.id}"
+                "Watch ${anime.displayTitle} on ZENKAI: ${com.nyyrox.aniverse.BuildConfig.SITE_URL.trimEnd('/')}/s/anime/${anime.id}"
             )
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share Anime"))
@@ -1605,7 +1605,7 @@ fun DetailScreen(
                                             type = "text/plain"
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "Watch ${anime.displayTitle} Ep $epNum on ZENKAI: https://zenkai-auth-worker.ammhfoo.workers.dev/s/anime/${anime.id}?ep=$epNum"
+                                                "Watch ${anime.displayTitle} Ep $epNum on ZENKAI: ${com.nyyrox.aniverse.BuildConfig.SITE_URL.trimEnd('/')}/s/anime/${anime.id}?ep=$epNum"
                                             )
                                         }
                                         context.startActivity(Intent.createChooser(shareIntent, "Share Episode"))
@@ -2114,7 +2114,7 @@ fun DetailScreen(
             else Provider(
                 id = k,
                 name = label,
-                pattern = "https://zenkaii.pages.dev",
+                pattern = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" },
                 serverBadge = "Direct",
                 isDirectStream = true,
                 isMultiAudio = true

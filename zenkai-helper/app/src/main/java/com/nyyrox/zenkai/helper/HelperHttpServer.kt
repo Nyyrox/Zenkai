@@ -852,7 +852,7 @@ object HelperHttpServer {
 
     private fun buildDashboardHtml(requestOrigin: String = "http://127.0.0.1:$serverPort"): String {
         val lanUrl = lanBaseUrl()
-        val openMoviesUrl = if (lanUrl != null) "https://zenkai.cfd/movies?helper=${URLEncoder.encode(lanUrl, "UTF-8")}" else "https://zenkai.cfd/movies"
+        val openMoviesUrl = if (lanUrl != null) "https://example.com/movies?helper=${URLEncoder.encode(lanUrl, "UTF-8")}" else "https://example.com/movies"
         val safeLanUrl = lanUrl ?: "Connect this phone to Wi-Fi to get a LAN URL"
         val lanConnected = lanUrl != null
         return """<!doctype html>
@@ -916,7 +916,7 @@ object HelperHttpServer {
     <p>MovieBox auth tokens auto-refresh in the background, and HDHub4u, MoviesDrive, Bollyflix, and RogMovies streams proxy directly without Cloudflare timeouts.</p>
     <div class="cta-row">
       <a class="btn btn-primary" href="/movies">Open Zenkai Movies (Same-Wi-Fi · Instant) →</a>
-      <a class="btn btn-ghost" href="https://zenkai.cfd/movies" target="_blank" rel="noopener">Open zenkai.cfd (HTTPS)</a>
+      <a class="btn btn-ghost" href="https://example.com/movies" target="_blank" rel="noopener">Open Zenkai Web (HTTPS)</a>
       <button class="btn btn-ghost" onclick="refreshToken(this)">Refresh MovieBox Token</button>
     </div>
     <div class="lan-box">
@@ -1001,7 +1001,7 @@ setInterval(poll, 3500);
         reqOrigin: String?
     ) {
         val cleanTarget = if (rawTarget.startsWith("/")) rawTarget else "/$rawTarget"
-        val upstreamUrl = "https://zenkai.cfd$cleanTarget"
+        val upstreamUrl = "https://example.com$cleanTarget"
         val reqBuilder = Request.Builder().url(upstreamUrl)
         reqBuilder.header("User-Agent", HelperHttp.CHROME_UA)
         reqHeaders["accept"]?.let { reqBuilder.header("Accept", it) }

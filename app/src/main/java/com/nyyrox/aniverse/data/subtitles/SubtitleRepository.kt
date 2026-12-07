@@ -29,8 +29,8 @@ data class SubtitleTrack(
 )
 
 object SubtitleRepository {
-    private const val TMDB_VERCEL_BASE = "https://zenkaii.pages.dev/api/tmdb"
-    private const val BARRIER_TOKEN = "zenkai-barrier-apk-2026-v1"
+    private val TMDB_VERCEL_BASE: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/api/tmdb" }.orEmpty()
+    private val BARRIER_TOKEN: String get() = com.nyyrox.aniverse.BuildConfig.BARRIER_TOKEN
     private const val OPENSUBTITLES_BASE = "https://opensubtitles-v3.strem.io/subtitles"
 
     fun extractSubtitlesFromPlayer(html: String, domain: String = "ravok.buzz"): List<SubtitleTrack> {
@@ -901,26 +901,28 @@ object SubtitleRepository {
             val refEncoded = URLEncoder.encode(defaultReferer, "UTF-8")
             val cfProxy = com.nyyrox.aniverse.data.config.DynamicConfigManager.getWorkerUrl(
                 "zenkai_stream_proxy",
-                "https://zenkai-stream-proxy.ammhfoo.workers.dev"
-            )
+                com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL
+            ).trimEnd('/')
+            val apiBase = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/')
 
             if (isDirectSub) {
-                // Official Zenkai Edge Subtitle Download proxy (authenticates APK via X-Zenkai-Client)
-                candidateUrls.add("https://zenkai-web.pages.dev/api/subtitles/download?url=$encoded")
-                candidateUrls.add("https://zenkai-web.pages.dev/proxy?url=$encoded&referer=$refEncoded")
-                candidateUrls.add("$cfProxy/proxy?url=$encoded&referer=$refEncoded")
+                if (apiBase.isNotBlank()) {
+                    candidateUrls.add("$apiBase/api/subtitles/download?url=$encoded")
+                    candidateUrls.add("$apiBase/proxy?url=$encoded&referer=$refEncoded")
+                }
+                if (cfProxy.isNotBlank()) candidateUrls.add("$cfProxy/proxy?url=$encoded&referer=$refEncoded")
                 candidateUrls.add(track.url)
-                candidateUrls.add("https://aniversee.vercel.app/api/proxy?url=$encoded&referer=$refEncoded")
                 candidateUrls.add(com.nyyrox.aniverse.player.StreamProxyServer.buildApiProxyUrl(track.url, defaultReferer, defaultReferer.trimEnd('/')))
             } else {
                 candidateUrls.add(track.url)
                 if (track.url.contains("subs5.strem.io")) {
                     candidateUrls.add(track.url.replace("subs5.strem.io", "subs.strem.io"))
                 }
-                candidateUrls.add("https://zenkai-web.pages.dev/api/subtitles/download?url=$encoded")
-                candidateUrls.add("https://zenkai-web.pages.dev/proxy?url=$encoded&referer=$refEncoded")
-                candidateUrls.add("$cfProxy/proxy?url=$encoded&referer=$refEncoded")
-                candidateUrls.add("https://aniversee.vercel.app/api/proxy?url=$encoded&referer=$refEncoded")
+                if (apiBase.isNotBlank()) {
+                    candidateUrls.add("$apiBase/api/subtitles/download?url=$encoded")
+                    candidateUrls.add("$apiBase/proxy?url=$encoded&referer=$refEncoded")
+                }
+                if (cfProxy.isNotBlank()) candidateUrls.add("$cfProxy/proxy?url=$encoded&referer=$refEncoded")
                 candidateUrls.add(com.nyyrox.aniverse.player.StreamProxyServer.buildApiProxyUrl(track.url, defaultReferer, defaultReferer.trimEnd('/')))
             }
         } catch (_: Exception) {
@@ -934,7 +936,7 @@ object SubtitleRepository {
                 val req = Request.Builder()
                     .url(targetUrl)
                     .addHeader("User-Agent", "Zenkai/1.6.5 (Android; Mobile)")
-                    .addHeader("X-Zenkai-Barrier", "zenkai-barrier-apk-2026-v1")
+                    .apply { if (BARRIER_TOKEN.isNotBlank()) addHeader("X-Zenkai-Barrier", BARRIER_TOKEN) }
                     .addHeader("X-Zenkai-Client", "Zenkai-Android-v1.6.5")
                     .addHeader("X-Aniverse-Client", "true")
                     .addHeader("Referer", defaultReferer)

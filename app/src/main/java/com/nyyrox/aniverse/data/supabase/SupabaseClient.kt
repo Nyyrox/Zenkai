@@ -12,8 +12,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 object SupabaseManager {
-    const val SUPABASE_URL = "https://wcvazatblggnbnrguopj.supabase.co"
-    const val ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndjdmF6YXRibGdnbmJucmd1b3BqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1MDIwNDYsImV4cCI6MjEwODA3ODA0Nn0.RaySQctuclhida6PinKXXCDSFeRwN_N7PzkbyGwugqk"
+    val SUPABASE_URL: String
+        get() = com.nyyrox.aniverse.BuildConfig.SUPABASE_URL.ifBlank { "https://placeholder.supabase.co" }
+    val ANON_KEY: String
+        get() = com.nyyrox.aniverse.BuildConfig.SUPABASE_ANON_KEY.ifBlank { "placeholder-anon-key" }
 
     @Volatile
     var appContext: Context? = null

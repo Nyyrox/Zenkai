@@ -13,8 +13,8 @@ import java.util.concurrent.TimeUnit
 
 object MovieRepository {
 
-    private const val STREAM_WORKER_BASE = "https://zenkaii.pages.dev"
-    private const val BARRIER_TOKEN = "zenkai-barrier-apk-2026-v1"
+    private val STREAM_WORKER_BASE: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/')
+    private val BARRIER_TOKEN: String get() = com.nyyrox.aniverse.BuildConfig.BARRIER_TOKEN
 
     val MOVIE_GENRES = listOf(
         MovieGenre(28, "Action"),
@@ -947,7 +947,7 @@ object MovieRepository {
         // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
         if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("moviebox")) {
             try {
-                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
                     MovieBoxResolver.resolveStream(
                         tmdbId = id,
                         type = type,
@@ -967,7 +967,17 @@ object MovieRepository {
             }
         }
 
-        // 2. Fallback to stream proxy worker if needed
+        // 2. Fallback to stream proxy worker if configured
+        if (STREAM_WORKER_BASE.isBlank()) {
+            return@withContext MovieStreamResult(
+                success = false,
+                server = "Auto",
+                title = title ?: "Unknown",
+                streamUrl = "",
+                quality = "Auto",
+                error = "No stream worker configured"
+            )
+        }
         val qb = StringBuilder("id=$id&type=$type&s=$season&e=$episode")
         if (!title.isNullOrBlank()) qb.append("&title=").append(URLEncoder.encode(title, "UTF-8"))
         if (!year.isNullOrBlank()) qb.append("&year=").append(URLEncoder.encode(year, "UTF-8"))
@@ -981,7 +991,7 @@ object MovieRepository {
                 .url(url)
                 .addHeader("Accept", "application/json")
                 .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Zenkai/1.0.5")
-                .addHeader("X-Zenkai-Barrier", BARRIER_TOKEN)
+                .apply { if (BARRIER_TOKEN.isNotBlank()) addHeader("X-Zenkai-Barrier", BARRIER_TOKEN) }
                 .build()
 
             val quickClient = httpClient.newBuilder()
@@ -1140,10 +1150,9 @@ object MovieRepository {
         val clean = query.trim()
         if (clean.length < 2) return@withContext emptyList()
         val norm = serverId.trim().lowercase()
-        val cs3Ext = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
-            ?.takeIf { it.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN }
-        if (cs3Ext != null) {
-            val cs3Hits = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.searchMatches(cs3Ext, clean, type)
+        val extMatch = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
+        if (extMatch?.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN) {
+            val cs3Hits = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.searchMatches(extMatch, clean, type)
             if (cs3Hits.isNotEmpty()) {
                 return@withContext cs3Hits.map { m ->
                     MovieManualCandidate(
@@ -1158,6 +1167,9 @@ object MovieRepository {
                 }
             }
             return@withContext emptyList()
+        }
+        if (extMatch?.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON) {
+            return@withContext ExtensionBrowseRepository.searchStrictExtensionMatches(norm, clean, type)
         }
         if (norm == "moviebox") {
             return@withContext MovieBoxResolver.searchManualCandidates(clean, type)
@@ -1218,6 +1230,29 @@ object MovieRepository {
                 season = season,
                 episode = episode,
                 onPartialResult = onPartialResult
+            )
+        }
+        if (ext != null && ext.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON && candidate.url.isNotBlank()) {
+            return@withContext StremioAddonAdapter.resolveStreams(
+                addon = ext,
+                tmdbId = candidate.tmdbId ?: fallbackTmdbId,
+                type = when (val rt = candidate.type.ifBlank { fallbackType }.lowercase()) {
+                    "series", "anime" -> "tv"
+                    else -> rt
+                },
+                season = season,
+                episode = episode,
+                title = candidate.title,
+                imdbId = candidate.imdbId ?: fallbackImdbId,
+                onPartialResult = onPartialResult,
+                preferredVideoId = candidate.url
+            ) ?: MovieStreamResult(
+                success = false,
+                server = ext.name,
+                title = candidate.title,
+                streamUrl = "",
+                quality = "Auto",
+                error = "${ext.name} found no playable links for \"${candidate.title}\"."
             )
         }
         if (norm == "moviebox" && candidate.id.isNotBlank() && candidate.tmdbId == null) {

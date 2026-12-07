@@ -62,9 +62,10 @@ object DirectStreamResolver {
     private val ANIVEXA_WORKER_BASE: String
         get() = com.nyyrox.aniverse.data.config.DynamicConfigManager.getWorkerUrl(
             "zenkai_stream_proxy",
-            "https://zenkai-stream-proxy.ammhfoo.workers.dev"
+            com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL
         )
-    private const val ANIVEXA_VERCEL_FALLBACK = "https://aniversee.vercel.app/api/anivexa"
+    private val ANIVEXA_VERCEL_FALLBACK: String
+        get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/api/anivexa" }.orEmpty()
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -502,7 +503,7 @@ object DirectStreamResolver {
                     ZenkaiBackendResolver.fetchStream(anilistId, episode, serverKey, isDub, animeTitle)
                 }
                 if (backendRes != null && backendRes.streamUrl.isNotBlank()) {
-                    val prov = Provider(backendRes.serverId, backendRes.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
+                    val prov = Provider(backendRes.serverId, backendRes.serverName, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "HD", isDirectStream = true)
                     return@withContext PriorityStreamResult(preferredServer, prov, backendRes)
                 }
             } catch (_: Exception) {}
@@ -596,7 +597,7 @@ object DirectStreamResolver {
                         ZenkaiBackendResolver.fetchStream(anilistId, episode, srvKey, isDub, animeTitle)
                     }
                     if (stream != null && stream.streamUrl.isNotBlank()) {
-                        val prov = Provider(stream.serverId, stream.serverName, "https://zenkaii.pages.dev", "HD", isDirectStream = true)
+                        val prov = Provider(stream.serverId, stream.serverName, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "HD", isDirectStream = true)
                         return@withContext PriorityStreamResult(st, prov, stream)
                     }
                 }

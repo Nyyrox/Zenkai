@@ -226,7 +226,7 @@ fun VoiceCallScreen(
                     }
 
                     addJavascriptInterface(bridge, "AndroidCallBridge")
-                    loadDataWithBaseURL("https://zenkai.cfd", htmlContent, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL(com.nyyrox.aniverse.BuildConfig.SITE_URL.ifBlank { "https://localhost" }, htmlContent, "text/html", "UTF-8", null)
                     webViewRef = this
                 }
             }

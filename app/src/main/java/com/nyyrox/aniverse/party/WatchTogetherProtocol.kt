@@ -58,7 +58,7 @@ object WtProtocol {
     const val TABLE_WATCH_ROOMS = "watch_rooms"
 
     /** web origin used for invite links (matches window.location.origin on the site) */
-    const val WEB_ORIGIN = "https://zenkaii.pages.dev"
+    val WEB_ORIGIN: String get() = com.nyyrox.aniverse.BuildConfig.SITE_URL
 
     /** guest-side loop guard, same as web's isExternalAction window */
     const val EXTERNAL_ACTION_GUARD_MS = 180L

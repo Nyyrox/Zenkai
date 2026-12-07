@@ -77,18 +77,20 @@ data class TmdbSeasonInfo(
 )
 
 object TmdbRepository {
-    private const val ZENKAI_WEB_PRIMARY = "https://zenkai.cfd/api/movies"
-    private const val ZENKAI_WEB_PAGES = "https://zenkaii.pages.dev/api/movies"
-    private const val TMDB_VERCEL_BASE = "https://aniversee.vercel.app/api/tmdb"
     private const val TMDB_DIRECT_API_BASE = "https://api.themoviedb.org/3"
     private const val TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 
-    private const val BARRIER_TOKEN = "zenkai-barrier-apk-2026-v1"
-    private const val CLIENT_ID = "Zenkai-Android-v1.6.5"
-    private const val APP_USER_AGENT = "Zenkai/1.6.5 (Android; Mobile)"
+    private val API_GATEWAY_BASE: String
+        get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/')
+    private val BARRIER_TOKEN: String
+        get() = com.nyyrox.aniverse.BuildConfig.BARRIER_TOKEN
+    private const val CLIENT_ID = "Zenkai-Android-v1.7.6"
+    private const val APP_USER_AGENT = "Zenkai/1.7.6 (Android; Mobile)"
 
-    private const val TMDB_BEARER_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJjN2RiNjE2OWJmZGQzZmM5ZjdkZDZjNDRlYThhZDEwMCIsIm5iZiI6MTc5NDM3NjY0MC40MDYwMDAxLCJzdWIiOiI2YWY0MDNjOWI4YTRlMzU1YjYzNGVkOTciLCJzY29wZXMiOlsicmVhZCJdLCJ2ZXJzaW9uIjoxfQ.ww3C_pAWxT63xXVM90Akq8aSEyFhmyA5VaobbE-E0y4"
-    private const val TMDB_API_KEY = "c7db6169bfdd3fc9f7dd6c44ea8ad100"
+    private val TMDB_BEARER_TOKEN: String
+        get() = com.nyyrox.aniverse.BuildConfig.TMDB_BEARER_TOKEN
+    private val TMDB_API_KEY: String
+        get() = com.nyyrox.aniverse.BuildConfig.TMDB_API_KEY
 
     private val client = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
@@ -111,56 +113,41 @@ object TmdbRepository {
         val cleanPath = if (endpointPath.startsWith("/")) endpointPath else "/$endpointPath"
         val querySuffix = if (queryParams.isBlank()) "" else "?$queryParams"
 
-        // Tier 1: Zenkai Web CF Gateway (Primary: https://zenkai.cfd/api/movies) with Barrier Auth
-        try {
-            val url = "$ZENKAI_WEB_PRIMARY$cleanPath$querySuffix"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Accept", "application/json")
-                .addHeader("X-Zenkai-Barrier", BARRIER_TOKEN)
-                .addHeader("X-Zenkai-Client", CLIENT_ID)
-                .addHeader("User-Agent", APP_USER_AGENT)
-                .build()
+        // Tier 1: Optional configured API gateway from .env (when API_BASE_URL is set)
+        if (API_GATEWAY_BASE.isNotBlank()) {
+            try {
+                val url = "$API_GATEWAY_BASE/api/movies$cleanPath$querySuffix"
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("Accept", "application/json")
+                    .apply { if (BARRIER_TOKEN.isNotBlank()) addHeader("X-Zenkai-Barrier", BARRIER_TOKEN) }
+                    .addHeader("X-Zenkai-Client", CLIENT_ID)
+                    .addHeader("User-Agent", APP_USER_AGENT)
+                    .build()
 
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body.string()
-                    if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
-                        return@withContext body
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body.string()
+                        if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
+                            return@withContext body
+                        }
                     }
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
 
-        // Tier 2: Zenkai Web CF Pages (Fallback: https://zenkaii.pages.dev/api/movies) with Barrier Auth
-        try {
-            val url = "$ZENKAI_WEB_PAGES$cleanPath$querySuffix"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Accept", "application/json")
-                .addHeader("X-Zenkai-Barrier", BARRIER_TOKEN)
-                .addHeader("X-Zenkai-Client", CLIENT_ID)
-                .addHeader("User-Agent", APP_USER_AGENT)
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body.string()
-                    if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
-                        return@withContext body
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // Tier 3: Direct TMDB API fallback (using API key & bearer token)
-        try {
+        // Tier 2: Direct TMDB API (using TMDB_API_KEY & TMDB_BEARER_TOKEN from .env)
+        if (TMDB_API_KEY.isNotBlank() || TMDB_BEARER_TOKEN.isNotBlank()) try {
             val sep = if (queryParams.isBlank()) "?" else "?$queryParams&"
-            val directUrl = "$TMDB_DIRECT_API_BASE$cleanPath${sep}api_key=$TMDB_API_KEY"
+            val directUrl = if (TMDB_API_KEY.isNotBlank()) {
+                "$TMDB_DIRECT_API_BASE$cleanPath${sep}api_key=$TMDB_API_KEY"
+            } else {
+                "$TMDB_DIRECT_API_BASE$cleanPath$querySuffix"
+            }
             val req = Request.Builder()
                 .url(directUrl)
                 .addHeader("Accept", "application/json")
-                .addHeader("Authorization", "Bearer $TMDB_BEARER_TOKEN")
+                .apply { if (TMDB_BEARER_TOKEN.isNotBlank()) addHeader("Authorization", "Bearer $TMDB_BEARER_TOKEN") }
                 .addHeader("User-Agent", APP_USER_AGENT)
                 .build()
 

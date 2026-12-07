@@ -141,7 +141,7 @@ fun handleNotificationUrl(
     }
 
     // 4. Web universal deep links
-    if (trimmed.contains("aniverse-kt.vercel.app") || trimmed.contains("aniverse.app")) {
+    if (trimmed.contains(com.nyyrox.aniverse.BuildConfig.SITE_HOST) || trimmed.contains("aniverse.app")) {
         val uri = Uri.parse(trimmed)
         val path = uri.path.orEmpty()
         when {

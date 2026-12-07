@@ -521,7 +521,9 @@ data class CinePlayerQualityOption(
     val streamUrl: String? = null,
     val resolutionNum: Int? = null,
     val sizeLabel: String? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val format: String = "mp4",
+    val isDownloadOnly: Boolean = false
 )
 
 data class CaptionCustomization(
@@ -980,6 +982,11 @@ fun CinePlayerView(
     val storageManager = remember { com.nyyrox.aniverse.data.StorageManager(context) }
     var playerCustomization by remember { mutableStateOf(storageManager.getCinePlayerCustomization()) }
     val currentGestureSettings by rememberUpdatedState(playerCustomization.gestures)
+    val currentIsFullscreen by rememberUpdatedState(isFullscreen)
+    val currentOnCollapseToMiniPlayer by rememberUpdatedState(onCollapseToMiniPlayer)
+    val currentOnDragDownDelta by rememberUpdatedState(onDragDownDelta)
+    val currentOnDragDownRelease by rememberUpdatedState(onDragDownRelease)
+    val currentIsPartyGuest by rememberUpdatedState(isPartyGuest)
     val themePalette = remember(playerCustomization.themeId) { PlayerThemePalette.fromId(playerCustomization.themeId) }
 
     // Lock position normalized fractions
@@ -2032,9 +2039,16 @@ fun CinePlayerView(
             val isMovieBoxStream = streamHost.contains("hakunaymatata") || streamHost.contains("aoneroom") ||
                     streamUrl.contains("hakunaymatata") || streamUrl.contains("aoneroom") ||
                     stream.streamUrl.contains("hakunaymatata") || stream.streamUrl.contains("aoneroom")
-            val hasExplicitMbReferer = !stream.headers["Referer"].isNullOrBlank() || !headers["Referer"].isNullOrBlank()
+            val explicitReferer = headers["Referer"] ?: stream.headers["Referer"]
+            val hasWebMbReferer = !explicitReferer.isNullOrBlank() && (
+                    explicitReferer.contains("123moviesfree", ignoreCase = true) ||
+                    explicitReferer.contains("sflix", ignoreCase = true) ||
+                    explicitReferer.contains("aoneroom", ignoreCase = true) ||
+                    explicitReferer.contains("fmoviesunblocked", ignoreCase = true) ||
+                    explicitReferer.contains("movieboxonline", ignoreCase = true)
+            )
             val isWebMb = isMovieBoxStream && (
-                    hasExplicitMbReferer ||
+                    hasWebMbReferer ||
                     streamHost.contains("bcdnxw") || streamHost.contains("hakunaymatata.com/bt") ||
                     streamUrl.contains("bcdnxw") || streamUrl.contains("hakunaymatata.com/bt") ||
                     stream.streamUrl.contains("bcdnxw") || stream.streamUrl.contains("hakunaymatata.com/bt") ||
@@ -3374,12 +3388,16 @@ fun CinePlayerView(
                                     val startX = down.position.x
                                     val startY = down.position.y
                                     val rootStartY = exoSurfaceCoordinates?.localToRoot(down.position)?.y ?: down.position.y
-                                    val isRightSide = startX > size.width * 0.55f
-                                    val isLeftSide = startX < size.width * 0.45f
+                                    val doubleTapZone = PlayerGesturePlugin.classifyDoubleTapZone(startX, size.width.toFloat())
+                                    val isRightSide = doubleTapZone == PlayerDoubleTapZone.RIGHT
+                                    val isLeftSide = doubleTapZone == PlayerDoubleTapZone.LEFT
                                     var hasDragged = false
-                                    var dragMode = 0 // 0: undecided, 1: horizontal seek, 2: volume, 3: brightness, 4: drag down collapse
+                                    var dragMode = PlayerDragMode.NONE
                                     var lastDragYDown = 0f
-                                    val touchSlopPx = 14.dp.toPx()
+                                    val touchSlopPx = maxOf(viewConfiguration.touchSlop, 10.dp.toPx())
+                                    val doubleTapMaxDistancePx = 96.dp.toPx()
+                                    val seekSpanWidthPx = kotlin.math.min(size.width.toFloat(), 640.dp.toPx()).coerceAtLeast(1f)
+                                    val verticalGestureSpanPx = (size.height * 0.6f).coerceIn(140.dp.toPx(), 280.dp.toPx())
                                     val initialSeekPosMs = currentPositionMs
 
                                     val startVol = PlayerGesturePlugin.getVolumeFraction(context)
@@ -3416,7 +3434,7 @@ fun CinePlayerView(
                                                 isSwipeSeeking = false
                                                 swipeSeekDeltaMs = 0L
                                             }
-                                            dragMode = 5
+                                            dragMode = PlayerDragMode.PINCH_OR_MULTI
                                             hasDragged = true
 
                                             val p1 = pressedPointers[0].position
@@ -3458,134 +3476,144 @@ fun CinePlayerView(
                                         if (!change.pressed) {
                                             break
                                         }
+                                        if (!hasDragged && change.isConsumed) {
+                                            hold2xJob.cancel()
+                                            if (isHolding2x) {
+                                                try {
+                                                    exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
+                                                } catch (_: Exception) {}
+                                                isHolding2x = false
+                                            }
+                                            return@awaitEachGesture
+                                        }
                                         val deltaX = change.position.x - startX
                                         val deltaY = startY - change.position.y
                                         val deltaYDown = change.position.y - startY
                                         lastDragYDown = deltaYDown
 
-                                        if (!isFullscreen && onCollapseToMiniPlayer != null && dragMode == 0 && !hasDragged && deltaYDown > touchSlopPx && deltaYDown > kotlin.math.abs(deltaX) * 1.3f) {
-                                            dragMode = 4
-                                            hasDragged = true
-                                            showControls = false
-                                            hold2xJob.cancel()
-                                            if (isHolding2x) {
-                                                try {
-                                                    exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
-                                                } catch (_: Exception) {}
-                                                isHolding2x = false
-                                            }
-                                        }
-
-                                        if (dragMode == 4) {
-                                            try { change.consume() } catch (_: Exception) {}
-                                            val currentRootY = exoSurfaceCoordinates?.localToRoot(change.position)?.y ?: change.position.y
-                                            val currentDragY = (currentRootY - rootStartY).coerceAtLeast(0f)
-                                            lastDragYDown = currentDragY
-                                            onDragDownDelta?.invoke(currentDragY)
-                                        } else {
-                                            if (!hasDragged && (kotlin.math.abs(deltaX) > touchSlopPx || kotlin.math.abs(deltaY) > touchSlopPx)) {
-                                            hasDragged = true
-                                            hold2xJob.cancel()
-                                            if (isHolding2x) {
-                                                try {
-                                                    exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
-                                                } catch (_: Exception) {}
-                                                isHolding2x = false
-                                            }
-                                            val isVolZone = startX > size.width * 0.60f
-                                            val isBrightZone = startX < size.width * 0.40f
+                                        if (!hasDragged && dragMode == PlayerDragMode.NONE) {
                                             val g = currentGestureSettings
-                                            val isMaster = g.masterEnabled
-                                            dragMode = when {
-                                                isVolZone -> if (isMaster && g.volumeEnabled) 2 else 0
-                                                isBrightZone -> if (isMaster && g.brightnessEnabled) 3 else 0
-                                                else -> {
-                                                    // Center zone: only dominant horizontal swipe triggers seek
-                                                    if (kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY) * 1.3f) {
-                                                        if (isMaster && g.swipeSeekEnabled) 1 else 0
-                                                    } else if (startX > size.width / 2f) {
-                                                        if (isMaster && g.volumeEnabled) 2 else 0
-                                                    } else {
-                                                        if (isMaster && g.brightnessEnabled) 3 else 0
-                                                    }
+                                            val decision = PlayerGesturePlugin.decideDragGesture(
+                                                startX = startX,
+                                                deltaX = deltaX,
+                                                deltaYUp = deltaY,
+                                                containerWidthPx = size.width.toFloat(),
+                                                touchSlopPx = touchSlopPx,
+                                                isFullscreen = currentIsFullscreen,
+                                                canCollapseToMiniPlayer = currentOnCollapseToMiniPlayer != null,
+                                                masterEnabled = g.masterEnabled,
+                                                volumeEnabled = g.volumeEnabled,
+                                                brightnessEnabled = g.brightnessEnabled,
+                                                swipeSeekEnabled = g.swipeSeekEnabled
+                                            )
+                                            if (decision.locked) {
+                                                hasDragged = true
+                                                dragMode = decision.mode
+                                                hold2xJob.cancel()
+                                                if (isHolding2x) {
+                                                    try {
+                                                        exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
+                                                    } catch (_: Exception) {}
+                                                    isHolding2x = false
                                                 }
-                                            }
-                                            if (dragMode == 2) {
-                                                isInteractingVolume = true
-                                                isSwipeSeeking = false
-                                                swipeSeekDeltaMs = 0L
-                                            } else if (dragMode == 3) {
-                                                isInteractingBrightness = true
-                                                isSwipeSeeking = false
-                                                swipeSeekDeltaMs = 0L
+                                                when (dragMode) {
+                                                    PlayerDragMode.COLLAPSE_TO_MINI -> {
+                                                        showControls = false
+                                                    }
+                                                    PlayerDragMode.VOLUME -> {
+                                                        isInteractingVolume = true
+                                                        isSwipeSeeking = false
+                                                        swipeSeekDeltaMs = 0L
+                                                    }
+                                                    PlayerDragMode.BRIGHTNESS -> {
+                                                        isInteractingBrightness = true
+                                                        isSwipeSeeking = false
+                                                        swipeSeekDeltaMs = 0L
+                                                    }
+                                                    else -> Unit
+                                                }
                                             }
                                         }
 
                                         if (hasDragged) {
-                                            try { change.consume() } catch (_: Exception) {}
-                                            when (dragMode) {
-                                                1 -> {
-                                                    // Horizontal Seek
-                                                    if (isPartyGuest) {
-                                                        isSwipeSeeking = false
-                                                    } else {
-                                                        val dur = durationMs.coerceAtLeast(0L)
-                                                        val maxSwipeMs = if (dur > 0L) minOf(180_000L, dur / 3L).coerceAtLeast(60_000L) else 90_000L
-                                                        val frac = (deltaX / size.width.toFloat()).coerceIn(-1f, 1f)
-                                                        val deltaMs = (frac * maxSwipeMs).toLong()
-                                                        val targetMs = if (dur > 0L) {
-                                                            (initialSeekPosMs + deltaMs).coerceIn(0L, dur)
+                                            if (dragMode == PlayerDragMode.COLLAPSE_TO_MINI &&
+                                                !currentIsFullscreen &&
+                                                currentOnCollapseToMiniPlayer != null
+                                            ) {
+                                                try { change.consume() } catch (_: Exception) {}
+                                                val currentRootY = exoSurfaceCoordinates?.localToRoot(change.position)?.y ?: change.position.y
+                                                val currentDragY = (currentRootY - rootStartY).coerceAtLeast(0f)
+                                                lastDragYDown = currentDragY
+                                                currentOnDragDownDelta?.invoke(currentDragY)
+                                            } else if (dragMode != PlayerDragMode.NONE) {
+                                                try { change.consume() } catch (_: Exception) {}
+                                                when (dragMode) {
+                                                    PlayerDragMode.HORIZONTAL_SEEK -> {
+                                                        // Horizontal Seek (works across entire player width)
+                                                        if (currentIsPartyGuest) {
+                                                            isSwipeSeeking = false
                                                         } else {
-                                                            (initialSeekPosMs + deltaMs).coerceAtLeast(0L)
+                                                            val dur = durationMs.coerceAtLeast(0L)
+                                                            val maxSwipeMs = if (dur > 0L) minOf(180_000L, dur / 3L).coerceAtLeast(60_000L) else 90_000L
+                                                            val frac = (deltaX / seekSpanWidthPx).coerceIn(-1.5f, 1.5f)
+                                                            val deltaMs = (frac * maxSwipeMs).toLong()
+                                                            val targetMs = if (dur > 0L) {
+                                                                (initialSeekPosMs + deltaMs).coerceIn(0L, dur)
+                                                            } else {
+                                                                (initialSeekPosMs + deltaMs).coerceAtLeast(0L)
+                                                            }
+                                                            swipeSeekDeltaMs = deltaMs
+                                                            swipeSeekTargetMs = targetMs
+                                                            isSwipeSeeking = true
                                                         }
-                                                        swipeSeekDeltaMs = deltaMs
-                                                        swipeSeekTargetMs = targetMs
-                                                        isSwipeSeeking = true
                                                     }
-                                                }
-                                                2 -> {
-                                                    // Right side drag: adjusts Volume (Volume HUD appears on Left)
-                                                    isSwipeSeeking = false
-                                                    isInteractingVolume = true
-                                                    val dragFraction = deltaY / (size.height * 0.6f)
-                                                    val prevVol = currentVolumeFraction
-                                                    val newVol = (startVol + dragFraction).coerceIn(0f, 1f)
-                                                    if ((prevVol < 1f && newVol >= 1f) || (prevVol > 0f && newVol <= 0f)) {
-                                                        com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                                                    PlayerDragMode.VOLUME -> {
+                                                        // Right side drag: adjusts Volume
+                                                        isSwipeSeeking = false
+                                                        isInteractingVolume = true
+                                                        val dragFraction = deltaY / verticalGestureSpanPx
+                                                        val prevVol = currentVolumeFraction
+                                                        val newVol = (startVol + dragFraction).coerceIn(0f, 1f)
+                                                        if ((prevVol < 1f && newVol >= 1f) || (prevVol > 0f && newVol <= 0f)) {
+                                                            com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                                                        }
+                                                        PlayerGesturePlugin.setVolumeFraction(context, newVol)
+                                                        currentVolumeFraction = newVol
+                                                        showVolumeHud = true
+                                                        showBrightnessHud = false
+                                                        hudResetTrigger++
                                                     }
-                                                    PlayerGesturePlugin.setVolumeFraction(context, newVol)
-                                                    currentVolumeFraction = newVol
-                                                    showVolumeHud = true
-                                                    showBrightnessHud = false
-                                                    hudResetTrigger++
-                                                }
-                                                3 -> {
-                                                    // Left side drag: adjusts Brightness (Brightness HUD appears on Right)
-                                                    isSwipeSeeking = false
-                                                    isInteractingBrightness = true
-                                                    val dragFraction = deltaY / (size.height * 0.6f)
-                                                    val newBright = (startBright + dragFraction).coerceIn(0.01f, 1f)
-                                                    PlayerGesturePlugin.setBrightnessFraction(activity, newBright)
-                                                    currentBrightnessFraction = newBright
-                                                    showBrightnessHud = true
-                                                    showVolumeHud = false
-                                                    hudResetTrigger++
+                                                    PlayerDragMode.BRIGHTNESS -> {
+                                                        // Left side drag: adjusts Brightness
+                                                        isSwipeSeeking = false
+                                                        isInteractingBrightness = true
+                                                        val dragFraction = deltaY / verticalGestureSpanPx
+                                                        val newBright = (startBright + dragFraction).coerceIn(0.01f, 1f)
+                                                        PlayerGesturePlugin.setBrightnessFraction(activity, newBright)
+                                                        currentBrightnessFraction = newBright
+                                                        showBrightnessHud = true
+                                                        showVolumeHud = false
+                                                        hudResetTrigger++
+                                                    }
+                                                    else -> Unit
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                    if (dragMode == 5 || pinchTriggered) {
+                                    if (dragMode == PlayerDragMode.PINCH_OR_MULTI || pinchTriggered) {
                                         return@awaitEachGesture
                                     }
 
-                                    if (dragMode == 4) {
-                                        val finalDragY = lastDragYDown.coerceAtLeast(0f)
-                                        if (onDragDownRelease != null) {
-                                            onDragDownRelease.invoke(finalDragY)
-                                        } else if (finalDragY > 70.dp.toPx()) {
-                                            onCollapseToMiniPlayer?.invoke()
+                                    if (dragMode == PlayerDragMode.COLLAPSE_TO_MINI) {
+                                        if (!currentIsFullscreen && currentOnCollapseToMiniPlayer != null) {
+                                            val finalDragY = lastDragYDown.coerceAtLeast(0f)
+                                            val releaseHandler = currentOnDragDownRelease
+                                            if (releaseHandler != null) {
+                                                releaseHandler.invoke(finalDragY)
+                                            } else if (finalDragY > 70.dp.toPx()) {
+                                                currentOnCollapseToMiniPlayer?.invoke()
+                                            }
                                         }
                                         return@awaitEachGesture
                                     }
@@ -3601,7 +3629,7 @@ fun CinePlayerView(
                                         return@awaitEachGesture
                                     }
 
-                                    if (dragMode == 1 && isSwipeSeeking) {
+                                    if (dragMode == PlayerDragMode.HORIZONTAL_SEEK && isSwipeSeeking) {
                                         try {
                                             val p = exoPlayer
                                             if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
@@ -3625,14 +3653,14 @@ fun CinePlayerView(
 
                                     if (!hasDragged) {
                                         val now = System.currentTimeMillis()
-                                        val isConsecutive = (now - lastTapTime < 340L) && (kotlin.math.abs(startX - lastTapX) < 140f)
+                                        val isConsecutive = (now - lastTapTime < 340L) && (kotlin.math.abs(startX - lastTapX) < doubleTapMaxDistancePx)
 
                                         if (isConsecutive) {
                                             val g = currentGestureSettings
                                             val doubleTapSeekAllowed = g.masterEnabled && g.doubleTapSeekEnabled
 
                                             if ((isRightSide || isLeftSide) && doubleTapSeekAllowed) {
-                                                if (isPartyGuest) {
+                                                if (currentIsPartyGuest) {
                                                     android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
                                                     return@awaitEachGesture
                                                 }
@@ -7172,7 +7200,11 @@ private fun PlayerSettingsModal(
                             }
                             externalQualityTracks.forEach { track ->
                                 val isSelected = !isAutoQuality && track.isSelected
-                                val displayTitle = track.label.replace(Regex("""\s*\([^)]*(?:MB|GB|TB)[^)]*\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+                                val displayTitle = track.label
+                                    .replace(Regex("""\s*\([^)]*(?:MB|GB|TB)[^)]*\)\s*$""", RegexOption.IGNORE_CASE), "")
+                                    .replace(Regex("""\s*·\s*(?:MP4|MKV|HLS|WEBM)\b""", RegexOption.IGNORE_CASE), "")
+                                    .trim()
+                                val fmtBadge = track.format.trim().uppercase().takeIf { it.isNotBlank() } ?: "MP4"
                                 val storageBadge = track.sizeLabel
                                     ?: track.sizeBytes?.let { com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor.formatBytes(it) }
                                     ?: Regex("""\(([^)]*(?:MB|GB|TB))\)""", RegexOption.IGNORE_CASE).find(track.label)?.groupValues?.get(1)
@@ -7201,6 +7233,19 @@ private fun PlayerSettingsModal(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0x18FFFFFF))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = fmtBadge,
+                                                color = if (isSelected) OttPrimary else Color(0xFF94A3B8),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                         if (!storageBadge.isNullOrBlank()) {
                                             Box(
                                                 modifier = Modifier

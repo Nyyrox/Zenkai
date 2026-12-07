@@ -327,7 +327,7 @@ fun WatchPartyVoiceBridge(party: WatchPartyController?) {
                     }
                     addJavascriptInterface(bridge.JsInterface(), "AndroidWtRtc")
                     bridge.attachWebView(this)
-                    loadDataWithBaseURL("https://zenkaii.pages.dev/", htmlContent, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL(com.nyyrox.aniverse.BuildConfig.SITE_URL.ifBlank { "https://localhost/" }, htmlContent, "text/html", "UTF-8", null)
                 }
             }
         )

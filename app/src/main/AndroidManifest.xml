@@ -89,24 +89,18 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/auth/anilist" />
+                <data android:scheme="https" android:host="${zenkaiSiteHost}" android:pathPrefix="/auth/anilist" />
                 <data android:scheme="zenkai" android:host="auth" android:pathPrefix="/anilist" />
             </intent-filter>
 
-            <!-- Watch Together & Web Links: https://zenkai.cfd, https://zenkaii.pages.dev, https://zenkai.pages.dev, zenkai://watch -->
+            <!-- Watch Together & Custom Scheme Deep Links -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/watch" />
-                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/watch" />
-                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/watch" />
-                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/party" />
-                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/party" />
-                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/party" />
-                <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/movies" />
-                <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/movies" />
-                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/movies" />
+                <data android:scheme="https" android:host="${zenkaiSiteHost}" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="${zenkaiSiteHost}" android:pathPrefix="/party" />
+                <data android:scheme="https" android:host="${zenkaiSiteHost}" android:pathPrefix="/movies" />
                 <data android:scheme="zenkai" android:host="watch" />
                 <data android:scheme="aniverse" android:host="watch" />
                 <data android:scheme="zenkai" android:host="party" />
@@ -115,24 +109,14 @@
                 <data android:scheme="aniverse" android:host="movies" />
             </intent-filter>
 
-            <!-- Universal App Opener Links: https://aniverse-kt.vercel.app, https://aniverse.app -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="aniverse-kt.vercel.app" />
-                <data android:scheme="https" android:host="aniverse.app" />
-                <data android:scheme="https" android:host="aniversee.vercel.app" />
-            </intent-filter>
-
-            <!-- Share Deep-Link: App Links https://zenkai-auth-worker.ammhfoo.workers.dev/s/ -->
-            <intent-filter android:autoVerify="true">
+            <!-- Share Deep-Link: https://${zenkaiSiteHost}/s/ -->
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="zenkai-auth-worker.ammhfoo.workers.dev"
+                    android:host="${zenkaiSiteHost}"
                     android:pathPrefix="/s/" />
             </intent-filter>
 

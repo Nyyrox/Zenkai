@@ -27,14 +27,12 @@ data class BannerItem(
 )
 
 object AvatarBannerRepository {
-    private val REMOTE_AVATAR_URLS = listOf(
-        "https://zenkai-stream-proxy.ammhfoo.workers.dev/avatars.json",
-        "https://raw.githubusercontent.com/Nyyrox/zenkai-stream-proxy/main/avatars.json",
+    private val REMOTE_AVATAR_URLS = listOfNotNull(
+        com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/avatars.json" },
         "https://raw.githubusercontent.com/Nyyrox/avatar-banner-/main/avatars.json"
     )
-    private val REMOTE_BANNER_URLS = listOf(
-        "https://zenkai-stream-proxy.ammhfoo.workers.dev/banners.json",
-        "https://raw.githubusercontent.com/Nyyrox/zenkai-stream-proxy/main/banners.json",
+    private val REMOTE_BANNER_URLS = listOfNotNull(
+        com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/banners.json" },
         "https://raw.githubusercontent.com/Nyyrox/avatar-banner-/main/banners.json"
     )
 

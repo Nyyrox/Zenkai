@@ -602,14 +602,16 @@ object ZenkaiPluginManager {
         )
     )
 
-    private val defaultRepos = listOf(
-        PluginRepoSource(
-            id = "zenkai_urls",
-            name = "Zenkai Config Gateway Mirrors",
-            url = "https://zenkai-stream-proxy.ammhfoo.workers.dev/api/config/urls.json",
-            kind = "csx_urls",
-            isBuiltin = true
-        ),
+    private val defaultRepos = listOfNotNull(
+        com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { base ->
+            PluginRepoSource(
+                id = "zenkai_urls",
+                name = "Zenkai Config Gateway Mirrors",
+                url = "$base/api/config/urls.json",
+                kind = "csx_urls",
+                isBuiltin = true
+            )
+        },
         PluginRepoSource(
             id = "csx_urls",
             name = "CSX Live Domain Mirrors (jsDelivr)",

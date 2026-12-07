@@ -98,7 +98,7 @@ object MinimalHomeRepository {
     }
 
     private suspend fun fetchMoviesHome(): HomeScreenState {
-        // Fetch TMDB trending movies via zenkai.cfd proxy
+        // Fetch TMDB trending movies via configured API / TMDB
         val trendingRaw = TmdbRepository.executeTmdbGet("trending/movie/week")
         val popularRaw = TmdbRepository.executeTmdbGet("movie/popular")
         val topRatedRaw = TmdbRepository.executeTmdbGet("movie/top_rated")
@@ -129,7 +129,7 @@ object MinimalHomeRepository {
     }
 
     private suspend fun fetchSeriesHome(): HomeScreenState {
-        // Fetch TMDB trending TV / Series via zenkai.cfd proxy
+        // Fetch TMDB trending TV / Series via configured API / TMDB
         val trendingRaw = TmdbRepository.executeTmdbGet("trending/tv/week")
         val popularRaw = TmdbRepository.executeTmdbGet("tv/popular")
         val topRatedRaw = TmdbRepository.executeTmdbGet("tv/top_rated")

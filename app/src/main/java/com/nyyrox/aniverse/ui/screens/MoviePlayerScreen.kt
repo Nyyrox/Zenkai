@@ -276,6 +276,7 @@ fun MoviePlayerScreen(
     var details by remember(id, type, extensionRequestToken) { mutableStateOf<MovieDetails?>(null) }
     var episodes by remember(id, type, extensionRequestToken) { mutableStateOf<List<MovieEpisode>>(emptyList()) }
     var streamResult by remember(id, type, extensionRequestToken) { mutableStateOf<MovieStreamResult?>(null) }
+    var downloadableFallbackResult by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) { mutableStateOf<MovieStreamResult?>(null) }
     var isLoadingDetails by remember(id, type, extensionRequestToken) { mutableStateOf(true) }
     var isLoadingStream by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
@@ -376,6 +377,15 @@ fun MoviePlayerScreen(
     var isSearchingManual by remember { mutableStateOf(false) }
     var manualCandidates by remember { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieManualCandidate>>(emptyList()) }
     var manualSearchError by remember { mutableStateOf<String?>(null) }
+    var pinnedManualCandidate by remember(id, type, extensionRequestToken, selectedServerId) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieManualCandidate?>(null)
+    }
+    var pinnedExtensionReq by remember(id, type, extensionRequestToken) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.ExtensionLaunchRequest?>(null)
+    }
+    var pinnedExtDetailState by remember(id, type, extensionRequestToken) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.ExtensionDetailState?>(null)
+    }
 
     var activeInternalAudioTrack by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
         mutableStateOf<com.nyyrox.aniverse.party.AudioTrackRef?>(null)
@@ -477,9 +487,9 @@ fun MoviePlayerScreen(
         isLoadingDetails = false
     }
 
-    LaunchedEffect(id, type, currentSeason, extDetailState, selectedDub) {
+    LaunchedEffect(id, type, currentSeason, extDetailState, pinnedExtDetailState, selectedDub) {
         if (isTv) {
-            val extState = extDetailState
+            val extState = pinnedExtDetailState ?: extDetailState
             if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
                 val dubKey = selectedDub?.takeIf { it in extState.episodesByDubAndSeason }
                     ?: extState.episodesByDubAndSeason.keys.first()
@@ -581,18 +591,18 @@ fun MoviePlayerScreen(
                     }
                 }
                 val res = if (isExtensionLocked && extReq != null) {
-                    val overrideReq = extReq.copy(
-                        item = extReq.item.copy(
-                            url = candidate.url.ifBlank { candidate.id },
-                            title = candidate.title,
-                            type = candidate.type.ifBlank { type },
-                            posterUrl = candidate.posterUrl.ifBlank { extReq.item.posterUrl },
-                            year = candidate.year ?: extReq.item.year,
-                            imdbIdHint = candidate.imdbId ?: extReq.item.imdbIdHint,
-                            tmdbIdHint = candidate.tmdbId ?: extReq.item.tmdbIdHint
-                        ),
-                        episodeDataUrl = null
+                    val overrideReq = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.pinCandidateRequest(
+                        baseReq = pinnedExtensionReq ?: extReq,
+                        candidate = candidate,
+                        fallbackType = type
                     )
+                    pinnedExtensionReq = overrideReq
+                    val loadedCandDetail = runCatching {
+                        com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.loadExtensionDetails(overrideReq.token)
+                    }.getOrNull()
+                    if (reqSeq == activeRequestSeq && loadedCandDetail != null) {
+                        pinnedExtDetailState = loadedCandDetail
+                    }
                     com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.resolveExtensionPlayback(
                         req = overrideReq,
                         season = currentSeason,
@@ -603,6 +613,7 @@ fun MoviePlayerScreen(
                         onPartialResult = onPickPartial
                     )
                 } else {
+                    pinnedManualCandidate = candidate.copy(sourceServerId = candidate.sourceServerId.ifBlank { srv.id })
                     com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
                         candidate = candidate,
                         fallbackTmdbId = id,
@@ -677,8 +688,12 @@ fun MoviePlayerScreen(
                         } else {
                             downloadedEp.filePath
                         }
+                        val mimeType = if (isContent) {
+                            runCatching { context.contentResolver.getType(android.net.Uri.parse(offlinePlayPath)).orEmpty() }.getOrDefault("")
+                        } else ""
                         val fmt = when {
-                            offlinePlayPath.contains(".mkv", ignoreCase = true) -> "mkv"
+                            offlinePlayPath.contains(".mkv", ignoreCase = true) || mimeType.contains("matroska", ignoreCase = true) -> "mkv"
+                            offlinePlayPath.contains(".webm", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "webm"
                             offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
                             else -> "mp4"
                         }
@@ -717,17 +732,18 @@ fun MoviePlayerScreen(
                     }
                 }
 
-                val activeDetails = details ?: run {
-                    if (extensionRequestToken != null) {
-                        val loaded = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.loadExtensionDetails(extensionRequestToken)
+                val curExtReq = pinnedExtensionReq ?: extReq
+                val activeDetails = pinnedExtDetailState?.details ?: details ?: run {
+                    if (curExtReq != null) {
+                        val loaded = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.loadExtensionDetails(curExtReq.token)
                         extDetailState = loaded
                         loaded?.details
                     } else if (id > 0) {
                         MovieRepository.getDetails(id, type)
                     } else null
                 }?.also { details = it }
-                val targetTitle = activeDetails?.title?.takeIf { it.isNotBlank() } ?: extReq?.item?.title ?: "selected title"
-                streamStatusText = if (extReq != null) {
+                val targetTitle = activeDetails?.title?.takeIf { it.isNotBlank() } ?: curExtReq?.item?.title ?: "selected title"
+                streamStatusText = if (curExtReq != null) {
                     "Extracting ${srv.label} streams..."
                 } else {
                     "Searching ${srv.label} for \"$targetTitle\"..."
@@ -751,31 +767,50 @@ fun MoviePlayerScreen(
                         streamError = null
                     }
                 }
-                val rawRes = if (extReq != null && (isExtensionLocked || srv.id.equals(extReq.item.serverId, ignoreCase = true))) {
-                    com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.resolveExtensionPlayback(
-                        req = extReq,
-                        season = currentSeason,
-                        episode = currentEpisode,
-                        dubId = selectedDub,
-                        fallbackTmdbId = activeDetails?.id?.takeIf { it > 0 } ?: id,
-                        fallbackImdbId = activeDetails?.imdbId,
-                        onPartialResult = onPartial
-                    )
-                } else {
-                    MovieRepository.fetchMovieStream(
-                        id = activeDetails?.id?.takeIf { it > 0 } ?: id,
-                        type = if (isTv) "tv" else "movie",
-                        season = currentSeason,
-                        episode = currentEpisode,
-                        title = activeDetails?.title ?: extReq?.item?.title,
-                        year = activeDetails?.year ?: extReq?.item?.year?.toString(),
-                        dubId = selectedDub,
-                        imdbId = activeDetails?.imdbId ?: extReq?.item?.imdbIdHint,
-                        serverId = srv.id,
-                        onPartialResult = onPartial
-                    )
+                val matchingPinnedCandidate = pinnedManualCandidate?.takeIf {
+                    it.sourceServerId.equals(srv.id, ignoreCase = true)
                 }
-                val extDubChoices = extDetailState?.dubStatuses.orEmpty()
+                val rawRes = when {
+                    curExtReq != null && (isExtensionLocked || srv.id.equals(curExtReq.item.serverId, ignoreCase = true)) -> {
+                        com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.resolveExtensionPlayback(
+                            req = curExtReq,
+                            season = currentSeason,
+                            episode = currentEpisode,
+                            dubId = selectedDub,
+                            fallbackTmdbId = activeDetails?.id?.takeIf { it > 0 } ?: id,
+                            fallbackImdbId = activeDetails?.imdbId,
+                            onPartialResult = onPartial
+                        )
+                    }
+                    matchingPinnedCandidate != null -> {
+                        com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                            candidate = matchingPinnedCandidate,
+                            fallbackTmdbId = activeDetails?.id?.takeIf { it > 0 } ?: id,
+                            fallbackType = if (isTv) "tv" else "movie",
+                            season = currentSeason,
+                            episode = currentEpisode,
+                            dubId = selectedDub,
+                            fallbackImdbId = activeDetails?.imdbId,
+                            serverId = srv.id,
+                            onPartialResult = onPartial
+                        )
+                    }
+                    else -> {
+                        MovieRepository.fetchMovieStream(
+                            id = activeDetails?.id?.takeIf { it > 0 } ?: id,
+                            type = if (isTv) "tv" else "movie",
+                            season = currentSeason,
+                            episode = currentEpisode,
+                            title = activeDetails?.title ?: curExtReq?.item?.title,
+                            year = activeDetails?.year ?: curExtReq?.item?.year?.toString(),
+                            dubId = selectedDub,
+                            imdbId = activeDetails?.imdbId ?: curExtReq?.item?.imdbIdHint,
+                            serverId = srv.id,
+                            onPartialResult = onPartial
+                        )
+                    }
+                }
+                val extDubChoices = (pinnedExtDetailState ?: extDetailState)?.dubStatuses.orEmpty()
                 val res = if (rawRes.dubs.isEmpty() && extDubChoices.size > 1) {
                     val activeAudio = selectedDub ?: extDubChoices.first()
                     rawRes.copy(
@@ -799,6 +834,9 @@ fun MoviePlayerScreen(
                     }
                     streamError = null
                 } else {
+                    if (res?.downloadableFiles?.isNotEmpty() == true) {
+                        downloadableFallbackResult = res
+                    }
                     streamResult = res
                     if (!srv.isDirect) {
                         // Hybrid decrypt failed cleanly -> fall back seamlessly to WebView StreamSniffer / IframePlayerView
@@ -806,8 +844,16 @@ fun MoviePlayerScreen(
                         streamError = null
                     } else {
                         val failedMsg = res?.error ?: "Could not load stream from ${srv.label}"
-                        if (!tryAutoAdvanceServer(srv, "${srv.label} unavailable")) {
-                            streamError = failedMsg
+                        val dlFallback = res?.takeIf { it.downloadableFiles.isNotEmpty() } ?: downloadableFallbackResult
+                        if (userLockedServer && res?.downloadableFiles?.isNotEmpty() == true) {
+                            streamError = res.error ?: "Not streamable directly — ${res.downloadableFiles.size} file(s) can be downloaded."
+                        } else if (!tryAutoAdvanceServer(srv, "${srv.label} unavailable")) {
+                            if (dlFallback != null && dlFallback.downloadableFiles.isNotEmpty()) {
+                                streamResult = dlFallback
+                                streamError = dlFallback.error ?: "Not streamable directly — ${dlFallback.downloadableFiles.size} file(s) can be downloaded."
+                            } else {
+                                streamError = failedMsg
+                            }
                         }
                     }
                 }
@@ -822,8 +868,14 @@ fun MoviePlayerScreen(
                     hybridSnifferFallback = true
                     streamError = null
                 } else {
+                    val dlFallback = downloadableFallbackResult
                     if (!tryAutoAdvanceServer(srv, "${srv.label} error")) {
-                        streamError = e.message ?: "Stream extraction error"
+                        if (dlFallback != null && dlFallback.downloadableFiles.isNotEmpty()) {
+                            streamResult = dlFallback
+                            streamError = dlFallback.error ?: "Not streamable directly — ${dlFallback.downloadableFiles.size} file(s) can be downloaded."
+                        } else {
+                            streamError = e.message ?: "Stream extraction error"
+                        }
                     }
                 }
                 isLoadingStream = false
@@ -1128,7 +1180,9 @@ fun MoviePlayerScreen(
                 streamUrl = s.streamUrl,
                 resolutionNum = s.resolutionNum,
                 sizeLabel = sizeText,
-                sizeBytes = s.size
+                sizeBytes = s.size,
+                format = s.format,
+                isDownloadOnly = s.isDownloadOnly
             )
         }
     }
@@ -1663,11 +1717,33 @@ fun MoviePlayerScreen(
                         } else if (streamError != null && currentStreamUrl.isBlank()) {
                             Box(Modifier.fillMaxSize().background(Color.Black)) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    val downloadableFiles = streamResult?.downloadableFiles.orEmpty()
+                                    val magnetUris = streamResult?.externalTorrentUris.orEmpty()
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.padding(20.dp)
                                     ) {
+                                        if (downloadableFiles.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .background(Color(0x2622C55E))
+                                                    .border(1.dp, Color(0x6622C55E), RoundedCornerShape(20.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Default.Download, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    text = "CAN BE DOWNLOADED",
+                                                    color = Color(0xFF4ADE80),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.8.sp
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = streamError ?: "Stream unavailable",
                                             color = Color(0xFFB4B4BC),
@@ -1678,8 +1754,29 @@ fun MoviePlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            val magnetUris = streamResult?.externalTorrentUris.orEmpty()
-                                            if (magnetUris.isNotEmpty()) {
+                                            if (downloadableFiles.isNotEmpty()) {
+                                                val dlAccent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+                                                val dlInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(dlAccent)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .background(dlAccent)
+                                                        .clickable {
+                                                            downloadTargetSeason = currentSeason
+                                                            downloadTargetEpisode = currentEpisode
+                                                            val epDot = epName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                                                            downloadTargetEpTitle = if (isTv) "S$currentSeason E$currentEpisode$epDot" else details?.title
+                                                            downloadTargetRange = null
+                                                            showDownloadOptionsSheet = true
+                                                        }
+                                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Download, null, tint = dlInk, modifier = Modifier.size(16.dp))
+                                                    Text("Download (${downloadableFiles.size})", color = dlInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            } else if (magnetUris.isNotEmpty()) {
                                                 val primaryUri = magnetUris.first()
                                                 val magnetAccent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
                                                 val magnetInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(magnetAccent)
@@ -1809,13 +1906,13 @@ fun MoviePlayerScreen(
                                     onBack = handleExit,
                                     onCollapseToMiniPlayer = if (partyController == null) handleExit else null,
                                     onDragDownDelta = if (partyController == null) { dy ->
-                                        if (!isScreenExiting) {
+                                        if (!isFullscreen && !isScreenExiting) {
                                             val next = (dy / maxDragPx).coerceIn(0f, 1f)
                                             scope.launch { dragProgress.snapTo(next) }
                                         }
                                     } else null,
                                     onDragDownRelease = if (partyController == null) { dy ->
-                                        if (!isScreenExiting) {
+                                        if (!isFullscreen && !isScreenExiting) {
                                             val releaseProg = (dy / maxDragPx).coerceIn(0f, 1f)
                                             scope.launch {
                                                 if (releaseProg > 0.35f) {
@@ -1873,11 +1970,20 @@ fun MoviePlayerScreen(
                                     onSearchMatchClick = { openManualSearchDialog() },
                                     onSearchSource = { q ->
                                         runCatching {
-                                            com.nyyrox.aniverse.data.movie.MovieRepository.searchManualCandidates(
-                                                serverId = selectedServerId,
-                                                query = q,
-                                                type = type
-                                            )
+                                            val activeExt = pinnedExtensionReq ?: extReq
+                                            if (isExtensionLocked && activeExt != null) {
+                                                com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.searchStrictExtensionMatches(
+                                                    serverId = activeExt.item.serverId,
+                                                    query = q,
+                                                    type = type
+                                                )
+                                            } else {
+                                                com.nyyrox.aniverse.data.movie.MovieRepository.searchManualCandidates(
+                                                    serverId = selectedServerId,
+                                                    query = q,
+                                                    type = type
+                                                )
+                                            }
                                         }.getOrDefault(emptyList())
                                     },
                                     onPickSearchMatch = { cand -> pickManualCandidate(cand) },
@@ -3089,9 +3195,18 @@ fun MoviePlayerScreen(
                 var value: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
             }
         }
+        val activePlayingUrlForSheet = when {
+            streamResult?.server == "Offline Download" -> null
+            selectedStreamUrl?.startsWith("http", ignoreCase = true) == true -> selectedStreamUrl
+            currentStreamUrl.startsWith("http", ignoreCase = true) -> currentStreamUrl
+            else -> null
+        }
+        val effectiveSheetExtReq = pinnedExtensionReq ?: extReq
+        val effectiveSheetExtToken = effectiveSheetExtReq?.token ?: extensionRequestToken
+        val activeSheetDetails = pinnedExtDetailState?.details ?: details
         DownloadMovieOptionsSheet(
             movieId = id,
-            title = details?.title ?: "Movie",
+            title = activeSheetDetails?.title ?: "Movie",
             type = type,
             season = downloadTargetSeason,
             episode = downloadTargetEpisode,
@@ -3099,15 +3214,23 @@ fun MoviePlayerScreen(
             episodesRange = downloadTargetRange,
             poster = fullPoster,
             backdrop = fullBackdrop,
-            overview = details?.overview,
-            year = details?.year,
-            imdbId = details?.imdbId,
+            overview = activeSheetDetails?.overview,
+            year = activeSheetDetails?.year,
+            imdbId = activeSheetDetails?.imdbId,
             initialQuality = selectedQuality,
             initialDubId = selectedDub,
             initialServerId = downloadServerId,
             onServerChange = { downloadServerId = it },
             availableDubs = streamResult?.dubs,
-            availableStreams = streamResult?.streams,
+            availableStreams = remember(streamResult) {
+                (streamResult?.streams.orEmpty() + streamResult?.downloadableFiles.orEmpty())
+                    .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                    .ifEmpty { null }
+            },
+            initialStreamUrl = activePlayingUrlForSheet,
+            initialExtensionToken = effectiveSheetExtToken,
+            initialPinnedCandidate = pinnedManualCandidate,
+            initialPinnedExtensionReq = effectiveSheetExtReq,
             onDismiss = {
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
@@ -3118,11 +3241,11 @@ fun MoviePlayerScreen(
                 downloadTargetRange = null
                 downloadManager.downloadMovie(
                     id = id,
-                    title = details?.title ?: "Movie",
+                    title = activeSheetDetails?.title ?: "Movie",
                     poster = fullPoster,
                     backdrop = fullBackdrop,
-                    overview = details?.overview,
-                    year = details?.year,
+                    overview = activeSheetDetails?.overview,
+                    year = activeSheetDetails?.year,
                     type = type,
                     season = downloadTargetSeason,
                     episode = downloadTargetEpisode,
@@ -3131,12 +3254,13 @@ fun MoviePlayerScreen(
                     dubId = dubId,
                     selectedSubtitleLanguages = selectedSubLangs,
                     serverId = downloadServerId,
-                    imdbId = details?.imdbId,
-                    exportTo = exportTo
+                    imdbId = activeSheetDetails?.imdbId,
+                    exportTo = exportTo,
+                    selectionHint = hintHolder.value
                 )
                 Toast.makeText(
                     context,
-                    "Download queued: ${downloadTargetEpTitle ?: (details?.title ?: "Movie")} ($quality)",
+                    "Download queued: ${downloadTargetEpTitle ?: (activeSheetDetails?.title ?: "Movie")} ($quality)",
                     Toast.LENGTH_SHORT
                 ).show()
             },
@@ -3146,11 +3270,11 @@ fun MoviePlayerScreen(
                 val titlesMap = episodes.associate { it.episodeNumber to it.name }
                 downloadManager.downloadMovieEpisodes(
                     id = id,
-                    title = details?.title ?: "Series",
+                    title = activeSheetDetails?.title ?: "Series",
                     poster = fullPoster,
                     backdrop = fullBackdrop,
-                    overview = details?.overview,
-                    year = details?.year,
+                    overview = activeSheetDetails?.overview,
+                    year = activeSheetDetails?.year,
                     season = batchSeason,
                     episodes = eps,
                     episodeTitles = titlesMap,
@@ -3158,8 +3282,9 @@ fun MoviePlayerScreen(
                     dubId = dubId,
                     selectedSubtitleLanguages = selectedSubLangs,
                     serverId = downloadServerId,
-                    imdbId = details?.imdbId,
-                    exportTo = exportTo
+                    imdbId = activeSheetDetails?.imdbId,
+                    exportTo = exportTo,
+                    selectionHint = hintHolder.value
                 )
                 Toast.makeText(
                     context,

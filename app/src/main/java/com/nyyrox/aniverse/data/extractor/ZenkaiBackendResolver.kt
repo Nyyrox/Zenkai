@@ -21,8 +21,8 @@ data class ServerAvailability(
 
 object ZenkaiBackendResolver {
     private const val TAG = "ZenkaiBackendResolver"
-    private const val BASE_URL = "https://zenkaii.pages.dev"
-    private const val BARRIER_TOKEN = "zenkai-barrier-apk-2026-v1"
+    private val BASE_URL: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/')
+    private val BARRIER_TOKEN: String get() = com.nyyrox.aniverse.BuildConfig.BARRIER_TOKEN
     private const val CLIENT_SIGNATURE = "Zenkai-Android-v1"
     private const val USER_AGENT = "Zenkai/1.0.0 (Android)"
 
@@ -45,6 +45,7 @@ object ZenkaiBackendResolver {
         episode: Int,
         animeTitle: String
     ): Map<String, ServerAvailability> = withContext(Dispatchers.IO) {
+        if (BASE_URL.isBlank()) return@withContext emptyMap()
         val cacheKey = "$anilistId:$episode"
         serversCache[cacheKey]?.let { return@withContext it }
 
@@ -101,6 +102,7 @@ object ZenkaiBackendResolver {
         isDub: Boolean,
         animeTitle: String
     ): DirectStreamResult? = withContext(Dispatchers.IO) {
+        if (BASE_URL.isBlank()) return@withContext null
         val audio = if (isDub) "dub" else "sub"
         val serverNorm = when {
             server.contains("flixcloud", ignoreCase = true) || server.startsWith("hd-1", ignoreCase = true) -> "flixcloud"

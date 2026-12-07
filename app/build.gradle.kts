@@ -9,6 +9,41 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val dotEnvProps = Properties().apply {
+    val envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+        FileInputStream(envFile).use { stream ->
+            stream.bufferedReader().forEachLine { rawLine ->
+                val line = rawLine.trim()
+                if (line.isNotEmpty() && !line.startsWith("#")) {
+                    val eq = line.indexOf('=')
+                    if (eq > 0) {
+                        val k = line.substring(0, eq).trim()
+                        var v = line.substring(eq + 1).trim()
+                        if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("'") && v.endsWith("'"))) {
+                            v = v.substring(1, v.length - 1)
+                        }
+                        setProperty(k, v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+val localProps = Properties().apply {
+    val lp = rootProject.file("local.properties")
+    if (lp.exists()) FileInputStream(lp).use { load(it) }
+}
+
+fun cfg(key: String, default: String = ""): String =
+    System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: dotEnvProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: default
+
+fun q(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "com.nyyrox.aniverse"
     compileSdk = 36
@@ -20,6 +55,34 @@ android {
         versionCode = 183
         versionName = "1.7.6"
         setProperty("archivesBaseName", "ZENKAI")
+
+        val siteHost = cfg("ZENKAI_SITE_HOST", "example.com")
+        manifestPlaceholders["zenkaiSiteHost"] = siteHost
+
+        buildConfigField("String", "SITE_HOST", q(siteHost))
+        buildConfigField("String", "SITE_URL", q(cfg("VITE_SITE_URL", "https://$siteHost")))
+        buildConfigField("String", "API_BASE_URL", q(cfg("ZENKAI_API_BASE")))
+        buildConfigField("String", "ANILIST_CLIENT_ID", q(cfg("VITE_ANILIST_CLIENT_ID")))
+        buildConfigField("String", "ANILIST_CLIENT_SECRET", q(cfg("ANILIST_CLIENT_SECRET")))
+        buildConfigField("String", "SUPABASE_URL", q(cfg("VITE_SUPABASE_URL")))
+        buildConfigField("String", "SUPABASE_ANON_KEY", q(cfg("VITE_SUPABASE_ANON_KEY")))
+        buildConfigField("String", "TMDB_API_KEY", q(cfg("TMDB_API_KEY")))
+        buildConfigField("String", "TMDB_BEARER_TOKEN", q(cfg("TMDB_BEARER_TOKEN")))
+        buildConfigField("String", "STREAM_PROXY_URL", q(cfg("ZENKAI_STREAM_PROXY_URL")))
+        buildConfigField("String", "MANGA_WORKER_URL", q(cfg("ZENKAI_MANGA_WORKER_URL")))
+        buildConfigField("String", "MANGA_PROXY_URL", q(cfg("ZENKAI_MANGA_PROXY_URL")))
+        buildConfigField("String", "DEKHO_WORKER_URL", q(cfg("ZENKAI_DEKHO_WORKER_URL")))
+        buildConfigField("String", "MULTI_WORKER_URL", q(cfg("ZENKAI_MULTI_WORKER_URL")))
+        buildConfigField("String", "ANIME_MAPPING_URL", q(cfg("ZENKAI_ANIME_MAPPING_URL")))
+        buildConfigField("String", "BARRIER_TOKEN", q(cfg("ZENKAI_BARRIER")))
+        buildConfigField("String", "DISCORD_APP_ID", q(cfg("DISCORD_APP_ID")))
+        buildConfigField("String", "DISCORD_PUBLIC_KEY", q(cfg("DISCORD_PUBLIC_KEY")))
+        buildConfigField("String", "DISCORD_CLIENT_ID", q(cfg("DISCORD_CLIENT_ID")))
+        buildConfigField("String", "DISCORD_CLIENT_SECRET", q(cfg("DISCORD_CLIENT_SECRET")))
+        buildConfigField("String", "DISCORD_BOT_TOKEN", q(cfg("DISCORD_BOT_TOKEN")))
+        buildConfigField("String", "DISCORD_INVITE_CODE", q(cfg("DISCORD_INVITE_CODE")))
+        buildConfigField("String", "DISCORD_GUILD_ID", q(cfg("DISCORD_GUILD_ID")))
+        buildConfigField("String", "DISCORD_CHANNEL_ID", q(cfg("DISCORD_CHANNEL_ID")))
     }
 
     signingConfigs {

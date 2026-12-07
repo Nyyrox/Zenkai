@@ -72,7 +72,10 @@ import com.nyyrox.aniverse.data.download.DownloadAudioInspector
 import com.nyyrox.aniverse.data.download.DownloadPreferences
 import com.nyyrox.aniverse.data.download.DownloadStreamInspection
 import com.nyyrox.aniverse.data.download.ExternalDownloaderMode
+import com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository
+import com.nyyrox.aniverse.data.movie.ExtensionLaunchRequest
 import com.nyyrox.aniverse.data.movie.MovieDub
+import com.nyyrox.aniverse.data.movie.MovieManualCandidate
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieSeason
 import com.nyyrox.aniverse.data.movie.MovieStream
@@ -175,6 +178,9 @@ internal fun buildMovieQualityOptions(
             else -> rawQ
         }
         val fmtTag = when {
+            s.format.equals("7z", true) || uLow.contains(".7z") -> "7Z"
+            s.format.equals("rar", true) || uLow.contains(".rar") -> "RAR"
+            s.format.equals("zip", true) || s.isDownloadOnly || uLow.contains(".zip") -> "ZIP"
             s.format.equals("mkv", true) || uLow.contains(".mkv") -> "MKV"
             s.format.equals("hls", true) || uLow.contains(".m3u8") -> "HLS"
             s.format.equals("webm", true) || uLow.contains(".webm") -> "WEBM"
@@ -209,6 +215,7 @@ internal fun buildMovieQualityOptions(
         )
     }
 
+    if (streams.all { it.isDownloadOnly }) return streamOpts
     val hasAuto = streamOpts.any { it.id.equals("Auto HD", ignoreCase = true) || it.id.equals("Auto", ignoreCase = true) }
     return if (hasAuto) streamOpts else streamOpts + MovieQualityOption(
         id = "Auto HD",
@@ -240,6 +247,10 @@ fun DownloadMovieOptionsSheet(
     onServerChange: (String) -> Unit = {},
     availableDubs: List<MovieDub>? = null,
     availableStreams: List<MovieStream>? = null,
+    initialStreamUrl: String? = null,
+    initialExtensionToken: String? = null,
+    initialPinnedCandidate: MovieManualCandidate? = null,
+    initialPinnedExtensionReq: ExtensionLaunchRequest? = null,
     onDismiss: () -> Unit,
     onSelectionHint: ((com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint) -> Unit)? = null,
     onStartDownload: (quality: String, dubId: String?, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit,
@@ -251,13 +262,20 @@ fun DownloadMovieOptionsSheet(
     val storage = remember { StorageManager(context) }
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    val directServers = remember(movieId, type) {
-        MovieRepository.getDownloadDirectServers(movieId, type)
+    val directServers = remember(movieId, type, initialPinnedExtensionReq, initialServerId) {
+        val base = MovieRepository.getDownloadDirectServers(movieId, type)
+        val extItem = initialPinnedExtensionReq?.item
+        if (extItem != null && base.none { it.first.equals(extItem.serverId, ignoreCase = true) }) {
+            listOf(extItem.serverId to extItem.pluginName) + base
+        } else base
     }
 
     var selectedServerId by remember(initialServerId) {
         mutableStateOf(
-            initialServerId.takeIf { MovieRepository.isTmdbDirectServerId(it) } ?: "moviebox"
+            initialServerId.takeIf {
+                MovieRepository.isTmdbDirectServerId(it) ||
+                    initialPinnedExtensionReq?.item?.serverId.equals(it, ignoreCase = true)
+            } ?: "moviebox"
         )
     }
 
@@ -313,6 +331,20 @@ fun DownloadMovieOptionsSheet(
         buildMovieQualityOptions(currentStreams, streamInspection)
     }
 
+    val matchedInitialQualityId = remember(initialStreamUrl, qualityOptions, currentStreams) {
+        val targetUrl = initialStreamUrl?.trim()?.takeIf { it.isNotBlank() } ?: return@remember null
+        qualityOptions.firstOrNull { opt ->
+            val u = opt.streamUrl?.trim() ?: return@firstOrNull false
+            u == targetUrl
+        }?.id ?: currentStreams.firstOrNull {
+            it.streamUrl.trim() == targetUrl || it.downloadUrl?.trim() == targetUrl
+        }?.let { matched ->
+            val matchUrl = matched.downloadUrl?.takeIf { it.isNotBlank() } ?: matched.streamUrl
+            qualityOptions.firstOrNull { it.streamUrl == matchUrl }?.id
+                ?: qualityOptions.firstOrNull { it.id.equals(matched.quality, ignoreCase = true) }?.id
+        }
+    }
+
     val savedAudio = remember { storage.getLastDownloadAudio() }
     val savedQuality = remember { storage.getLastDownloadQuality() }
     var hasUserPickedQuality by remember(selectedServerId, movieId, activeBatchSeason, scanEpisode) {
@@ -320,7 +352,8 @@ fun DownloadMovieOptionsSheet(
     }
     var selectedQuality by remember {
         mutableStateOf(
-            initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
+            matchedInitialQualityId
+                ?: initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
                 ?: savedQuality?.takeIf { sq -> qualityOptions.any { it.id.equals(sq, ignoreCase = true) } }
                 ?: qualityOptions.firstOrNull { !it.id.equals("Auto HD", ignoreCase = true) }?.id
                 ?: qualityOptions.firstOrNull()?.id
@@ -328,14 +361,15 @@ fun DownloadMovieOptionsSheet(
         )
     }
 
-    LaunchedEffect(qualityOptions, hasUserPickedQuality) {
+    LaunchedEffect(qualityOptions, hasUserPickedQuality, matchedInitialQualityId) {
         if (qualityOptions.isEmpty()) return@LaunchedEffect
         val stillExists = qualityOptions.any { it.id.equals(selectedQuality, ignoreCase = true) }
         if (!stillExists) {
             hasUserPickedQuality = false
         }
         if (!hasUserPickedQuality) {
-            selectedQuality = initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
+            selectedQuality = matchedInitialQualityId
+                ?: initialQuality?.takeIf { iq -> qualityOptions.any { it.id.equals(iq, ignoreCase = true) } }
                 ?: savedQuality?.takeIf { sq -> qualityOptions.any { it.id.equals(sq, ignoreCase = true) } }
                 ?: qualityOptions.firstOrNull { !it.id.equals("Auto HD", ignoreCase = true) }?.id
                 ?: qualityOptions.first().id
@@ -347,52 +381,111 @@ fun DownloadMovieOptionsSheet(
             DownloadAudioInspector.stripHlsAudioTokenForMovieBox(selectedDub)
         } else null
     }
+    val initialFetchDubKey = remember(initialServerId, initialDubId) {
+        if (initialServerId.equals("moviebox", ignoreCase = true)) {
+            DownloadAudioInspector.stripHlsAudioTokenForMovieBox(initialDubId)
+        } else null
+    }
+    val activeExtReq = remember(initialPinnedExtensionReq, initialExtensionToken) {
+        initialPinnedExtensionReq ?: initialExtensionToken?.let { ExtensionBrowseRepository.getLaunchRequest(it) }
+    }
+    val activeExtToken = activeExtReq?.token ?: initialExtensionToken
 
     LaunchedEffect(selectedServerId, effectiveFetchDubKey, movieId, type, activeBatchSeason, scanEpisode, rescanNonce) {
-        isLoadingStreams = true
+        val reusePlayerStreams = !availableStreams.isNullOrEmpty() &&
+            rescanNonce == 0 &&
+            selectedServerId.equals(initialServerId, ignoreCase = true) &&
+            activeBatchSeason == season &&
+            scanEpisode == episode &&
+            effectiveFetchDubKey == initialFetchDubKey
+        isLoadingStreams = !reusePlayerStreams
         isScanningCaptions = true
         val fetchServerId = selectedServerId
         withContext(Dispatchers.IO) {
             try {
                 coroutineScope {
-                    val streamJob = async {
+                    val streamJob = if (reusePlayerStreams) null else async {
                         try {
-                            MovieRepository.fetchMovieStream(
-                                id = movieId,
-                                type = type,
-                                season = activeBatchSeason,
-                                episode = scanEpisode,
-                                title = title,
-                                year = year,
-                                dubId = effectiveFetchDubKey,
-                                imdbId = imdbId,
-                                serverId = fetchServerId,
-                                onPartialResult = { partial ->
-                                    if (partial.streams.isNotEmpty()) {
-                                        uiScope.launch(Dispatchers.Main) {
-                                            if (selectedServerId == fetchServerId) {
-                                                currentStreams = (currentStreams + partial.streams)
-                                                    .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                            val cand = initialPinnedCandidate?.takeIf { it.sourceServerId.equals(fetchServerId, ignoreCase = true) }
+                            when {
+                                cand != null -> MovieRepository.resolveManualCandidate(
+                                    candidate = cand,
+                                    fallbackTmdbId = movieId,
+                                    fallbackType = type,
+                                    season = activeBatchSeason,
+                                    episode = scanEpisode,
+                                    dubId = effectiveFetchDubKey,
+                                    fallbackImdbId = imdbId,
+                                    serverId = fetchServerId,
+                                    onPartialResult = { partial ->
+                                        if (partial.streams.isNotEmpty()) {
+                                            uiScope.launch(Dispatchers.Main) {
+                                                if (selectedServerId == fetchServerId) {
+                                                    currentStreams = (currentStreams + partial.streams)
+                                                        .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            )
+                                )
+                                activeExtReq != null && fetchServerId.equals(activeExtReq.item.serverId, ignoreCase = true) ->
+                                    ExtensionBrowseRepository.resolveExtensionPlayback(
+                                        req = activeExtReq,
+                                        season = activeBatchSeason,
+                                        episode = scanEpisode,
+                                        dubId = effectiveFetchDubKey,
+                                        fallbackTmdbId = movieId,
+                                        fallbackImdbId = imdbId,
+                                        onPartialResult = { partial ->
+                                            if (partial.streams.isNotEmpty()) {
+                                                uiScope.launch(Dispatchers.Main) {
+                                                    if (selectedServerId == fetchServerId) {
+                                                        currentStreams = (currentStreams + partial.streams)
+                                                            .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                else -> MovieRepository.fetchMovieStream(
+                                    id = movieId,
+                                    type = type,
+                                    season = activeBatchSeason,
+                                    episode = scanEpisode,
+                                    title = title,
+                                    year = year,
+                                    dubId = effectiveFetchDubKey,
+                                    imdbId = imdbId,
+                                    serverId = fetchServerId,
+                                    onPartialResult = { partial ->
+                                        if (partial.streams.isNotEmpty()) {
+                                            uiScope.launch(Dispatchers.Main) {
+                                                if (selectedServerId == fetchServerId) {
+                                                    currentStreams = (currentStreams + partial.streams)
+                                                        .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         } catch (_: Exception) { null }
                     }
                     val osJob = async {
                         try {
-                            SubtitleRepository.fetchOpenSubtitlesByTmdb(
-                                tmdbId = movieId,
-                                type = type,
-                                title = title,
-                                season = activeBatchSeason,
-                                episode = scanEpisode,
-                                imdbId = imdbId
-                            )
+                            if (movieId > 0 || !imdbId.isNullOrBlank()) {
+                                SubtitleRepository.fetchOpenSubtitlesByTmdb(
+                                    tmdbId = movieId,
+                                    type = type,
+                                    title = title,
+                                    season = activeBatchSeason,
+                                    episode = scanEpisode,
+                                    imdbId = imdbId
+                                )
+                            } else emptyList()
                         } catch (_: Exception) { emptyList() }
                     }
-                    val streamRes = streamJob.await()
+                    val streamRes = streamJob?.await()
                     val osSubs = osJob.await()
                     val mbSubs = streamRes?.subtitles?.mapIndexed { idx, s ->
                         SubtitleTrack(
@@ -411,8 +504,10 @@ fun DownloadMovieOptionsSheet(
                             if (fetchServerId.equals("moviebox", ignoreCase = true) && resolvedDubs.isEmpty() && streamRes.dubs.isNotEmpty()) {
                                 resolvedDubs = streamRes.dubs
                             }
-                            if (streamRes.streams.isNotEmpty()) {
-                                currentStreams = streamRes.streams
+                            val combinedDownloadables = (streamRes.streams + streamRes.downloadableFiles)
+                                .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                            if (combinedDownloadables.isNotEmpty()) {
+                                currentStreams = combinedDownloadables
                             }
                         }
                         availableSubtitles = combinedSubs
@@ -464,10 +559,18 @@ fun DownloadMovieOptionsSheet(
         if (inspected.hlsAudioTracks.isNotEmpty()) {
             val hlsIds = inspected.hlsAudioTracks.map { it.id }.toSet()
             if (selectedDub != DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN && selectedDub !in hlsIds) {
-                selectedDub = DownloadAudioInspector.selectDefaultSingleHlsTrack(
-                    inspected.hlsAudioTracks,
-                    selectedDub ?: initialDubId ?: savedAudio
-                )?.id ?: DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                selectedDub = if (DownloadAudioInspector.shouldDefaultToAllHlsAudio(
+                        inspected.hlsAudioTracks,
+                        selectedDub ?: initialDubId
+                    )
+                ) {
+                    DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                } else {
+                    DownloadAudioInspector.selectDefaultSingleHlsTrack(
+                        inspected.hlsAudioTracks,
+                        selectedDub ?: initialDubId ?: savedAudio
+                    )?.id ?: DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                }
             }
         }
         isInspectingAudio = false
@@ -705,7 +808,11 @@ fun DownloadMovieOptionsSheet(
                     if (hlsAudioTracks.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "HLS Audio (${hlsAudioTracks.size} tracks) · single track selected by default",
+                                text = if (selectedDub == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN && hlsAudioTracks.size > 1) {
+                                    "HLS Audio (${hlsAudioTracks.size} tracks) · all tracks selected"
+                                } else {
+                                    "HLS Audio (${hlsAudioTracks.size} tracks)"
+                                },
                                 color = MonoSilver,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
@@ -861,10 +968,11 @@ fun DownloadMovieOptionsSheet(
                     }
                 }
 
-                // Video Quality Selection (shows EVERY MKV / direct encode clearly without truncating)
+                // Video Quality Selection (shows EVERY MKV / direct encode / downloadable archive clearly)
                 val concreteCount = qualityOptions.count { !it.id.equals("Auto HD", true) }
+                val isDownloadOnlySelection = currentStreams.isNotEmpty() && currentStreams.all { it.isDownloadOnly }
                 val useDetailedQualityList = currentStreams.isNotEmpty() &&
-                    qualityOptions.any { it.formatTag == "MKV" || it.specTag.isNotBlank() }
+                    qualityOptions.any { it.formatTag in setOf("MKV", "ZIP", "RAR", "7Z", "MP4") || it.specTag.isNotBlank() }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -973,6 +1081,15 @@ fun DownloadMovieOptionsSheet(
                         }
                     } else if (useDetailedQualityList) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isDownloadOnlySelection) {
+                                Text(
+                                    text = "Not streamable directly — verified archive/file(s) below can be downloaded.",
+                                    color = Color(0xFF4ADE80),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                                )
+                            }
                             qualityOptions.forEach { opt ->
                                 val isSel = selectedQuality.equals(opt.id, ignoreCase = true)
                                 Row(
@@ -1137,8 +1254,11 @@ fun DownloadMovieOptionsSheet(
             val pickedOpt = qualityOptions.firstOrNull { it.id.equals(selectedQuality, ignoreCase = true) }
             val targetStream = pickedOpt?.streamUrl?.let { optUrl ->
                 currentStreams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
-            } ?: currentStreams.firstOrNull { it.quality.equals(selectedQuality, ignoreCase = true) }
-                ?: currentStreams.firstOrNull()
+            } ?: com.nyyrox.aniverse.data.download.DownloadManager.matchBestStreamForQuality(
+                streams = currentStreams,
+                requestedQuality = selectedQuality,
+                expectsMultiAudio = streamInspection?.multiAudioDetected == true
+            ) ?: currentStreams.firstOrNull()
             val resolvedDirectUrl = targetStream?.downloadUrl?.takeIf { it.startsWith("http") }
                 ?: targetStream?.streamUrl?.takeIf { it.startsWith("http") }
             val resolvedDirectHeaders = targetStream?.headers.orEmpty()
@@ -1230,6 +1350,7 @@ fun DownloadMovieOptionsSheet(
                                         targetStream?.downloadFileName?.contains("multi", ignoreCase = true) == true
                                     val effectiveDub = when {
                                         !selectedDub.isNullOrBlank() -> selectedDub
+                                        inspectedHlsTracks.size > 1 -> DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
                                         inspectedHlsTracks.isNotEmpty() ->
                                             DownloadAudioInspector.selectDefaultSingleHlsTrack(
                                                 inspectedHlsTracks,
@@ -1242,15 +1363,24 @@ fun DownloadMovieOptionsSheet(
                                         .takeIf { it.isNotBlank() && it != "Original Audio" }
                                         ?: selectedDubLabel
                                     storage.saveDownloadSettings(effectiveAudioSaveLabel, selectedQuality, selectedServerId)
+                                    val activePinnedCand = initialPinnedCandidate?.takeIf {
+                                        it.sourceServerId.equals(selectedServerId, ignoreCase = true)
+                                    }
+                                    val activePinnedExtToken = activeExtToken?.takeIf {
+                                        activeExtReq?.item?.serverId.equals(selectedServerId, ignoreCase = true)
+                                    }
                                     onSelectionHint?.invoke(
                                         com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint(
                                             season = activeBatchSeason,
                                             episode = scanEpisode,
                                             streamUrl = resolvedDirectUrl,
                                             headers = resolvedDirectHeaders,
-                                            format = targetStream?.format,
+                                            format = targetStream?.format ?: streamInspection?.format,
                                             expectsMultiAudio = expectsMultiAudio,
-                                            preferredHostTag = targetStream?.quality
+                                            preferredHostTag = targetStream?.quality,
+                                            pinnedCandidate = activePinnedCand,
+                                            pinnedExtensionToken = activePinnedExtToken,
+                                            pinnedEpisodeDataUrl = activeExtReq?.episodeDataUrl
                                         )
                                     )
                                     when {

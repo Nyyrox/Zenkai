@@ -36,7 +36,15 @@ data class AnimeDownloadTask(
     val error: String? = null,
     val localFilePath: String? = null,
     val subtitleLanguages: Set<String>? = null,
-    val exportTreeUri: String? = null
+    val exportTreeUri: String? = null,
+    val preferredStreamUrl: String? = null,
+    val preferredStreamHeaders: Map<String, String> = emptyMap(),
+    val preferredFormat: String? = null,
+    val expectsMultiAudio: Boolean = false,
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class MovieDownloadTask(
@@ -69,7 +77,11 @@ data class MovieDownloadTask(
     val preferredStreamUrl: String? = null,
     val preferredStreamHeaders: Map<String, String> = emptyMap(),
     val preferredFormat: String? = null,
-    val expectsMultiAudio: Boolean = false
+    val expectsMultiAudio: Boolean = false,
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class DownloadStreamSelectionHint(
@@ -79,7 +91,10 @@ data class DownloadStreamSelectionHint(
     val headers: Map<String, String> = emptyMap(),
     val format: String? = null,
     val expectsMultiAudio: Boolean = false,
-    val preferredHostTag: String? = null
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class NovelDownloadTask(

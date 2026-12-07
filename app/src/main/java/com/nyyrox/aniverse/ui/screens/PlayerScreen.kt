@@ -367,7 +367,7 @@ fun PlayerScreen(
             com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                 .firstOrNull { it.first.equals(savedId, ignoreCase = true) }
                 ?.let { (idKey, label) ->
-                    com.nyyrox.aniverse.data.Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true)
+                    com.nyyrox.aniverse.data.Provider(idKey, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true)
                 }
         } else null
         val directMatch = savedId?.let { idVal ->
@@ -444,6 +444,9 @@ fun PlayerScreen(
     var isAutoTmdbQuality by remember(anime.id) { mutableStateOf(true) }
     var selectedTmdbDub by remember(anime.id) { mutableStateOf<String?>(null) }
     var failedTmdbUrls by remember(anime.id, currentEpisode, currentProvider.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var pinnedAnimeCandidate by remember(anime.id, currentProvider.id) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieManualCandidate?>(null)
+    }
 
     fun applyTmdbMovieResult(
         serverKey: String,
@@ -475,7 +478,7 @@ fun PlayerScreen(
         val prov = com.nyyrox.aniverse.data.Provider(
             serverKey,
             serverLabel,
-            "https://zenkaii.pages.dev",
+            com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" },
             "IMDb",
             isDirectStream = true,
             isMultiAudio = true
@@ -516,25 +519,45 @@ fun PlayerScreen(
 
         val isAnimeMovie = target?.tmdbType.equals("movie", ignoreCase = true) ||
             anime.format.equals("MOVIE", ignoreCase = true)
-        val res = com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
-            id = target?.tmdbId ?: 0,
-            type = when {
-                isAnimeMovie -> "movie"
-                installedExt != null -> "anime"
-                else -> target?.tmdbType ?: "tv"
-            },
-            season = target?.season ?: 1,
-            episode = target?.episode ?: currentEpisode,
-            animeEpisode = currentEpisode,
-            title = searchTitle,
-            year = anime.seasonYear?.toString(),
-            dubId = dubOverride,
-            imdbId = target?.imdbId,
-            serverId = serverKey,
-            anilistId = anime.id,
-            malId = anime.idMal,
-            audio = if (isDubSelected) "dub" else "sub"
-        )
+        val matchingPinnedCand = pinnedAnimeCandidate?.takeIf {
+            it.sourceServerId.equals(serverKey, ignoreCase = true)
+        }
+        val res = if (matchingPinnedCand != null) {
+            com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                candidate = matchingPinnedCand,
+                fallbackTmdbId = target?.tmdbId ?: 0,
+                fallbackType = when {
+                    isAnimeMovie -> "movie"
+                    installedExt != null -> "anime"
+                    else -> target?.tmdbType ?: "tv"
+                },
+                season = target?.season ?: 1,
+                episode = target?.episode ?: currentEpisode,
+                dubId = dubOverride,
+                fallbackImdbId = target?.imdbId,
+                serverId = serverKey
+            )
+        } else {
+            com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                id = target?.tmdbId ?: 0,
+                type = when {
+                    isAnimeMovie -> "movie"
+                    installedExt != null -> "anime"
+                    else -> target?.tmdbType ?: "tv"
+                },
+                season = target?.season ?: 1,
+                episode = target?.episode ?: currentEpisode,
+                animeEpisode = currentEpisode,
+                title = searchTitle,
+                year = anime.seasonYear?.toString(),
+                dubId = dubOverride,
+                imdbId = target?.imdbId,
+                serverId = serverKey,
+                anilistId = anime.id,
+                malId = anime.idMal,
+                audio = if (isDubSelected) "dub" else "sub"
+            )
+        }
         return if (res.success && res.streamUrl.isNotBlank()) {
             applyTmdbMovieResult(serverKey, serverLabel, res)
             true
@@ -573,6 +596,7 @@ fun PlayerScreen(
         showAnimeManualSearchDialog = false
         val srvId = currentProvider.id
         val srvLabel = currentProvider.name
+        pinnedAnimeCandidate = cand.copy(sourceServerId = cand.sourceServerId.ifBlank { srvId })
         isDirectStreamLoading = true
         directStreamFailed = false
         selectedTmdbStreamUrl = null
@@ -1000,7 +1024,7 @@ fun PlayerScreen(
                         ?: srvKey
                     currentServerType = null
                     currentProvider = com.nyyrox.aniverse.data.Provider(
-                        srvKey, srvLabel, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                        srvKey, srvLabel, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true
                     )
                     directStreamResult = null
                     val ok = loadTmdbDirectServer(srvKey, srvLabel, tmdbDubOverride)
@@ -1961,7 +1985,7 @@ fun PlayerScreen(
                                             }
                                             ?.let { (idKey, lbl) ->
                                                 com.nyyrox.aniverse.data.Provider(
-                                                    idKey, lbl, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true
+                                                    idKey, lbl, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true
                                                 )
                                             }
                                     } else null
@@ -2079,13 +2103,13 @@ fun PlayerScreen(
                         onBack = handleExit,
                         onCollapseToMiniPlayer = handleExit,
                         onDragDownDelta = { dy ->
-                            if (!isScreenExiting) {
+                            if (!isFullscreen && !isScreenExiting) {
                                 val next = (dy / maxDragPx).coerceIn(0f, 1f)
                                 coroutineScope.launch { dragProgress.snapTo(next) }
                             }
                         },
                         onDragDownRelease = { dy ->
-                            if (!isScreenExiting) {
+                            if (!isFullscreen && !isScreenExiting) {
                                 val releaseProg = (dy / maxDragPx).coerceIn(0f, 1f)
                                 coroutineScope.launch {
                                     if (releaseProg > 0.35f) {
@@ -3314,6 +3338,17 @@ fun PlayerScreen(
     }
 
     if (showDownloadOptionsSheet) {
+        val animeHintHolder = remember {
+            object {
+                var value: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
+            }
+        }
+        val activePlayingDownloadUrl = when {
+            isPlayingOffline -> null
+            selectedTmdbStreamUrl?.startsWith("http", ignoreCase = true) == true -> selectedTmdbStreamUrl
+            activeStreamUrl.startsWith("http", ignoreCase = true) -> activeStreamUrl
+            else -> null
+        }
         DownloadAnimeOptionsSheet(
             anime = anime,
             episode = targetDownloadEpisode,
@@ -3321,6 +3356,11 @@ fun PlayerScreen(
             episodesRange = targetDownloadRange,
             initialProvider = currentProvider,
             availableDirectServers = availableDirectServers,
+            initialStreamUrl = activePlayingDownloadUrl,
+            initialHeaders = activeDirectHeaders,
+            initialStreams = tmdbMovieResult?.streams,
+            initialPinnedCandidate = pinnedAnimeCandidate,
+            onSelectionHint = { animeHintHolder.value = it },
             onDismiss = {
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
@@ -3336,7 +3376,8 @@ fun PlayerScreen(
                     quality = quality,
                     audio = audio,
                     selectedSubtitleLanguages = selectedSubLangs,
-                    exportTo = exportTo
+                    exportTo = exportTo,
+                    selectionHint = animeHintHolder.value
                 )
                 android.widget.Toast.makeText(
                     context,
@@ -3354,7 +3395,8 @@ fun PlayerScreen(
                     quality = quality,
                     audio = audio,
                     selectedSubtitleLanguages = selectedSubLangs,
-                    exportTo = exportTo
+                    exportTo = exportTo,
+                    selectionHint = animeHintHolder.value
                 )
                 android.widget.Toast.makeText(
                     context,

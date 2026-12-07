@@ -700,7 +700,7 @@ fun InAppTrackerWebView(
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         url?.let { handleIntercept(it) }
-                        if (url?.contains("zenkai.cfd") == true || url?.contains("anilist") == true) {
+                        if (url?.contains(com.nyyrox.aniverse.BuildConfig.SITE_HOST) == true || url?.contains("anilist") == true) {
                             view?.evaluateJavascript("window.location.href") { currentUrl ->
                                 val cleanUrl = currentUrl?.replace("\"", "")?.replace("'", "")
                                 if (!cleanUrl.isNullOrBlank()) {

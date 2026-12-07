@@ -295,7 +295,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(11), dp(14), dp(11))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f)
             setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://zenkai.cfd/movies")))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/movies")))
             }
         }
         btnRow.addView(toggleBtn)

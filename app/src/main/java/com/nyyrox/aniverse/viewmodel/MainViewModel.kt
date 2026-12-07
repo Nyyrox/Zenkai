@@ -1230,7 +1230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (ro.isNotEmpty()) romanceAnime = ro
 
-                // ── Tier 2: TMDB fallback via aniversee.vercel.app ──
+                // ── Tier 2: TMDB / Kitsu fallback ──
 
                 // ── Tier 2: Kitsu anime fallback (pure anime with AniList & TMDB mappings) ──
                 if (trending.isEmpty() && popular.isEmpty()) {
@@ -3568,7 +3568,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         selectedSubtitleLanguages: Set<String>? = null,
 
-        exportTo: android.net.Uri? = null
+        exportTo: android.net.Uri? = null,
+
+        selectionHint: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
 
     ) {
 
@@ -3580,14 +3582,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ALL_PROVIDERS.firstOrNull { it.id == lastId }
                     ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                         .firstOrNull { it.first.equals(lastId, ignoreCase = true) }
-                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true) }
             }
 
             ?: preferredServerId?.let { prefId ->
                 ALL_PROVIDERS.firstOrNull { it.id == prefId }
                     ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                         .firstOrNull { it.first.equals(prefId, ignoreCase = true) }
-                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true) }
             }
 
             ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(targetAudioMode).first()
@@ -3618,7 +3620,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             exportTo = exportTo,
 
-            selectedSubtitleLanguages = selectedSubtitleLanguages
+            selectedSubtitleLanguages = selectedSubtitleLanguages,
+
+            selectionHint = selectionHint
 
         )
 
@@ -3714,7 +3718,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         selectedSubtitleLanguages: Set<String>? = null,
 
-        exportTo: android.net.Uri? = null
+        exportTo: android.net.Uri? = null,
+
+        selectionHint: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
 
     ) {
 
@@ -3726,14 +3732,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ALL_PROVIDERS.firstOrNull { it.id == lastId }
                     ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                         .firstOrNull { it.first.equals(lastId, ignoreCase = true) }
-                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true) }
             }
 
             ?: preferredServerId?.let { prefId ->
                 ALL_PROVIDERS.firstOrNull { it.id == prefId }
                     ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                         .firstOrNull { it.first.equals(prefId, ignoreCase = true) }
-                        ?.let { (idKey, label) -> Provider(idKey, label, "https://zenkaii.pages.dev", "IMDb", isDirectStream = true, isMultiAudio = true) }
+                        ?.let { (idKey, label) -> Provider(idKey, label, com.nyyrox.aniverse.BuildConfig.API_BASE_URL.ifBlank { "http://127.0.0.1" }, "IMDb", isDirectStream = true, isMultiAudio = true) }
             }
 
             ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(targetAudioMode).first()
@@ -3754,7 +3760,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             exportTo = exportTo,
 
-            selectedSubtitleLanguages = selectedSubtitleLanguages
+            selectedSubtitleLanguages = selectedSubtitleLanguages,
+
+            selectionHint = selectionHint
 
         )
 

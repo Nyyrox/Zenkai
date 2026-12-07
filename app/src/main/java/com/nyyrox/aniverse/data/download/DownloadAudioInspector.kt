@@ -170,6 +170,23 @@ object DownloadAudioInspector {
         return tracks.indexOfFirst { it.third }.takeIf { it >= 0 } ?: 0
     }
 
+    fun shouldDefaultToAllHlsAudio(
+        tracks: List<HlsAudioOption>,
+        preferredAudio: String?
+    ): Boolean {
+        if (tracks.size <= 1) return false
+        val pref = preferredAudio?.trim().orEmpty()
+        if (pref.isBlank()) return true
+        val parsed = parseHlsAudioSelection(pref)
+        if (parsed != null) return parsed.isAllAudio
+        return pref.equals("Original", ignoreCase = true) ||
+            pref.equals("Default", ignoreCase = true) ||
+            pref.equals("Auto", ignoreCase = true) ||
+            pref.equals("Multi-Audio", ignoreCase = true) ||
+            pref.equals("MULTI", ignoreCase = true) ||
+            pref.contains("Multi Audio", ignoreCase = true)
+    }
+
     fun selectDefaultSingleHlsTrack(
         tracks: List<HlsAudioOption>,
         preferredAudio: String?
@@ -368,8 +385,10 @@ object DownloadAudioInspector {
             distinctQualities + QualityOption("Auto HD", "Auto HD", "Best Quality", "Optimal")
         } else emptyList()
 
-        // Prefer keeping one clean entry per unique (name/language) while preserving distinct URIs
-        val distinctAudios = audios.distinctBy { "${it.name.lowercase(Locale.US)}|${it.language?.lowercase(Locale.US)}|${it.channels.orEmpty()}" }
+        // Keep every unique audio track (by normalized name + lang + channels + URI) without collapsing distinct languages/groups
+        val distinctAudios = audios.distinctBy {
+            "${it.name.lowercase(Locale.US)}|${it.language?.lowercase(Locale.US)}|${it.channels.orEmpty()}|${it.uri}"
+        }
         return finalQualities to distinctAudios
     }
 
@@ -606,7 +625,8 @@ object DownloadAudioInspector {
         }
 
         val resolvedFmt = when {
-            low.endsWith(".mkv") || formatHint.equals("mkv", true) -> "mkv"
+            low.endsWith(".mkv") || clean.contains(".mkv", true) || formatHint.equals("mkv", true) -> "mkv"
+            low.endsWith(".webm") || formatHint.equals("webm", true) -> "webm"
             else -> "mp4"
         }
         val probed = probeRemoteContainerAudioTracks(clean, headers)
@@ -618,7 +638,12 @@ object DownloadAudioInspector {
             qualities = emptyList(),
             hlsAudioTracks = emptyList(),
             containerAudioTracks = tracks,
-            multiAudioDetected = tracks.size > 1
+            multiAudioDetected = tracks.size > 1 ||
+                fallbackHints.size > 1 ||
+                specTag.contains("multi", ignoreCase = true) ||
+                specTag.contains("dual", ignoreCase = true) ||
+                qualityLabel.contains("multi", ignoreCase = true) ||
+                qualityLabel.contains("dual", ignoreCase = true)
         )
     }
 }

@@ -11,13 +11,13 @@ object DynamicConfigManager {
     val activeProviders: StateFlow<List<Provider>> = _activeProviders.asStateFlow()
 
     private val _workerConfigs = MutableStateFlow<Map<String, String>>(
-        mapOf(
-            "zenkai_stream_proxy" to "https://zenkai-stream-proxy.ammhfoo.workers.dev",
-            "manga_worker_origin" to "https://brhgxkmnoken-mud-a7f7nyroxx.ammhfoo.workers.dev",
-            "manga_proxy_origin" to "https://holy-union-7b91.mahfoooozzzzalm.workers.dev",
-            "dekho_direct_worker" to "https://animedekho-resolver.ammhfoo.workers.dev",
-            "direct_multi_worker" to "https://misty-dawn-fe70.mahfoozalam7850.workers.dev/api/resolve"
-        )
+        buildMap {
+            com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL.takeIf { it.isNotBlank() }?.let { put("zenkai_stream_proxy", it) }
+            com.nyyrox.aniverse.BuildConfig.MANGA_WORKER_URL.takeIf { it.isNotBlank() }?.let { put("manga_worker_origin", it) }
+            com.nyyrox.aniverse.BuildConfig.MANGA_PROXY_URL.takeIf { it.isNotBlank() }?.let { put("manga_proxy_origin", it) }
+            com.nyyrox.aniverse.BuildConfig.DEKHO_WORKER_URL.takeIf { it.isNotBlank() }?.let { put("dekho_direct_worker", it) }
+            com.nyyrox.aniverse.BuildConfig.MULTI_WORKER_URL.takeIf { it.isNotBlank() }?.let { put("direct_multi_worker", it) }
+        }
     )
     val workerConfigs: StateFlow<Map<String, String>> = _workerConfigs.asStateFlow()
 

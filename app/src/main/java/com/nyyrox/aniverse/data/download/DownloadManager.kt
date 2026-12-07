@@ -73,29 +73,52 @@ class DownloadManager(private val context: Context) {
         internal fun matchBestStreamForQuality(
             streams: List<com.nyyrox.aniverse.data.movie.MovieStream>,
             requestedQuality: String,
-            expectsMultiAudio: Boolean = false
+            expectsMultiAudio: Boolean = false,
+            preferredFormat: String? = null,
+            preferredHostTag: String? = null
         ): com.nyyrox.aniverse.data.movie.MovieStream? {
             if (streams.isEmpty()) return null
             val qTrim = requestedQuality.trim()
+            val prefFmt = preferredFormat?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            val prefTagTokens = preferredHostTag.orEmpty().lowercase()
+                .split(Regex("""[^a-z0-9.+]+"""))
+                .filter { it.length >= 2 && it !in setOf("mp4", "hls", "mkv", "webm", "auto", "hd", "2160p", "1440p", "1080p", "720p", "480p", "360p") }
+                .toSet()
+
             fun multiAudioBonus(s: com.nyyrox.aniverse.data.movie.MovieStream): Int {
                 val hay = "${s.quality} ${s.downloadFileName.orEmpty()} ${s.streamUrl}".lowercase()
                 var b = 0
-                if (hay.contains("multi")) b += 60
-                if (hay.contains("dual")) b += 35
-                if (s.format.equals("mkv", ignoreCase = true)) b += 15
-                if (hay.contains("hindi") && hay.contains("english")) b += 25
+                if (hay.contains("multi")) b += 80
+                if (hay.contains("dual")) b += 50
+                if (hay.contains("hindi") && (hay.contains("eng") || hay.contains("english"))) b += 40
+                if (hay.contains("eac3") || hay.contains("dd+") || hay.contains("ac3") || hay.contains("truehd") || hay.contains("atmos") || hay.contains("dts") || hay.contains("5.1")) b += 20
+                if (s.format.equals("mkv", ignoreCase = true) || hay.contains(".mkv")) b += 20
                 return b
             }
+
+            fun formatAndTagBonus(s: com.nyyrox.aniverse.data.movie.MovieStream): Int {
+                val hay = "${s.quality} ${s.downloadFileName.orEmpty()} ${s.streamUrl}".lowercase()
+                var b = 0
+                if (prefFmt != null && (s.format.equals(prefFmt, ignoreCase = true) || hay.contains(".$prefFmt"))) {
+                    b += 45
+                }
+                prefTagTokens.forEach { tok ->
+                    if (hay.contains(tok)) b += 15
+                }
+                return b
+            }
+
             if (qTrim.isBlank() || qTrim.equals("Auto HD", ignoreCase = true) || qTrim.equals("Auto", ignoreCase = true)) {
                 return streams.maxWithOrNull(
                     compareBy<com.nyyrox.aniverse.data.movie.MovieStream> { it.resolutionNum ?: 0 }
                         .thenBy { if (expectsMultiAudio) multiAudioBonus(it) else 0 }
+                        .thenBy { formatAndTagBonus(it) }
                 ) ?: streams.firstOrNull()
             }
             val exactMatches = streams.filter { it.quality.trim().equals(qTrim, ignoreCase = true) }
             if (exactMatches.isNotEmpty()) {
-                return if (expectsMultiAudio && exactMatches.size > 1) {
-                    exactMatches.maxByOrNull { multiAudioBonus(it) }
+                return if (exactMatches.size > 1 && (expectsMultiAudio || prefFmt != null || prefTagTokens.isNotEmpty())) {
+                    exactMatches.maxByOrNull { (if (expectsMultiAudio) multiAudioBonus(it) else 0) + formatAndTagBonus(it) }
                 } else {
                     exactMatches.first()
                 }
@@ -145,6 +168,7 @@ class DownloadManager(private val context: Context) {
                 if (expectsMultiAudio) {
                     score += multiAudioBonus(s)
                 }
+                score += formatAndTagBonus(s)
                 s to score
             }.sortedByDescending { it.second }
 
@@ -153,6 +177,38 @@ class DownloadManager(private val context: Context) {
             } else {
                 scored.firstOrNull()?.first
             } ?: streams.firstOrNull()
+        }
+
+        internal fun candidateToJson(c: com.nyyrox.aniverse.data.movie.MovieManualCandidate?): JSONObject? {
+            c ?: return null
+            return JSONObject().apply {
+                put("id", c.id)
+                put("title", c.title)
+                put("url", c.url)
+                c.year?.let { put("year", it) }
+                put("type", c.type)
+                put("posterUrl", c.posterUrl)
+                put("sourceServerId", c.sourceServerId)
+                c.tmdbId?.let { put("tmdbId", it) }
+                c.imdbId?.let { put("imdbId", it) }
+            }
+        }
+
+        internal fun jsonToCandidate(o: JSONObject?): com.nyyrox.aniverse.data.movie.MovieManualCandidate? {
+            o ?: return null
+            val id = o.optString("id").ifBlank { return null }
+            val title = o.optString("title").ifBlank { return null }
+            return com.nyyrox.aniverse.data.movie.MovieManualCandidate(
+                id = id,
+                title = title,
+                url = o.optString("url"),
+                year = if (o.has("year") && !o.isNull("year")) o.optInt("year") else null,
+                type = o.optString("type", "movie").ifBlank { "movie" },
+                posterUrl = o.optString("posterUrl"),
+                sourceServerId = o.optString("sourceServerId"),
+                tmdbId = if (o.has("tmdbId") && !o.isNull("tmdbId")) o.optInt("tmdbId") else null,
+                imdbId = o.optString("imdbId").takeIf { it.isNotBlank() }
+            )
         }
     }
 
@@ -644,7 +700,19 @@ class DownloadManager(private val context: Context) {
                     quality = current.quality,
                     audio = current.audio,
                     exportTo = current.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
-                    selectedSubtitleLanguages = current.subtitleLanguages
+                    selectedSubtitleLanguages = current.subtitleLanguages,
+                    selectionHint = DownloadStreamSelectionHint(
+                        season = 1,
+                        episode = ep,
+                        streamUrl = current.preferredStreamUrl,
+                        headers = current.preferredStreamHeaders,
+                        format = current.preferredFormat,
+                        expectsMultiAudio = current.expectsMultiAudio,
+                        preferredHostTag = current.preferredHostTag,
+                        pinnedCandidate = current.pinnedCandidate,
+                        pinnedExtensionToken = current.pinnedExtensionToken,
+                        pinnedEpisodeDataUrl = current.pinnedEpisodeDataUrl
+                    )
                 )
             }
             DownloadType.NOVEL -> {
@@ -704,7 +772,11 @@ class DownloadManager(private val context: Context) {
                         streamUrl = current.preferredStreamUrl,
                         headers = current.preferredStreamHeaders,
                         format = current.preferredFormat,
-                        expectsMultiAudio = current.expectsMultiAudio
+                        expectsMultiAudio = current.expectsMultiAudio,
+                        preferredHostTag = current.preferredHostTag,
+                        pinnedCandidate = current.pinnedCandidate,
+                        pinnedExtensionToken = current.pinnedExtensionToken,
+                        pinnedEpisodeDataUrl = current.pinnedEpisodeDataUrl
                     )
                 )
             }
@@ -733,10 +805,21 @@ class DownloadManager(private val context: Context) {
                     cover = existing.animeCover,
                     banner = existing.animeCover
                 )
+                val targetProvider = existing.providerId.takeIf { it.isNotBlank() }?.let { pid ->
+                    com.nyyrox.aniverse.data.ALL_PROVIDERS.find { it.id == pid }
+                        ?: com.nyyrox.aniverse.data.extractor.DirectStreamResolver.createProviderForDirectKey(pid, existing.audio)
+                        ?: Provider(
+                            id = pid,
+                            name = existing.providerName.ifBlank { "Direct HD" },
+                            pattern = "",
+                            serverBadge = "Direct HD",
+                            isDirectStream = true
+                        )
+                }
                 retryAnimeDownload(
                     anime = anime,
                     episode = ep,
-                    provider = null,
+                    provider = targetProvider,
                     episodeTitle = existing.episodeTitle,
                     quality = existing.quality,
                     audio = existing.audio
@@ -800,7 +883,11 @@ class DownloadManager(private val context: Context) {
                         streamUrl = existing.preferredStreamUrl,
                         headers = existing.preferredStreamHeaders,
                         format = existing.preferredFormat,
-                        expectsMultiAudio = existing.expectsMultiAudio
+                        expectsMultiAudio = existing.expectsMultiAudio,
+                        preferredHostTag = existing.preferredHostTag,
+                        pinnedCandidate = existing.pinnedCandidate,
+                        pinnedExtensionToken = existing.pinnedExtensionToken,
+                        pinnedEpisodeDataUrl = existing.pinnedEpisodeDataUrl
                     )
                 )
             }
@@ -884,6 +971,10 @@ class DownloadManager(private val context: Context) {
                             put("preferredStreamUrl", t.preferredStreamUrl.orEmpty())
                             put("preferredFormat", t.preferredFormat.orEmpty())
                             put("expectsMultiAudio", t.expectsMultiAudio)
+                            put("preferredHostTag", t.preferredHostTag.orEmpty())
+                            put("pinnedExtensionToken", t.pinnedExtensionToken.orEmpty())
+                            put("pinnedEpisodeDataUrl", t.pinnedEpisodeDataUrl.orEmpty())
+                            candidateToJson(t.pinnedCandidate)?.let { put("pinnedCandidate", it) }
                             put("preferredStreamHeaders", JSONObject(t.preferredStreamHeaders))
                         })
                     }
@@ -909,6 +1000,14 @@ class DownloadManager(private val context: Context) {
                             put("progress", t.progress.toDouble())
                             put("status", t.status.name)
                             put("error", t.error.orEmpty())
+                            put("preferredStreamUrl", t.preferredStreamUrl.orEmpty())
+                            put("preferredFormat", t.preferredFormat.orEmpty())
+                            put("expectsMultiAudio", t.expectsMultiAudio)
+                            put("preferredHostTag", t.preferredHostTag.orEmpty())
+                            put("pinnedExtensionToken", t.pinnedExtensionToken.orEmpty())
+                            put("pinnedEpisodeDataUrl", t.pinnedEpisodeDataUrl.orEmpty())
+                            candidateToJson(t.pinnedCandidate)?.let { put("pinnedCandidate", it) }
+                            put("preferredStreamHeaders", JSONObject(t.preferredStreamHeaders))
                         })
                     }
                 root.put("anime", anArr)
@@ -926,7 +1025,7 @@ class DownloadManager(private val context: Context) {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optInt("movieId", 0)
-                    if (id <= 0) continue
+                    if (id == 0) continue
                     val tp = o.optString("type", "movie")
                     val s = o.optInt("season", 1)
                     val ep = o.optInt("episode", 1)
@@ -963,6 +1062,10 @@ class DownloadManager(private val context: Context) {
                         preferredStreamUrl = o.optString("preferredStreamUrl").takeIf { it.isNotBlank() },
                         preferredFormat = o.optString("preferredFormat").takeIf { it.isNotBlank() },
                         expectsMultiAudio = o.optBoolean("expectsMultiAudio", false),
+                        preferredHostTag = o.optString("preferredHostTag").takeIf { it.isNotBlank() },
+                        pinnedCandidate = jsonToCandidate(o.optJSONObject("pinnedCandidate")),
+                        pinnedExtensionToken = o.optString("pinnedExtensionToken").takeIf { it.isNotBlank() },
+                        pinnedEpisodeDataUrl = o.optString("pinnedEpisodeDataUrl").takeIf { it.isNotBlank() },
                         preferredStreamHeaders = o.optJSONObject("preferredStreamHeaders")?.let { hj ->
                             hj.keys().asSequence().associateWith { k -> hj.optString(k) }
                         } ?: emptyMap()
@@ -1001,7 +1104,17 @@ class DownloadManager(private val context: Context) {
                         status = restoredStatus,
                         error = o.optString("error").takeIf { it.isNotBlank() },
                         subtitleLanguages = subs,
-                        exportTreeUri = o.optString("exportTreeUri").takeIf { it.isNotBlank() }
+                        exportTreeUri = o.optString("exportTreeUri").takeIf { it.isNotBlank() },
+                        preferredStreamUrl = o.optString("preferredStreamUrl").takeIf { it.isNotBlank() },
+                        preferredFormat = o.optString("preferredFormat").takeIf { it.isNotBlank() },
+                        expectsMultiAudio = o.optBoolean("expectsMultiAudio", false),
+                        preferredHostTag = o.optString("preferredHostTag").takeIf { it.isNotBlank() },
+                        pinnedCandidate = jsonToCandidate(o.optJSONObject("pinnedCandidate")),
+                        pinnedExtensionToken = o.optString("pinnedExtensionToken").takeIf { it.isNotBlank() },
+                        pinnedEpisodeDataUrl = o.optString("pinnedEpisodeDataUrl").takeIf { it.isNotBlank() },
+                        preferredStreamHeaders = o.optJSONObject("preferredStreamHeaders")?.let { hj ->
+                            hj.keys().asSequence().associateWith { k -> hj.optString(k) }
+                        } ?: emptyMap()
                     )
                 }
             }
@@ -1028,6 +1141,8 @@ class DownloadManager(private val context: Context) {
             if (!epDir.exists() || !epDir.isDirectory) continue
             val videoFile = File(epDir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
                 ?: File(epDir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(epDir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(epDir, "video.webm").takeIf { it.exists() && it.length() > 1024 }
                 ?: File(epDir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
             if (videoFile != null) return true
         }
@@ -1174,6 +1289,8 @@ class DownloadManager(private val context: Context) {
             if (!epDir.exists() || !epDir.isDirectory) continue
             val videoFile = File(epDir, "playlist.m3u8").takeIf { it.exists() && it.length() > 0 }
                 ?: File(epDir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(epDir, "video.mkv").takeIf { it.exists() && it.length() > 1024 }
+                ?: File(epDir, "video.webm").takeIf { it.exists() && it.length() > 1024 }
                 ?: File(epDir, "video.ts").takeIf { it.exists() && it.length() > 1024 }
                 ?: continue
 
@@ -1284,7 +1401,8 @@ class DownloadManager(private val context: Context) {
         quality: String = "Auto HD",
         audio: String = "Default",
         exportTo: Uri? = null,
-        selectedSubtitleLanguages: Set<String>? = null
+        selectedSubtitleLanguages: Set<String>? = null,
+        selectionHint: DownloadStreamSelectionHint? = null
     ) {
         val taskKey = "${anime.id}:$episode"
         if (exportTo != null) exportTargets[taskKey] = exportTo
@@ -1318,6 +1436,24 @@ class DownloadManager(private val context: Context) {
             ?: Provider("auto-direct", "Best Server", "", "HD", isDirectStream = true)
 
         val previousProgress = existingTask?.takeIf { it.status == DownloadStatus.PAUSED }
+        val matchesHintEp = selectionHint != null && selectionHint.episode == episode
+        val exactPreferredUrl = (if (matchesHintEp) selectionHint?.streamUrl else null)
+            ?.takeIf { it.startsWith("http") }
+            ?: previousProgress?.preferredStreamUrl?.takeIf { it.startsWith("http") }
+        val exactPreferredHeaders = (if (matchesHintEp) selectionHint?.headers else null)
+            ?.takeIf { it.isNotEmpty() }
+            ?: previousProgress?.preferredStreamHeaders.orEmpty()
+        val pinnedCandidate = selectionHint?.pinnedCandidate ?: previousProgress?.pinnedCandidate
+        val pinnedExtensionToken = selectionHint?.pinnedExtensionToken ?: previousProgress?.pinnedExtensionToken
+        val pinnedEpisodeDataUrl = (if (matchesHintEp) selectionHint?.pinnedEpisodeDataUrl else null)
+            ?: previousProgress?.pinnedEpisodeDataUrl
+        val expectsMultiAudio = audio.contains("MULTI", ignoreCase = true) ||
+            audio.contains("ALL_AUDIO", ignoreCase = true) ||
+            selectionHint?.expectsMultiAudio == true ||
+            previousProgress?.expectsMultiAudio == true
+        val preferredFormat = selectionHint?.format ?: previousProgress?.preferredFormat
+        val preferredHostTag = selectionHint?.preferredHostTag ?: previousProgress?.preferredHostTag
+
         val initialTask = AnimeDownloadTask(
             animeId = anime.id,
             animeTitle = anime.title,
@@ -1336,7 +1472,15 @@ class DownloadManager(private val context: Context) {
             downloadedBytes = previousProgress?.downloadedBytes ?: 0L,
             totalBytes = previousProgress?.totalBytes ?: 0L,
             downloadedSegments = previousProgress?.downloadedSegments ?: 0,
-            totalSegments = previousProgress?.totalSegments ?: 0
+            totalSegments = previousProgress?.totalSegments ?: 0,
+            preferredStreamUrl = exactPreferredUrl,
+            preferredStreamHeaders = exactPreferredHeaders,
+            preferredFormat = preferredFormat,
+            expectsMultiAudio = expectsMultiAudio,
+            preferredHostTag = preferredHostTag,
+            pinnedCandidate = pinnedCandidate,
+            pinnedExtensionToken = pinnedExtensionToken,
+            pinnedEpisodeDataUrl = pinnedEpisodeDataUrl
         )
         _animeTasks.value = _animeTasks.value + (taskKey to initialTask)
         persistQueueState()
@@ -1460,13 +1604,58 @@ class DownloadManager(private val context: Context) {
                             DirectStreamResolver.clearDirectStreamCache(activeProvider.id, anime.id, episode, audio)
                         }
 
-                        // 1. Resolve raw playable stream URL & headers
+                        // 1. Resolve raw playable stream URL & headers (trying pinned playing/selected stream first without re-lookup!)
                         var streamUrl: String? = null
                         var streamHeaders: Map<String, String> = emptyMap()
+                        var streamFormatHint: String? = preferredFormat
                         var streamSubtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList()
 
                         val isTmdbDirect = com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(activeProvider.id)
-                        if (isTmdbDirect) {
+                        if (attempt == 1 && !exactPreferredUrl.isNullOrBlank()) {
+                            streamUrl = exactPreferredUrl
+                            streamHeaders = exactPreferredHeaders
+                            Log.d("DownloadManager", "Using pinned/playing stream directly for ep $episode on ${activeProvider.name}")
+                        } else if (pinnedCandidate != null && activeProvider.id.equals(pinnedCandidate.sourceServerId, ignoreCase = true)) {
+                            val target = if (isTmdbDirect) {
+                                com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
+                                    anilistId = anime.id,
+                                    episode = episode,
+                                    title = anime.title,
+                                    year = anime.seasonYear,
+                                    format = anime.format
+                                )
+                            } else null
+                            val resolvedDubId = if (activeProvider.id.equals("moviebox", ignoreCase = true)) {
+                                DownloadAudioInspector.stripHlsAudioTokenForMovieBox(audio)
+                            } else null
+                            val res = com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                                candidate = pinnedCandidate,
+                                fallbackTmdbId = target?.tmdbId ?: 0,
+                                fallbackType = target?.tmdbType ?: if (anime.format?.equals("MOVIE", true) == true) "movie" else "tv",
+                                season = target?.season ?: 1,
+                                episode = target?.episode ?: episode,
+                                dubId = resolvedDubId,
+                                fallbackImdbId = target?.imdbId,
+                                serverId = activeProvider.id
+                            )
+                            if (res.success && res.streamUrl.isNotBlank()) {
+                                val streams = res.streams
+                                val picked = matchBestStreamForQuality(streams, quality, expectsMultiAudio, preferredFormat, preferredHostTag)
+                                streamUrl = picked?.downloadUrl?.takeIf { it.startsWith("http") } ?: picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
+                                streamHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
+                                streamFormatHint = picked?.format ?: res.format
+                                streamSubtitles = res.subtitles.map { s ->
+                                    com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
+                                        id = s.id,
+                                        label = s.label,
+                                        language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
+                                        url = s.url,
+                                        isDefault = s.language.equals("English", ignoreCase = true),
+                                        source = activeProvider.name
+                                    )
+                                }
+                            }
+                        } else if (isTmdbDirect) {
                             val target = com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
                                 anilistId = anime.id,
                                 episode = episode,
@@ -1487,13 +1676,18 @@ class DownloadManager(private val context: Context) {
                                     year = anime.seasonYear?.toString(),
                                     dubId = resolvedDubId,
                                     serverId = activeProvider.id,
-                                    imdbId = target.imdbId
+                                    imdbId = target.imdbId,
+                                    anilistId = anime.id,
+                                    malId = anime.idMal,
+                                    audio = audioMode,
+                                    animeEpisode = episode
                                 )
                                 if (res.success && res.streamUrl.isNotBlank()) {
                                     val streams = res.streams
-                                    val picked = matchBestStreamForQuality(streams, quality)
-                                    streamUrl = picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
+                                    val picked = matchBestStreamForQuality(streams, quality, expectsMultiAudio, preferredFormat, preferredHostTag)
+                                    streamUrl = picked?.downloadUrl?.takeIf { it.startsWith("http") } ?: picked?.streamUrl?.ifBlank { res.streamUrl } ?: res.streamUrl
                                     streamHeaders = picked?.headers?.takeIf { it.isNotEmpty() } ?: res.headers
+                                    streamFormatHint = picked?.format ?: res.format
                                     streamSubtitles = res.subtitles.map { s ->
                                         com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
                                             id = s.id,
@@ -1625,6 +1819,7 @@ class DownloadManager(private val context: Context) {
                             preferredQuality = quality,
                             preferredAudio = audio,
                             directThreadCount = DownloadPreferences.getDirectThreadCount(context),
+                            formatHint = streamFormatHint,
                             isCancelled = { cancelToken.get() || ctrl.isHardCancel.get() },
                             onProgress = { prog, dlBytes, totBytes, speedStr, compSegs, totSegs ->
                                 if (cancelToken.get() || ctrl.isHardCancel.get()) return@downloadStream
@@ -1822,7 +2017,8 @@ class DownloadManager(private val context: Context) {
         quality: String = "Auto HD",
         audio: String = "Default",
         selectedSubtitleLanguages: Set<String>? = null,
-        exportTo: Uri? = null
+        exportTo: Uri? = null,
+        selectionHint: DownloadStreamSelectionHint? = null
     ) {
         episodes.forEach { ep ->
             downloadAnimeEpisode(
@@ -1833,7 +2029,8 @@ class DownloadManager(private val context: Context) {
                 quality = quality,
                 audio = audio,
                 exportTo = exportTo,
-                selectedSubtitleLanguages = selectedSubtitleLanguages
+                selectedSubtitleLanguages = selectedSubtitleLanguages,
+                selectionHint = selectionHint
             )
         }
     }
@@ -1871,6 +2068,21 @@ class DownloadManager(private val context: Context) {
             com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(if (audio.contains("DUB", ignoreCase = true)) "dub" else "sub").first()
         }
 
+        val retryHint = existingTask?.let { t ->
+            DownloadStreamSelectionHint(
+                season = 1,
+                episode = episode,
+                streamUrl = t.preferredStreamUrl,
+                headers = t.preferredStreamHeaders,
+                format = t.preferredFormat,
+                expectsMultiAudio = t.expectsMultiAudio,
+                preferredHostTag = t.preferredHostTag,
+                pinnedCandidate = t.pinnedCandidate,
+                pinnedExtensionToken = t.pinnedExtensionToken,
+                pinnedEpisodeDataUrl = t.pinnedEpisodeDataUrl
+            )
+        }
+
         downloadAnimeEpisode(
             anime = anime,
             episode = episode,
@@ -1879,7 +2091,8 @@ class DownloadManager(private val context: Context) {
             quality = if (quality != "Auto HD") quality else (existingTask?.quality ?: "Auto HD"),
             audio = if (audio != "Default") audio else (existingTask?.audio ?: "Default"),
             exportTo = existingTask?.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() },
-            selectedSubtitleLanguages = existingTask?.subtitleLanguages
+            selectedSubtitleLanguages = existingTask?.subtitleLanguages,
+            selectionHint = retryHint
         )
     }
 
@@ -2093,7 +2306,15 @@ class DownloadManager(private val context: Context) {
                         } catch (_: Exception) {}
                     }
 
-                    val epDirs = dir.listFiles { f -> f.isDirectory && (File(f, "playlist.m3u8").exists() || File(f, "video.mp4").exists() || File(f, "video.ts").exists()) } ?: emptyArray()
+                    val epDirs = dir.listFiles { f ->
+                        f.isDirectory && (
+                            File(f, "playlist.m3u8").exists() ||
+                                File(f, "video.mp4").exists() ||
+                                File(f, "video.mkv").exists() ||
+                                File(f, "video.webm").exists() ||
+                                File(f, "video.ts").exists()
+                            )
+                    } ?: emptyArray()
                     val totalSize = try {
                         dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                     } catch (_: Exception) { 0L }
@@ -3154,6 +3375,68 @@ class DownloadManager(private val context: Context) {
         return list.sortedByDescending { it.lastDownloadedAt }
     }
 
+    private fun isValidDownloadUrl(u: String?): Boolean {
+        if (u.isNullOrBlank()) return false
+        val low = u.lowercase()
+        if (low.contains("fzmovies") || low.contains("ailok.pe") || low.contains(".cms") || low.contains("fake")) return false
+        return low.startsWith("http://") || low.startsWith("https://")
+    }
+
+    private suspend fun resolvePinnedMovieStreams(
+        id: Int,
+        title: String,
+        year: String?,
+        type: String,
+        season: Int,
+        episode: Int,
+        apiDubId: String?,
+        imdbId: String?,
+        serverId: String,
+        pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate?,
+        pinnedExtensionToken: String?,
+        pinnedEpisodeDataUrl: String?
+    ): com.nyyrox.aniverse.data.movie.MovieStreamResult {
+        if (pinnedCandidate != null && serverId.equals(pinnedCandidate.sourceServerId, ignoreCase = true)) {
+            return com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                candidate = pinnedCandidate,
+                fallbackTmdbId = id,
+                fallbackType = type,
+                season = season,
+                episode = episode,
+                dubId = apiDubId,
+                fallbackImdbId = imdbId,
+                serverId = serverId
+            )
+        }
+        val extReq = pinnedExtensionToken?.let {
+            com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(it)
+        }?.takeIf { it.item.serverId.equals(serverId, ignoreCase = true) }
+        if (extReq != null) {
+            val effectiveReq = if (!pinnedEpisodeDataUrl.isNullOrBlank()) {
+                extReq.copy(episodeDataUrl = pinnedEpisodeDataUrl)
+            } else extReq
+            return com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.resolveExtensionPlayback(
+                req = effectiveReq,
+                season = season,
+                episode = episode,
+                dubId = apiDubId,
+                fallbackTmdbId = id,
+                fallbackImdbId = imdbId
+            )
+        }
+        return com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+            id = id,
+            type = type,
+            season = season,
+            episode = episode,
+            title = title,
+            year = year,
+            dubId = apiDubId,
+            imdbId = imdbId,
+            serverId = serverId
+        )
+    }
+
     fun downloadMovie(
         id: Int,
         title: String,
@@ -3203,6 +3486,17 @@ class DownloadManager(private val context: Context) {
             previousPaused?.expectsMultiAudio == true ||
             dubId?.contains("MULTI", ignoreCase = true) == true ||
             dubId.equals(DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN, ignoreCase = true)
+        val preferredFormat = selectionHint?.format ?: previousPaused?.preferredFormat
+        val preferredHostTag = selectionHint?.preferredHostTag ?: previousPaused?.preferredHostTag
+        val pinnedCandidate = selectionHint?.pinnedCandidate ?: previousPaused?.pinnedCandidate
+        val pinnedExtensionToken = selectionHint?.pinnedExtensionToken ?: previousPaused?.pinnedExtensionToken
+        val pinnedEpisodeDataUrl = (if (matchesInspectedTarget) selectionHint?.pinnedEpisodeDataUrl else null)
+            ?: previousPaused?.pinnedEpisodeDataUrl
+        val resolvedServerLabel = com.nyyrox.aniverse.data.movie.MovieRepository.getDownloadDirectServers(id, type)
+            .firstOrNull { it.first.equals(serverId, ignoreCase = true) }?.second
+            ?: pinnedExtensionToken?.let { com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(it)?.item?.pluginName }
+            ?: com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(serverId)?.name
+            ?: serverId.replaceFirstChar { it.uppercase() }
 
         val ctrlKey = controlKey(DownloadType.MOVIE, taskKey)
         val previousCtrl = taskControls[ctrlKey]
@@ -3224,9 +3518,7 @@ class DownloadManager(private val context: Context) {
             quality = quality,
             dubId = dubId,
             serverId = serverId,
-            serverLabel = com.nyyrox.aniverse.data.movie.MovieRepository.getDownloadDirectServers(id, type)
-                .firstOrNull { it.first.equals(serverId, ignoreCase = true) }?.second
-                ?: serverId.replaceFirstChar { it.uppercase() },
+            serverLabel = resolvedServerLabel,
             subtitleLanguages = selectedSubtitleLanguages,
             exportTreeUri = exportTo?.toString(),
             overview = overview,
@@ -3241,8 +3533,12 @@ class DownloadManager(private val context: Context) {
             totalSegments = previousPaused?.totalSegments ?: 0,
             preferredStreamUrl = exactPreferredUrl,
             preferredStreamHeaders = exactPreferredHeaders,
-            preferredFormat = selectionHint?.format ?: previousPaused?.preferredFormat,
-            expectsMultiAudio = expectsMultiAudio
+            preferredFormat = preferredFormat,
+            expectsMultiAudio = expectsMultiAudio,
+            preferredHostTag = preferredHostTag,
+            pinnedCandidate = pinnedCandidate,
+            pinnedExtensionToken = pinnedExtensionToken,
+            pinnedEpisodeDataUrl = pinnedEpisodeDataUrl
         )
         _movieTasks.value = _movieTasks.value + (taskKey to initialTask)
         persistQueueState()
@@ -3328,79 +3624,87 @@ class DownloadManager(private val context: Context) {
                     f.name.endsWith(".tmp") || f.name == "segments"
                 }?.isNotEmpty() == true
 
-                val streamRes = MovieRepository.fetchMovieStream(
-                    id = id,
-                    type = type,
-                    season = season,
-                    episode = episode,
-                    title = title,
-                    year = year,
-                    dubId = apiDubId,
-                    imdbId = imdbId,
-                    serverId = serverId
-                )
-
-                fun isValidDownloadUrl(u: String?): Boolean {
-                    if (u.isNullOrBlank()) return false
-                    val low = u.lowercase()
-                    if (low.contains("fzmovies") || low.contains("ailok.pe") || low.contains(".cms") || low.contains("fake")) return false
-                    return low.startsWith("http://") || low.startsWith("https://")
-                }
-
-                val validStreams = streamRes.streams.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
-                val primaryMatch = matchBestStreamForQuality(validStreams, quality, expectsMultiAudio)
-                val reqResNum = primaryMatch?.resolutionNum
-                val candidateStreams = buildList {
-                    if (primaryMatch != null) add(primaryMatch)
-                    validStreams
-                        .filter { it != primaryMatch && (reqResNum == null || it.resolutionNum == reqResNum) }
-                        .forEach { if (size < 4) add(it) }
-                    validStreams
-                        .filter { it !in this }
-                        .forEach { if (size < 4) add(it) }
-                }
-
-                val fallbackUrl = streamRes.downloadUrl?.takeIf { isValidDownloadUrl(it) }
-                    ?: streamRes.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
-                val fetchedMirrors = if (candidateStreams.isNotEmpty()) {
-                    candidateStreams.mapNotNull { ms ->
-                        val u = ms.downloadUrl?.takeIf { isValidDownloadUrl(it) }
-                            ?: ms.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
-                        if (u != null) ms to u else null
+                var resolvedStreamResult: com.nyyrox.aniverse.data.movie.MovieStreamResult? = null
+                fun extractMirrors(res: com.nyyrox.aniverse.data.movie.MovieStreamResult): List<Pair<com.nyyrox.aniverse.data.movie.MovieStream?, String>> {
+                    val pool = (res.streams + res.downloadableFiles)
+                        .distinctBy { it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl }
+                    val validStreams = pool.filter { isValidDownloadUrl(it.downloadUrl) || isValidDownloadUrl(it.streamUrl) }
+                    val primaryMatch = matchBestStreamForQuality(
+                        streams = validStreams,
+                        requestedQuality = quality,
+                        expectsMultiAudio = expectsMultiAudio,
+                        preferredFormat = preferredFormat,
+                        preferredHostTag = preferredHostTag
+                    )
+                    val reqResNum = primaryMatch?.resolutionNum
+                    val candidateStreams = buildList {
+                        if (primaryMatch != null) add(primaryMatch)
+                        validStreams
+                            .filter { it != primaryMatch && (reqResNum == null || it.resolutionNum == reqResNum) }
+                            .forEach { if (size < 4) add(it) }
+                        validStreams
+                            .filter { it !in this }
+                            .forEach { if (size < 4) add(it) }
                     }
-                } else if (fallbackUrl != null) {
-                    listOf(null to fallbackUrl)
-                } else {
-                    emptyList()
-                }
-                val mirrorTargets = buildList {
-                    if (exactPreferredUrl != null && isValidDownloadUrl(exactPreferredUrl)) {
-                        val matchingMs = validStreams.firstOrNull {
-                            it.downloadUrl == exactPreferredUrl || it.streamUrl == exactPreferredUrl
+                    val fallbackUrl = res.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                        ?: res.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
+                    return if (candidateStreams.isNotEmpty()) {
+                        candidateStreams.mapNotNull { ms ->
+                            val u = ms.downloadUrl?.takeIf { isValidDownloadUrl(it) }
+                                ?: ms.streamUrl.takeIf { isValidDownloadUrl(it) && !it.startsWith("http://127.0.0.1") }
+                            if (u != null) ms to u else null
                         }
-                        add(matchingMs to exactPreferredUrl)
+                    } else if (fallbackUrl != null) {
+                        listOf(null to fallbackUrl)
+                    } else {
+                        emptyList()
                     }
-                    fetchedMirrors.forEach { pair ->
-                        if (none { it.second == pair.second }) add(pair)
+                }
+
+                val mirrorTargets = mutableListOf<Pair<com.nyyrox.aniverse.data.movie.MovieStream?, String>>()
+                val hasDirectPreferred = exactPreferredUrl != null && isValidDownloadUrl(exactPreferredUrl)
+                if (hasDirectPreferred) {
+                    // Use the playing/selected stream URL directly without triggering a destructive re-lookup
+                    mirrorTargets.add(null to exactPreferredUrl!!)
+                } else {
+                    val streamRes = resolvePinnedMovieStreams(
+                        id = id,
+                        title = title,
+                        year = year,
+                        type = type,
+                        season = season,
+                        episode = episode,
+                        apiDubId = apiDubId,
+                        imdbId = imdbId,
+                        serverId = serverId,
+                        pinnedCandidate = pinnedCandidate,
+                        pinnedExtensionToken = pinnedExtensionToken,
+                        pinnedEpisodeDataUrl = pinnedEpisodeDataUrl
+                    )
+                    resolvedStreamResult = streamRes
+                    extractMirrors(streamRes).forEach { pair ->
+                        if (mirrorTargets.none { it.second == pair.second }) mirrorTargets.add(pair)
                     }
                 }
                 if (mirrorTargets.isEmpty()) {
-                    throw IllegalStateException(streamRes.error ?: "Stream not available for download")
+                    throw IllegalStateException(resolvedStreamResult?.error ?: "Stream not available for download")
                 }
 
-                val srvDisplay = streamRes.server.ifBlank { initialTask.serverLabel }
+                val srvDisplay = resolvedStreamResult?.server?.takeIf { it.isNotBlank() } ?: initialTask.serverLabel
                 val threadCount = DownloadPreferences.getDirectThreadCount(context)
                 var downloadedFile: File? = null
                 var lastMirrorErr: Exception? = null
+                var populatedFallbackMirrors = !hasDirectPreferred
 
-                for ((mirrorIdx, pair) in mirrorTargets.withIndex()) {
+                var mirrorIdx = 0
+                while (mirrorIdx < mirrorTargets.size) {
                     if (cancelToken.get() || !isActive) throw CancellationException("Cancelled")
-                    val (matchedStream, targetUrl) = pair
+                    val (matchedStream, targetUrl) = mirrorTargets[mirrorIdx]
                     val isWebCdn = targetUrl.contains("bcdnxw") || targetUrl.contains("hakunaymatata.com/bt/")
                     val isNativeMb = (targetUrl.contains("hakunaymatata") || targetUrl.contains("aoneroom") || targetUrl.contains("febbox")) && !isWebCdn
                     val resolvedStreamHeaders = matchedStream?.headers?.takeIf { it.isNotEmpty() }
                         ?: exactPreferredHeaders.takeIf { it.isNotEmpty() && targetUrl == exactPreferredUrl }
-                        ?: streamRes.headers
+                        ?: resolvedStreamResult?.headers.orEmpty()
                     val headers = mutableMapOf<String, String>()
                     if (isNativeMb) {
                         headers["User-Agent"] = "ExoPlayerLib/2.19.1"
@@ -3484,32 +3788,73 @@ class DownloadManager(private val context: Context) {
                         }
                         lastMirrorErr = e
                         Log.w("DownloadManager", "Mirror ${mirrorIdx + 1}/${mirrorTargets.size} failed ($targetUrl): ${e.message}")
+                        if (!populatedFallbackMirrors) {
+                            populatedFallbackMirrors = true
+                            val fallbackRes = runCatching {
+                                resolvePinnedMovieStreams(
+                                    id = id,
+                                    title = title,
+                                    year = year,
+                                    type = type,
+                                    season = season,
+                                    episode = episode,
+                                    apiDubId = apiDubId,
+                                    imdbId = imdbId,
+                                    serverId = serverId,
+                                    pinnedCandidate = pinnedCandidate,
+                                    pinnedExtensionToken = pinnedExtensionToken,
+                                    pinnedEpisodeDataUrl = pinnedEpisodeDataUrl
+                                )
+                            }.getOrNull()
+                            if (fallbackRes != null) {
+                                resolvedStreamResult = fallbackRes
+                                extractMirrors(fallbackRes).forEach { pair ->
+                                    if (mirrorTargets.none { it.second == pair.second }) mirrorTargets.add(pair)
+                                }
+                            }
+                        }
                     }
+                    mirrorIdx++
                 }
                 val finalFile = downloadedFile ?: throw (lastMirrorErr ?: IllegalStateException("All mirrors failed"))
 
                 // Download all captions matching the user's chosen language(s) alongside the movie/episode
                 val downloadedSubtitles = try {
                     val preferredSubLang = com.nyyrox.aniverse.util.UserPreferences.getSubLanguageSync(context)
-                    val mbSubs = streamRes.subtitles.mapIndexed { idx, s ->
+                    val streamSubs = resolvedStreamResult?.subtitles.orEmpty().mapIndexed { idx, s ->
                         com.nyyrox.aniverse.data.subtitles.SubtitleTrack(
                             id = s.id,
                             label = s.label,
                             language = com.nyyrox.aniverse.data.subtitles.SubtitleRepository.normalizeLanguage(s.language),
                             url = s.url,
                             isDefault = s.language.equals("English", ignoreCase = true) && idx == 0,
-                            source = "MovieBox"
+                            source = resolvedStreamResult?.server?.ifBlank { srvDisplay } ?: srvDisplay
                         )
                     }
+                    val mbSubs = if (streamSubs.isEmpty() && serverId.equals("moviebox", ignoreCase = true) && selectedSubtitleLanguages?.isNotEmpty() == true) {
+                        runCatching {
+                            com.nyyrox.aniverse.data.movie.MovieBoxResolver.fetchSubtitlesOnly(
+                                tmdbId = id,
+                                type = type,
+                                season = season,
+                                episode = episode,
+                                title = title,
+                                year = year,
+                                dubId = apiDubId
+                            )
+                        }.getOrDefault(emptyList())
+                    } else streamSubs
                     val osSubs = try {
-                        com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchOpenSubtitlesByTmdb(
-                            tmdbId = id,
-                            type = type,
-                            title = title,
-                            season = season,
-                            episode = episode,
-                            imdbId = imdbId
-                        )
+                        if (id > 0 || !imdbId.isNullOrBlank()) {
+                            com.nyyrox.aniverse.data.subtitles.SubtitleRepository.fetchOpenSubtitlesByTmdb(
+                                tmdbId = id,
+                                type = type,
+                                title = title,
+                                season = season,
+                                episode = episode,
+                                imdbId = imdbId
+                            )
+                        } else emptyList()
                     } catch (_: Exception) {
                         emptyList()
                     }
@@ -3623,7 +3968,8 @@ class DownloadManager(private val context: Context) {
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
         imdbId: String? = null,
-        exportTo: Uri? = null
+        exportTo: Uri? = null,
+        selectionHint: DownloadStreamSelectionHint? = null
     ) {
         episodes.forEach { ep ->
             val epName = episodeTitles[ep]?.takeIf { it.isNotBlank() }
@@ -3644,7 +3990,8 @@ class DownloadManager(private val context: Context) {
                 selectedSubtitleLanguages = selectedSubtitleLanguages,
                 serverId = serverId,
                 imdbId = imdbId,
-                exportTo = exportTo
+                exportTo = exportTo,
+                selectionHint = selectionHint
             )
         }
     }
@@ -3662,14 +4009,26 @@ class DownloadManager(private val context: Context) {
         selectedSubtitleLanguages: Set<String>? = null,
         serverId: String = "moviebox",
         imdbId: String? = null,
-        exportTo: Uri? = null
+        exportTo: Uri? = null,
+        selectionHint: DownloadStreamSelectionHint? = null
     ) {
         scope.launch {
+            val extCached = selectionHint?.pinnedExtensionToken?.let {
+                com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getCachedDetailState(it)
+            }
             seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.forEach { s ->
-                val epMetaList = try {
-                    MovieRepository.getEpisodes(id, s.seasonNumber)
-                } catch (_: Exception) {
-                    emptyList()
+                val extEpList = extCached?.episodesByDubAndSeason?.let { byDub ->
+                    val cleanDub = dubId?.takeIf { it in byDub } ?: byDub.keys.firstOrNull()
+                    cleanDub?.let { byDub[it]?.get(s.seasonNumber) }
+                }.orEmpty()
+                val epMetaList = extEpList.ifEmpty {
+                    if (id > 0) {
+                        try {
+                            MovieRepository.getEpisodes(id, s.seasonNumber)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    } else emptyList()
                 }
                 val titlesMap = epMetaList.associate { it.episodeNumber to it.name }
                 val epNums = if (epMetaList.isNotEmpty()) {
@@ -3692,7 +4051,8 @@ class DownloadManager(private val context: Context) {
                     selectedSubtitleLanguages = selectedSubtitleLanguages,
                     serverId = serverId,
                     imdbId = imdbId,
-                    exportTo = exportTo
+                    exportTo = exportTo,
+                    selectionHint = selectionHint
                 )
             }
         }

@@ -1,25 +1,27 @@
 package com.nyyrox.aniverse.data.discord
 
 object DiscordConfig {
-    const val APP_ID: String = "1553084962943672390"
-    const val PUBLIC_KEY: String = "d663270df0da27394b09947550c200250daa65c7334762e79462e558ca39194b"
+    val APP_ID: String get() = com.nyyrox.aniverse.BuildConfig.DISCORD_APP_ID
+    val PUBLIC_KEY: String get() = com.nyyrox.aniverse.BuildConfig.DISCORD_PUBLIC_KEY
 
     @Volatile
-    var CLIENT_ID: String = "1553084962943672390"
+    var CLIENT_ID: String = com.nyyrox.aniverse.BuildConfig.DISCORD_CLIENT_ID
 
     @Volatile
-    var CLIENT_SECRET: String = "XwmSTSS9Y8nSrEmHcUqM4hv3FwkgX-hV"
+    var CLIENT_SECRET: String = com.nyyrox.aniverse.BuildConfig.DISCORD_CLIENT_SECRET
 
     @Volatile
-    var BOT_TOKEN: String = "MTU1MzA4NDk2Mjk0MzY3MjM5MA.GP9OAQ.cmEDQjvJiZtLY-Kxw7mbF7V7rdmozT7tuTpMzw"
+    var BOT_TOKEN: String = com.nyyrox.aniverse.BuildConfig.DISCORD_BOT_TOKEN
 
-    const val DISCORD_COMMUNITY_URL: String = "https://discord.gg/kHxHzZtH7"
-    const val INVITE_CODE: String = "kHxHzZtH7"
-    const val GUILD_ID: String = "1504914249921724456"
-    const val MAIN_CHANNEL_ID: String = "1504915687338934375"
+    val INVITE_CODE: String get() = com.nyyrox.aniverse.BuildConfig.DISCORD_INVITE_CODE
+    val DISCORD_COMMUNITY_URL: String
+        get() = if (INVITE_CODE.isNotBlank()) "https://discord.gg/$INVITE_CODE" else ""
+    val GUILD_ID: String get() = com.nyyrox.aniverse.BuildConfig.DISCORD_GUILD_ID
+    val MAIN_CHANNEL_ID: String get() = com.nyyrox.aniverse.BuildConfig.DISCORD_CHANNEL_ID
 
     @Volatile
-    var REDIRECT_URI: String = "https://wcvazatblggnbnrguopj.supabase.co/auth/v1/callback"
+    var REDIRECT_URI: String = com.nyyrox.aniverse.BuildConfig.SUPABASE_URL.trimEnd('/')
+        .let { base -> if (base.isNotBlank()) "$base/auth/v1/callback" else "" }
 
     const val OAUTH_AUTHORIZE_URL: String = "https://discord.com/oauth2/authorize"
     const val OAUTH_TOKEN_URL: String = "https://discord.com/api/v10/oauth2/token"
@@ -29,7 +31,9 @@ object DiscordConfig {
     fun getAuthorizeUrl(clientId: String = CLIENT_ID, redirectUri: String = REDIRECT_URI): String {
         // Use Supabase as OAuth middleman (configured in Supabase Dashboard with Discord Provider)
         val encodedRedirect = java.net.URLEncoder.encode("aniverse://login-callback", "UTF-8")
-        return "https://wcvazatblggnbnrguopj.supabase.co/auth/v1/authorize?provider=discord&redirect_to=$encodedRedirect&scopes=identify%20email"
+        val sbBase = com.nyyrox.aniverse.BuildConfig.SUPABASE_URL.trimEnd('/')
+        if (sbBase.isBlank()) return ""
+        return "$sbBase/auth/v1/authorize?provider=discord&redirect_to=$encodedRedirect&scopes=identify%20email"
     }
 
     fun getDirectDiscordAuthorizeUrl(clientId: String = CLIENT_ID, redirectUri: String = REDIRECT_URI): String {

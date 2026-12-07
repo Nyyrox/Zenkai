@@ -101,10 +101,10 @@ object HelperHttp {
 }
 
 object HelperTmdbClient {
-    private const val TMDB_VERCEL_BASE = "https://aniversee.vercel.app/api/tmdb"
+    private const val TMDB_VERCEL_BASE = ""
     private const val TMDB_DIRECT_API_BASE = "https://api.themoviedb.org/3"
-    private const val TMDB_BEARER_TOKEN =
-        "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJjN2RiNjE2OWJmZGQzZmM5ZjdkZDZjNDRlYThhZDEwMCIsIm5iZiI6MTc5NDM3NjY0MC40MDYwMDAxLCJzdWIiOiI2YWY0MDNjOWI4YTRlMzU1YjYzNGVkOTciLCJzY29wZXMiOlsicmVhZCJdLCJ2ZXJzaW9uIjoxfQ.ww3C_pAWxT63xXVM90Akq8aSEyFhmyA5VaobbE-E0y4"
+    @Volatile
+    var TMDB_BEARER_TOKEN: String = ""
 
     suspend fun get(path: String, query: String = ""): String? = withContext(Dispatchers.IO) {
         val normPath = if (path.startsWith("/")) path else "/$path"

@@ -161,6 +161,7 @@ data class MovieStream(
     val headers: Map<String, String> = emptyMap(),
     val isSeekable: Boolean = true,
     val useProxy: Boolean = false,
+    val isDownloadOnly: Boolean = false,
     val drmScheme: String? = null,
     val drmKeyId: String? = null,
     val drmKey: String? = null,
@@ -187,6 +188,7 @@ data class MovieStreamResult(
     val duration: Double? = null,
     val dubs: List<MovieDub> = emptyList(),
     val streams: List<MovieStream> = emptyList(),
+    val downloadableFiles: List<MovieStream> = emptyList(),
     val subtitles: List<MovieSubtitle> = emptyList(),
     val headers: Map<String, String> = emptyMap(),
     val externalTorrentUris: List<String> = emptyList(),
@@ -240,9 +242,10 @@ data class MovieHistoryItem(
  * selectable manually and allowing playback buffer step-down.
  */
 fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
-    if (streams.isEmpty()) return null
-    val non4k = streams.filter { (it.resolutionNum ?: 1080) <= 1080 }
-    val pool = non4k.ifEmpty { streams }
+    val streamable = streams.filterNot { it.isDownloadOnly }
+    if (streamable.isEmpty()) return null
+    val non4k = streamable.filter { (it.resolutionNum ?: 1080) <= 1080 }
+    val pool = non4k.ifEmpty { streamable }
     return pool.minWithOrNull(
         compareBy<MovieStream>(
             // 1. Prefer seekable mirrors (Range-supporting CDNs) over unseekable (e.g. googleusercontent)
@@ -256,7 +259,7 @@ fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
             // 5. Prefer lighter/faster encode when multiple variants share the same resolution
             { it.size ?: Long.MAX_VALUE }
         )
-    ) ?: streams.firstOrNull()
+    ) ?: streamable.firstOrNull()
 }
 
 fun scoreHdrSpec(quality: String?): Int {
@@ -286,8 +289,9 @@ fun scoreAudioSpec(quality: String?): Int {
  * E-AC-3 5.1/Atmos/TrueHD, 10-bit HEVC/AV1), breaking ties in favor of seekable CDNs and richer bitrates.
  */
 fun pickBestQualityStream(streams: List<MovieStream>): MovieStream? {
-    if (streams.isEmpty()) return null
-    return streams.minWithOrNull(
+    val streamable = streams.filterNot { it.isDownloadOnly }
+    if (streamable.isEmpty()) return null
+    return streamable.minWithOrNull(
         compareBy<MovieStream>(
             // 1. Highest resolution first (2160 > 1440 > 1080 > 720)
             { -(it.resolutionNum ?: 1080) },
@@ -302,5 +306,5 @@ fun pickBestQualityStream(streams: List<MovieStream>): MovieStream? {
             // 6. Larger encode / REMUX bitrate first (with unknown/HLS treated cleanly after explicit high-bitrate files)
             { -(it.size ?: 0L) }
         )
-    ) ?: streams.firstOrNull()
+    ) ?: streamable.firstOrNull()
 }

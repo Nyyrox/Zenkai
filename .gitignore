@@ -15,7 +15,11 @@ local.properties
 build-output/
 .kotlin/
 zenkai-web/
+.env
+.env.*
+!.env.example
 *.jks
 *.keystore
 *.apk
 keystore.properties
+!keystore.properties.example

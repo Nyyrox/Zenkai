@@ -432,7 +432,7 @@ fun MovieDetailsScreen(
                 val shareTitle = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         this.type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Watch ${d.title} on ZENKAI!\nhttps://zenkai.cfd/movies/$type/$id")
+                        putExtra(Intent.EXTRA_TEXT, "Watch ${d.title} on ZENKAI!\n${com.nyyrox.aniverse.BuildConfig.SITE_URL.trimEnd('/')}/movies/$type/$id")
                     }
                     context.startActivity(Intent.createChooser(shareIntent, "Share ${d.title}"))
                 }
@@ -1600,8 +1600,10 @@ fun MovieDetailsScreen(
                             overview = d.overview,
                             year = d.year,
                             imdbId = d.imdbId,
+                            initialDubId = selectedExtDub,
                             initialServerId = downloadServerId,
                             onServerChange = { downloadServerId = it },
+                            initialExtensionToken = extensionRequestToken,
                             onDismiss = {
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
@@ -1628,7 +1630,8 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1658,7 +1661,8 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1684,7 +1688,8 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value
                                 )
                                 android.widget.Toast.makeText(
                                     context,

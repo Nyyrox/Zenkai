@@ -1151,6 +1151,7 @@ object CloudStreamCs3Runtime {
         }
 
         val budgetMs = api.loadLinksTimeoutMs ?: 35_000L
+        val observedPageReferers = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         withTimeoutOrNull(budgetMs) {
             supervisorScope {
                 val extractJobs = java.util.Collections.synchronizedList(mutableListOf<Job>())
@@ -1162,6 +1163,15 @@ object CloudStreamCs3Runtime {
                 }
 
                 val linkCallback: (ExtractorLink) -> Unit = { link ->
+                    val rawRef = link.referer.trim()
+                    if (rawRef.startsWith("http://", ignoreCase = true) || rawRef.startsWith("https://", ignoreCase = true)) {
+                        runCatching {
+                            val u = java.net.URI(rawRef)
+                            if (!u.path.isNullOrBlank() && u.path != "/" || !u.query.isNullOrBlank()) {
+                                observedPageReferers.add(rawRef)
+                            }
+                        }
+                    }
                     val rawLinkUrl = link.url.trim()
                     if (link.type == ExtractorLinkType.TORRENT ||
                         link.type == ExtractorLinkType.MAGNET ||
@@ -1175,8 +1185,50 @@ object CloudStreamCs3Runtime {
                             if (isDirectPlayableWithoutExtraction(normLink)) {
                                 extractJobs.add(
                                     launch {
-                                        rawStreams.add(toMovieStream(normLink, api, isLive))
-                                        emitPartialIfReady()
+                                        val cleanPath = normLink.url.substringBefore("?").lowercase(Locale.US)
+                                        val hasExplicitExt = cleanPath.endsWith(".mp4") ||
+                                            cleanPath.endsWith(".mkv") ||
+                                            cleanPath.endsWith(".webm") ||
+                                            cleanPath.endsWith(".m3u8") ||
+                                            cleanPath.endsWith(".mpd")
+                                        val isImmediate = isLive ||
+                                            normLink is DrmExtractorLink ||
+                                            !normLink.url.startsWith("http", ignoreCase = true) ||
+                                            hasExplicitExt
+                                        if (isImmediate) {
+                                            rawStreams.add(toMovieStream(normLink, api, isLive))
+                                            emitPartialIfReady()
+                                        } else {
+                                            val probeRes = probeDirectStream(
+                                                normLink.url,
+                                                normLink.referer,
+                                                normLink.headers
+                                            )
+                                            if (!probeRes.definiteDeadOrHtml) {
+                                                val upgradedType = when (probeRes.format) {
+                                                    "hls" -> ExtractorLinkType.M3U8
+                                                    "dash" -> ExtractorLinkType.DASH
+                                                    else -> normLink.type
+                                                }
+                                                val verifiedLink = if (upgradedType == normLink.type) {
+                                                    normLink
+                                                } else {
+                                                    ExtractorLink(
+                                                        source = normLink.source,
+                                                        name = normLink.name,
+                                                        url = normLink.url,
+                                                        referer = normLink.referer,
+                                                        quality = normLink.quality,
+                                                        headers = normLink.headers,
+                                                        extractorData = normLink.extractorData,
+                                                        type = upgradedType,
+                                                        audioTracks = normLink.audioTracks
+                                                    )
+                                                }
+                                                rawStreams.add(toMovieStream(verifiedLink, api, isLive))
+                                                emitPartialIfReady()
+                                            }
+                                        }
                                     }
                                 )
                             } else {
@@ -1219,6 +1271,61 @@ object CloudStreamCs3Runtime {
                     }
                 } else {
                     jobsSnapshot.forEach { job -> runCatching { job.join() } }
+                }
+
+                if (rawStreams.isEmpty() && !isLive) {
+                    val pageUrls = LinkedHashSet<String>()
+                    fun considerPageUrl(candidate: String?) {
+                        val trimmed = candidate?.trim().orEmpty()
+                        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+                            return
+                        }
+                        runCatching {
+                            val u = java.net.URI(trimmed)
+                            if (!u.path.isNullOrBlank() && u.path != "/" || !u.query.isNullOrBlank()) {
+                                pageUrls.add(trimmed)
+                            }
+                        }
+                    }
+                    for (dUrl in dataUrls) {
+                        val t = dUrl.trim()
+                        if (t.startsWith("{")) {
+                            runCatching {
+                                val obj = org.json.JSONObject(t)
+                                considerPageUrl(obj.optString("url"))
+                            }
+                        } else {
+                            considerPageUrl(t)
+                        }
+                    }
+                    for (refUrl in observedPageReferers) {
+                        considerPageUrl(refUrl)
+                    }
+                    if (pageUrls.isNotEmpty()) {
+                        val fallbackLinks = pageUrls.take(3).map { pageUrl ->
+                            async {
+                                CloudStreamLinkExtractor.extractDirectStreamsFromPageHtml(
+                                    pageUrl = pageUrl,
+                                    sourceName = api.name,
+                                    referer = pageUrl
+                                )
+                            }
+                        }.awaitAll().flatten()
+
+                        for (ext in fallbackLinks) {
+                            val extLink = ExtractorLink(
+                                source = ext.source,
+                                name = ext.label,
+                                url = ext.url,
+                                referer = ext.headers["Referer"].orEmpty(),
+                                quality = ext.resolutionNum,
+                                headers = ext.headers,
+                                type = if (ext.format == "hls") ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            )
+                            val norm = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(extLink) ?: extLink
+                            rawStreams.add(toMovieStream(norm, api, isLive))
+                        }
+                    }
                 }
             }
         }
@@ -1479,6 +1586,36 @@ object CloudStreamCs3Runtime {
             lower.contains(".m3u8") || lower.contains(".mpd") ||
             lower.contains(".mp4") || lower.contains(".mkv")
         if (isExplicitPlayable) {
+            val cleanNoQuery = cleanUrl.substringBefore("?").lowercase(Locale.US)
+            val hasExplicitExt = cleanNoQuery.endsWith(".mp4") ||
+                cleanNoQuery.endsWith(".mkv") ||
+                cleanNoQuery.endsWith(".webm") ||
+                cleanNoQuery.endsWith(".m3u8") ||
+                cleanNoQuery.endsWith(".mpd")
+            val skipProbe = isLive || hasExplicitExt || !cleanUrl.startsWith("http", ignoreCase = true)
+            if (!skipProbe) {
+                val probeRes = probeDirectStream(cleanUrl, headersRefer, cand.headers)
+                if (probeRes.definiteDeadOrHtml) return emptyList()
+                val verifiedType = when (probeRes.format) {
+                    "hls" -> ExtractorLinkType.M3U8
+                    "dash" -> ExtractorLinkType.DASH
+                    else -> cand.type
+                }
+                val normCand = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(
+                    if (verifiedType == cand.type) cand else ExtractorLink(
+                        source = cand.source,
+                        name = cand.name,
+                        url = cleanUrl,
+                        referer = cand.referer,
+                        quality = cand.quality,
+                        headers = cand.headers,
+                        extractorData = cand.extractorData,
+                        type = verifiedType,
+                        audioTracks = cand.audioTracks
+                    )
+                ) ?: return emptyList()
+                return listOf(toMovieStream(normCand, api, isLive))
+            }
             val normCand = com.lagradost.cloudstream3.utils.normalizeEmittedExtractorLink(cand) ?: return emptyList()
             return listOf(toMovieStream(normCand, api, isLive))
         }
@@ -1552,47 +1689,106 @@ object CloudStreamCs3Runtime {
         return emptyList()
     }
 
+    private data class DirectProbeResult(
+        val format: String? = null,
+        val definiteDeadOrHtml: Boolean = false
+    )
+
     private suspend fun probeDirectStreamFormat(
         url: String,
         referer: String,
         headers: Map<String, String>
-    ): String? = withTimeoutOrNull(3_500L) {
+    ): String? = probeDirectStream(url, referer, headers).format
+
+    private suspend fun probeDirectStream(
+        url: String,
+        referer: String,
+        headers: Map<String, String>
+    ): DirectProbeResult = withTimeoutOrNull(4_500L) {
         withContext(Dispatchers.IO) {
-            runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("Range", "bytes=0-255")
-                    .header("Accept-Encoding", "identity")
-                    .apply {
-                        if (referer.isNotBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
-                            header("Referer", referer)
+            fun runProbe(sendRange: Boolean, sendCustomHeaders: Boolean): Pair<Int, DirectProbeResult> {
+                return runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .apply {
+                            if (sendRange) header("Range", "bytes=0-255")
                         }
-                        headers.forEach { (k, v) ->
-                            if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true) && v.isNotBlank()) {
-                                header(k, v)
+                        .header("Accept-Encoding", "identity")
+                        .apply {
+                            if (sendCustomHeaders) {
+                                if (referer.isNotBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                                    header("Referer", referer)
+                                }
+                                headers.forEach { (k, v) ->
+                                    if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true) && v.isNotBlank()) {
+                                        header(k, v)
+                                    }
+                                }
+                            }
+                            if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) } || !sendCustomHeaders) {
+                                header("User-Agent", com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA)
                             }
                         }
-                        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                            header("User-Agent", com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA)
+                        .build()
+                    com.lagradost.cloudstream3.app.baseClient.newCall(req).execute().use { resp ->
+                        val code = resp.code
+                        val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                        val disp = resp.header("Content-Disposition").orEmpty().lowercase(Locale.US)
+                        val headBytes = runCatching { resp.peekBody(192).bytes() }.getOrNull() ?: ByteArray(0)
+                        val peek = String(headBytes, Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+                        val isHtmlOrJson = ct.contains("text/html") || ct.contains("application/json") ||
+                            peek.startsWith("<!DOCTYPE", true) || peek.startsWith("<html", true)
+                        if (code == 404 || code == 410 || isHtmlOrJson) {
+                            return@use code to DirectProbeResult(null, definiteDeadOrHtml = true)
                         }
+                        if (!resp.isSuccessful && code != 206) {
+                            return@use code to DirectProbeResult(null, definiteDeadOrHtml = false)
+                        }
+                        val isEbmlMkv = headBytes.size >= 4 &&
+                            headBytes[0] == 0x1A.toByte() &&
+                            headBytes[1] == 0x45.toByte() &&
+                            headBytes[2] == 0xDF.toByte() &&
+                            headBytes[3] == 0xA3.toByte()
+                        val isFtypMp4 = headBytes.size >= 8 &&
+                            headBytes[4] == 'f'.code.toByte() &&
+                            headBytes[5] == 't'.code.toByte() &&
+                            headBytes[6] == 'y'.code.toByte() &&
+                            headBytes[7] == 'p'.code.toByte()
+                        val detected = when {
+                            ct.contains("mpegurl") || peek.startsWith("#EXTM3U") -> "hls"
+                            ct.contains("dash+xml") || peek.contains("<MPD", ignoreCase = true) -> "dash"
+                            ct.contains("matroska") || disp.contains(".mkv") || isEbmlMkv -> "mkv"
+                            ct.contains("webm") || disp.contains(".webm") -> "webm"
+                            isFtypMp4 || disp.contains(".mp4") -> "mp4"
+                            ct.startsWith("video/") || ct.startsWith("audio/") || ct.contains("application/octet-stream") -> "mp4"
+                            else -> null
+                        }
+                        code to DirectProbeResult(detected, definiteDeadOrHtml = false)
                     }
-                    .build()
-                com.lagradost.cloudstream3.app.baseClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful && resp.code != 206) return@use null
-                    val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
-                    val peek = runCatching { resp.peekBody(192).string().removePrefix("\uFEFF").trimStart() }.getOrNull().orEmpty()
-                    when {
-                        ct.contains("mpegurl") || peek.startsWith("#EXTM3U") -> "hls"
-                        ct.contains("dash+xml") || peek.contains("<MPD", ignoreCase = true) -> "dash"
-                        ct.contains("webm") -> "webm"
-                        ct.contains("matroska") -> "mkv"
-                        ct.startsWith("video/") || ct.startsWith("audio/") || ct.contains("application/octet-stream") -> "mp4"
-                        else -> null
+                }.getOrElse { 0 to DirectProbeResult(null, definiteDeadOrHtml = false) }
+            }
+
+            val (code1, res1) = runProbe(sendRange = true, sendCustomHeaders = true)
+            if (res1.format != null) return@withContext res1
+            if (code1 == 405 || code1 == 416) {
+                val (_, resNoRange) = runProbe(sendRange = false, sendCustomHeaders = true)
+                if (resNoRange.format != null) return@withContext resNoRange
+            }
+            val hasCustom = referer.isNotBlank() || headers.any { !it.key.equals("User-Agent", ignoreCase = true) }
+            if (hasCustom && (code1 == 403 || code1 == 401 || code1 == 405 || code1 == 416)) {
+                val (code2, resNoHdr) = runProbe(sendRange = true, sendCustomHeaders = false)
+                if (resNoHdr.format != null) return@withContext resNoHdr
+                if (code2 == 405 || code2 == 416) {
+                    val (_, resNoHdrNoRange) = runProbe(sendRange = false, sendCustomHeaders = false)
+                    if (resNoHdrNoRange.format != null || resNoHdrNoRange.definiteDeadOrHtml) {
+                        return@withContext resNoHdrNoRange
                     }
                 }
-            }.getOrNull()
+                if (resNoHdr.definiteDeadOrHtml) return@withContext resNoHdr
+            }
+            res1
         }
-    }
+    } ?: DirectProbeResult(null, definiteDeadOrHtml = false)
 
     private fun looksLikeDirectPlayableUrl(link: ExtractorLink): Boolean {
         if (link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH) return true

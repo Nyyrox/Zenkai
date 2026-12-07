@@ -17,6 +17,7 @@ import com.nyyrox.aniverse.data.download.ExternalDownloaderMode
 import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
 import com.nyyrox.aniverse.data.movie.CloudStreamMovieProviders
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.movie.MovieStream
 import com.nyyrox.aniverse.data.movie.StremioAddonAdapter
@@ -24,6 +25,9 @@ import com.nyyrox.aniverse.data.movie.pickBestQualityStream
 import com.nyyrox.aniverse.data.movie.pickOptimalAutoStream
 import com.nyyrox.aniverse.data.update.GithubReleaseExtractor
 import com.nyyrox.aniverse.player.LanCinePlayerHub
+import com.nyyrox.aniverse.player.PlayerDoubleTapZone
+import com.nyyrox.aniverse.player.PlayerDragMode
+import com.nyyrox.aniverse.player.PlayerGesturePlugin
 import com.nyyrox.aniverse.player.ProxyServerStats
 import com.nyyrox.aniverse.player.StreamProxyServer
 import com.nyyrox.aniverse.player.scoreAudioTrackFormatRank
@@ -36,6 +40,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -1099,10 +1104,24 @@ class ExtractorAndServerUnitTest {
         }
 
         // 2. Worker /api/config/urls.json -> jsDelivr -> raw GitHub cascade
-        val urlsEndpoints = CloudStreamLinkExtractor.urlsConfigEndpoints()
-        assertTrue(urlsEndpoints.first().endsWith("/api/config/urls.json"))
-        assertTrue(urlsEndpoints.any { it.contains("cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils") })
-        assertTrue(urlsEndpoints.any { it.contains("raw.githubusercontent.com/SaurabhKaperwan/Utils") })
+        val defaultEndpoints = CloudStreamLinkExtractor.urlsConfigEndpoints()
+        assertTrue(defaultEndpoints.any { it.contains("cdn.jsdelivr.net/gh/SaurabhKaperwan/Utils") })
+        assertTrue(defaultEndpoints.any { it.contains("raw.githubusercontent.com/SaurabhKaperwan/Utils") })
+        if (com.nyyrox.aniverse.BuildConfig.STREAM_PROXY_URL.isNotBlank()) {
+            assertTrue(defaultEndpoints.first().endsWith("/api/config/urls.json"))
+        }
+        val previousProxyWorker = com.nyyrox.aniverse.data.config.DynamicConfigManager.workerConfigs.value["zenkai_stream_proxy"] ?: ""
+        try {
+            com.nyyrox.aniverse.data.config.DynamicConfigManager.updateWorkerConfigs(
+                mapOf("zenkai_stream_proxy" to "https://proxy.example.com")
+            )
+            val overrideEndpoints = CloudStreamLinkExtractor.urlsConfigEndpoints()
+            assertEquals("https://proxy.example.com/api/config/urls.json", overrideEndpoints.first())
+        } finally {
+            com.nyyrox.aniverse.data.config.DynamicConfigManager.updateWorkerConfigs(
+                mapOf("zenkai_stream_proxy" to previousProxyWorker)
+            )
+        }
 
         // 3. Stremio literal colon path preservation + anime ID candidates
         assertEquals("tt0137523%3A1%3A2".replace("%3A", ":"), StremioAddonAdapter.encodeStremioPathId("tt0137523:1:2"))
@@ -2802,6 +2821,458 @@ class ExtractorAndServerUnitTest {
             com.nyyrox.aniverse.player.PlayerAccentColor.THEME_SYNC,
             com.nyyrox.aniverse.player.CinePlayerCustomizationSettings().accentColor
         )
+    }
+
+    @Test
+    fun `MKV HLS MP4 multi-audio defaults, duplicate quality disambiguation, and candidate pinning work accurately`() {
+        val multiHlsMaster = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,AUTOSELECT=YES,URI="https://cdn.example/hi_aac/audio.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="https://cdn.example/en_aac/audio.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ec3",NAME="English",LANGUAGE="en",CHANNELS="6",DEFAULT=NO,AUTOSELECT=YES,URI="https://cdn.example/en_ec3/audio.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aac"
+            https://cdn.example/1080p/video.m3u8
+        """.trimIndent()
+
+        val (_, parsedAudios) = DownloadAudioInspector.parseHlsMasterContent(
+            "https://cdn.example/master.m3u8",
+            multiHlsMaster
+        )
+        assertEquals(3, parsedAudios.size)
+
+        // Movies/Series & generic multi-audio HLS should default to keeping all tracks unless an explicit single track is requested
+        assertTrue(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, null))
+        assertTrue(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, "Original"))
+        assertTrue(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, "Multi-Audio"))
+        assertTrue(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN))
+        assertFalse(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, "SUB"))
+        assertFalse(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, "DUB"))
+        assertFalse(DownloadAudioInspector.shouldDefaultToAllHlsAudio(parsedAudios, parsedAudios.first().id))
+
+        // Colliding same-resolution MKV vs MP4 streams must honor expectsMultiAudio + preferredFormat + preferredHostTag
+        val streamsSameTitle = listOf(
+            MovieStream(
+                quality = "1080p",
+                resolutionNum = 1080,
+                format = "mp4",
+                size = 1_400_000_000L,
+                downloadFileName = "Show.S01E01.1080p.Hindi.Single.mp4",
+                streamUrl = "https://cdn.example/single.mp4",
+                downloadUrl = "https://cdn.example/single.mp4"
+            ),
+            MovieStream(
+                quality = "1080p",
+                resolutionNum = 1080,
+                format = "mkv",
+                size = 2_400_000_000L,
+                downloadFileName = "Show.S01E01.1080p.Multi-Audio.HubCloud.mkv",
+                streamUrl = "https://hub.example/multi.mkv",
+                downloadUrl = "https://hub.example/multi.mkv"
+            )
+        )
+        val pickedMultiMkv = DownloadManager.matchBestStreamForQuality(
+            streams = streamsSameTitle,
+            requestedQuality = "1080p",
+            expectsMultiAudio = true,
+            preferredFormat = "mkv",
+            preferredHostTag = "1080p · Multi-Audio HubCloud"
+        )
+        assertEquals("https://hub.example/multi.mkv", pickedMultiMkv?.streamUrl)
+
+        val pickedSingleMp4 = DownloadManager.matchBestStreamForQuality(
+            streams = streamsSameTitle.reversed(),
+            requestedQuality = "1080p",
+            expectsMultiAudio = false,
+            preferredFormat = "mp4",
+            preferredHostTag = null
+        )
+        assertEquals("https://cdn.example/single.mp4", pickedSingleMp4?.streamUrl)
+
+        // Manual candidate JSON persistence round-trip
+        val cand = com.nyyrox.aniverse.data.movie.MovieManualCandidate(
+            id = "cand_multi_1",
+            title = "Same Name Show [Multi Audio]",
+            url = "https://ext.example/item/multi-version",
+            year = 2024,
+            type = "tv",
+            posterUrl = "https://ext.example/p.jpg",
+            sourceServerId = "moviesdrive",
+            tmdbId = 12345,
+            imdbId = "tt1234567"
+        )
+        val roundTrip = DownloadManager.jsonToCandidate(DownloadManager.candidateToJson(cand))
+        assertEquals(cand, roundTrip)
+
+        // Pinning a candidate inside an extension creates an isolated request token pointing to the new release URL
+        val baseItem = com.nyyrox.aniverse.data.movie.ExtensionCatalogItem(
+            serverId = "cs3_demo",
+            pluginName = "Demo CS3",
+            title = "Same Name Show",
+            url = "https://ext.example/item/single-audio",
+            type = "tv"
+        )
+        val baseToken = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(baseItem, season = 1, episode = 1)
+        val baseReq = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(baseToken)!!
+        val pinnedReq = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.pinCandidateRequest(baseReq, cand, "tv")
+        assertNotEquals(baseReq.token, pinnedReq.token)
+        assertEquals("https://ext.example/item/multi-version", pinnedReq.item.url)
+        assertEquals("https://ext.example/item/single-audio", com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getLaunchRequest(baseToken)?.item?.url)
+    }
+
+    @Test
+    fun `tablet fullscreen gestures allow horizontal seek across full width and never minimize on vertical drag`() {
+        val tabletWidth = 2560f
+        val slop = 30f
+
+        // Thumb starting on left side, center, or right side swiping horizontally must always seek
+        listOf(tabletWidth * 0.12f, tabletWidth * 0.50f, tabletWidth * 0.88f).forEach { startX ->
+            val forward = PlayerGesturePlugin.decideDragGesture(
+                startX = startX,
+                deltaX = 95f,
+                deltaYUp = 15f,
+                containerWidthPx = tabletWidth,
+                touchSlopPx = slop,
+                isFullscreen = true,
+                canCollapseToMiniPlayer = true,
+                masterEnabled = true,
+                volumeEnabled = true,
+                brightnessEnabled = true,
+                swipeSeekEnabled = true
+            )
+            assertTrue("Expected horizontal seek to lock at x=$startX", forward.locked)
+            assertEquals(PlayerDragMode.HORIZONTAL_SEEK, forward.mode)
+
+            val backward = PlayerGesturePlugin.decideDragGesture(
+                startX = startX,
+                deltaX = -110f,
+                deltaYUp = -20f,
+                containerWidthPx = tabletWidth,
+                touchSlopPx = slop,
+                isFullscreen = true,
+                canCollapseToMiniPlayer = true,
+                masterEnabled = true,
+                volumeEnabled = true,
+                brightnessEnabled = true,
+                swipeSeekEnabled = true
+            )
+            assertTrue(backward.locked)
+            assertEquals(PlayerDragMode.HORIZONTAL_SEEK, backward.mode)
+        }
+
+        // Fullscreen vertical swipes (both up AND down) split cleanly 50/50 between Brightness & Volume and NEVER collapse
+        val leftDown = PlayerGesturePlugin.decideDragGesture(
+            startX = tabletWidth * 0.35f,
+            deltaX = 8f,
+            deltaYUp = -85f,
+            containerWidthPx = tabletWidth,
+            touchSlopPx = slop,
+            isFullscreen = true,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.BRIGHTNESS, leftDown.mode)
+
+        val rightDown = PlayerGesturePlugin.decideDragGesture(
+            startX = tabletWidth * 0.65f,
+            deltaX = -5f,
+            deltaYUp = -90f,
+            containerWidthPx = tabletWidth,
+            touchSlopPx = slop,
+            isFullscreen = true,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.VOLUME, rightDown.mode)
+    }
+
+    @Test
+    fun `inline and tablet split mode keep left brightness and right volume vertical swipes working without hijacking to minimize`() {
+        val splitWidth = 1080f
+        val slop = 28f
+
+        // Left side down lowers brightness instead of minimizing
+        val leftBrightDown = PlayerGesturePlugin.decideDragGesture(
+            startX = splitWidth * 0.20f,
+            deltaX = 4f,
+            deltaYUp = -75f,
+            containerWidthPx = splitWidth,
+            touchSlopPx = slop,
+            isFullscreen = false,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.BRIGHTNESS, leftBrightDown.mode)
+
+        // Right side down lowers volume instead of minimizing
+        val rightVolDown = PlayerGesturePlugin.decideDragGesture(
+            startX = splitWidth * 0.80f,
+            deltaX = -6f,
+            deltaYUp = -75f,
+            containerWidthPx = splitWidth,
+            touchSlopPx = slop,
+            isFullscreen = false,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.VOLUME, rightVolDown.mode)
+
+        // Center downward swipe collapses cleanly to mini-player
+        val centerCollapse = PlayerGesturePlugin.decideDragGesture(
+            startX = splitWidth * 0.50f,
+            deltaX = 5f,
+            deltaYUp = -80f,
+            containerWidthPx = splitWidth,
+            touchSlopPx = slop,
+            isFullscreen = false,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.COLLAPSE_TO_MINI, centerCollapse.mode)
+
+        // Horizontal swipe on side zones still triggers Swipe-to-Seek even in split mode
+        val sideSeek = PlayerGesturePlugin.decideDragGesture(
+            startX = splitWidth * 0.85f,
+            deltaX = -85f,
+            deltaYUp = 10f,
+            containerWidthPx = splitWidth,
+            touchSlopPx = slop,
+            isFullscreen = false,
+            canCollapseToMiniPlayer = true,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = true
+        )
+        assertEquals(PlayerDragMode.HORIZONTAL_SEEK, sideSeek.mode)
+
+        // Turning off swipeSeekEnabled stops horizontal drags from mutating volume/brightness accidentally
+        val disabledSeek = PlayerGesturePlugin.decideDragGesture(
+            startX = splitWidth * 0.85f,
+            deltaX = -85f,
+            deltaYUp = 10f,
+            containerWidthPx = splitWidth,
+            touchSlopPx = slop,
+            isFullscreen = true,
+            canCollapseToMiniPlayer = false,
+            masterEnabled = true,
+            volumeEnabled = true,
+            brightnessEnabled = true,
+            swipeSeekEnabled = false
+        )
+        assertTrue(disabledSeek.locked)
+        assertEquals(PlayerDragMode.NONE, disabledSeek.mode)
+
+        // Double tap zones on tablet split/fullscreen
+        assertEquals(PlayerDoubleTapZone.LEFT, PlayerGesturePlugin.classifyDoubleTapZone(400f, 1000f))
+        assertEquals(PlayerDoubleTapZone.CENTER, PlayerGesturePlugin.classifyDoubleTapZone(500f, 1000f))
+        assertEquals(PlayerDoubleTapZone.RIGHT, PlayerGesturePlugin.classifyDoubleTapZone(600f, 1000f))
+    }
+
+    @Test
+    fun `unwrapRedirectWrapperUrl preserves MoveNerds HLS proxy URLs while unwrapping file locker wrappers`() {
+        val proxyUrl = "https://api.movenerds.space/api/proxy/master.m3u8?url=https%3A%2F%2Fimg1.hscow.com%2Fhls_mps%2Findex.m3u8&headers=%7B%22Referer%22%3A%22https%3A%2F%2Fvidrock.net%2F%22%7D&exp=1796685065&sig=abc123"
+        assertEquals(proxyUrl, CloudStreamLinkExtractor.unwrapRedirectWrapperUrl(proxyUrl))
+
+        val wrappedFile = "https://video-seed.pro/?url=https%3A%2F%2Fcdn.example.com%2Fvideo.mkv"
+        assertEquals("https://cdn.example.com/video.mkv", CloudStreamLinkExtractor.unwrapRedirectWrapperUrl(wrappedFile))
+    }
+
+    @Test
+    fun `MovieBox extractTokenFromResponseHeaders parses x-user JSON and set-cookie fallback`() {
+        val fromXUser = MovieBoxResolver.extractTokenFromResponseHeaders(
+            mapOf("x-user" to listOf("""{"token":"jwt_header_123","userId":"42"}"""))
+        )
+        assertEquals("jwt_header_123", fromXUser)
+
+        val fromCookie = MovieBoxResolver.extractTokenFromResponseHeaders(
+            mapOf("set-cookie" to listOf("foo=bar; Path=/", "token=jwt_cookie_456; Path=/; HttpOnly"))
+        )
+        assertEquals("jwt_cookie_456", fromCookie)
+    }
+
+    @Test
+    fun `parseVidLinkResponseJson strips forbidden Referer on bcdn hakunaymatata and keeps Referer for bcdnxw`() {
+        val rawJson = """
+            {
+              "stream": {
+                "qualities": {
+                  "1080": {
+                    "url": "https://bcdn.hakunaymatata.com/resource/h265/ep1.mp4",
+                    "type": "mp4",
+                    "headers": {}
+                  },
+                  "720": {
+                    "url": "https://bcdnxw.hakunaymatata.com/resource/h265/ep1.mp4",
+                    "type": "mp4",
+                    "headers": {}
+                  },
+                  "480": {
+                    "url": "https://cdn.example.net/master.m3u8",
+                    "type": "hls",
+                    "headers": {}
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val (links, _) = CloudStreamMovieProviders.parseVidLinkResponseJson(rawJson)
+        val nativeBcdn = links.first { it.url.contains("bcdn.hakunaymatata.com") }
+        assertNull(nativeBcdn.headers["Referer"])
+        assertNull(nativeBcdn.headers["Origin"])
+        assertEquals("ExoPlayerLib/2.19.1", nativeBcdn.headers["User-Agent"])
+
+        val webBcdnxw = links.first { it.url.contains("bcdnxw.hakunaymatata.com") }
+        assertEquals("https://123moviesfree.club/", webBcdnxw.headers["Referer"])
+
+        val hlsOther = links.first { it.url.contains("cdn.example.net") }
+        assertEquals("https://filmboom.top/", hlsOther.headers["Referer"])
+    }
+
+    @Test
+    fun `parseEncDecStageJson handles two-stage VidFast and VidCore payloads cleanly`() {
+        val s1Json = """{"status":200,"result":{"stage1":"https://vidfast.vc/p/muh/abc","token":"csrf_1"}}"""
+        val s1 = CloudStreamMovieProviders.parseEncDecStageJson(s1Json)
+        assertNotNull(s1)
+        assertEquals("https://vidfast.vc/p/muh/abc", s1?.stage1Url)
+        assertEquals("csrf_1", s1?.csrfToken)
+
+        val s2Json = """{"status":200,"result":{"servers":"https://vidcore.io/s","stream":"https://vidcore.io/st","token":"csrf_2"}}"""
+        val s2 = CloudStreamMovieProviders.parseEncDecStageJson(s2Json)
+        assertNotNull(s2)
+        assertEquals("https://vidcore.io/s", s2?.serversUrl)
+        assertEquals("https://vidcore.io/st", s2?.streamBaseUrl)
+        assertEquals("csrf_2", s2?.csrfToken)
+    }
+
+    @Test
+    fun `thenaukriadda cookie step and driveseed redirect helpers parse real TV redirect chain`() {
+        val step3Html = """
+            <script>
+            bg.setAttribute('href',"https:\/\/en.thenaukriadda.in\/?lp_go=lp-6b16e874c02df");
+            sc("lp-6b16e874c02df","eJwNz91u\/test",60);
+            </script>
+        """.trimIndent()
+        val parsedGo = CloudStreamLinkExtractor.parseThenaukriaddaGoCookieUrl(step3Html)
+        assertNotNull(parsedGo)
+        assertEquals("https://en.thenaukriadda.in/?lp_go=lp-6b16e874c02df", parsedGo?.first)
+        assertEquals("lp-6b16e874c02df" to "eJwNz91u/test", parsedGo?.second)
+
+        val step4Html = """<script>setTimeout(function(){window.location.replace("https:\/\/driveseed.org\/r?key=abc&id=xyz");},350);</script>"""
+        assertEquals(
+            "https://driveseed.org/r?key=abc&id=xyz",
+            CloudStreamLinkExtractor.parseDriveSeedRedirectPath(step4Html)
+        )
+    }
+
+    @Test
+    fun `MoviesDrive zip exclusion and TV title matching handle Business Proposal patterns`() {
+        assertTrue(
+            CloudStreamMovieProviders.isMoviesDriveZipOnlyLabel(
+                anchorText = "720p ZIP [5GB]",
+                fullEntryText = "A Business Proposal [Season 1] Single Episodes 720p [5GB] 720p ZIP [5GB]",
+                href = "https://mdrive.lol/archives/123"
+            )
+        )
+        assertFalse(
+            CloudStreamMovieProviders.isMoviesDriveZipOnlyLabel(
+                anchorText = "720p",
+                fullEntryText = "Ep1– 720p",
+                href = "https://graph.moviesdrives-com.workers.dev/Download-A-Business-Proposal-2022-Season1Episode1-720p-430MB"
+            )
+        )
+        assertTrue(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                candidateTitle = "Download Netflix K-Drama A Business Proposal (2022) Season 1 Hindi-Korean 720p",
+                queryTitle = "Business Proposal",
+                targetYear = 2022,
+                isTv = true
+            )
+        )
+        assertFalse(
+            CloudStreamMovieProviders.titlesLooselyMatch(
+                candidateTitle = "The Prosecutor's Proposal (2026) WEB-DL",
+                queryTitle = "Business Proposal",
+                targetYear = 2022,
+                isTv = true
+            )
+        )
+    }
+
+    @Test
+    fun `MovieBox dub extraction parses curly, square, and short codes accurately`() {
+        assertEquals(listOf("Hindi"), MovieBoxResolver.extractMovieBoxDubLabels("Business Proposal {hindi}"))
+        assertEquals(listOf("English"), MovieBoxResolver.extractMovieBoxDubLabels("Business Proposal [eng]"))
+        assertEquals(listOf("Hindi", "English"), MovieBoxResolver.extractMovieBoxDubLabels("[HD] Business Proposal (2022) {Hindi} [Eng]"))
+        assertEquals(listOf("Hindi", "English"), MovieBoxResolver.extractMovieBoxDubLabels("Squid Game [Hindi-Eng] S1"))
+        assertEquals(listOf("Eng Sub"), MovieBoxResolver.extractMovieBoxDubLabels("Show [Eng Sub]"))
+        assertTrue(MovieBoxResolver.extractMovieBoxDubLabels("Show (2022) [Trailers] (Spoilers)").isEmpty())
+
+        assertEquals(
+            "Hindi Dub",
+            MovieBoxResolver.formatDubOptionLabel(MovieBoxResolver.extractMovieBoxDubLabels("Show {hindi}"))
+        )
+        assertEquals(
+            "Hindi / English Dub",
+            MovieBoxResolver.formatDubOptionLabel(MovieBoxResolver.extractMovieBoxDubLabels("Show [Hindi-Eng]"))
+        )
+        assertEquals("business proposal", MovieBoxResolver.normalizeTitle("Business Proposal {Hindi}"))
+    }
+
+    @Test
+    fun `download-only archive helpers and pickers separate playable streams cleanly`() {
+        assertTrue(CloudStreamLinkExtractor.isArchiveFileUrl("https://cdn.example.com/Show.S01.mkv.zip"))
+        assertTrue(CloudStreamLinkExtractor.isArchiveFileUrl("https://cdn.example.com/pack.rar?token=1"))
+        assertTrue(CloudStreamLinkExtractor.isArchiveFileUrl("https://cdn.example.com/pack.7z"))
+        assertFalse(CloudStreamLinkExtractor.isArchiveFileUrl("https://cdn.example.com/Episode01.mkv"))
+
+        assertEquals("zip", CloudStreamLinkExtractor.inferArchiveFormat("Show.S01.mkv.zip"))
+        assertEquals("rar", CloudStreamLinkExtractor.inferArchiveFormat("Show.rar", contentType = "application/vnd.rar"))
+        assertEquals("7z", CloudStreamLinkExtractor.inferArchiveFormat("Show.7z"))
+        assertEquals("zip", com.nyyrox.aniverse.data.download.DownloadExporter.containerFor(java.io.File("video.zip")))
+        assertEquals("application/zip", com.nyyrox.aniverse.data.download.DownloadExporter.mimeForContainer("zip"))
+
+        val dlArchive = MovieStream(
+            quality = "1080p · ZIP",
+            resolutionNum = 1080,
+            format = "zip",
+            streamUrl = "https://cdn.example.com/season1.zip",
+            downloadUrl = "https://cdn.example.com/season1.zip",
+            isDownloadOnly = true
+        )
+        val playableMp4 = MovieStream(
+            quality = "1080p · H264 · MP4",
+            resolutionNum = 1080,
+            format = "mp4",
+            streamUrl = "https://cdn.example.com/ep1.mp4",
+            downloadUrl = "https://cdn.example.com/ep1.mp4",
+            isDownloadOnly = false
+        )
+
+        assertNull(pickOptimalAutoStream(listOf(dlArchive)))
+        assertNull(pickBestQualityStream(listOf(dlArchive)))
+        assertEquals(playableMp4, pickOptimalAutoStream(listOf(dlArchive, playableMp4)))
+
+        val archiveOpts = com.nyyrox.aniverse.ui.components.buildMovieQualityOptions(listOf(dlArchive), null)
+        assertEquals(1, archiveOpts.size)
+        assertEquals("ZIP", archiveOpts.first().formatTag)
+
+        val mp4Opts = com.nyyrox.aniverse.ui.components.buildMovieQualityOptions(listOf(playableMp4), null)
+        assertTrue(mp4Opts.any { it.formatTag == "MP4" })
     }
 }
 

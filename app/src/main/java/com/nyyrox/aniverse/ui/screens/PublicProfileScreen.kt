@@ -375,7 +375,7 @@ fun PublicProfileScreen(
                             IconButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Zenkai Profile", "https://zenkai.cfd/u/$username")
+                                    val clip = ClipData.newPlainText("Zenkai Profile", "${com.nyyrox.aniverse.BuildConfig.SITE_URL.trimEnd('/')}/u/$username")
                                     clipboard.setPrimaryClip(clip)
                                     Toast.makeText(context, "Profile link copied to clipboard", Toast.LENGTH_SHORT).show()
                                 },

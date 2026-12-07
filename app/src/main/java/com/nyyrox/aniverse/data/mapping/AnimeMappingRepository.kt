@@ -41,10 +41,10 @@ object AnimeMappingRepository {
     // Primary: Zenkai Web GitHub anime-mapping.json (and high-speed edge mirrors)
     private const val GITHUB_MAPPING_URL = "https://raw.githubusercontent.com/nyyrox2/Zenkai/main/public/anime-mapping.json"
     private const val JSDELIVR_MAPPING_URL = "https://cdn.jsdelivr.net/gh/nyyrox2/Zenkai@main/public/anime-mapping.json"
-    private const val PAGES_MAPPING_URL = "https://zenkaii.pages.dev/anime-mapping.json"
-    private const val CFD_MAPPING_URL = "https://zenkai.cfd/anime-mapping.json"
+    private val PAGES_MAPPING_URL: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/anime-mapping.json" }.orEmpty()
+    private val CFD_MAPPING_URL: String get() = com.nyyrox.aniverse.BuildConfig.ANIME_MAPPING_URL
     private const val GITHUB_MAPPING_FALLBACK_URL = "https://raw.githubusercontent.com/nyyrox2/Zenkai/master/public/anime-mapping.json"
-    private const val VERCEL_MAPPING_URL = "https://aniversee.vercel.app/anime-mapping.json"
+    private const val VERCEL_MAPPING_URL = ""
     private const val CACHE_FILE_NAME = "anime-mapping-cache.json"
 
     private val client = OkHttpClient.Builder()

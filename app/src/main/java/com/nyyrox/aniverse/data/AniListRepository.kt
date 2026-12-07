@@ -26,7 +26,7 @@ class AniListRepository {
 
     companion object {
         private const val API_URL = "https://graphql.anilist.co"
-        private const val TMDB_VERCEL = "https://aniversee.vercel.app/api/tmdb"
+        private val TMDB_VERCEL: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/').let { if (it.isNotBlank()) "$it/api/tmdb" else "" }
         private const val ANIMAP_BASE = "https://animap.id/api/map/tmdb"
         private const val TMDB_IMG = "https://image.tmdb.org/t/p"
 

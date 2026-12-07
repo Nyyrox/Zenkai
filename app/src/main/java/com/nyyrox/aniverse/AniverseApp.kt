@@ -455,7 +455,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
     LaunchedEffect(deepLinkUri) {
         if (!deepLinkUri.isNullOrBlank()) {
             try {
-                if (deepLinkUri.contains("access_token=") && (deepLinkUri.contains("anilist") || deepLinkUri.contains("zenkai.cfd"))) {
+                if (deepLinkUri.contains("access_token=") && (deepLinkUri.contains("anilist") || deepLinkUri.contains(com.nyyrox.aniverse.BuildConfig.SITE_HOST))) {
                     val token = deepLinkUri.substringAfter("access_token=").substringBefore("&").substringBefore("#")
                     if (token.isNotBlank()) {
                         vm.handleAniListAuthToken(token)
@@ -486,7 +486,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                 // (for the custom scheme the path is "/" + url.host + url.pathname)
                 val normalizedPath = when {
                     scheme == "aniverse" && host == "s" -> "/s" + (uri.path ?: "")
-                    scheme == "https" && (host == "zenkai-auth-worker.ammhfoo.workers.dev" || uri.path?.startsWith("/s/") == true) -> uri.path.orEmpty()
+                    scheme == "https" && (host == com.nyyrox.aniverse.BuildConfig.SITE_HOST || uri.path?.startsWith("/s/") == true) -> uri.path.orEmpty()
                     else -> null
                 }
 

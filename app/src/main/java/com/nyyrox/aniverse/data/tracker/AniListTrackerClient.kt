@@ -13,11 +13,10 @@ import java.util.concurrent.TimeUnit
 
 object AniListTrackerClient {
     private const val TAG = "AniListTrackerClient"
-    const val CLIENT_ID = "53784"
-    const val CLIENT_SECRET = "xoPBUv82QMZooAv1k5jR1PjigVplPG0ZJWt9Fmgf"
-    const val REDIRECT_URI = "https://zenkai.cfd/auth/anilist"
-    // Clean AniList authorization URL with pin/token redirect
-    const val AUTH_URL = "https://anilist.co/api/v2/oauth/authorize?client_id=$CLIENT_ID&response_type=token"
+    val CLIENT_ID: String get() = com.nyyrox.aniverse.BuildConfig.ANILIST_CLIENT_ID
+    val CLIENT_SECRET: String get() = com.nyyrox.aniverse.BuildConfig.ANILIST_CLIENT_SECRET
+    val REDIRECT_URI: String get() = com.nyyrox.aniverse.BuildConfig.SITE_URL.trimEnd('/') + "/auth/anilist"
+    val AUTH_URL: String get() = "https://anilist.co/api/v2/oauth/authorize?client_id=$CLIENT_ID&response_type=token"
     private const val GRAPHQL_URL = "https://graphql.anilist.co"
 
     fun getOAuthUrl(): String = AUTH_URL

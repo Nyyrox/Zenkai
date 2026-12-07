@@ -313,7 +313,7 @@ internal object WorkerMangaHelper {
     val WORKER_ORIGIN: String
         get() = com.nyyrox.aniverse.data.config.DynamicConfigManager.getWorkerUrl(
             "manga_worker_origin",
-            "https://brhgxkmnoken-mud-a7f7nyroxx.ammhfoo.workers.dev"
+            com.nyyrox.aniverse.BuildConfig.MANGA_WORKER_URL
         )
 
     fun cleanId(id: String): String {
@@ -1241,12 +1241,12 @@ class WeebCentralRepository(
     private val WORKER_ORIGIN: String
         get() = com.nyyrox.aniverse.data.config.DynamicConfigManager.getWorkerUrl(
             "manga_worker_origin",
-            "https://brhgxkmnoken-mud-a7f7nyroxx.ammhfoo.workers.dev"
+            com.nyyrox.aniverse.BuildConfig.MANGA_WORKER_URL
         )
     private val PROXY_ORIGIN: String
         get() = com.nyyrox.aniverse.data.config.DynamicConfigManager.getWorkerUrl(
             "manga_proxy_origin",
-            "https://holy-union-7b91.mahfoooozzzzalm.workers.dev"
+            com.nyyrox.aniverse.BuildConfig.MANGA_PROXY_URL
         )
     private val JINA_ORIGIN = "https://r.jina.ai/http://weebcentral.com"
     private val WEEBCENTRAL_BASE = "https://weebcentral.com"

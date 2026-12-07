@@ -27,7 +27,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.File
+import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -52,10 +56,17 @@ object ZenkaiPlayerEngine {
             .build()
     }
 
-    @Volatile
-    private var dohBackoffUntilMs: Long = 0L
+    private const val DOH_CACHE_TTL_MS = 5 * 60_000L
+    private const val DOH_PROVIDER_COOLDOWN_MS = 15_000L
 
-    private val dohFailureCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private data class CachedDnsEntry(
+        val addresses: List<InetAddress>,
+        val expiresAtMs: Long
+    )
+
+    private val dohCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val dohCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val IPV4_LITERAL_REGEX = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
     private val cloudflareDoh: DnsOverHttps by lazy {
         DnsOverHttps.Builder()
@@ -64,6 +75,18 @@ object ZenkaiPlayerEngine {
             .bootstrapDnsHosts(
                 InetAddress.getByName("1.1.1.1"),
                 InetAddress.getByName("1.0.0.1")
+            )
+            .includeIPv6(false)
+            .build()
+    }
+
+    private val googleDoh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrapDnsClient)
+            .url("https://dns.google/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("8.8.8.8"),
+                InetAddress.getByName("8.8.4.4")
             )
             .includeIPv6(false)
             .build()
@@ -81,31 +104,94 @@ object ZenkaiPlayerEngine {
             .build()
     }
 
+    private val adguardDoh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrapDnsClient)
+            .url("https://dns.adguard-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("94.140.14.14"),
+                InetAddress.getByName("94.140.15.15")
+            )
+            .includeIPv6(false)
+            .build()
+    }
+
+    private fun isIpLiteral(host: String): Boolean =
+        IPV4_LITERAL_REGEX.matches(host) || host.contains(':')
+
+    private fun isLocalHostname(host: String): Boolean {
+        val lower = host.lowercase()
+        return lower == "localhost" ||
+            lower.endsWith(".local") ||
+            lower.endsWith(".internal") ||
+            lower.endsWith(".lan") ||
+            !lower.contains('.')
+    }
+
+    internal fun isBlockedOrSinkhole(addr: InetAddress): Boolean {
+        val ip = addr.hostAddress ?: return true
+        // Regional ISP DNS sinkholes / unroutable / RFC1918 leaked for public hosts
+        if (ip == "0.0.0.0" || ip == "::" || ip.startsWith("49.44.79.")) return true
+        return addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isMulticastAddress
+    }
+
     val dohDns: Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            val clean = hostname.trim().removePrefix("[").removeSuffix("]")
+            if (clean.isEmpty()) throw UnknownHostException(hostname)
+            if (isIpLiteral(clean) || isLocalHostname(clean)) {
+                return Dns.SYSTEM.lookup(clean)
+            }
+
+            val key = clean.lowercase()
             val now = System.currentTimeMillis()
-            if (!isDohEnabled || now < dohBackoffUntilMs) {
-                return Dns.SYSTEM.lookup(hostname)
-            }
-            runCatching {
-                val res = cloudflareDoh.lookup(hostname)
-                if (res.isNotEmpty()) {
-                    dohFailureCount.set(0)
-                    return res
+            dohCache[key]?.let { entry ->
+                if (now < entry.expiresAtMs && entry.addresses.isNotEmpty()) {
+                    return entry.addresses
                 }
             }
-            runCatching {
-                val res = quad9Doh.lookup(hostname)
-                if (res.isNotEmpty()) {
-                    dohFailureCount.set(0)
-                    return res
+
+            if (isDohEnabled) {
+                val providers = listOf(
+                    "cloudflare" to cloudflareDoh,
+                    "google" to googleDoh,
+                    "quad9" to quad9Doh,
+                    "adguard" to adguardDoh
+                )
+                for ((name, resolver) in providers) {
+                    val cooldown = dohCooldownUntil[name] ?: 0L
+                    if (now < cooldown) continue
+                    try {
+                        val raw = resolver.lookup(key)
+                        val valid = raw
+                            .filterNot { isBlockedOrSinkhole(it) }
+                            .sortedBy { if (it is Inet4Address) 0 else 1 }
+                        if (valid.isNotEmpty()) {
+                            dohCache[key] = CachedDnsEntry(valid, now + DOH_CACHE_TTL_MS)
+                            return valid
+                        }
+                    } catch (_: UnknownHostException) {
+                        // Authoritative NXDOMAIN / empty answer — try next resolver without penalizing provider
+                    } catch (_: IOException) {
+                        dohCooldownUntil[name] = now + DOH_PROVIDER_COOLDOWN_MS
+                    } catch (_: Throwable) {
+                        dohCooldownUntil[name] = now + DOH_PROVIDER_COOLDOWN_MS
+                    }
                 }
             }
-            // Circuit breaker: after 2 consecutive DoH misses, bypass blocked DoH for 2 minutes
-            if (dohFailureCount.incrementAndGet() >= 2) {
-                dohBackoffUntilMs = now + 120_000L
+
+            val sysResolved = Dns.SYSTEM.lookup(clean)
+                .filterNot { isBlockedOrSinkhole(it) }
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+            if (sysResolved.isNotEmpty()) {
+                dohCache[key] = CachedDnsEntry(sysResolved, now + 60_000L)
+                return sysResolved
             }
-            return Dns.SYSTEM.lookup(hostname)
+            throw UnknownHostException("Blocked or unresolvable host: $hostname")
         }
     }
 
