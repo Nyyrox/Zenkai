@@ -39,6 +39,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -190,6 +195,7 @@ fun PlayerScreen(
     initialEpisode: Int,
     initialProviderId: String?,
     onBack: () -> Unit,
+    onPlayAnime: (Int, Int) -> Unit = { _, _ -> },
     liquidGlass: Boolean = true, // wire to your settings toggle; false = flat AMOLED cards
     partyRoomId: String? = null,
     hostPartyOnStart: Boolean = false
@@ -2400,9 +2406,19 @@ fun PlayerScreen(
         }
         val isDirect = selectedSourceMode == "DIRECT"
         val epGridColumns = if (useTabletSplitLayout) 4 else 5
+        var isSpoilerFree by rememberSaveable(animeId) { mutableStateOf(false) }
+
+        val nextSeasonRel = remember(anime.relations) {
+            anime.relations.firstOrNull { rel ->
+                rel.type.equals("ANIME", ignoreCase = true) &&
+                    rel.relationType.equals("SEQUEL", ignoreCase = true) &&
+                    !rel.status.equals("NOT_YET_RELEASED", ignoreCase = true) &&
+                    !rel.status.equals("CANCELLED", ignoreCase = true)
+            }
+        }
 
         val renderHeaderSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-            // ───────── Header: title + one quiet meta line ─────────
+            // ───────── Header: title + spoiler-free eye toggle + quiet meta line ─────────
             item(key = "header") {
                 val metaLine = listOfNotNull(
                     anime.score?.let { "★ $it%" },
@@ -2418,26 +2434,71 @@ fun PlayerScreen(
                         .padding(horizontal = 20.dp)
                         .padding(top = 20.dp)
                 ) {
-                    Text(
-                        text = anime.displayTitle,
-                        fontSize = if (useTabletSplitLayout) 21.sp else 24.sp,
-                        lineHeight = if (useTabletSplitLayout) 27.sp else 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = playerTextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = anime.displayTitle,
+                            fontSize = if (useTabletSplitLayout) 21.sp else 24.sp,
+                            lineHeight = if (useTabletSplitLayout) 27.sp else 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = playerTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isMovie) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .size(34.dp)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { isSpoilerFree = !isSpoilerFree },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpoilerFree) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (isSpoilerFree) "Show episode spoilers" else "Hide episode spoilers",
+                                    tint = if (isSpoilerFree) playerTextPrimary else playerTextMuted,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
                     if (!isMovie) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Ep $currentEpisode  ·  ${customEpName ?: "Episode $currentEpisode"}",
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = playerTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val epNameModifier = if (isSpoilerFree) {
+                            Modifier
+                                .blur(10.dp)
+                                .then(
+                                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                                    else Modifier
+                                )
+                        } else {
+                            Modifier
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Ep $currentEpisode  ·  ",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary
+                            )
+                            Text(
+                                text = customEpName ?: "Episode $currentEpisode",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = epNameModifier.weight(1f, fill = false)
+                            )
+                        }
                     }
                     if (metaLine.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
@@ -3067,7 +3128,22 @@ fun PlayerScreen(
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 currentEpisode = epNum
                             },
-                            overview = epStillInfo?.overview?.takeIf { it.isNotBlank() }
+                            overview = epStillInfo?.overview?.takeIf { it.isNotBlank() },
+                            spoilerFree = isSpoilerFree
+                        )
+                    }
+                }
+                if (currentEpisode >= maxEpisode && nextSeasonRel != null) {
+                    item(key = "next_season_banner") {
+                        PlayerNextSeasonCard(
+                            title = nextSeasonRel.displayTitle,
+                            subtitle = listOfNotNull(
+                                nextSeasonRel.format?.takeIf { it.isNotBlank() },
+                                nextSeasonRel.episodes?.let { "$it eps" }
+                            ).joinToString(" · ").ifBlank { "Next Season" },
+                            coverUrl = nextSeasonRel.cover,
+                            buttonLabel = "Play Next Season",
+                            onClick = { onPlayAnime(nextSeasonRel.id, 1) }
                         )
                     }
                 }
@@ -3083,8 +3159,32 @@ fun PlayerScreen(
                     episodeName = customEpName,
                     episodeOverview = currentEpInfo?.overview,
                     isMovie = isMovie,
-                    maxEpisode = maxEpisode
+                    maxEpisode = maxEpisode,
+                    spoilerFree = isSpoilerFree
                 )
+            }
+        }
+
+        val renderWatchOrderSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+            if (anime.relations.isNotEmpty()) {
+                item(key = "watch_order_section") {
+                    PlayerWatchOrderSection(
+                        relations = anime.relations,
+                        onOpenRelation = { rel ->
+                            val isNovel = rel.format.equals("NOVEL", ignoreCase = true) ||
+                                rel.format.equals("LIGHT_NOVEL", ignoreCase = true)
+                            val isManga = rel.type.equals("MANGA", ignoreCase = true) ||
+                                rel.format.equals("MANGA", ignoreCase = true) ||
+                                rel.format.equals("ONE_SHOT", ignoreCase = true) ||
+                                rel.relationType.equals("ADAPTATION", ignoreCase = true)
+                            when {
+                                isNovel -> vm.openNovelDetail(rel.title, rel.title, rel.cover)
+                                isManga -> vm.openMangaDetail(rel.id.toString(), rel.title, rel.cover)
+                                else -> vm.openDetail(rel.id)
+                            }
+                        }
+                    )
+                }
             }
         }
 
@@ -3140,6 +3240,7 @@ fun PlayerScreen(
                                     renderHeaderSection()
                                     renderOfflineBanner()
                                     renderOverviewSection()
+                                    renderWatchOrderSection()
                                 }
                             }
                             Box(
@@ -3177,6 +3278,7 @@ fun PlayerScreen(
                                     renderOfflineBanner()
                                     renderEpisodesSection()
                                     renderOverviewSection()
+                                    renderWatchOrderSection()
                                 }
                             }
                         }
@@ -4014,7 +4116,8 @@ fun PlayerEpisodeRow(
     modifier: Modifier = Modifier,
     glass: Boolean = true,
     overview: String? = null, // kept for API compatibility; synopsis now lives in the Overview section
-    isMovie: Boolean = false
+    isMovie: Boolean = false,
+    spoilerFree: Boolean = false
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF0A0A0A)
@@ -4022,6 +4125,18 @@ fun PlayerEpisodeRow(
     val borderCol = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
     val accent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
     val rowBg = if (isSelected) (if (isDark) Color(0x0FFFFFFF) else Color(0x0A000000)) else Color.Transparent
+    val hideSpoilers = spoilerFree && !isMovie
+    val thumbBlurMod = if (hideSpoilers) Modifier.blur(18.dp) else Modifier
+    val titleBlurMod = if (hideSpoilers) {
+        Modifier
+            .blur(10.dp)
+            .then(
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                else Modifier
+            )
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = modifier
@@ -4049,8 +4164,19 @@ fun PlayerEpisodeRow(
                 model = still,
                 contentDescription = "Episode $episode",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().then(thumbBlurMod)
             )
+            if (hideSpoilers) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(
+                                alpha = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) 0.78f else 0.22f
+                            )
+                        )
+                )
+            }
             if (!isMovie) {
                 Box(
                     modifier = Modifier
@@ -4098,7 +4224,8 @@ fun PlayerEpisodeRow(
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = textPrimary,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = titleBlurMod
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4151,6 +4278,202 @@ fun PlayerEpisodeRow(
 
 /** Overview tab: what's playing, the show's facts, genres and synopsis. Pure monochrome styling. */
 @Composable
+internal fun PlayerNextSeasonCard(
+    title: String,
+    subtitle: String,
+    coverUrl: String?,
+    buttonLabel: String = "Play Next Season",
+    onClick: () -> Unit
+) {
+    val isDark = LocalIsDark.current
+    val surfaceElevated = if (isDark) Color(0xFF141418) else Color(0xFFF4F4F5)
+    val borderCol = if (isDark) Color(0x28FFFFFF) else Color(0x1F000000)
+    val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
+    val textSecondary = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val accent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(surfaceElevated)
+            .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(46.dp)
+                    .aspectRatio(0.72f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE4E4E7))
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = "SEASON ENDED · UP NEXT",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = accent
+            )
+            Text(
+                text = title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(accent)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = buttonLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlayerWatchOrderSection(
+    relations: List<com.nyyrox.aniverse.data.MediaRelation>,
+    onOpenRelation: (com.nyyrox.aniverse.data.MediaRelation) -> Unit
+) {
+    if (relations.isEmpty()) return
+    val isDark = LocalIsDark.current
+    val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
+    val textSecondary = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val surfaceElevated = if (isDark) Color(0xFF18181B) else Color(0xFFE4E4E7)
+    val borderCol = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
+
+    val prequels = remember(relations) { relations.filter { it.relationType.equals("PREQUEL", ignoreCase = true) } }
+    val sequels = remember(relations) { relations.filter { it.relationType.equals("SEQUEL", ignoreCase = true) } }
+    val adaptations = remember(relations) {
+        relations.filter { it.relationType.equals("ADAPTATION", ignoreCase = true) || it.relationType.equals("SOURCE", ignoreCase = true) }
+    }
+    val others = remember(relations) { relations.filter { it !in prequels && it !in sequels && it !in adaptations } }
+    val groups = remember(prequels, sequels, adaptations, others) {
+        listOf(
+            "PREQUEL · WATCH BEFORE" to prequels,
+            "SEQUEL · WATCH NEXT" to sequels,
+            "SOURCE & ADAPTATION" to adaptations,
+            "SIDE STORIES & RELATED" to others
+        ).filter { it.second.isNotEmpty() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .padding(top = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Hairline()
+        Spacer(Modifier.height(6.dp))
+        SectionLabel("WATCH ORDER")
+        groups.forEach { (groupTitle, list) ->
+            Text(
+                text = groupTitle,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+                color = textSecondary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            list.forEach { rel ->
+                val isNotReleased = rel.status.equals("NOT_YET_RELEASED", ignoreCase = true)
+                val badge = rel.format?.takeIf { it.isNotBlank() } ?: rel.type
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(surfaceElevated.copy(alpha = 0.65f))
+                        .border(0.8.dp, borderCol, RoundedCornerShape(10.dp))
+                        .clickable { onOpenRelation(rel) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AsyncImage(
+                        model = rel.cover,
+                        contentDescription = rel.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(44.dp)
+                            .aspectRatio(0.72f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (isDark) Color(0xFF222228) else Color(0xFFD4D4D8))
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = rel.displayTitle,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TagChip(
+                                text = badge.uppercase(java.util.Locale.US),
+                                fg = textPrimary,
+                                bg = Color.Transparent,
+                                border = borderCol
+                            )
+                            TagChip(
+                                text = rel.displayRelationType,
+                                fg = textSecondary,
+                                bg = Color.Transparent,
+                                border = borderCol
+                            )
+                            if (isNotReleased) {
+                                TagChip(
+                                    text = "Upcoming",
+                                    fg = textSecondary,
+                                    bg = Color.Transparent,
+                                    border = borderCol
+                                )
+                            } else if (rel.episodes != null && rel.episodes > 0) {
+                                TagChip(
+                                    text = "${rel.episodes} eps",
+                                    fg = textSecondary,
+                                    bg = Color.Transparent,
+                                    border = borderCol
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PlayerOverview(
     anime: Anime,
     episode: Int,
@@ -4158,7 +4481,8 @@ internal fun PlayerOverview(
     episodeOverview: String?,
     isMovie: Boolean,
     maxEpisode: Int,
-    seasonNumber: Int? = null
+    seasonNumber: Int? = null,
+    spoilerFree: Boolean = false
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
@@ -4192,6 +4516,16 @@ internal fun PlayerOverview(
     ) {
         // Currently playing episode
         if (!isMovie && !episodeOverview.isNullOrBlank()) {
+            val epSpoilerMod = if (spoilerFree) {
+                Modifier
+                    .blur(10.dp)
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                        else Modifier
+                    )
+            } else {
+                Modifier
+            }
             SectionLabel(if (seasonNumber != null) "SEASON $seasonNumber · EPISODE $episode" else "EPISODE $episode")
             Spacer(Modifier.height(8.dp))
             if (!episodeName.isNullOrBlank()) {
@@ -4199,7 +4533,8 @@ internal fun PlayerOverview(
                     text = episodeName,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = textPrimary
+                    color = textPrimary,
+                    modifier = epSpoilerMod
                 )
                 Spacer(Modifier.height(6.dp))
             }
@@ -4209,7 +4544,8 @@ internal fun PlayerOverview(
                 lineHeight = 21.sp,
                 color = textSecondary,
                 maxLines = if (epExpanded) Int.MAX_VALUE else 4,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = epSpoilerMod
             )
             if (episodeOverview.length > 170) {
                 Text(

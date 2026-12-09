@@ -52,8 +52,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 183
-        versionName = "1.7.6"
+        versionCode = 184
+        versionName = "1.7.7"
         setProperty("archivesBaseName", "ZENKAI")
 
         val siteHost = cfg("ZENKAI_SITE_HOST", "example.com")

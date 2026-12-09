@@ -5,30 +5,52 @@ import com.nyyrox.aniverse.data.manga.MangaHome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class AniListRepository {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient
+        get() = sharedClient
 
     private val anibridgeCache = ConcurrentHashMap<Int, Int>() // tmdbId → anilistId (-1 = none)
+
+    private data class CachedEntry<T>(val value: T, val storedAtMs: Long)
 
     companion object {
         private const val API_URL = "https://graphql.anilist.co"
         private val TMDB_VERCEL: String get() = com.nyyrox.aniverse.BuildConfig.API_BASE_URL.trimEnd('/').let { if (it.isNotBlank()) "$it/api/tmdb" else "" }
         private const val ANIMAP_BASE = "https://animap.id/api/map/tmdb"
         private const val TMDB_IMG = "https://image.tmdb.org/t/p"
+        private const val CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val MIN_REQUEST_SPACING_MS = 110L
+
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        private val requestGate = Semaphore(2)
+        private val lastRequestAtMs = AtomicLong(0L)
+        private val rateLimitedUntilMs = AtomicLong(0L)
+        private val detailCache = ConcurrentHashMap<Int, CachedEntry<Anime>>()
+        private val searchCache = ConcurrentHashMap<String, CachedEntry<List<Anime>>>()
+        private val listCache = ConcurrentHashMap<String, CachedEntry<List<Anime>>>()
 
         private val defaultInstance by lazy { AniListRepository() }
 
@@ -44,36 +66,102 @@ class AniListRepository {
 
     private suspend fun post(query: String, variables: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
-            val body = JSONObject()
+            val payloadStr = JSONObject()
                 .put("query", query)
                 .put("variables", variables)
                 .toString()
-                .toRequestBody("application/json".toMediaType())
 
-            val request = Request.Builder()
-                .url(API_URL)
-                .post(body)
-                .addHeader("Accept", "application/json")
-                .addHeader("Content-Type", "application/json")
-                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                .addHeader("Origin", "https://anilist.co")
-                .addHeader("Referer", "https://anilist.co/")
-                .build()
+            var lastError: Throwable? = null
+            val backoffMs = longArrayOf(650L, 1500L, 2800L)
 
-            client.newCall(request).execute().use { response ->
-                val raw = response.body.string()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("AniList request failed (${response.code}).")
+            for (attempt in 0..backoffMs.size) {
+                val now = System.currentTimeMillis()
+                val cooldownWait = (rateLimitedUntilMs.get() - now).coerceIn(0L, 4_000L)
+                if (cooldownWait > 0L) {
+                    delay(cooldownWait)
                 }
-                val json = JSONObject(raw)
-                val errors = json.optJSONArray("errors")
-                if (errors != null && errors.length() > 0) {
-                    val msg = errors.optJSONObject(0)?.optString("message").orEmpty()
-                    throw IllegalStateException(msg.ifBlank { "AniList returned an error." })
+
+                val result = requestGate.withPermit {
+                    val prev = lastRequestAtMs.get()
+                    val elapsed = System.currentTimeMillis() - prev
+                    if (elapsed in 0 until MIN_REQUEST_SPACING_MS) {
+                        delay(MIN_REQUEST_SPACING_MS - elapsed)
+                    }
+                    lastRequestAtMs.set(System.currentTimeMillis())
+
+                    val body = payloadStr.toRequestBody("application/json".toMediaType())
+                    val request = Request.Builder()
+                        .url(API_URL)
+                        .post(body)
+                        .addHeader("Accept", "application/json")
+                        .addHeader("Content-Type", "application/json")
+                        .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                        .addHeader("Origin", "https://anilist.co")
+                        .addHeader("Referer", "https://anilist.co/")
+                        .build()
+
+                    try {
+                        client.newCall(request).execute().use { response ->
+                            val raw = response.body.string()
+                            if (response.code == 429 || response.code in 500..599) {
+                                val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull()
+                                val waitMs = if (retryAfterSec != null && retryAfterSec in 1..6) {
+                                    retryAfterSec * 1000L
+                                } else {
+                                    backoffMs.getOrElse(attempt) { 2800L }
+                                }
+                                if (response.code == 429) {
+                                    rateLimitedUntilMs.set(System.currentTimeMillis() + minOf(waitMs, 4_000L))
+                                }
+                                Result.failure<JSONObject>(
+                                    AniListHttpRetryableException(response.code, waitMs, "AniList request failed (${response.code}).")
+                                )
+                            } else if (!response.isSuccessful) {
+                                Result.failure(IllegalStateException("AniList request failed (${response.code})."))
+                            } else {
+                                val json = JSONObject(raw)
+                                val errors = json.optJSONArray("errors")
+                                if (errors != null && errors.length() > 0) {
+                                    val firstErr = errors.optJSONObject(0)
+                                    val msg = firstErr?.optString("message").orEmpty()
+                                    val status = firstErr?.optInt("status", 0) ?: 0
+                                    if (status == 429 || msg.contains("Too Many Requests", ignoreCase = true)) {
+                                        Result.failure(
+                                            AniListHttpRetryableException(429, backoffMs.getOrElse(attempt) { 1500L }, msg.ifBlank { "AniList rate limited." })
+                                        )
+                                    } else {
+                                        Result.failure(IllegalStateException(msg.ifBlank { "AniList returned an error." }))
+                                    }
+                                } else {
+                                    Result.success(json)
+                                }
+                            }
+                        }
+                    } catch (e: IOException) {
+                        Result.failure(AniListHttpRetryableException(0, backoffMs.getOrElse(attempt) { 1200L }, e.message ?: "Network error", e))
+                    }
                 }
-                json
+
+                if (result.isSuccess) {
+                    return@withContext result.getOrThrow()
+                }
+                val err = result.exceptionOrNull()!!
+                lastError = err
+                if (err is AniListHttpRetryableException && attempt < backoffMs.size) {
+                    delay(err.suggestedDelayMs)
+                    continue
+                }
+                throw err
             }
+            throw (lastError ?: IllegalStateException("AniList request failed."))
         }
+
+    private class AniListHttpRetryableException(
+        val code: Int,
+        val suggestedDelayMs: Long,
+        message: String,
+        cause: Throwable? = null
+    ) : IllegalStateException(message, cause)
 
     private fun optCleanString(obj: JSONObject?, key: String): String? {
         if (obj == null || obj.isNull(key)) return null
@@ -315,6 +403,13 @@ class AniListRepository {
         seasonYear: Int? = null,
         format: String? = null
     ): List<Anime> {
+        val cacheKey = "${sort}_${page}_${perPage}_${search.trim().lowercase(Locale.US)}_${genre.orEmpty()}_${status.orEmpty()}_${seasonYear ?: 0}_${format.orEmpty()}"
+        val now = System.currentTimeMillis()
+        val cached = listCache[cacheKey]
+        if (cached != null && (now - cached.storedAtMs) < CACHE_TTL_MS && cached.value.isNotEmpty()) {
+            return cached.value
+        }
+
         val sortParam = if (search.isNotBlank() && sort == "TRENDING_DESC") {
             "[SEARCH_MATCH, POPULARITY_DESC]"
         } else {
@@ -367,17 +462,39 @@ class AniListRepository {
             }
         }
 
-        val data = post(query, vars).optJSONObject("data")
-        val pageObj = data?.optJSONObject("Page")
-        val array = pageObj?.optJSONArray("media") ?: return emptyList()
+        return try {
+            val data = post(query, vars).optJSONObject("data")
+            val pageObj = data?.optJSONObject("Page")
+            val array = pageObj?.optJSONArray("media") ?: return cached?.value.orEmpty()
 
-        return buildList {
-            for (i in 0 until array.length()) {
-                val mediaObj = array.optJSONObject(i) ?: continue
-                try {
-                    add(parseMedia(mediaObj))
-                } catch (_: Throwable) {}
+            val items = buildList {
+                for (i in 0 until array.length()) {
+                    val mediaObj = array.optJSONObject(i) ?: continue
+                    try {
+                        add(parseMedia(mediaObj))
+                    } catch (_: Throwable) {}
+                }
             }
+            if (items.isNotEmpty()) {
+                listCache[cacheKey] = CachedEntry(items, System.currentTimeMillis())
+            }
+            items
+        } catch (e: Exception) {
+            android.util.Log.w("AniListRepository", "AniList list failed ($cacheKey): ${e.message}")
+            if (cached != null && cached.value.isNotEmpty()) return cached.value
+            val kitsu = listFromKitsu(search = search, sort = sort, page = page, perPage = perPage)
+            if (kitsu.isNotEmpty()) {
+                listCache[cacheKey] = CachedEntry(kitsu, System.currentTimeMillis())
+                return kitsu
+            }
+            if (search.isNotBlank()) {
+                return try {
+                    listFromTmdb(search = search.trim(), page = page, perPage = perPage)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            throw e
         }
     }
 
@@ -388,6 +505,12 @@ class AniListRepository {
     ): List<Anime> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isBlank()) return@withContext emptyList()
+        val cacheKey = "${q.lowercase(Locale.US)}_${page}_$perPage"
+        val now = System.currentTimeMillis()
+        val cached = searchCache[cacheKey]
+        if (cached != null && (now - cached.storedAtMs) < CACHE_TTL_MS && cached.value.isNotEmpty()) {
+            return@withContext cached.value
+        }
 
         try {
             val gqlQuery = """
@@ -425,22 +548,35 @@ class AniListRepository {
 
             val data = post(gqlQuery, vars).optJSONObject("data")
             val pageObj = data?.optJSONObject("Page")
-            val array = pageObj?.optJSONArray("media") ?: return@withContext emptyList()
-
-            val list = buildList {
-                for (i in 0 until array.length()) {
-                    val mediaObj = array.optJSONObject(i) ?: continue
-                    try {
-                        add(parseMedia(mediaObj))
-                    } catch (_: Throwable) {}
+            val array = pageObj?.optJSONArray("media")
+            if (array != null) {
+                val list = buildList {
+                    for (i in 0 until array.length()) {
+                        val mediaObj = array.optJSONObject(i) ?: continue
+                        try {
+                            add(parseMedia(mediaObj))
+                        } catch (_: Throwable) {}
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    searchCache[cacheKey] = CachedEntry(list, System.currentTimeMillis())
+                    return@withContext list
                 }
             }
-            if (list.isNotEmpty()) return@withContext list
         } catch (e: Exception) {
             android.util.Log.w("AniListRepository", "AniList search failed: ${e.message}")
         }
 
-        // Fallback to TMDB if AniList fails or rate-limits
+        if (cached != null && cached.value.isNotEmpty()) return@withContext cached.value
+
+        // Fallback 1: Kitsu (carries AniList mapping IDs for Anibridge/player resolution)
+        val kitsuList = listFromKitsu(search = q, sort = "POPULARITY_DESC", page = page, perPage = perPage)
+        if (kitsuList.isNotEmpty()) {
+            searchCache[cacheKey] = CachedEntry(kitsuList, System.currentTimeMillis())
+            return@withContext kitsuList
+        }
+
+        // Fallback 2: TMDB if both AniList and Kitsu fail
         try {
             listFromTmdb(search = q, page = page, perPage = perPage)
         } catch (_: Exception) {
@@ -449,6 +585,12 @@ class AniListRepository {
     }
 
     suspend fun detail(id: Int): Anime {
+        val now = System.currentTimeMillis()
+        val cached = detailCache[id]
+        if (cached != null && (now - cached.storedAtMs) < CACHE_TTL_MS) {
+            return cached.value
+        }
+
         return try {
             val query = """
                 query(${'$'}id:Int!) {
@@ -533,9 +675,14 @@ class AniListRepository {
             val json = post(query, JSONObject().put("id", id))
             val mediaObj = json.optJSONObject("data")?.optJSONObject("Media")
                 ?: throw IllegalStateException("Anime with ID $id not found on AniList.")
-            parseMedia(mediaObj)
+            val anime = parseMedia(mediaObj)
+            detailCache[id] = CachedEntry(anime, System.currentTimeMillis())
+            anime
         } catch (e: Exception) {
-            detailFromTmdb(id) ?: throw e
+            if (cached != null) return cached.value
+            detailFromKitsu(id)?.also { detailCache[id] = CachedEntry(it, System.currentTimeMillis()) }
+                ?: detailFromTmdb(id)
+                ?: throw e
         }
     }
 
@@ -648,6 +795,188 @@ class AniListRepository {
         }
 
         return allAiring.distinctBy { "${it.anime.id}_${it.episode}_${it.at}" }.sortedBy { it.at }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  KITSU FALLBACK — used when AniList GraphQL is down or rate-limited
+    //  Extracts AniList & MAL IDs from Kitsu mappings so Anibridge & players work.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private fun kitsuGetJson(url: String): JSONObject? {
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("Accept", "application/vnd.api+json")
+            .addHeader("User-Agent", "Zenkai/1.7 (Android)")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body.string()
+            if (body.isBlank()) null else JSONObject(body)
+        }
+    }
+
+    private fun parseKitsuAnime(
+        item: JSONObject,
+        includedMap: Map<String, JSONObject>,
+        forcedAnilistId: Int? = null
+    ): Anime? {
+        val kitsuId = item.optString("id").trim().toIntOrNull() ?: return null
+        val attrs = item.optJSONObject("attributes") ?: return null
+        val rels = item.optJSONObject("relationships")
+
+        var mappedAnilistId: Int? = forcedAnilistId?.takeIf { it > 0 }
+        var mappedMalId: Int? = null
+        val mappingRefs = rels?.optJSONObject("mappings")?.optJSONArray("data")
+        if (mappingRefs != null) {
+            for (i in 0 until mappingRefs.length()) {
+                val mRef = mappingRefs.optJSONObject(i) ?: continue
+                val mKey = "mappings:${mRef.optString("id")}"
+                val mObj = includedMap[mKey]?.optJSONObject("attributes") ?: continue
+                val site = mObj.optString("externalSite")
+                val extId = mObj.optString("externalId").trim().toIntOrNull() ?: continue
+                if (site.equals("anilist/anime", ignoreCase = true) && mappedAnilistId == null) {
+                    mappedAnilistId = extId
+                } else if (site.equals("myanimelist/anime", ignoreCase = true) && mappedMalId == null) {
+                    mappedMalId = extId
+                }
+            }
+        }
+
+        val genres = buildList {
+            val genreRefs = rels?.optJSONObject("genres")?.optJSONArray("data")
+            if (genreRefs != null) {
+                for (i in 0 until genreRefs.length()) {
+                    val gRef = genreRefs.optJSONObject(i) ?: continue
+                    val gName = includedMap["genres:${gRef.optString("id")}"]
+                        ?.optJSONObject("attributes")
+                        ?.let { optCleanString(it, "name") }
+                    if (gName != null) add(gName)
+                }
+            }
+        }
+
+        val titlesObj = attrs.optJSONObject("titles")
+        val enTitle = optCleanString(titlesObj, "en") ?: optCleanString(titlesObj, "en_us")
+        val romajiTitle = optCleanString(titlesObj, "en_jp") ?: optCleanString(attrs, "canonicalTitle")
+        val title = enTitle ?: romajiTitle ?: "Unknown Anime"
+
+        val posterObj = attrs.optJSONObject("posterImage")
+        val cover = optCleanString(posterObj, "large")
+            ?: optCleanString(posterObj, "original")
+            ?: optCleanString(posterObj, "medium")
+            ?: ""
+        val coverObj = attrs.optJSONObject("coverImage")
+        val banner = optCleanString(coverObj, "large") ?: optCleanString(coverObj, "original")
+
+        val status = when (attrs.optString("status").lowercase(Locale.US)) {
+            "finished" -> "FINISHED"
+            "current" -> "RELEASING"
+            "upcoming", "tba", "unreleased" -> "NOT_YET_RELEASED"
+            else -> null
+        }
+        val subtype = attrs.optString("subtype").uppercase(Locale.US).takeIf { it.isNotBlank() }
+        val rating = attrs.optString("averageRating").trim().toDoubleOrNull()?.toInt()
+        val epCount = if (attrs.isNull("episodeCount")) null else attrs.optInt("episodeCount").takeIf { it > 0 }
+        val epLen = if (attrs.isNull("episodeLength")) null else attrs.optInt("episodeLength").takeIf { it > 0 }
+        val startYear = optCleanString(attrs, "startDate")?.take(4)?.toIntOrNull()
+        val synopsis = optCleanString(attrs, "synopsis") ?: optCleanString(attrs, "description")
+        val ytTrailerId = optCleanString(attrs, "youtubeVideoId")
+
+        return Anime(
+            id = mappedAnilistId ?: -kitsuId,
+            idMal = mappedMalId,
+            title = title,
+            romajiTitle = romajiTitle,
+            cover = cover,
+            banner = banner,
+            episodes = epCount,
+            status = status ?: "FINISHED",
+            score = rating,
+            description = synopsis ?: "",
+            genres = genres,
+            seasonYear = startYear,
+            format = subtype ?: "TV",
+            duration = epLen,
+            trailerId = ytTrailerId
+        )
+    }
+
+    suspend fun listFromKitsu(
+        search: String = "",
+        sort: String = "POPULARITY_DESC",
+        page: Int = 1,
+        perPage: Int = 20
+    ): List<Anime> = withContext(Dispatchers.IO) {
+        try {
+            val limit = perPage.coerceIn(1, 20)
+            val offset = ((page - 1).coerceAtLeast(0)) * limit
+            val url = if (search.isNotBlank()) {
+                val enc = URLEncoder.encode(search.trim(), "UTF-8")
+                "https://kitsu.io/api/edge/anime?filter[text]=$enc&include=mappings,genres&page[limit]=$limit&page[offset]=$offset"
+            } else {
+                val kitsuSort = when (sort) {
+                    "SCORE_DESC" -> "-averageRating"
+                    "START_DATE_DESC" -> "-startDate"
+                    else -> "-userCount"
+                }
+                "https://kitsu.io/api/edge/anime?sort=$kitsuSort&include=mappings,genres&page[limit]=$limit&page[offset]=$offset"
+            }
+            val root = kitsuGetJson(url) ?: return@withContext emptyList()
+            val dataArr = root.optJSONArray("data") ?: return@withContext emptyList()
+            val includedMap = HashMap<String, JSONObject>()
+            val incArr = root.optJSONArray("included")
+            if (incArr != null) {
+                for (i in 0 until incArr.length()) {
+                    val inc = incArr.optJSONObject(i) ?: continue
+                    val key = "${inc.optString("type")}:${inc.optString("id")}"
+                    includedMap[key] = inc
+                }
+            }
+            buildList {
+                for (i in 0 until dataArr.length()) {
+                    val node = dataArr.optJSONObject(i) ?: continue
+                    parseKitsuAnime(node, includedMap)?.let { add(it) }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("AniListRepository", "Kitsu list fallback failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    suspend fun detailFromKitsu(anilistId: Int): Anime? = withContext(Dispatchers.IO) {
+        if (anilistId == 0) return@withContext null
+        try {
+            val url = if (anilistId > 0) {
+                "https://kitsu.io/api/edge/mappings?filter[externalSite]=anilist/anime&filter[externalId]=$anilistId&include=item,item.genres,item.mappings"
+            } else {
+                "https://kitsu.io/api/edge/anime/${-anilistId}?include=mappings,genres"
+            }
+            val root = kitsuGetJson(url) ?: return@withContext null
+            val includedMap = HashMap<String, JSONObject>()
+            val incArr = root.optJSONArray("included")
+            if (incArr != null) {
+                for (i in 0 until incArr.length()) {
+                    val inc = incArr.optJSONObject(i) ?: continue
+                    val key = "${inc.optString("type")}:${inc.optString("id")}"
+                    includedMap[key] = inc
+                }
+            }
+            if (anilistId > 0) {
+                val mappingNode = root.optJSONArray("data")?.optJSONObject(0) ?: return@withContext null
+                val itemRef = mappingNode.optJSONObject("relationships")?.optJSONObject("item")?.optJSONObject("data")
+                    ?: return@withContext null
+                val animeNode = includedMap["${itemRef.optString("type")}:${itemRef.optString("id")}"]
+                    ?: return@withContext null
+                parseKitsuAnime(animeNode, includedMap, forcedAnilistId = anilistId)
+            } else {
+                val animeNode = root.optJSONObject("data") ?: return@withContext null
+                parseKitsuAnime(animeNode, includedMap)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("AniListRepository", "Kitsu detail fallback failed: ${e.message}")
+            null
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

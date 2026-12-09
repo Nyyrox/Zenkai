@@ -3052,6 +3052,11 @@ class DownloadManager(private val context: Context) {
         }
     }
 
+    private fun isTvMovieType(type: String?): Boolean =
+        type.equals("tv", ignoreCase = true) ||
+            type.equals("series", ignoreCase = true) ||
+            type.equals("anime", ignoreCase = true)
+
     fun isMovieEpisodeDownloaded(movieId: Int, season: Int = 1, episode: Int = 1): Boolean {
         val movieFolder = File(baseMovieDir, movieId.toString())
         if (!movieFolder.exists()) return false
@@ -3087,6 +3092,9 @@ class DownloadManager(private val context: Context) {
             var title = "Movie #$movieId"
             var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var epStill: String? = File(dir, "thumbnail.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var epOverview: String? = null
+            var epRuntime: Int? = null
             var overview: String? = null
             var epTitle: String? = null
             var quality = "Auto HD"
@@ -3105,6 +3113,13 @@ class DownloadManager(private val context: Context) {
                     if (backdrop == null) {
                         backdrop = normalizeTmdbImageUrl(j.optString("backdrop"), isBackdrop = true)
                     }
+                    if (epStill == null) {
+                        epStill = j.optString("episodeStill").takeIf { it.isNotBlank() }?.let { raw ->
+                            normalizeTmdbImageUrl(raw, isBackdrop = false) ?: raw
+                        }
+                    }
+                    epOverview = j.optString("episodeOverview").takeIf { it.isNotBlank() }
+                    epRuntime = j.optInt("runtime", 0).takeIf { it > 0 }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     epTitle = j.optString("title").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
@@ -3123,6 +3138,9 @@ class DownloadManager(private val context: Context) {
                 movieTitle = title,
                 poster = poster,
                 backdrop = backdrop,
+                episodeStill = epStill ?: backdrop ?: poster,
+                episodeOverview = epOverview ?: overview,
+                runtime = epRuntime,
                 overview = overview,
                 filePath = mediaPath,
                 localUri = mediaPath,
@@ -3159,8 +3177,12 @@ class DownloadManager(private val context: Context) {
             var movieTitle = "Title"
             var poster: String? = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
             var backdrop: String? = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var epStill: String? = File(dir, "thumbnail.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            var epOverview: String? = null
+            var epRuntime: Int? = null
             var overview: String? = null
             var quality = "Auto HD"
+            var audioLabel: String? = null
             var metaJson: JSONObject? = null
             var downloadedAt = localFile?.lastModified() ?: metaFile.lastModified()
 
@@ -3176,8 +3198,16 @@ class DownloadManager(private val context: Context) {
                     if (backdrop == null) {
                         backdrop = normalizeTmdbImageUrl(j.optString("backdrop"), isBackdrop = true)
                     }
+                    if (epStill == null) {
+                        epStill = j.optString("episodeStill").takeIf { it.isNotBlank() }?.let { raw ->
+                            normalizeTmdbImageUrl(raw, isBackdrop = false) ?: raw
+                        }
+                    }
+                    epOverview = j.optString("episodeOverview").takeIf { it.isNotBlank() }
+                    epRuntime = j.optInt("runtime", 0).takeIf { it > 0 }
                     overview = j.optString("overview").takeIf { it.isNotBlank() }
                     quality = j.optString("quality", quality)
+                    audioLabel = j.optString("audio").takeIf { it.isNotBlank() }
                     downloadedAt = j.optLong("downloadedAt", downloadedAt)
                 } catch (_: Exception) {}
             }
@@ -3193,13 +3223,17 @@ class DownloadManager(private val context: Context) {
                     movieTitle = movieTitle,
                     poster = poster,
                     backdrop = backdrop,
+                    episodeStill = epStill ?: backdrop ?: poster,
+                    episodeOverview = epOverview ?: overview,
+                    runtime = epRuntime,
                     overview = overview,
                     filePath = mediaPath,
                     localUri = mediaPath,
                     sizeBytes = mediaSize,
                     downloadedAt = downloadedAt,
                     quality = quality,
-                    subtitles = parsedSubtitles
+                    subtitles = parsedSubtitles,
+                    audio = audioLabel
                 )
             )
         }
@@ -3212,6 +3246,107 @@ class DownloadManager(private val context: Context) {
         }
 
         return list.sortedWith(compareBy({ it.season }, { it.episode }))
+    }
+
+    fun getOfflineMovieDetails(movieId: Int): com.nyyrox.aniverse.data.movie.MovieDetails? {
+        val movieFolder = File(baseMovieDir, movieId.toString())
+        if (!movieFolder.exists() || !movieFolder.isDirectory) return null
+        val downloadedEps = getDownloadedEpisodesForMovie(movieId)
+        val metaFile = File(movieFolder, "meta.json")
+        if (!metaFile.exists() && downloadedEps.isEmpty()) return null
+
+        val mJson = runCatching {
+            if (metaFile.exists()) JSONObject(metaFile.readText()) else null
+        }.getOrNull()
+
+        val firstEp = downloadedEps.firstOrNull()
+        val title = mJson?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: firstEp?.movieTitle?.takeIf { it.isNotBlank() }
+            ?: "Movie #$movieId"
+        val rawType = mJson?.optString("type")?.takeIf { it.isNotBlank() }
+            ?: if (downloadedEps.size > 1 || downloadedEps.any { it.season > 1 || it.episode > 1 }) "tv" else "movie"
+        val resolvedType = if (isTvMovieType(rawType)) "tv" else rawType
+        val localPoster = File(movieFolder, "poster.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            ?: mJson?.optString("poster")?.takeIf { it.isNotBlank() }
+            ?: firstEp?.poster
+        val localBackdrop = File(movieFolder, "backdrop.jpg").takeIf { it.exists() && it.length() > 500L }?.absolutePath
+            ?: mJson?.optString("backdrop")?.takeIf { it.isNotBlank() }
+            ?: firstEp?.backdrop
+        val overview = mJson?.optString("overview")?.takeIf { it.isNotBlank() }
+            ?: firstEp?.overview
+            ?: ""
+        val year = mJson?.optString("year")?.takeIf { it.isNotBlank() }
+        val rating = mJson?.optDouble("rating", Double.NaN)?.takeIf { !it.isNaN() && it > 0.0 }
+        val runtime = mJson?.optInt("runtime", 0)?.takeIf { it > 0 } ?: firstEp?.runtime
+        val status = mJson?.optString("status")?.takeIf { it.isNotBlank() } ?: "Offline"
+        val genres = buildList {
+            val gArr = mJson?.optJSONArray("genres")
+            if (gArr != null) {
+                for (i in 0 until gArr.length()) {
+                    val gName = gArr.optString(i).trim()
+                    if (gName.isNotBlank()) {
+                        add(com.nyyrox.aniverse.data.movie.MovieGenre(id = i + 1, name = gName))
+                    }
+                }
+            }
+        }
+        val savedSeasons = buildList {
+            val sArr = mJson?.optJSONArray("seasons")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    val so = sArr.optJSONObject(i) ?: continue
+                    val sn = so.optInt("seasonNumber", 0)
+                    val epCnt = so.optInt("episodeCount", 0)
+                    val sName = so.optString("name").ifBlank { "Season $sn" }
+                    if (sn > 0 && epCnt > 0) {
+                        add(com.nyyrox.aniverse.data.movie.MovieSeason(seasonNumber = sn, name = sName, episodeCount = epCnt))
+                    }
+                }
+            }
+        }
+        val finalSeasons = if (savedSeasons.isNotEmpty()) {
+            savedSeasons.sortedBy { it.seasonNumber }
+        } else if (resolvedType == "tv" && downloadedEps.isNotEmpty()) {
+            downloadedEps.groupBy { it.season }.toSortedMap().map { (sn, eps) ->
+                com.nyyrox.aniverse.data.movie.MovieSeason(
+                    seasonNumber = sn,
+                    name = "Season $sn",
+                    episodeCount = maxOf(eps.size, eps.maxOfOrNull { it.episode } ?: eps.size)
+                )
+            }
+        } else emptyList()
+
+        return com.nyyrox.aniverse.data.movie.MovieDetails(
+            id = movieId,
+            type = resolvedType,
+            title = title,
+            poster = localPoster,
+            backdrop = localBackdrop,
+            year = year,
+            rating = rating,
+            overview = overview,
+            tagline = null,
+            runtime = runtime,
+            status = status,
+            genres = genres,
+            seasons = finalSeasons
+        )
+    }
+
+    fun getOfflineSeasonEpisodes(movieId: Int, season: Int): List<com.nyyrox.aniverse.data.movie.MovieEpisode> {
+        return getDownloadedEpisodesForMovie(movieId)
+            .filter { it.season == season }
+            .sortedBy { it.episode }
+            .map { ep ->
+                com.nyyrox.aniverse.data.movie.MovieEpisode(
+                    episodeNumber = ep.episode,
+                    name = ep.episodeTitle?.takeIf { it.isNotBlank() } ?: "Episode ${ep.episode}",
+                    overview = ep.episodeOverview ?: ep.overview ?: "",
+                    still = ep.episodeStill ?: ep.backdrop ?: ep.poster,
+                    runtime = ep.runtime,
+                    airDate = null
+                )
+            }
     }
 
     private fun deleteExternalUrisInDir(dir: File) {
@@ -3454,16 +3589,25 @@ class DownloadManager(private val context: Context) {
         serverId: String = "moviebox",
         imdbId: String? = null,
         exportTo: Uri? = null,
-        selectionHint: DownloadStreamSelectionHint? = null
+        selectionHint: DownloadStreamSelectionHint? = null,
+        episodeStill: String? = null,
+        episodeOverview: String? = null,
+        runtime: Int? = null,
+        seasons: List<com.nyyrox.aniverse.data.movie.MovieSeason> = emptyList(),
+        genres: List<String> = emptyList(),
+        rating: Double? = null,
+        status: String? = null
     ) {
-        val taskKey = if (type == "tv") "$id:s${season}_e$episode" else "$id:movie"
+        val isTvType = isTvMovieType(type)
+        val normalizedType = if (isTvType) "tv" else type
+        val taskKey = if (isTvType) "$id:s${season}_e$episode" else "$id:movie"
         if (exportTo != null) exportTargets[taskKey] = exportTo
         if (isMovieEpisodeDownloaded(id, season, episode)) {
             val targetTree = exportTargets.remove(taskKey) ?: exportTo ?: DownloadExporter.defaultTree(context)
             val wantsOutside = targetTree != null ||
                 DownloadPreferences.getStorageLocation(context) == DownloadStorageLocation.EXTERNAL_PUBLIC
             if (wantsOutside) {
-                exportExistingMovieEpisode(id, season, episode, title, year, type, targetTree)
+                exportExistingMovieEpisode(id, season, episode, title, year, normalizedType, targetTree)
             }
             return
         }
@@ -3475,7 +3619,7 @@ class DownloadManager(private val context: Context) {
 
         val previousPaused = existing?.takeIf { it.status == DownloadStatus.PAUSED }
         val matchesInspectedTarget = selectionHint != null &&
-            (!type.equals("tv", ignoreCase = true) || (selectionHint.season == season && selectionHint.episode == episode))
+            (!isTvType || (selectionHint.season == season && selectionHint.episode == episode))
         val exactPreferredUrl = (if (matchesInspectedTarget) selectionHint?.streamUrl else null)
             ?.takeIf { it.startsWith("http") }
             ?: previousPaused?.preferredStreamUrl?.takeIf { it.startsWith("http") }
@@ -3511,10 +3655,10 @@ class DownloadManager(private val context: Context) {
             title = title,
             poster = poster,
             backdrop = backdrop,
-            type = type,
+            type = normalizedType,
             season = season,
             episode = episode,
-            episodeTitle = episodeTitle ?: if (type == "tv") "S$season E$episode" else title,
+            episodeTitle = episodeTitle ?: if (isTvType) "S$season E$episode" else title,
             quality = quality,
             dubId = dubId,
             serverId = serverId,
@@ -3549,7 +3693,7 @@ class DownloadManager(private val context: Context) {
                 if (ctrl.isHardCancel.get()) {
                     taskControls.remove(ctrlKey, ctrl)
                     _movieTasks.value = _movieTasks.value - taskKey
-                    cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                    cleanupIncompleteMovieTarget(id, if (isTvType) "s${season}_e$episode" else "movie")
                 }
                 return@CoroutineExceptionHandler
             }
@@ -3570,7 +3714,7 @@ class DownloadManager(private val context: Context) {
             if (cancelToken.get() || !isActive) {
                 if (ctrl.isHardCancel.get()) {
                     _movieTasks.value = _movieTasks.value - taskKey
-                    cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                    cleanupIncompleteMovieTarget(id, if (isTvType) "s${season}_e$episode" else "movie")
                 }
                 return@launch
             }
@@ -3578,13 +3722,13 @@ class DownloadManager(private val context: Context) {
                 if (cancelToken.get() || !isActive) {
                     if (ctrl.isHardCancel.get()) {
                         _movieTasks.value = _movieTasks.value - taskKey
-                        cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                        cleanupIncompleteMovieTarget(id, if (isTvType) "s${season}_e$episode" else "movie")
                     }
                     return@withPermit
                 }
 
                 val movieFolder = File(baseMovieDir, id.toString())
-                val targetFolder = if (type == "tv") File(movieFolder, "s${season}_e$episode") else File(movieFolder, "item")
+                val targetFolder = if (isTvType) File(movieFolder, "s${season}_e$episode") else File(movieFolder, "item")
                 check(targetFolder.exists() || targetFolder.mkdirs()) { "Can't create download folder" }
 
                 if (!cancelToken.get()) {
@@ -3594,24 +3738,78 @@ class DownloadManager(private val context: Context) {
                     ))
                 }
 
-                // Cache poster/backdrop with URL normalization
-                val normPoster = normalizeTmdbImageUrl(poster, isBackdrop = false)
-                val normBackdrop = normalizeTmdbImageUrl(backdrop ?: poster, isBackdrop = true)
+                // Auto-enrich title, seasons (episode counts), genres, rating, episode image, name, overview when missing
+                val needDetailsMeta = id > 0 && ((isTvType && seasons.isEmpty()) || genres.isEmpty() || overview.isNullOrBlank() || rating == null || runtime == null)
+                val fetchedDetails = if (needDetailsMeta) {
+                    runCatching { MovieRepository.getDetails(id, normalizedType) }.getOrNull()
+                } else null
+                val resolvedTitle = title.takeIf { it.isNotBlank() && !it.startsWith("Movie #") } ?: fetchedDetails?.title ?: title
+                val resolvedOverview = overview?.takeIf { it.isNotBlank() } ?: fetchedDetails?.overview.orEmpty()
+                val resolvedYear = year?.takeIf { it.isNotBlank() } ?: fetchedDetails?.year.orEmpty()
+                val resolvedRuntime = runtime ?: fetchedDetails?.runtime
+                val resolvedRating = rating ?: fetchedDetails?.rating
+                val resolvedStatus = status?.takeIf { it.isNotBlank() } ?: fetchedDetails?.status
+                val resolvedGenres = genres.ifEmpty { fetchedDetails?.genres?.map { it.name }.orEmpty() }
+                val resolvedSeasons = seasons.ifEmpty { fetchedDetails?.seasons.orEmpty() }.filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+
+                val rawEpTitleBlank = episodeTitle.isNullOrBlank() ||
+                    episodeTitle.matches(Regex("""^S\d+\s*E\d+$""", RegexOption.IGNORE_CASE))
+                val needEpisodeMeta = isTvType && id > 0 && (rawEpTitleBlank || episodeStill.isNullOrBlank() || episodeOverview.isNullOrBlank())
+                val fetchedEpisodeMeta = if (needEpisodeMeta) {
+                    runCatching { MovieRepository.getEpisodes(id, season).firstOrNull { it.episodeNumber == episode } }.getOrNull()
+                } else null
+                val resolvedEpisodeTitle = when {
+                    !rawEpTitleBlank -> episodeTitle!!
+                    fetchedEpisodeMeta != null && fetchedEpisodeMeta.name.isNotBlank() -> fetchedEpisodeMeta.name
+                    isTvType -> episodeTitle ?: "Episode $episode"
+                    else -> resolvedTitle
+                }
+                val resolvedEpisodeOverview = episodeOverview?.takeIf { it.isNotBlank() }
+                    ?: fetchedEpisodeMeta?.overview?.takeIf { it.isNotBlank() }
+                    ?: resolvedOverview
+                val resolvedEpisodeRuntime = fetchedEpisodeMeta?.runtime ?: resolvedRuntime
+                val rawEpisodeStill = episodeStill?.takeIf { it.isNotBlank() }
+                    ?: fetchedEpisodeMeta?.stillUrl?.takeIf { it.isNotBlank() }
+
+                // Cache poster/backdrop & episode thumbnail locally with URL normalization
+                val normPoster = normalizeTmdbImageUrl(poster ?: fetchedDetails?.posterUrl, isBackdrop = false)
+                val normBackdrop = normalizeTmdbImageUrl(backdrop ?: fetchedDetails?.backdropUrl ?: poster ?: fetchedDetails?.posterUrl, isBackdrop = true)
+                val normEpisodeStill = normalizeTmdbImageUrl(rawEpisodeStill, isBackdrop = false) ?: normBackdrop ?: normPoster
 
                 val localPoster = downloadImageToDisk(normPoster, File(movieFolder, "poster.jpg")) ?: normPoster
                 val localBackdrop = downloadImageToDisk(normBackdrop, File(movieFolder, "backdrop.jpg")) ?: normBackdrop
+                val localEpisodeStill = if (normEpisodeStill != null) {
+                    downloadImageToDisk(normEpisodeStill, File(targetFolder, "thumbnail.jpg")) ?: localBackdrop ?: normEpisodeStill
+                } else localBackdrop ?: localPoster
 
                 val movieMeta = File(movieFolder, "meta.json")
                 val mJson = if (movieMeta.exists()) {
                     try { JSONObject(movieMeta.readText()) } catch (_: Exception) { JSONObject() }
                 } else JSONObject()
                 mJson.put("movieId", id)
-                mJson.put("title", title)
+                mJson.put("title", resolvedTitle)
                 if (localPoster != null) mJson.put("poster", localPoster)
                 if (localBackdrop != null) mJson.put("backdrop", localBackdrop)
-                mJson.put("overview", overview.orEmpty())
-                mJson.put("year", year.orEmpty())
-                mJson.put("type", type)
+                mJson.put("overview", resolvedOverview)
+                mJson.put("year", resolvedYear)
+                mJson.put("type", normalizedType)
+                if (resolvedRuntime != null && resolvedRuntime > 0) mJson.put("runtime", resolvedRuntime)
+                if (resolvedRating != null && resolvedRating > 0.0) mJson.put("rating", resolvedRating)
+                if (!resolvedStatus.isNullOrBlank()) mJson.put("status", resolvedStatus)
+                if (resolvedGenres.isNotEmpty()) {
+                    mJson.put("genres", org.json.JSONArray().apply { resolvedGenres.forEach { put(it) } })
+                }
+                if (resolvedSeasons.isNotEmpty()) {
+                    mJson.put("seasons", org.json.JSONArray().apply {
+                        resolvedSeasons.forEach { s ->
+                            put(JSONObject().apply {
+                                put("seasonNumber", s.seasonNumber)
+                                put("name", s.name)
+                                put("episodeCount", s.episodeCount)
+                            })
+                        }
+                    })
+                }
                 movieMeta.writeText(mJson.toString(2), Charsets.UTF_8)
 
                 if (cancelToken.get() || !isActive) throw CancellationException("Stopped")
@@ -3774,7 +3972,7 @@ class DownloadManager(private val context: Context) {
                         if (ctrl.isHardCancel.get()) {
                             taskControls.remove(ctrlKey, ctrl)
                             _movieTasks.value = _movieTasks.value - taskKey
-                            cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                            cleanupIncompleteMovieTarget(id, if (isTvType) "s${season}_e$episode" else "movie")
                         }
                         throw ce
                     } catch (e: Exception) {
@@ -3782,7 +3980,7 @@ class DownloadManager(private val context: Context) {
                             if (ctrl.isHardCancel.get()) {
                                 taskControls.remove(ctrlKey, ctrl)
                                 _movieTasks.value = _movieTasks.value - taskKey
-                                cleanupIncompleteMovieTarget(id, if (type == "tv") "s${season}_e$episode" else "movie")
+                                cleanupIncompleteMovieTarget(id, if (isTvType) "s${season}_e$episode" else "movie")
                             }
                             throw CancellationException("Stopped")
                         }
@@ -3872,14 +4070,17 @@ class DownloadManager(private val context: Context) {
                 val itemMeta = File(targetFolder, "meta.json")
                 val iJson = JSONObject().apply {
                     put("movieId", id)
-                    put("type", type)
+                    put("type", normalizedType)
                     put("season", season)
                     put("episode", episode)
-                    put("title", episodeTitle ?: title)
-                    put("movieTitle", title)
+                    put("title", resolvedEpisodeTitle)
+                    put("movieTitle", resolvedTitle)
                     put("poster", localPoster)
                     put("backdrop", localBackdrop)
-                    put("overview", overview.orEmpty())
+                    if (!localEpisodeStill.isNullOrBlank()) put("episodeStill", localEpisodeStill)
+                    put("episodeOverview", resolvedEpisodeOverview)
+                    put("overview", resolvedOverview)
+                    if (resolvedEpisodeRuntime != null && resolvedEpisodeRuntime > 0) put("runtime", resolvedEpisodeRuntime)
                     put("filePath", finalFile.absolutePath)
                     put("fileSize", finalFile.length())
                     put("downloadedAt", System.currentTimeMillis())
@@ -3901,11 +4102,11 @@ class DownloadManager(private val context: Context) {
                     ))
                     try {
                         val subFiles = downloadedSubtitles.mapNotNull { st -> File(st.url).takeIf { it.exists() } }
-                        val exportBaseName = if (type == "tv") {
-                            "$title - S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+                        val exportBaseName = if (isTvType) {
+                            "$resolvedTitle - S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
                         } else {
-                            val yr = year?.take(4)?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-                            "$title$yr"
+                            val yr = resolvedYear.take(4).takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                            "$resolvedTitle$yr"
                         }
                         val exported = DownloadExporter.export(
                             context = context,
@@ -3969,7 +4170,14 @@ class DownloadManager(private val context: Context) {
         serverId: String = "moviebox",
         imdbId: String? = null,
         exportTo: Uri? = null,
-        selectionHint: DownloadStreamSelectionHint? = null
+        selectionHint: DownloadStreamSelectionHint? = null,
+        episodeStills: Map<Int, String> = emptyMap(),
+        episodeOverviews: Map<Int, String> = emptyMap(),
+        episodeRuntimes: Map<Int, Int> = emptyMap(),
+        seasons: List<com.nyyrox.aniverse.data.movie.MovieSeason> = emptyList(),
+        genres: List<String> = emptyList(),
+        rating: Double? = null,
+        status: String? = null
     ) {
         episodes.forEach { ep ->
             val epName = episodeTitles[ep]?.takeIf { it.isNotBlank() }
@@ -3991,7 +4199,14 @@ class DownloadManager(private val context: Context) {
                 serverId = serverId,
                 imdbId = imdbId,
                 exportTo = exportTo,
-                selectionHint = selectionHint
+                selectionHint = selectionHint,
+                episodeStill = episodeStills[ep],
+                episodeOverview = episodeOverviews[ep],
+                runtime = episodeRuntimes[ep],
+                seasons = seasons,
+                genres = genres,
+                rating = rating,
+                status = status
             )
         }
     }
@@ -4010,13 +4225,17 @@ class DownloadManager(private val context: Context) {
         serverId: String = "moviebox",
         imdbId: String? = null,
         exportTo: Uri? = null,
-        selectionHint: DownloadStreamSelectionHint? = null
+        selectionHint: DownloadStreamSelectionHint? = null,
+        genres: List<String> = emptyList(),
+        rating: Double? = null,
+        status: String? = null
     ) {
         scope.launch {
             val extCached = selectionHint?.pinnedExtensionToken?.let {
                 com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.getCachedDetailState(it)
             }
-            seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.forEach { s ->
+            val cleanSeasons = seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+            cleanSeasons.forEach { s ->
                 val extEpList = extCached?.episodesByDubAndSeason?.let { byDub ->
                     val cleanDub = dubId?.takeIf { it in byDub } ?: byDub.keys.firstOrNull()
                     cleanDub?.let { byDub[it]?.get(s.seasonNumber) }
@@ -4031,6 +4250,15 @@ class DownloadManager(private val context: Context) {
                     } else emptyList()
                 }
                 val titlesMap = epMetaList.associate { it.episodeNumber to it.name }
+                val stillsMap = epMetaList.mapNotNull { ep ->
+                    ep.stillUrl?.takeIf { it.isNotBlank() }?.let { ep.episodeNumber to it }
+                }.toMap()
+                val overviewsMap = epMetaList.mapNotNull { ep ->
+                    ep.overview.takeIf { it.isNotBlank() }?.let { ep.episodeNumber to it }
+                }.toMap()
+                val runtimesMap = epMetaList.mapNotNull { ep ->
+                    ep.runtime?.takeIf { it > 0 }?.let { ep.episodeNumber to it }
+                }.toMap()
                 val epNums = if (epMetaList.isNotEmpty()) {
                     epMetaList.map { it.episodeNumber }.distinct().sorted()
                 } else {
@@ -4052,7 +4280,14 @@ class DownloadManager(private val context: Context) {
                     serverId = serverId,
                     imdbId = imdbId,
                     exportTo = exportTo,
-                    selectionHint = selectionHint
+                    selectionHint = selectionHint,
+                    episodeStills = stillsMap,
+                    episodeOverviews = overviewsMap,
+                    episodeRuntimes = runtimesMap,
+                    seasons = cleanSeasons,
+                    genres = genres,
+                    rating = rating,
+                    status = status
                 )
             }
         }

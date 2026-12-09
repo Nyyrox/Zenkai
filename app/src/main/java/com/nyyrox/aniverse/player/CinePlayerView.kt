@@ -714,6 +714,14 @@ internal fun applyPlayerFullscreenWindowBars(activity: ComponentActivity, fullsc
         insetsController.systemBarsBehavior =
             androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        window.decorView.postDelayed({
+            if (!activity.isDestroyed && !activity.isFinishing) {
+                val ctrl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                ctrl.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }, 280L)
     } else {
         insetsController.systemBarsBehavior =
             androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
@@ -773,6 +781,27 @@ internal fun PlayerFullscreenWindowEffect(
                 runCatching {
                     act.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
                 }
+            }
+        }
+    }
+
+    // Fallback timer: if OEM/system fails to hide status bar or nav gesture bar in fullscreen, re-apply automatically
+    LaunchedEffect(activity, isFullscreen) {
+        val act = activity ?: return@LaunchedEffect
+        if (!isFullscreen) return@LaunchedEffect
+        delay(600L)
+        if (!act.isDestroyed && !act.isFinishing) {
+            applyPlayerFullscreenWindowBars(act, true)
+        }
+        while (true) {
+            delay(2000L)
+            if (act.isDestroyed || act.isFinishing) break
+            val rootInsets = androidx.core.view.ViewCompat.getRootWindowInsets(act.window.decorView)
+            val barsStillVisible = rootInsets == null ||
+                rootInsets.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) ||
+                rootInsets.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            if (barsStillVisible) {
+                applyPlayerFullscreenWindowBars(act, true)
             }
         }
     }

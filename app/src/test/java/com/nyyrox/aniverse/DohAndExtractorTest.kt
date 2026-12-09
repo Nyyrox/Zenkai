@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse
 
 import com.nyyrox.aniverse.data.movie.CloudStreamLinkExtractor
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
+import com.nyyrox.aniverse.data.movie.MovieItem
+import com.nyyrox.aniverse.data.movie.resolveMovieArtUrl
 import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,5 +54,26 @@ class DohAndExtractorTest {
 
         assertTrue(links[1].url.contains("_TPL_.av1.mp4.m3u8"))
         assertEquals("hls", links[1].format)
+    }
+
+    @Test
+    fun movieBoxBracketRegexAndLocalMovieArtResolutionWork() {
+        val dubs = MovieBoxResolver.extractMovieBoxDubLabels("Sample Movie [Hindi] {Dual Audio} (1080p)")
+        assertTrue("Hindi" in dubs)
+        assertTrue("Dual Audio" in dubs)
+
+        assertEquals(
+            "/data/user/0/com.nyyrox.aniverse/files/downloads/movies/1/s1_e1/thumbnail.jpg",
+            resolveMovieArtUrl("/data/user/0/com.nyyrox.aniverse/files/downloads/movies/1/s1_e1/thumbnail.jpg", "w500")
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/abc.jpg",
+            resolveMovieArtUrl("/abc.jpg", "w500")
+        )
+
+        val released = MovieItem(1, "movie", "Old Movie", null, null, "2020", 8.0, "", emptyList(), "2020-05-01")
+        val unreleased = MovieItem(2, "movie", "Future Movie", null, null, "2099", 0.0, "", emptyList(), "2099-12-25")
+        assertFalse(released.isUnreleased())
+        assertTrue(unreleased.isUnreleased())
     }
 }

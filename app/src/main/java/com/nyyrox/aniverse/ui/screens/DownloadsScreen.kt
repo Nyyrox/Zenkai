@@ -1733,6 +1733,7 @@ private fun DownloadedMovieCard(
                 subtitle = "${formatBytes(ep.sizeBytes)} • ${ep.quality}${if (ep.filePath.startsWith("content://", ignoreCase = true)) " • Public Folder" else ""}",
                 action = "Play",
                 actionIcon = Icons.Default.PlayArrow,
+                thumbnail = ep.episodeStill ?: movie.backdrop ?: movie.poster,
                 onOpen = { onPlayMovie(movie.movieId, movie.type, ep.season, ep.episode) },
                 onDelete = {
                     onDeleteRequest(

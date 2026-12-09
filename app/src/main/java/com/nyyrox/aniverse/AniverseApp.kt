@@ -1391,6 +1391,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     initialProviderId = playerProviderId,
                                     partyRoomId = playerPartyRoomId,
                                     hostPartyOnStart = playerHostPartyOnStart,
+                                    onPlayAnime = { nextId, nextEp ->
+                                        push("player:$nextId:$nextEp:")
+                                    },
                                     onBack = {
                                         if (!playerOpenedFromDetail && vm.activeDetailAnimeId != null) {
                                             vm.closeAnimeDetail()

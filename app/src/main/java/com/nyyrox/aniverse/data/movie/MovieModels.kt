@@ -1,5 +1,17 @@
 package com.nyyrox.aniverse.data.movie
 
+internal fun resolveMovieArtUrl(raw: String?, tmdbSize: String): String? {
+    val clean = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        clean.startsWith("http", ignoreCase = true) ||
+            clean.startsWith("file:", ignoreCase = true) ||
+            clean.startsWith("content:", ignoreCase = true) ||
+            clean.startsWith("/data/") ||
+            clean.startsWith("/storage/") -> clean
+        else -> "https://image.tmdb.org/t/p/$tmdbSize$clean"
+    }
+}
+
 data class MovieItem(
     val id: Int,
     val type: String, // "movie" or "tv"
@@ -9,13 +21,25 @@ data class MovieItem(
     val year: String?,
     val rating: Double?,
     val overview: String,
-    val genreIds: List<Int> = emptyList()
+    val genreIds: List<Int> = emptyList(),
+    val releaseDate: String? = null
 ) {
     val posterUrl: String?
-        get() = poster?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(poster, "w500")
 
     val backdropUrl: String?
-        get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+        get() = resolveMovieArtUrl(backdrop, "w1280")
+
+    fun isUnreleased(): Boolean {
+        val today = runCatching { java.time.LocalDate.now().toString() }.getOrNull() ?: return false
+        val rd = releaseDate?.trim().orEmpty()
+        if (rd.length >= 10 && Regex("""^\d{4}-\d{2}-\d{2}$""").matches(rd.take(10))) {
+            return rd.take(10) > today
+        }
+        val yr = year?.trim()?.take(4)?.toIntOrNull() ?: return false
+        val curYear = runCatching { java.time.LocalDate.now().year }.getOrNull() ?: return false
+        return yr > curYear
+    }
 }
 
 fun MovieItem.toAnime(): com.nyyrox.aniverse.data.Anime {
@@ -92,8 +116,21 @@ data class MovieCast(
 data class MovieSeason(
     val seasonNumber: Int,
     val name: String,
-    val episodeCount: Int
-)
+    val episodeCount: Int,
+    val airDate: String? = null
+) {
+    fun isReleased(): Boolean {
+        if (episodeCount <= 0) return false
+        val raw = airDate?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            ?: return true
+        val dateOnly = raw.take(10)
+        if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(dateOnly)) return true
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getDefault()
+        }.format(java.util.Date())
+        return dateOnly <= today
+    }
+}
 
 data class MovieEpisode(
     val episodeNumber: Int,
@@ -104,7 +141,7 @@ data class MovieEpisode(
     val airDate: String?
 ) {
     val stillUrl: String?
-        get() = still?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(still, "w500")
 }
 
 data class MovieDetails(
@@ -132,13 +169,13 @@ data class MovieDetails(
     val imdbId: String? = null
 ) {
     val posterUrl: String?
-        get() = poster?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(poster, "w500")
 
     val backdropUrl: String?
-        get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+        get() = resolveMovieArtUrl(backdrop, "w1280")
 
     val logoUrl: String?
-        get() = logo?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(logo, "w500")
 }
 
 data class MovieDub(

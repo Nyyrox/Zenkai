@@ -136,7 +136,7 @@ object MovieBoxResolver {
 
     private val VALID_DUB_REGEX = Regex("hindi|\\bhin\\b|tamil|\\btam\\b|telugu|\\btel\\b|kannada|\\bkan\\b|malayalam|\\bmal\\b|bengali|bangla|\\bben\\b|marathi|punjabi|english|\\beng\\b|spanish|esla|\\bspa\\b|\\besp\\b|portuguese|ptbr|\\bpor\\b|french|\\bfre\\b|\\bfra\\b|german|\\bger\\b|italian|\\bita\\b|russian|\\brus\\b|japanese|\\bjpn\\b|\\bjap\\b|korean|\\bkor\\b|chinese|mandarin|cantonese|\\bchi\\b|arabic|\\bara\\b|turkish|\\btur\\b|thai|\\btha\\b|indonesian|bahasa|\\bind\\b|vietnamese|\\bvie\\b|tagalog|filipino|\\bfil\\b|\\btgl\\b|dub|dual\\s*audio|multi\\s*audio|original", RegexOption.IGNORE_CASE)
     private val IGNORE_TAG_REGEX = Regex("spoilers?|cameos?|full\\s*movie|clips?|trailers?|teasers?|scenes?|review|bts|behind\\s*the\\s*scenes", RegexOption.IGNORE_CASE)
-    private val BRACKET_GROUP_REGEX = Regex("""\[([^\[\]]+)]|\{([^{}]+)}|\(([^()]+)\)""")
+    private val BRACKET_GROUP_REGEX = Regex("""\[([^\[\]]+)\]|\{([^{}]+)\}|\(([^()]+)\)""")
     private val DUB_LANG_MAP = linkedMapOf(
         "eng" to "English", "english" to "English",
         "hin" to "Hindi", "hindi" to "Hindi",
@@ -941,6 +941,7 @@ object MovieBoxResolver {
         val targetHasBrackets = hasBrackets(resolvedTitle)
 
         fun scoreCandidate(c: MbCandidate): Int {
+            if (c.type.isNotBlank() && !c.type.equals(targetType, ignoreCase = true)) return 0
             val baseMatch = isTargetMatch(c.title)
             if (baseMatch == 0) return 0
             var score = baseMatch
@@ -948,15 +949,16 @@ object MovieBoxResolver {
             val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
             if (targetYearNum > 0 && cYear > 0) {
                 val diff = abs(cYear - targetYearNum)
-                val maxAllowedDiff = if (targetType == "tv") 6 else 4
+                val maxAllowedDiff = if (targetType == "tv") 3 else 2
                 when {
                     diff == 0 -> score += 50
                     diff == 1 -> score += 20
-                    diff <= 2 -> score += 5
+                    diff == 2 -> score += 5
                     diff <= maxAllowedDiff -> score -= 20
-                    c.title.equals(resolvedTitle, ignoreCase = true) && diff <= 8 -> score -= 35
                     else -> return 0
                 }
+            } else if (targetYearNum > 0 && cYear == 0) {
+                score -= 25
             }
 
             val clean = c.title.trim()
@@ -968,7 +970,7 @@ object MovieBoxResolver {
                 score -= 60
             }
             if (!c.detailPath.isNullOrBlank()) score += 20
-            if (c.type == targetType) score += 25 else score -= 30
+            if (c.type == targetType) score += 25
 
             return score
         }

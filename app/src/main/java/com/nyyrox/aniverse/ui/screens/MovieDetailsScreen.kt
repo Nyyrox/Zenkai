@@ -238,15 +238,25 @@ fun MovieDetailsScreen(
                             selectedExtDub = state.dubStatuses.first()
                         }
                     } else {
-                        errorMessage = "Could not load details from extension."
+                        val offline = downloadManager.getOfflineMovieDetails(effectiveId)
+                        if (offline != null) {
+                            details = offline
+                        } else {
+                            errorMessage = "Could not load details from extension."
+                        }
                     }
                 } else {
-                    val d = MovieRepository.getDetails(id, type)
+                    val d = MovieRepository.getDetails(id, type) ?: downloadManager.getOfflineMovieDetails(id)
                     details = d
                     if (d == null) errorMessage = "Could not load title information."
                 }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Failed to load details"
+                val offline = downloadManager.getOfflineMovieDetails(effectiveId)
+                if (offline != null) {
+                    details = offline
+                } else {
+                    errorMessage = e.message ?: "Failed to load details"
+                }
             } finally {
                 isLoading = false
             }
@@ -260,14 +270,19 @@ fun MovieDetailsScreen(
             isLoadingEpisodes = true
             try {
                 val extState = extDetailState
-                if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
+                val onlineEps = if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
                     val dubKey = selectedExtDub?.takeIf { it in extState.episodesByDubAndSeason }
                         ?: extState.episodesByDubAndSeason.keys.first()
-                    seasonEpisodes = extState.episodesByDubAndSeason[dubKey]?.get(selectedSeason).orEmpty()
+                    extState.episodesByDubAndSeason[dubKey]?.get(selectedSeason).orEmpty()
                 } else if (id > 0) {
-                    seasonEpisodes = MovieRepository.getEpisodes(id, selectedSeason)
+                    MovieRepository.getEpisodes(id, selectedSeason)
+                } else emptyList()
+                seasonEpisodes = onlineEps.ifEmpty {
+                    downloadManager.getOfflineSeasonEpisodes(effectiveId, selectedSeason)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                seasonEpisodes = downloadManager.getOfflineSeasonEpisodes(effectiveId, selectedSeason)
+            }
             isLoadingEpisodes = false
         }
     }
@@ -1614,6 +1629,9 @@ fun MovieDetailsScreen(
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
+                                val targetEpObj = if (isTv && downloadTargetSeason == selectedSeason) {
+                                    seasonEpisodes.firstOrNull { it.episodeNumber == downloadTargetEpisode }
+                                } else null
                                 downloadManager.downloadMovie(
                                     id = id,
                                     title = d.title,
@@ -1631,7 +1649,14 @@ fun MovieDetailsScreen(
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
                                     exportTo = exportTo,
-                                    selectionHint = hintHolder.value
+                                    selectionHint = hintHolder.value,
+                                    episodeStill = targetEpObj?.stillUrl ?: fullBackdrop ?: fullPoster,
+                                    episodeOverview = targetEpObj?.overview?.takeIf { it.isNotBlank() } ?: d.overview,
+                                    runtime = targetEpObj?.runtime ?: d.runtime,
+                                    seasons = d.seasons,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1643,9 +1668,11 @@ fun MovieDetailsScreen(
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
-                                val titlesMap = if (batchSeason == selectedSeason) {
-                                    seasonEpisodes.associate { it.episodeNumber to it.name }
-                                } else emptyMap()
+                                val batchEps = if (batchSeason == selectedSeason) seasonEpisodes else emptyList()
+                                val titlesMap = batchEps.associate { it.episodeNumber to it.name }
+                                val stillsMap = batchEps.mapNotNull { ep -> ep.stillUrl?.let { ep.episodeNumber to it } }.toMap()
+                                val overviewsMap = batchEps.mapNotNull { ep -> ep.overview.takeIf { it.isNotBlank() }?.let { ep.episodeNumber to it } }.toMap()
+                                val runtimesMap = batchEps.mapNotNull { ep -> ep.runtime?.let { ep.episodeNumber to it } }.toMap()
                                 downloadManager.downloadMovieEpisodes(
                                     id = id,
                                     title = d.title,
@@ -1662,7 +1689,14 @@ fun MovieDetailsScreen(
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
                                     exportTo = exportTo,
-                                    selectionHint = hintHolder.value
+                                    selectionHint = hintHolder.value,
+                                    episodeStills = stillsMap,
+                                    episodeOverviews = overviewsMap,
+                                    episodeRuntimes = runtimesMap,
+                                    seasons = d.seasons,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1689,7 +1723,10 @@ fun MovieDetailsScreen(
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
                                     exportTo = exportTo,
-                                    selectionHint = hintHolder.value
+                                    selectionHint = hintHolder.value,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,

@@ -12,6 +12,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -477,25 +483,29 @@ fun MoviePlayerScreen(
 
     LaunchedEffect(id, type, extensionRequestToken) {
         isLoadingDetails = true
-        if (extensionRequestToken != null) {
+        val loadedDetails = if (extensionRequestToken != null) {
             val loaded = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.loadExtensionDetails(extensionRequestToken)
             extDetailState = loaded
-            details = loaded?.details
+            loaded?.details
         } else {
-            details = MovieRepository.getDetails(id, type)
+            MovieRepository.getDetails(id, type)
         }
+        details = loadedDetails ?: downloadManager.getOfflineMovieDetails(id)
         isLoadingDetails = false
     }
 
     LaunchedEffect(id, type, currentSeason, extDetailState, pinnedExtDetailState, selectedDub) {
         if (isTv) {
             val extState = pinnedExtDetailState ?: extDetailState
-            if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
+            val onlineEps = if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
                 val dubKey = selectedDub?.takeIf { it in extState.episodesByDubAndSeason }
                     ?: extState.episodesByDubAndSeason.keys.first()
-                episodes = extState.episodesByDubAndSeason[dubKey]?.get(currentSeason).orEmpty()
+                extState.episodesByDubAndSeason[dubKey]?.get(currentSeason).orEmpty()
             } else if (extensionRequestToken == null && id > 0) {
-                episodes = MovieRepository.getEpisodes(id, currentSeason)
+                MovieRepository.getEpisodes(id, currentSeason)
+            } else emptyList()
+            episodes = onlineEps.ifEmpty {
+                downloadManager.getOfflineSeasonEpisodes(id, currentSeason)
             }
         }
     }
@@ -645,7 +655,83 @@ fun MoviePlayerScreen(
         }
     }
 
+    fun isNetworkOnline(): Boolean {
+        val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val net = cm?.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    fun buildOfflineStreamResult(downloadedEp: com.nyyrox.aniverse.data.download.DownloadedMovieEpisode): MovieStreamResult {
+        val isContent = downloadedEp.filePath.startsWith("content://", ignoreCase = true)
+        val epDir = if (!isContent) java.io.File(downloadedEp.filePath).parentFile else null
+        val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
+        val offlinePlayPath = if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0L) {
+            playlistFile.absolutePath
+        } else {
+            downloadedEp.filePath
+        }
+        val mimeType = if (isContent) {
+            runCatching { context.contentResolver.getType(android.net.Uri.parse(offlinePlayPath)).orEmpty() }.getOrDefault("")
+        } else ""
+        val fmt = when {
+            offlinePlayPath.contains(".mkv", ignoreCase = true) || mimeType.contains("matroska", ignoreCase = true) -> "mkv"
+            offlinePlayPath.contains(".webm", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "webm"
+            offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
+            else -> "mp4"
+        }
+        return MovieStreamResult(
+            success = true,
+            server = "Offline Download",
+            title = downloadedEp.movieTitle,
+            streamUrl = offlinePlayPath,
+            downloadUrl = downloadedEp.filePath,
+            quality = downloadedEp.quality,
+            format = fmt,
+            dubs = emptyList(),
+            streams = listOf(
+                MovieStream(
+                    quality = downloadedEp.quality,
+                    resolutionNum = 1080,
+                    format = fmt,
+                    size = downloadedEp.sizeBytes,
+                    streamUrl = offlinePlayPath,
+                    downloadUrl = downloadedEp.filePath,
+                    downloadFileName = "video.$fmt"
+                )
+            ),
+            subtitles = downloadedEp.subtitles.map { st ->
+                com.nyyrox.aniverse.data.movie.MovieSubtitle(
+                    id = st.id,
+                    label = st.label,
+                    language = st.language,
+                    url = st.url
+                )
+            }
+        )
+    }
+
     fun loadDirectStream(targetServerId: String = selectedServerId, forceFreshLive: Boolean = false) {
+        val offlineEp = if (!forceFreshLive) {
+            downloadManager.getDownloadedMovieEpisode(id, currentSeason, currentEpisode)
+        } else null
+        val canPlayOfflineEp = offlineEp != null &&
+            com.nyyrox.aniverse.data.download.DownloadExporter.isUriAccessible(context, offlineEp.filePath) &&
+            (selectedDub == null ||
+                offlineEp.audio.isNullOrBlank() ||
+                offlineEp.audio.equals(selectedDub, ignoreCase = true) ||
+                !isNetworkOnline())
+
+        if (canPlayOfflineEp) {
+            activeStreamJob?.cancel()
+            activeRequestSeq++
+            streamResult = buildOfflineStreamResult(offlineEp!!)
+            streamError = null
+            hybridSnifferFallback = false
+            isLoadingStream = false
+            return
+        }
+
         val srv = allServers.find { it.id == targetServerId } ?: currentServer
         val canTryDirect = srv.isDirect ||
             (srv.id in hybridDecryptServerIds && isDirectDecryptFirst && !hybridSnifferFallback)
@@ -676,61 +762,6 @@ fun MoviePlayerScreen(
         }
         activeStreamJob = scope.launch {
             try {
-                if (selectedDub == null && downloadManager.isMovieEpisodeDownloaded(id, currentSeason, currentEpisode)) {
-                    streamStatusText = "Opening offline download..."
-                    val downloadedEp = downloadManager.getDownloadedMovieEpisode(id, currentSeason, currentEpisode)
-                    if (downloadedEp != null && com.nyyrox.aniverse.data.download.DownloadExporter.isUriAccessible(context, downloadedEp.filePath)) {
-                        val isContent = downloadedEp.filePath.startsWith("content://", ignoreCase = true)
-                        val epDir = if (!isContent) java.io.File(downloadedEp.filePath).parentFile else null
-                        val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
-                        val offlinePlayPath = if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0L) {
-                            playlistFile.absolutePath
-                        } else {
-                            downloadedEp.filePath
-                        }
-                        val mimeType = if (isContent) {
-                            runCatching { context.contentResolver.getType(android.net.Uri.parse(offlinePlayPath)).orEmpty() }.getOrDefault("")
-                        } else ""
-                        val fmt = when {
-                            offlinePlayPath.contains(".mkv", ignoreCase = true) || mimeType.contains("matroska", ignoreCase = true) -> "mkv"
-                            offlinePlayPath.contains(".webm", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "webm"
-                            offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
-                            else -> "mp4"
-                        }
-                        if (reqSeq != activeRequestSeq) return@launch
-                        streamResult = MovieStreamResult(
-                            success = true,
-                            server = "Offline Download",
-                            title = downloadedEp.movieTitle,
-                            streamUrl = offlinePlayPath,
-                            downloadUrl = downloadedEp.filePath,
-                            quality = downloadedEp.quality,
-                            format = fmt,
-                            dubs = emptyList(),
-                            streams = listOf(
-                                MovieStream(
-                                    quality = downloadedEp.quality,
-                                    resolutionNum = 1080,
-                                    format = fmt,
-                                    size = downloadedEp.sizeBytes,
-                                    streamUrl = offlinePlayPath,
-                                    downloadUrl = downloadedEp.filePath,
-                                    downloadFileName = "video.$fmt"
-                                )
-                            ),
-                            subtitles = downloadedEp.subtitles.map { st ->
-                                com.nyyrox.aniverse.data.movie.MovieSubtitle(
-                                    id = st.id,
-                                    label = st.label,
-                                    language = st.language,
-                                    url = st.url
-                                )
-                            }
-                        )
-                        isLoadingStream = false
-                        return@launch
-                    }
-                }
 
                 val curExtReq = pinnedExtensionReq ?: extReq
                 val activeDetails = pinnedExtDetailState?.details ?: details ?: run {
@@ -2186,6 +2217,7 @@ fun MoviePlayerScreen(
         val d = details
         val animeMirror = remember(d) { d?.toAnime() }
         val epGridColumns = if (useTabletSplitLayout) 4 else 5
+        var isSpoilerFree by rememberSaveable(id) { mutableStateOf(false) }
 
         val renderHeaderSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             // 1. Header: title + series ep line (hidden for movies!) + quiet meta line + Watch Together chip
@@ -2241,20 +2273,59 @@ fun MoviePlayerScreen(
                             color = playerTextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f)
                         )
+                        if (isTv) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .size(34.dp)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { isSpoilerFree = !isSpoilerFree },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpoilerFree) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (isSpoilerFree) "Show episode spoilers" else "Hide episode spoilers",
+                                    tint = if (isSpoilerFree) playerTextPrimary else playerTextMuted,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                     }
                     if (isTv) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "S$currentSeason · Ep $currentEpisode  ·  ${epName?.takeIf { it.isNotBlank() } ?: "Episode $currentEpisode"}",
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = playerTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val epSpoilerMod = if (isSpoilerFree) {
+                            Modifier
+                                .blur(10.dp)
+                                .then(
+                                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                                    else Modifier
+                                )
+                        } else {
+                            Modifier
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "S$currentSeason · Ep $currentEpisode  ·  ",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary
+                            )
+                            Text(
+                                text = epName?.takeIf { it.isNotBlank() } ?: "Episode $currentEpisode",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = epSpoilerMod.weight(1f, fill = false)
+                            )
+                        }
                     } else if (!d?.tagline.isNullOrBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -2945,7 +3016,32 @@ fun MoviePlayerScreen(
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 currentEpisode = epNum
                             },
-                            overview = ep.overview.takeIf { it.isNotBlank() }
+                            overview = ep.overview.takeIf { it.isNotBlank() },
+                            spoilerFree = isSpoilerFree
+                        )
+                    }
+                }
+                val nextSeasonObj = if (episodes.isNotEmpty() && currentEpisode >= episodes.size) {
+                    validSeasons.firstOrNull { it.seasonNumber == currentSeason + 1 && it.isReleased() }
+                } else {
+                    null
+                }
+                if (nextSeasonObj != null) {
+                    item(key = "next_season_banner") {
+                        PlayerNextSeasonCard(
+                            title = nextSeasonObj.name.ifBlank { "Season ${nextSeasonObj.seasonNumber}" },
+                            subtitle = "${nextSeasonObj.episodeCount} episodes · Released",
+                            coverUrl = d?.posterUrl ?: d?.backdropUrl,
+                            buttonLabel = "Play S${nextSeasonObj.seasonNumber}",
+                            onClick = {
+                                if (partyController?.isPartyGuest == true) {
+                                    Toast.makeText(context, "Only the party host can switch seasons", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    currentSeason = nextSeasonObj.seasonNumber
+                                    currentEpisode = 1
+                                    selectedEpPage = 0
+                                }
+                            }
                         )
                     }
                 }
@@ -2963,8 +3059,72 @@ fun MoviePlayerScreen(
                         episodeOverview = currentEpObj?.overview,
                         isMovie = isMovie,
                         maxEpisode = if (isTv) episodes.size else 1,
-                        seasonNumber = if (isTv) currentSeason else null
+                        seasonNumber = if (isTv) currentSeason else null,
+                        spoilerFree = isSpoilerFree
                     )
+                }
+            }
+
+            val releasedSeasons = d?.seasons?.filter { it.seasonNumber > 0 && it.isReleased() }.orEmpty()
+            if (isTv && releasedSeasons.size > 1) {
+                item(key = "seasons_watch_order_section") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Hairline()
+                        Spacer(Modifier.height(6.dp))
+                        SectionLabel("WATCH ORDER · SEASONS")
+                        releasedSeasons.forEach { s ->
+                            val isActiveSeason = s.seasonNumber == currentSeason
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isActiveSeason) playerSurfaceElevated else playerSurface)
+                                    .border(
+                                        if (isActiveSeason) 1.2.dp else 0.8.dp,
+                                        if (isActiveSeason) playerTextPrimary else playerBorder,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        if (partyController?.isPartyGuest == true) {
+                                            Toast.makeText(context, "Only the party host can switch seasons", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            currentSeason = s.seasonNumber
+                                            currentEpisode = 1
+                                            selectedEpPage = 0
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = s.name.ifBlank { "Season ${s.seasonNumber}" },
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isActiveSeason) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = playerTextPrimary
+                                    )
+                                    Text(
+                                        text = "${s.episodeCount} episodes",
+                                        fontSize = 12.sp,
+                                        color = playerTextMuted
+                                    )
+                                }
+                                Text(
+                                    text = if (isActiveSeason) "Playing" else "Play",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isActiveSeason) playerTextPrimary else playerTextSecondary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2981,7 +3141,7 @@ fun MoviePlayerScreen(
                         }
                         Spacer(Modifier.height(20.dp))
                         Box(Modifier.padding(horizontal = 20.dp)) {
-                            SectionLabel("MORE IN THIS COLLECTION")
+                            SectionLabel(if (collectionList.size > 1) "WATCH ORDER · COLLECTION" else "MORE IN THIS COLLECTION")
                         }
                         Spacer(Modifier.height(12.dp))
                         LazyRow(
@@ -3239,6 +3399,7 @@ fun MoviePlayerScreen(
             onStartDownload = { quality, dubId, selectedSubLangs, exportTo ->
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
+                val targetEpObj = episodes.firstOrNull { it.episodeNumber == downloadTargetEpisode }
                 downloadManager.downloadMovie(
                     id = id,
                     title = activeSheetDetails?.title ?: "Movie",
@@ -3256,7 +3417,14 @@ fun MoviePlayerScreen(
                     serverId = downloadServerId,
                     imdbId = activeSheetDetails?.imdbId,
                     exportTo = exportTo,
-                    selectionHint = hintHolder.value
+                    selectionHint = hintHolder.value,
+                    episodeStill = targetEpObj?.stillUrl ?: fullBackdrop ?: fullPoster,
+                    episodeOverview = targetEpObj?.overview?.takeIf { it.isNotBlank() } ?: activeSheetDetails?.overview,
+                    runtime = targetEpObj?.runtime ?: activeSheetDetails?.runtime,
+                    seasons = activeSheetDetails?.seasons.orEmpty(),
+                    genres = activeSheetDetails?.genres?.map { it.name }.orEmpty(),
+                    rating = activeSheetDetails?.rating,
+                    status = activeSheetDetails?.status
                 )
                 Toast.makeText(
                     context,
@@ -3268,6 +3436,9 @@ fun MoviePlayerScreen(
                 showDownloadOptionsSheet = false
                 downloadTargetRange = null
                 val titlesMap = episodes.associate { it.episodeNumber to it.name }
+                val stillsMap = episodes.mapNotNull { ep -> ep.stillUrl?.let { ep.episodeNumber to it } }.toMap()
+                val overviewsMap = episodes.mapNotNull { ep -> ep.overview.takeIf { it.isNotBlank() }?.let { ep.episodeNumber to it } }.toMap()
+                val runtimesMap = episodes.mapNotNull { ep -> ep.runtime?.let { ep.episodeNumber to it } }.toMap()
                 downloadManager.downloadMovieEpisodes(
                     id = id,
                     title = activeSheetDetails?.title ?: "Series",
@@ -3284,7 +3455,14 @@ fun MoviePlayerScreen(
                     serverId = downloadServerId,
                     imdbId = activeSheetDetails?.imdbId,
                     exportTo = exportTo,
-                    selectionHint = hintHolder.value
+                    selectionHint = hintHolder.value,
+                    episodeStills = stillsMap,
+                    episodeOverviews = overviewsMap,
+                    episodeRuntimes = runtimesMap,
+                    seasons = activeSheetDetails?.seasons.orEmpty(),
+                    genres = activeSheetDetails?.genres?.map { it.name }.orEmpty(),
+                    rating = activeSheetDetails?.rating,
+                    status = activeSheetDetails?.status
                 )
                 Toast.makeText(
                     context,

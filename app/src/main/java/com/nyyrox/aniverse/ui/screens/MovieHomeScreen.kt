@@ -89,6 +89,7 @@ fun MovieHomeScreen(
     var popularTv by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var nowPlayingItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var topRatedItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
+    var comingSoonItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var genreDiscoverItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
 
     val idTypeMap = remember { mutableMapOf<Int, String>() }
@@ -118,25 +119,38 @@ fun MovieHomeScreen(
                     val popularTvDef = async { runCatching { MovieRepository.getPopular("tv", 1) }.getOrDefault(emptyList()) }
                     val nowPlayingDef = async { runCatching { MovieRepository.getNowPlaying(currentType, 1) }.getOrDefault(emptyList()) }
                     val topRatedDef = async { runCatching { MovieRepository.getTopRated(currentType, 1) }.getOrDefault(emptyList()) }
+                    val upcomingDef = async { runCatching { MovieRepository.getUpcoming(tType, 1) }.getOrDefault(emptyList()) }
 
-                    val trending = trendingDef.await()
-                    val popM = popularMoviesDef.await()
-                    val popT = popularTvDef.await()
-                    val nowP = nowPlayingDef.await()
-                    val topR = topRatedDef.await()
+                    val rawTrending = trendingDef.await()
+                    val rawPopM = popularMoviesDef.await()
+                    val rawPopT = popularTvDef.await()
+                    val rawNowP = nowPlayingDef.await()
+                    val rawTopR = topRatedDef.await()
+                    val rawUpcoming = upcomingDef.await()
 
-                    trending.forEach { idTypeMap[it.id] = it.type }
-                    popM.forEach { idTypeMap[it.id] = "movie" }
-                    popT.forEach { idTypeMap[it.id] = "tv" }
-                    nowP.forEach { idTypeMap[it.id] = it.type }
-                    topR.forEach { idTypeMap[it.id] = it.type }
+                    val trending = rawTrending.filterNot { it.isUnreleased() }
+                    val popM = rawPopM.filterNot { it.isUnreleased() }
+                    val popT = rawPopT.filterNot { it.isUnreleased() }
+                    val nowP = rawNowP.filterNot { it.isUnreleased() }
+                    val topR = rawTopR.filterNot { it.isUnreleased() }
+                    val comingSoon = (
+                        rawTrending.filter { it.isUnreleased() } +
+                            rawPopM.filter { it.isUnreleased() } +
+                            rawPopT.filter { it.isUnreleased() } +
+                            rawNowP.filter { it.isUnreleased() } +
+                            rawUpcoming
+                        ).filter { mediaType == "all" || it.type.equals(mediaType, ignoreCase = true) }
+                        .distinctBy { "${it.type}:${it.id}" }
+
+                    (trending + popM + popT + nowP + topR + comingSoon).forEach { idTypeMap[it.id] = it.type }
 
                     popularMovies = popM
                     popularTv = popT
                     nowPlayingItems = nowP
                     topRatedItems = topR
+                    comingSoonItems = comingSoon
 
-                    // Choose hero items: prefer items with backdrops, otherwise posters
+                    // Choose hero items from released titles only
                     val withBackdrops = (trending + popM + popT + nowP).filter { !it.backdrop.isNullOrBlank() }.distinctBy { it.id }
                     heroItems = if (withBackdrops.isNotEmpty()) {
                         withBackdrops.take(6)
@@ -148,7 +162,7 @@ fun MovieHomeScreen(
                         vm.loadMovieArtwork(item.id, item.type)
                     }
 
-                    if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty()) {
+                    if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty() && comingSoon.isEmpty()) {
                         if (mediaType != "all" || vm.trending.isEmpty()) {
                             hasError = true
                         }
@@ -177,6 +191,7 @@ fun MovieHomeScreen(
         popularTv = emptyList()
         nowPlayingItems = emptyList()
         topRatedItems = emptyList()
+        comingSoonItems = emptyList()
         runCatching { listState.scrollToItem(0) }
         loadData()
     }
@@ -217,6 +232,7 @@ fun MovieHomeScreen(
     val popularTvShows = remember(popularTv) { popularTv.map { it.toAnime() } }
     val nowPlayingShows = remember(nowPlayingItems) { nowPlayingItems.map { it.toAnime() } }
     val topRatedShows = remember(topRatedItems) { topRatedItems.map { it.toAnime() } }
+    val comingSoonShows = remember(comingSoonItems) { comingSoonItems.map { it.toAnime() } }
     val genreShows = remember(genreDiscoverItems) { genreDiscoverItems.map { it.toAnime() } }
 
     fun resolveType(animeId: Int): String {
@@ -229,11 +245,13 @@ fun MovieHomeScreen(
             ?: popularTv.find { it.id == animeId }
             ?: nowPlayingItems.find { it.id == animeId }
             ?: topRatedItems.find { it.id == animeId }
+            ?: comingSoonItems.find { it.id == animeId }
             ?: genreDiscoverItems.find { it.id == animeId }
     }
 
     val hasContent = heroShows.isNotEmpty() || popularMovies.isNotEmpty() || popularTv.isNotEmpty() ||
-        nowPlayingItems.isNotEmpty() || topRatedItems.isNotEmpty() || (mediaType == "all" && vm.trending.isNotEmpty())
+        nowPlayingItems.isNotEmpty() || topRatedItems.isNotEmpty() || comingSoonItems.isNotEmpty() ||
+        (mediaType == "all" && vm.trending.isNotEmpty())
 
     GlassBackdropHost(
         background = { HomeBackdrop(p) }
@@ -403,6 +421,27 @@ fun MovieHomeScreen(
                                     p = p,
                                     onAnimeClick = { animeId ->
                                         val item = findItem(animeId)
+                                        onMovieClick(animeId, resolveType(animeId), item?.title, item?.posterUrl ?: item?.backdropUrl)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // 6b. COMING SOON (Unreleased movies & upcoming series)
+                    if (comingSoonShows.isNotEmpty()) {
+                        item(key = "movie_coming_soon") {
+                            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                SectionTitle(
+                                    title = "Coming Soon",
+                                    p = p,
+                                    subtitle = "Upcoming releases & announcements"
+                                )
+                                AnimeRow(
+                                    list = comingSoonShows,
+                                    p = p,
+                                    onAnimeClick = { animeId ->
+                                        val item = comingSoonItems.find { it.id == animeId } ?: findItem(animeId)
                                         onMovieClick(animeId, resolveType(animeId), item?.title, item?.posterUrl ?: item?.backdropUrl)
                                     }
                                 )

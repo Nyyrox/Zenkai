@@ -97,7 +97,8 @@ object MovieRepository {
             year = year,
             rating = rating,
             overview = overview,
-            genreIds = genreIds
+            genreIds = genreIds,
+            releaseDate = date.takeIf { it.isNotBlank() }
         )
     }
 
@@ -159,6 +160,39 @@ object MovieRepository {
         val endpoint = if (type == "tv") "/tv/on_the_air" else "/movie/now_playing"
         val res = TmdbRepository.executeTmdbGet(endpoint, "page=$page")
         val items = parseList(res, type)
+        if (items.isNotEmpty()) cache[cacheKey] = items
+        items
+    }
+
+    suspend fun getUpcoming(type: String = "movie", page: Int = 1): List<MovieItem> = withContext(Dispatchers.IO) {
+        val cacheKey = "upcoming:$type:$page"
+        @Suppress("UNCHECKED_CAST")
+        (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+
+        val today = runCatching { java.time.LocalDate.now().toString() }.getOrDefault("2026-01-01")
+        val items = when (type) {
+            "tv" -> {
+                val res = TmdbRepository.executeTmdbGet(
+                    "/discover/tv",
+                    "first_air_date.gte=$today&sort_by=popularity.desc&page=$page&include_adult=false"
+                )
+                parseList(res, "tv")
+            }
+            "all" -> {
+                val movRes = TmdbRepository.executeTmdbGet("/movie/upcoming", "page=$page")
+                val tvRes = TmdbRepository.executeTmdbGet(
+                    "/discover/tv",
+                    "first_air_date.gte=$today&sort_by=popularity.desc&page=$page&include_adult=false"
+                )
+                val mov = parseList(movRes, "movie").filter { it.isUnreleased() }
+                val tv = parseList(tvRes, "tv").filter { it.isUnreleased() }
+                (mov + tv).distinctBy { "${it.type}:${it.id}" }
+            }
+            else -> {
+                val res = TmdbRepository.executeTmdbGet("/movie/upcoming", "page=$page")
+                parseList(res, "movie").filter { it.isUnreleased() }
+            }
+        }
         if (items.isNotEmpty()) cache[cacheKey] = items
         items
     }
@@ -266,7 +300,8 @@ object MovieRepository {
                     val sNum = sObj.optInt("season_number", 0)
                     val epCount = sObj.optInt("episode_count", 0)
                     if (sNum > 0 && epCount > 0) {
-                        seasons.add(MovieSeason(sNum, sObj.optString("name", "Season $sNum"), epCount))
+                        val sAirDate = sObj.optString("air_date", "").takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                        seasons.add(MovieSeason(sNum, sObj.optString("name", "Season $sNum"), epCount, sAirDate))
                     }
                 }
             }
@@ -967,17 +1002,7 @@ object MovieRepository {
             }
         }
 
-        // 2. Fallback to stream proxy worker if configured
-        if (STREAM_WORKER_BASE.isBlank()) {
-            return@withContext MovieStreamResult(
-                success = false,
-                server = "Auto",
-                title = title ?: "Unknown",
-                streamUrl = "",
-                quality = "Auto",
-                error = "No stream worker configured"
-            )
-        }
+        // 2. Fallback to stream proxy worker if needed
         val qb = StringBuilder("id=$id&type=$type&s=$season&e=$episode")
         if (!title.isNullOrBlank()) qb.append("&title=").append(URLEncoder.encode(title, "UTF-8"))
         if (!year.isNullOrBlank()) qb.append("&year=").append(URLEncoder.encode(year, "UTF-8"))

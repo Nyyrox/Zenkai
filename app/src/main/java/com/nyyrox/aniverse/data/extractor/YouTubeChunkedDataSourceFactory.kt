@@ -23,9 +23,12 @@ class YouTubeChunkedDataSourceFactory(
         YouTubeChunkedDataSource(upstreamFactory.createDataSource(), chunkSizeBytes)
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE_BYTES = 512 * 1024 // 512 KB per bounded chunk
+        const val DEFAULT_CHUNK_SIZE_BYTES = 2 * 1024 * 1024 // 2 MB per bounded chunk
     }
 }
+
+private const val MAX_CHUNK_OPEN_RETRIES = 3
+private const val MAX_READ_RECOVERIES = 2
 
 @OptIn(UnstableApi::class)
 private class YouTubeChunkedDataSource(
@@ -39,8 +42,35 @@ private class YouTubeChunkedDataSource(
     private var singleChunkOnly: Boolean = false
     private var isUpstreamOpen: Boolean = false
 
+    private var chunkRecoveriesInRead: Int = 0
+
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
+    }
+
+    private fun openWithRetry(chunkSpec: DataSpec): Long {
+        var lastErr: Exception? = null
+        val backoffs = longArrayOf(250L, 600L)
+        for (attempt in 0 until MAX_CHUNK_OPEN_RETRIES) {
+            try {
+                closeUpstreamOnly()
+                val len = upstream.open(chunkSpec)
+                isUpstreamOpen = true
+                return len
+            } catch (e: java.io.IOException) {
+                lastErr = e
+                closeUpstreamOnly()
+                if (attempt < MAX_CHUNK_OPEN_RETRIES - 1) {
+                    try {
+                        Thread.sleep(backoffs.getOrElse(attempt) { 600L })
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw e
+                    }
+                }
+            }
+        }
+        throw (lastErr ?: java.io.IOException("Failed to open YouTube chunk"))
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -48,6 +78,7 @@ private class YouTubeChunkedDataSource(
         baseSpec = dataSpec
         currentPosition = dataSpec.position
         singleChunkOnly = false
+        chunkRecoveriesInRead = 0
 
         val requestedLen = dataSpec.length
         val firstChunkLen = if (requestedLen != C.LENGTH_UNSET.toLong()) {
@@ -61,8 +92,7 @@ private class YouTubeChunkedDataSource(
             .setLength(firstChunkLen)
             .build()
 
-        val upstreamLen = upstream.open(chunkSpec)
-        isUpstreamOpen = true
+        val upstreamLen = openWithRetry(chunkSpec)
 
         val contentRange = upstream.responseHeaders.entries
             .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
@@ -90,7 +120,18 @@ private class YouTubeChunkedDataSource(
             return C.RESULT_END_OF_INPUT
         }
 
-        var read = upstream.read(buffer, offset, length)
+        var read: Int
+        while (true) {
+            try {
+                read = upstream.read(buffer, offset, length)
+                break
+            } catch (e: java.io.IOException) {
+                if (chunkRecoveriesInRead >= MAX_READ_RECOVERIES || !reopenAtCurrentPosition()) {
+                    throw e
+                }
+                chunkRecoveriesInRead++
+            }
+        }
         if (read == C.RESULT_END_OF_INPUT) {
             if (singleChunkOnly || totalEndPosition == C.LENGTH_UNSET.toLong() || currentPosition >= totalEndPosition) {
                 return C.RESULT_END_OF_INPUT
@@ -103,8 +144,30 @@ private class YouTubeChunkedDataSource(
 
         if (read > 0) {
             currentPosition += read
+            chunkRecoveriesInRead = 0
         }
         return read
+    }
+
+    private fun reopenAtCurrentPosition(): Boolean {
+        val spec = baseSpec ?: return false
+        val len = if (!singleChunkOnly && totalEndPosition != C.LENGTH_UNSET.toLong()) {
+            val remaining = totalEndPosition - currentPosition
+            if (remaining <= 0L) return false
+            minOf(chunkSizeBytes.toLong(), remaining)
+        } else {
+            chunkSizeBytes.toLong()
+        }
+        val chunkSpec = spec.buildUpon()
+            .setPosition(currentPosition)
+            .setLength(len)
+            .build()
+        return try {
+            openWithRetry(chunkSpec)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun openNextChunk(): Boolean {
@@ -112,14 +175,12 @@ private class YouTubeChunkedDataSource(
         val remaining = totalEndPosition - currentPosition
         if (remaining <= 0L) return false
 
-        closeUpstreamOnly()
         val nextLen = minOf(chunkSizeBytes.toLong(), remaining)
         val chunkSpec = spec.buildUpon()
             .setPosition(currentPosition)
             .setLength(nextLen)
             .build()
-        upstream.open(chunkSpec)
-        isUpstreamOpen = true
+        openWithRetry(chunkSpec)
         return true
     }
 
