@@ -322,18 +322,18 @@ fun ZenkaiHubScreen(
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_zenkai_notification),
-                    contentDescription = "Z",
+                    contentDescription = "Zenkai",
                     tint = MonoWhite,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(26.dp)
                 )
-                Spacer(Modifier.width(1.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "enkai Hub",
+                    text = "Zenkai Hub",
                     color = MonoWhite,
                     fontFamily = FontFamily(Font(R.font.chakra_petch, FontWeight.Bold)),
-                    fontSize = 20.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
+                    letterSpacing = 0.6.sp
                 )
             }
 

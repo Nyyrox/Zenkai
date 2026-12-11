@@ -208,9 +208,11 @@ object YouTubeTrailerExtractor {
         val resolved = coroutineScope {
             val iosDef = async { queryIosClient(videoId) }
             val androidDef = async { queryAndroidClient(videoId) }
+            val vrDef = async { queryAndroidVrClient(videoId) }
             val ios = iosDef.await()
             val android = androidDef.await()
-            mergeStreams(videoId, ios, android)
+            val vr = vrDef.await()
+            mergeStreams(videoId, ios, vr ?: android)
         }
 
         val ttl = if (resolved != null) STREAM_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS
@@ -282,6 +284,27 @@ object YouTubeTrailerExtractor {
 
         val topVariant = selectableVariants.firstOrNull()
         return when {
+            hlsUrl != null -> ExtractedTrailerStream(
+                videoId = videoId,
+                streamUrl = hlsUrl,
+                userAgent = hlsUa,
+                isHls = true,
+                qualityLabel = "Auto (HLS)",
+                hlsUrl = hlsUrl,
+                progressiveFallback = progFallback,
+                variants = allVariants
+            )
+            progFallback != null -> ExtractedTrailerStream(
+                videoId = videoId,
+                streamUrl = progFallback.streamUrl,
+                userAgent = progFallback.userAgent,
+                isHls = false,
+                isAdaptiveVideoOnly = false,
+                qualityLabel = progFallback.label,
+                hlsUrl = hlsUrl,
+                progressiveFallback = progFallback,
+                variants = allVariants
+            )
             topVariant != null -> ExtractedTrailerStream(
                 videoId = videoId,
                 streamUrl = topVariant.streamUrl,
@@ -293,16 +316,6 @@ object YouTubeTrailerExtractor {
                 audioUrl = topVariant.audioUrl,
                 audioUserAgent = topVariant.audioUserAgent,
                 audioIsMuxed = topVariant.audioIsMuxed,
-                progressiveFallback = progFallback,
-                variants = allVariants
-            )
-            hlsUrl != null -> ExtractedTrailerStream(
-                videoId = videoId,
-                streamUrl = hlsUrl,
-                userAgent = hlsUa,
-                isHls = true,
-                qualityLabel = "Auto (HLS)",
-                hlsUrl = hlsUrl,
                 progressiveFallback = progFallback,
                 variants = allVariants
             )
@@ -337,6 +350,23 @@ object YouTubeTrailerExtractor {
             put("gl", "US")
         }
         return executeInnertubePlayer(videoId, clientJson, IOS_UA, clientHeaderName = "5", clientHeaderVersion = "20.10.4")
+    }
+
+    private fun queryAndroidVrClient(videoId: String): ExtractedTrailerStream? {
+        val vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        val clientJson = JSONObject().apply {
+            put("clientName", "ANDROID_VR")
+            put("clientVersion", "1.60.19")
+            put("androidSdkVersion", 32)
+            put("deviceMake", "Oculus")
+            put("deviceModel", "Quest 3")
+            put("userAgent", vrUa)
+            put("osName", "Android")
+            put("osVersion", "12L")
+            put("hl", "en")
+            put("gl", "US")
+        }
+        return executeInnertubePlayer(videoId, clientJson, vrUa, clientHeaderName = "28", clientHeaderVersion = "1.60.19")
     }
 
     private fun executeInnertubePlayer(

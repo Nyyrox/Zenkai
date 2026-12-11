@@ -2438,7 +2438,7 @@ fun CinePlayerView(
                                         context = context,
                                         headers = emptyMap(),
                                         userAgent = externalAudioUserAgent,
-                                        useCache = true
+                                        useCache = false
                                     )
                                 } else {
                                     factory
@@ -2456,7 +2456,7 @@ fun CinePlayerView(
                                 } else {
                                     rawAudioSource
                                 }
-                                androidx.media3.exoplayer.source.MergingMediaSource(true, false, videoSource, audioSource)
+                                androidx.media3.exoplayer.source.MergingMediaSource(false, false, videoSource, audioSource)
                             } else {
                                 videoSource
                             }

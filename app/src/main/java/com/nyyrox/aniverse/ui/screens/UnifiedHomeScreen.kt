@@ -314,18 +314,18 @@ internal fun HomeCategoryBar(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_zenkai_notification),
-                            contentDescription = "Z",
+                            contentDescription = "Zenkai",
                             tint = p.text,
-                            modifier = Modifier.size(if (profile.usesRail) 26.dp else 24.dp)
+                            modifier = Modifier.size(if (profile.usesRail) 30.dp else 28.dp)
                         )
-                        Spacer(Modifier.width(1.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "ENKAI",
+                            text = "ZENKAI",
                             color = p.text,
                             fontFamily = FontFamily(Font(R.font.chakra_petch, FontWeight.Bold)),
-                            fontSize = if (profile.usesRail) 23.sp else 21.sp,
+                            fontSize = if (profile.usesRail) 21.sp else 19.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.2.sp,
+                            letterSpacing = 2.sp,
                             maxLines = 1
                         )
                     }
