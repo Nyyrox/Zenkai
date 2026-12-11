@@ -1,0 +1,1842 @@
+package com.nyyrox.aniverse.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.nyyrox.aniverse.R
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.data.community.HubPost
+import com.nyyrox.aniverse.data.community.HubPostLiker
+import com.nyyrox.aniverse.data.community.HubRepository
+import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.data.supabase.CloudProfile
+import com.nyyrox.aniverse.ui.components.ZenkaiCommentsSection
+import com.nyyrox.aniverse.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val OledBlack = Color(0xFF000000)
+private val OledCard = Color(0xFF0D0D10)
+private val OledSurface = Color(0xFF15151A)
+private val OledPill = Color(0xFF1E1E24)
+private val MonoWhite = Color(0xFFFFFFFF)
+private val MonoSecondary = Color(0xFFA1A1AA)
+private val MonoMuted = Color(0xFF6B6B73)
+
+private val POST_TAGS = listOf("#Art", "#Memes", "#Theories", "#Reviews", "#Discussion")
+private val HUB_SORTS = listOf("hot" to "Hot", "following" to "Following", "latest" to "Latest", "top" to "Top")
+
+private fun hubAgo(ts: Long): String {
+    val sec = ((System.currentTimeMillis() - ts) / 1000L).coerceAtLeast(1L)
+    if (sec < 60) return "${sec}s"
+    val min = sec / 60
+    if (min < 60) return "${min}m"
+    val hr = min / 60
+    if (hr < 24) return "${hr}h"
+    return "${hr / 24}d"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ZenkaiHubScreen(
+    vm: MainViewModel,
+    initialTab: Int = 0,
+    focusPostId: Long? = null,
+    onBack: () -> Unit,
+    onAnimeClick: ((Int) -> Unit)? = null,
+    onOpenUserProfile: ((String) -> Unit)? = null,
+    onOpenAscension: (() -> Unit)? = null,
+    onOpenCustomize: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var activeSection by remember { mutableIntStateOf(initialTab) }
+    if (activeSection == 1) {
+        CommunityScreen(
+            vm = vm,
+            onBack = { activeSection = 0 },
+            onAnimeClick = onAnimeClick,
+            onOpenUserProfile = onOpenUserProfile,
+            onOpenAscension = onOpenAscension,
+            modifier = modifier
+        )
+        return
+    }
+
+    val currentUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
+    var hubTab by remember { mutableIntStateOf(0) } // 0 = Feed, 1 = Saved, 2 = Profile
+    var sort by remember { mutableStateOf("hot") }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var posts by remember { mutableStateOf<List<HubPost>>(emptyList()) }
+    val myVotes = remember { mutableStateMapOf<Long, Int>() }
+    val myBookmarks = remember { mutableStateListOf<Long>() }
+    val followingUids = remember { mutableStateListOf<String>() }
+    var userResults by remember { mutableStateOf<List<CloudProfile>>(emptyList()) }
+    val viewedIds = remember { mutableSetOf<Long>() }
+    var isLoading by remember { mutableStateOf(true) }
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    var showComposer by remember { mutableStateOf(false) }
+    var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var pendingDeletePost by remember { mutableStateOf<HubPost?>(null) }
+    var likesModalPostId by remember { mutableStateOf<Long?>(null) }
+    var postLikers by remember { mutableStateOf<List<HubPostLiker>>(emptyList()) }
+    var likesLoading by remember { mutableStateOf(false) }
+
+    fun openLikesList(postId: Long) {
+        likesModalPostId = postId
+        postLikers = emptyList()
+        likesLoading = true
+        scope.launch {
+            postLikers = HubRepository.fetchPostLikes(postId)
+            likesLoading = false
+        }
+    }
+
+    suspend fun loadFeed(silent: Boolean = false) {
+        if (hubTab == 2) return
+        if (!silent) isLoading = true
+        val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+        val res = if (hubTab == 1) {
+            if (token.isNullOrBlank()) com.nyyrox.aniverse.data.community.HubFeedResult(emptyList(), emptyMap(), emptySet())
+            else HubRepository.fetchBookmarks(token)
+        } else {
+            HubRepository.fetchFeed(
+                sort = sort,
+                query = searchQuery.takeIf { it.isNotBlank() },
+                token = token
+            )
+        }
+        var list = res.posts
+        if (hubTab == 0 && focusPostId != null && focusPostId > 0L) {
+            val found = list.firstOrNull { it.id == focusPostId }
+            if (found != null) {
+                list = listOf(found) + list.filterNot { it.id == focusPostId }
+            } else {
+                HubRepository.fetchPostById(focusPostId, token)?.let { single ->
+                    list = listOf(single) + list
+                }
+            }
+        }
+        posts = list
+        myVotes.clear()
+        myVotes.putAll(res.myVotes)
+        myBookmarks.clear()
+        myBookmarks.addAll(res.myBookmarks)
+        followingUids.clear()
+        followingUids.addAll(res.followingUids)
+        isLoading = false
+        isRefreshing = false
+
+        val freshViews = res.posts.map { it.id }.filter { viewedIds.add(it) }
+        if (freshViews.isNotEmpty()) {
+            HubRepository.recordViews(freshViews)
+        }
+    }
+
+    LaunchedEffect(sort, hubTab) {
+        if (hubTab != 2) loadFeed(silent = false)
+    }
+
+    LaunchedEffect(searchQuery) {
+        if (hubTab == 0) {
+            delay(280)
+            loadFeed(silent = true)
+            val q = searchQuery.trim().removePrefix("@")
+            userResults = if (q.length >= 2) vm.supabaseRepo.searchUsers(q, limit = 8) else emptyList()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(OledBlack)
+    ) {
+        if (hubTab == 2) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 72.dp)
+            ) {
+                if (currentUserId.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Sign in to view your profile", color = MonoWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text("Log in to customize your profile and see your Hub posts.", color = MonoSecondary, fontSize = 13.sp)
+                    }
+                } else {
+                    PublicProfileScreen(
+                        userId = currentUserId,
+                        vm = vm,
+                        onBack = { hubTab = 0 },
+                        onAnimeClick = { animeId -> onAnimeClick?.invoke(animeId) },
+                        onOpenHubPost = { _ -> hubTab = 0 },
+                        showBackButton = false,
+                        onCustomizeClick = onOpenCustomize
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 72.dp)
+                    .background(OledBlack)
+                    .statusBarsPadding()
+            ) {
+        // Top Header: Back + Zenkai Hub + New Post
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(OledSurface)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MonoWhite,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_zenkai_notification),
+                    contentDescription = "Z",
+                    tint = MonoWhite,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(1.dp))
+                Text(
+                    text = "enkai Hub",
+                    color = MonoWhite,
+                    fontFamily = FontFamily(Font(R.font.chakra_petch, FontWeight.Bold)),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MonoWhite)
+                    .clickable {
+                        if (currentUserId.isNullOrBlank()) {
+                            Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showComposer = true
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = OledBlack,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Post",
+                    color = OledBlack,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Monochrome Switcher: Hub Feed | Community Chat
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(OledSurface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MonoWhite)
+                    .clickable { activeSection = 0 }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Whatshot,
+                        contentDescription = null,
+                        tint = OledBlack,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Hub Feed",
+                        color = OledBlack,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { activeSection = 1 }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Forum,
+                        contentDescription = null,
+                        tint = MonoSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Community Chat",
+                        color = MonoSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Search Bar + Single Clean Filter Dropdown
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(OledSurface)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MonoMuted,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search posts, users...",
+                            color = MonoMuted,
+                            fontSize = 13.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MonoWhite, fontSize = 13.sp),
+                        cursorBrush = SolidColor(MonoWhite),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear",
+                        tint = MonoMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { searchQuery = "" }
+                    )
+                }
+            }
+
+            Box {
+                val activeLabel = HUB_SORTS.firstOrNull { it.first == sort }?.second ?: "Hot"
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(OledSurface)
+                        .clickable { filterMenuOpen = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = activeLabel,
+                        color = MonoWhite,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Filter",
+                        tint = MonoSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = filterMenuOpen,
+                    onDismissRequest = { filterMenuOpen = false },
+                    modifier = Modifier.background(OledCard)
+                ) {
+                    HUB_SORTS.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    color = if (sort == key) MonoWhite else MonoSecondary,
+                                    fontWeight = if (sort == key) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                sort = key
+                                filterMenuOpen = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Feed List
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                isRefreshing = true
+                scope.launch { loadFeed(silent = true) }
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when {
+                isLoading && posts.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MonoWhite, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                    }
+                }
+                posts.isEmpty() && userResults.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "No posts yet",
+                                color = MonoWhite,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Be the first to share art, theories, or reviews.",
+                                color = MonoMuted,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (userResults.isNotEmpty()) {
+                            item(key = "user_search_results") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(OledCard)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Users",
+                                        color = MonoMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    userResults.forEach { u ->
+                                        val handle = u.username?.takeIf { it.isNotBlank() } ?: u.id
+                                        val dName = u.displayName?.takeIf { it.isNotBlank() } ?: handle
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(OledSurface)
+                                                .clickable { onOpenUserProfile?.invoke(handle) }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OledPill),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (!u.avatarUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = u.avatarUrl,
+                                                        contentDescription = dName,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = dName.take(1).uppercase(),
+                                                        color = MonoWhite,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = dName,
+                                                        color = MonoWhite,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (u.isVerified == true) {
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Default.Verified,
+                                                            contentDescription = "Verified",
+                                                            tint = MonoWhite,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (!u.username.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "@${u.username} · Lv ${u.level}",
+                                                        color = MonoMuted,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        items(posts, key = { it.id }) { post ->
+                            val vote = myVotes[post.id] ?: 0
+                            val saved = myBookmarks.contains(post.id)
+                            OledHubPostCard(
+                                post = post,
+                                myVote = vote,
+                                isSaved = saved,
+                                isOwner = currentUserId != null && currentUserId == post.uid,
+                                isFollowing = followingUids.contains(post.uid),
+                                currentUserId = currentUserId,
+                                tokenProvider = { vm.supabaseRepo.getAuthToken() },
+                                onOpenProfile = {
+                                    val target = post.uname?.takeIf { it.isNotBlank() } ?: post.uid
+                                    onOpenUserProfile?.invoke(target)
+                                },
+                                onFollow = {
+                                    if (currentUserId.isNullOrBlank()) {
+                                        Toast.makeText(context, "Sign in to follow users", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val was = followingUids.contains(post.uid)
+                                        if (was) followingUids.remove(post.uid) else followingUids.add(post.uid)
+                                        scope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            val res = HubRepository.toggleFollow(tok, post.uid)
+                                            if (res == null) {
+                                                if (was) followingUids.add(post.uid) else followingUids.remove(post.uid)
+                                            }
+                                        }
+                                    }
+                                },
+                                onVote = { dir ->
+                                    if (currentUserId.isNullOrBlank()) {
+                                        Toast.makeText(context, "Sign in to vote", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                                        val prevVote = myVotes[post.id] ?: 0
+                                        val nextVote = if (prevVote == dir) 0 else dir
+                                        val delta = nextVote - prevVote
+                                        myVotes[post.id] = nextVote
+                                        posts = posts.map { if (it.id == post.id) it.copy(score = (it.score + delta).coerceAtLeast(0)) else it }
+                                        scope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken()
+                                            val res = if (!tok.isNullOrBlank()) HubRepository.votePost(tok, post.id, nextVote) else null
+                                            if (res != null) {
+                                                if (res.first >= 0) {
+                                                    posts = posts.map { if (it.id == post.id) it.copy(score = res.first) else it }
+                                                }
+                                                myVotes[post.id] = res.second
+                                            } else {
+                                                myVotes[post.id] = prevVote
+                                                posts = posts.map { if (it.id == post.id) it.copy(score = (it.score - delta).coerceAtLeast(0)) else it }
+                                            }
+                                        }
+                                    }
+                                },
+                                onBookmark = {
+                                    if (currentUserId.isNullOrBlank()) {
+                                        Toast.makeText(context, "Sign in to save posts", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        scope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            val res = HubRepository.toggleBookmark(tok, post.id)
+                                            if (res != null) {
+                                                if (res && !myBookmarks.contains(post.id)) myBookmarks.add(post.id)
+                                                else if (!res) myBookmarks.remove(post.id)
+                                            }
+                                        }
+                                    }
+                                },
+                                onDelete = {
+                                    pendingDeletePost = post
+                                },
+                                onShare = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "${post.title}\nhttps://zenkai.cfd/hub?post=${post.id}")
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share post"))
+                                },
+                                onImageClick = { url -> previewImageUrl = url },
+                                onOpenUserProfile = onOpenUserProfile,
+                                onShowLikes = { openLikesList(post.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        }
+        }
+
+        // Hub Bottom Bar: Feed | Saved | [ + ] | Profile
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(OledCard)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Feed
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { hubTab = 0 }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Whatshot,
+                    contentDescription = "Feed",
+                    tint = if (hubTab == 0) MonoWhite else MonoMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Feed",
+                    color = if (hubTab == 0) MonoWhite else MonoMuted,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (hubTab == 0) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+
+            // Saved Posts
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { hubTab = 1 }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                    contentDescription = "Saved",
+                    tint = if (hubTab == 1) MonoWhite else MonoMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Saved",
+                    color = if (hubTab == 1) MonoWhite else MonoMuted,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (hubTab == 1) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+
+            // Center + Button
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(MonoWhite)
+                    .clickable {
+                        if (currentUserId.isNullOrBlank()) {
+                            Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showComposer = true
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Create post",
+                    tint = OledBlack,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // Profile (Clean profile + Customize)
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { hubTab = 2 }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = "Profile",
+                    tint = if (hubTab == 2) MonoWhite else MonoMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Profile",
+                    color = if (hubTab == 2) MonoWhite else MonoMuted,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (hubTab == 2) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+        }
+    }
+
+    if (showComposer) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        HubComposerSheet(
+            sheetState = sheetState,
+            onDismiss = { showComposer = false },
+            onPublish = { tag, title, body, animeTitle, uris, done ->
+                scope.launch {
+                    val tok = vm.supabaseRepo.getValidAuthToken()
+                    if (tok.isNullOrBlank()) {
+                        Toast.makeText(context, "Session expired. Please sign in again.", Toast.LENGTH_SHORT).show()
+                        done(false)
+                        return@launch
+                    }
+                    val uploaded = mutableListOf<String>()
+                    for (u in uris.take(4)) {
+                        val up = HubRepository.uploadMedia(context, u, tok)
+                        if (up.isFailure) {
+                            Toast.makeText(context, up.exceptionOrNull()?.message ?: "Upload failed", Toast.LENGTH_SHORT).show()
+                            done(false)
+                            return@launch
+                        }
+                        up.getOrNull()?.let { uploaded.add(it) }
+                    }
+                    val created = HubRepository.createPost(tok, tag, title, body, uploaded, animeTitle)
+                    if (created != null) {
+                        vm.addExp(15L, "Zenkai Hub post")
+                        posts = listOf(created) + posts
+                        showComposer = false
+                        done(true)
+                        Toast.makeText(context, "Published (+15 XP)", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Could not publish post", Toast.LENGTH_SHORT).show()
+                        done(false)
+                    }
+                }
+            }
+        )
+    }
+
+    if (previewImageUrl != null) {
+        Dialog(
+            onDismissRequest = { previewImageUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(OledBlack)
+                    .clickable { previewImageUrl = null },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = previewImageUrl,
+                    contentDescription = "Media preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+
+    if (likesModalPostId != null) {
+        Dialog(onDismissRequest = { likesModalPostId = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(OledCard)
+                    .padding(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Liked by",
+                        color = MonoWhite,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = MonoMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { likesModalPostId = null }
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                when {
+                    likesLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = MonoWhite, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                    postLikers.isEmpty() -> {
+                        Text(
+                            text = "No likes recorded yet.",
+                            color = MonoMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        )
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            postLikers.forEach { liker ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            likesModalPostId = null
+                                            onOpenUserProfile?.invoke(liker.uname?.takeIf { it.isNotBlank() } ?: liker.uid)
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(OledPill),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!liker.avatar.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = liker.avatar,
+                                                contentDescription = liker.dname,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = liker.dname.take(1).uppercase(),
+                                                color = MonoWhite,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = liker.dname,
+                                                color = MonoWhite,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (liker.isVerified) {
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Default.Verified,
+                                                    contentDescription = "Verified",
+                                                    tint = Color(0xFF38BDF8),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Lv ${liker.level}",
+                                                color = MonoSecondary,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        if (!liker.uname.isNullOrBlank()) {
+                                            Text(
+                                                text = "@${liker.uname}",
+                                                color = MonoMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (pendingDeletePost != null) {
+        val target = pendingDeletePost!!
+        Dialog(onDismissRequest = { pendingDeletePost = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(OledCard)
+                    .padding(20.dp)
+            ) {
+                Text(
+                    text = "Delete post?",
+                    color = MonoWhite,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "This post and its comments will be permanently removed.",
+                    color = MonoSecondary,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(OledSurface)
+                            .clickable { pendingDeletePost = null }
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text("Cancel", color = MonoWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFF43F5E))
+                            .clickable {
+                                pendingDeletePost = null
+                                scope.launch {
+                                    val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                    if (HubRepository.deletePost(tok, target.id)) {
+                                        posts = posts.filterNot { it.id == target.id }
+                                        Toast.makeText(context, "Post deleted", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text("Delete", color = MonoWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OledHubPostCard(
+    post: HubPost,
+    myVote: Int,
+    isSaved: Boolean,
+    isOwner: Boolean,
+    isFollowing: Boolean,
+    currentUserId: String?,
+    tokenProvider: () -> String?,
+    onOpenProfile: () -> Unit,
+    onFollow: () -> Unit,
+    onVote: (Int) -> Unit,
+    onBookmark: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onImageClick: (String) -> Unit,
+    onOpenUserProfile: ((String) -> Unit)?,
+    onShowLikes: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showHeartBurst by remember { mutableStateOf(false) }
+    var commentsOpenTrigger by remember { mutableIntStateOf(0) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(OledCard)
+            .pointerInput(post.id, myVote) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                        if (myVote != 1) onVote(1)
+                        showHeartBurst = true
+                        scope.launch {
+                            delay(650)
+                            showHeartBurst = false
+                        }
+                    }
+                )
+            }
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp)
+    ) {
+        // Author Header (clicking opens Profile directly)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenProfile),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(OledPill),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!post.avatar.isNullOrBlank()) {
+                        AsyncImage(
+                            model = post.avatar,
+                            contentDescription = post.authorName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = post.authorName.take(1).uppercase(),
+                            color = MonoWhite,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = post.authorName,
+                            color = MonoWhite,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (post.isVerified) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = "Verified",
+                                tint = MonoWhite,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(OledPill)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Lv ${post.level}",
+                                color = MonoSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Text(
+                        text = buildString {
+                            if (!post.uname.isNullOrBlank()) append("@${post.uname} · ")
+                            append(hubAgo(post.ts))
+                        },
+                        color = MonoMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            if (!isOwner) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isFollowing) OledPill else MonoWhite)
+                        .clickable(onClick = onFollow)
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (isFollowing) "Following" else "Follow",
+                        color = if (isFollowing) MonoSecondary else OledBlack,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (isOwner) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = "Delete post",
+                    tint = MonoMuted,
+                    modifier = Modifier
+                        .size(19.dp)
+                        .clickable(onClick = onDelete)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Text(
+            text = post.title,
+            color = MonoWhite,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 20.sp
+        )
+
+        if (post.body.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            HubPostBodyText(text = post.body)
+        }
+
+        if (!post.animeTitle.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(OledSurface)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Movie,
+                    contentDescription = null,
+                    tint = MonoWhite,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = post.animeTitle,
+                    color = MonoWhite,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (post.mediaUrls.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            if (post.mediaUrls.size == 1) {
+                AsyncImage(
+                    model = post.mediaUrls.first(),
+                    contentDescription = post.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(230.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(OledSurface)
+                        .clickable { onImageClick(post.mediaUrls.first()) }
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    post.mediaUrls.take(2).forEach { url ->
+                        AsyncImage(
+                            model = url,
+                            contentDescription = post.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OledSurface)
+                                .clickable { onImageClick(url) }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Action Row (Compact animated monochrome pills, zero colored borders)
+        val isLiked = myVote == 1
+        val heartScale by animateFloatAsState(
+            targetValue = if (isLiked) 1.15f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "heartScale"
+        )
+        val likeBg by animateColorAsState(
+            targetValue = if (isLiked) Color(0x2AF43F5E) else OledSurface,
+            animationSpec = tween(180),
+            label = "likeBg"
+        )
+        val likeFg by animateColorAsState(
+            targetValue = if (isLiked) Color(0xFFF43F5E) else MonoSecondary,
+            animationSpec = tween(180),
+            label = "likeFg"
+        )
+        val saveBg by animateColorAsState(
+            targetValue = if (isSaved) MonoWhite else OledSurface,
+            animationSpec = tween(180),
+            label = "saveBg"
+        )
+        val saveFg by animateColorAsState(
+            targetValue = if (isSaved) OledBlack else MonoSecondary,
+            animationSpec = tween(180),
+            label = "saveFg"
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(likeBg)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Like",
+                        tint = likeFg,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable { onVote(1) }
+                            .graphicsLayer {
+                                scaleX = heartScale
+                                scaleY = heartScale
+                            }
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "${post.score}",
+                        color = likeFg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            if (post.score > 0) onShowLikes() else onVote(1)
+                        }
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(OledSurface)
+                        .clickable { commentsOpenTrigger++ }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChatBubbleOutline,
+                        contentDescription = "Comments",
+                        tint = MonoSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${post.commentsCount}",
+                        color = MonoSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = "Views",
+                        tint = MonoMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${post.views}",
+                        color = MonoMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(saveBg)
+                        .clickable(onClick = onBookmark)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = "Save",
+                        tint = saveFg,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isSaved) "Saved" else "Save",
+                        color = saveFg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(OledSurface)
+                        .clickable(onClick = onShare)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Share",
+                        tint = MonoSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Share",
+                        color = MonoSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        ZenkaiCommentsSection(
+            targetId = "hub:${post.id}",
+            targetType = "hub",
+            targetTitle = post.title,
+            targetPoster = post.mediaUrls.firstOrNull(),
+            currentUserId = currentUserId,
+            tokenProvider = tokenProvider,
+            onOpenUserProfile = onOpenUserProfile,
+            openTrigger = commentsOpenTrigger,
+            hidePreviewCard = true
+        )
+    }
+
+    val burstRingScale by animateFloatAsState(
+        targetValue = if (showHeartBurst) 1.75f else 0.4f,
+        animationSpec = tween(520),
+        label = "burstRingScale"
+    )
+    val burstRingAlpha by animateFloatAsState(
+        targetValue = if (showHeartBurst) 0f else 0.55f,
+        animationSpec = tween(520),
+        label = "burstRingAlpha"
+    )
+    val burstFloatY by animateFloatAsState(
+        targetValue = if (showHeartBurst) -26f else 10f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "burstFloatY"
+    )
+
+    if (showHeartBurst) {
+        Box(
+            modifier = Modifier.align(Alignment.Center),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .graphicsLayer {
+                        scaleX = burstRingScale
+                        scaleY = burstRingScale
+                        alpha = burstRingAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(Color(0xFFF43F5E).copy(alpha = 0.25f))
+            )
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFB7185),
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        translationX = -38f
+                        translationY = burstFloatY - 22f
+                        rotationZ = -18f
+                    }
+            )
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFB7185),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer {
+                        translationX = 40f
+                        translationY = burstFloatY - 28f
+                        rotationZ = 16f
+                    }
+            )
+        }
+    }
+
+    AnimatedVisibility(
+        visible = showHeartBurst,
+        enter = scaleIn(
+            initialScale = 0.2f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium)
+        ) + fadeIn(tween(100)),
+        exit = scaleOut(targetScale = 1.45f, animationSpec = tween(220)) + fadeOut(tween(220)),
+        modifier = Modifier.align(Alignment.Center)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Favorite,
+            contentDescription = null,
+            tint = Color(0xFFF43F5E),
+            modifier = Modifier
+                .size(76.dp)
+                .graphicsLayer { translationY = burstFloatY * 0.35f }
+        )
+    }
+    }
+}
+
+@Composable
+private fun HubPostBodyText(text: String) {
+    val spoilerRegex = remember { Regex("""\|\|(.+?)\|\|""", RegexOption.DOT_MATCHES_ALL) }
+    val matches = remember(text) { spoilerRegex.findAll(text).toList() }
+    if (matches.isEmpty()) {
+        Text(
+            text = text,
+            color = MonoSecondary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp
+        )
+        return
+    }
+    var revealed by remember(text) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        var cursor = 0
+        matches.forEach { m ->
+            val before = text.substring(cursor, m.range.first).trim()
+            if (before.isNotEmpty()) {
+                Text(text = before, color = MonoSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+            val secret = m.groupValues[1]
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (revealed) OledSurface else Color(0xFF1F2128))
+                    .clickable { revealed = !revealed }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (revealed) secret else "Spoiler · Tap to reveal",
+                    color = if (revealed) MonoWhite else MonoSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (revealed) FontWeight.Normal else FontWeight.SemiBold,
+                    lineHeight = 18.sp
+                )
+            }
+            cursor = m.range.last + 1
+        }
+        if (cursor < text.length) {
+            val after = text.substring(cursor).trim()
+            if (after.isNotEmpty()) {
+                Text(text = after, color = MonoSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HubComposerSheet(
+    sheetState: androidx.compose.material3.SheetState,
+    onDismiss: () -> Unit,
+    onPublish: (tag: String, title: String, body: String, animeTitle: String?, uris: List<Uri>, done: (Boolean) -> Unit) -> Unit
+) {
+    var tag by remember { mutableStateOf("#Art") }
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var animeTitle by remember { mutableStateOf("") }
+    val selectedUris = remember { mutableStateListOf<Uri>() }
+    var submitting by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        selectedUris.clear()
+        selectedUris.addAll(uris.take(4))
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = OledCard,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Create Hub Post",
+                    color = MonoWhite,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MonoSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            OledField(
+                value = title,
+                onValueChange = { title = it.take(140) },
+                placeholder = "Post title...",
+                singleLine = true
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            OledField(
+                value = body,
+                onValueChange = { body = it.take(2000) },
+                placeholder = "Write caption, theory, or ||spoiler||...",
+                singleLine = false,
+                minHeight = 96
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            OledField(
+                value = animeTitle,
+                onValueChange = { animeTitle = it.take(140) },
+                placeholder = "Tag Anime / Movie (optional)...",
+                singleLine = true
+            )
+
+            if (selectedUris.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    selectedUris.forEach { uri ->
+                        AsyncImage(
+                            model = uri,
+                            contentDescription = "Selected image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(OledSurface)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(OledSurface)
+                        .clickable { picker.launch("image/*") }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Image, contentDescription = null, tint = MonoWhite, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Images (${selectedUris.size}/4)",
+                        color = MonoWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                val canSend = title.isNotBlank() && !submitting
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (canSend) MonoWhite else OledPill)
+                        .clickable(enabled = canSend) {
+                            submitting = true
+                            onPublish(tag, title.trim(), body.trim(), animeTitle.trim().ifBlank { null }, selectedUris.toList()) {
+                                submitting = false
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = if (submitting) "Publishing..." else "Publish",
+                        color = if (canSend) OledBlack else MonoMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OledField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    singleLine: Boolean,
+    minHeight: Int = 44
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(OledSurface)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        if (value.isEmpty()) {
+            Text(text = placeholder, color = MonoMuted, fontSize = 13.sp)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            textStyle = TextStyle(color = MonoWhite, fontSize = 13.sp, lineHeight = 19.sp),
+            cursorBrush = SolidColor(MonoWhite),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (!singleLine) Modifier.height(minHeight.dp) else Modifier)
+        )
+    }
+}

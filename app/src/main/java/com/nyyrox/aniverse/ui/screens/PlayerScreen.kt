@@ -39,6 +39,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +65,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -183,6 +190,7 @@ import com.nyyrox.aniverse.ui.theme.LocalIsDark
 
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
+@androidx.compose.runtime.NonRestartableComposable
 @Composable
 fun PlayerScreen(
     vm: MainViewModel,
@@ -190,6 +198,7 @@ fun PlayerScreen(
     initialEpisode: Int,
     initialProviderId: String?,
     onBack: () -> Unit,
+    onPlayAnime: (Int, Int) -> Unit = { _, _ -> },
     liquidGlass: Boolean = true, // wire to your settings toggle; false = flat AMOLED cards
     partyRoomId: String? = null,
     hostPartyOnStart: Boolean = false
@@ -230,7 +239,10 @@ fun PlayerScreen(
     val downloadedEpisodesForAnime = remember(animeId) {
         vm.downloadManager.getDownloadedEpisodesForAnime(animeId)
     }
-    val anime = vm.selected?.takeIf { it.id == animeId } ?: downloadedEpForFallback?.let { ep ->
+    val offlineAnimeDetails = remember(animeId) {
+        vm.downloadManager.getOfflineAnimeDetails(animeId)
+    }
+    val anime = vm.selected?.takeIf { it.id == animeId } ?: offlineAnimeDetails ?: downloadedEpForFallback?.let { ep ->
         val maxDownloadedEp = downloadedEpisodesForAnime.maxOfOrNull { it.episode } ?: ep.episode
         Anime(
             id = ep.animeId,
@@ -444,6 +456,9 @@ fun PlayerScreen(
     var isAutoTmdbQuality by remember(anime.id) { mutableStateOf(true) }
     var selectedTmdbDub by remember(anime.id) { mutableStateOf<String?>(null) }
     var failedTmdbUrls by remember(anime.id, currentEpisode, currentProvider.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var pinnedAnimeCandidate by remember(anime.id, currentProvider.id) {
+        mutableStateOf<com.nyyrox.aniverse.data.movie.MovieManualCandidate?>(null)
+    }
 
     fun applyTmdbMovieResult(
         serverKey: String,
@@ -516,25 +531,45 @@ fun PlayerScreen(
 
         val isAnimeMovie = target?.tmdbType.equals("movie", ignoreCase = true) ||
             anime.format.equals("MOVIE", ignoreCase = true)
-        val res = com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
-            id = target?.tmdbId ?: 0,
-            type = when {
-                isAnimeMovie -> "movie"
-                installedExt != null -> "anime"
-                else -> target?.tmdbType ?: "tv"
-            },
-            season = target?.season ?: 1,
-            episode = target?.episode ?: currentEpisode,
-            animeEpisode = currentEpisode,
-            title = searchTitle,
-            year = anime.seasonYear?.toString(),
-            dubId = dubOverride,
-            imdbId = target?.imdbId,
-            serverId = serverKey,
-            anilistId = anime.id,
-            malId = anime.idMal,
-            audio = if (isDubSelected) "dub" else "sub"
-        )
+        val matchingPinnedCand = pinnedAnimeCandidate?.takeIf {
+            it.sourceServerId.equals(serverKey, ignoreCase = true)
+        }
+        val res = if (matchingPinnedCand != null) {
+            com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                candidate = matchingPinnedCand,
+                fallbackTmdbId = target?.tmdbId ?: 0,
+                fallbackType = when {
+                    isAnimeMovie -> "movie"
+                    installedExt != null -> "anime"
+                    else -> target?.tmdbType ?: "tv"
+                },
+                season = target?.season ?: 1,
+                episode = target?.episode ?: currentEpisode,
+                dubId = dubOverride,
+                fallbackImdbId = target?.imdbId,
+                serverId = serverKey
+            )
+        } else {
+            com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                id = target?.tmdbId ?: 0,
+                type = when {
+                    isAnimeMovie -> "movie"
+                    installedExt != null -> "anime"
+                    else -> target?.tmdbType ?: "tv"
+                },
+                season = target?.season ?: 1,
+                episode = target?.episode ?: currentEpisode,
+                animeEpisode = currentEpisode,
+                title = searchTitle,
+                year = anime.seasonYear?.toString(),
+                dubId = dubOverride,
+                imdbId = target?.imdbId,
+                serverId = serverKey,
+                anilistId = anime.id,
+                malId = anime.idMal,
+                audio = if (isDubSelected) "dub" else "sub"
+            )
+        }
         return if (res.success && res.streamUrl.isNotBlank()) {
             applyTmdbMovieResult(serverKey, serverLabel, res)
             true
@@ -573,6 +608,7 @@ fun PlayerScreen(
         showAnimeManualSearchDialog = false
         val srvId = currentProvider.id
         val srvLabel = currentProvider.name
+        pinnedAnimeCandidate = cand.copy(sourceServerId = cand.sourceServerId.ifBlank { srvId })
         isDirectStreamLoading = true
         directStreamFailed = false
         selectedTmdbStreamUrl = null
@@ -852,7 +888,8 @@ fun PlayerScreen(
                 )
             }
         }
-        val hasAcdnStream = isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)
+        val hasAcdnStream = (isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) &&
+            com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("acdn")
         if (hasAcdnStream) {
             val acdnUrl = if (directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) {
                 directStreamResult?.streamUrl.orEmpty()
@@ -869,6 +906,8 @@ fun PlayerScreen(
         val fromDirect = directStreamResult?.availableServers.orEmpty()
         for (prov in availableDirectServers) {
             if (prov.name.equals("ACDN", ignoreCase = true)) continue
+            val canonKey = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(prov.id)
+            if (canonKey.isNotBlank() && !com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled(canonKey)) continue
             val matchingDirect = fromDirect.find { it.serverId == prov.id || it.serverName.equals(prov.name, ignoreCase = true) }
             val sUrl = if (directStreamResult?.serverName.equals(prov.name, ignoreCase = true)) {
                 directStreamResult?.streamUrl.orEmpty()
@@ -885,25 +924,6 @@ fun PlayerScreen(
                 )
             )
         }
-        if (!inParty) {
-            com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS.forEach { (idKey, label) ->
-                if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabledForType(idKey, "anime") &&
-                    list.none { it.serverId.equals(idKey, ignoreCase = true) }
-                ) {
-                    val curUrl = if (currentProvider.id.equals(idKey, ignoreCase = true)) {
-                        directStreamResult?.streamUrl.orEmpty()
-                    } else ""
-                    list.add(
-                        com.nyyrox.aniverse.data.extractor.StreamServerOption(
-                            serverId = idKey,
-                            serverName = label,
-                            streamUrl = curUrl,
-                            isHls = true
-                        )
-                    )
-                }
-            }
-        }
         return list
     }
 
@@ -917,6 +937,25 @@ fun PlayerScreen(
             ?: currentProvider.id
         return com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(loadedKey)
     }
+
+    val downloadedAnimeList by vm.downloadManager.downloadedAnime.collectAsState()
+    val activeAnimeTasks by vm.downloadManager.animeTasks.collectAsState()
+    val isCurrentEpDownloaded = remember(anime.id, currentEpisode, downloadedAnimeList) {
+        vm.isAnimeEpisodeDownloaded(anime.id, currentEpisode)
+    }
+    val downloadedEpInfo = remember(anime.id, currentEpisode, downloadedAnimeList) {
+        if (isCurrentEpDownloaded) vm.getDownloadedAnimeEpisode(anime.id, currentEpisode) else null
+    }
+    val isCurrentEpDownloading = remember(anime.id, currentEpisode, activeAnimeTasks) {
+        activeAnimeTasks.containsKey("${anime.id}:$currentEpisode")
+    }
+    val failedTaskForCurrentAnime = remember(activeAnimeTasks, anime.id) {
+        activeAnimeTasks.values.firstOrNull { it.animeId == anime.id && it.status == com.nyyrox.aniverse.data.download.DownloadStatus.FAILED }
+    }
+    var playOfflineMode by remember(anime.id, currentEpisode, isCurrentEpDownloaded) {
+        mutableStateOf(isCurrentEpDownloaded)
+    }
+    val isPlayingOffline = isCurrentEpDownloaded && playOfflineMode && downloadedEpInfo != null
 
     suspend fun tryFallbackToBuiltinAnimeServer(failedLabel: String, targetDub: Boolean, targetEpisode: Int = currentEpisode): Boolean {
         if (partyController?.isPartyGuest == true) return false
@@ -1067,7 +1106,14 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(anime.id, currentEpisode, streamReloadNonce, partyRoomId, partyController != null) {
+    LaunchedEffect(anime.id, currentEpisode, streamReloadNonce, playOfflineMode, partyRoomId, partyController != null) {
+        if (isPlayingOffline || (isCurrentEpDownloaded && playOfflineMode)) {
+            activeDirectJob?.cancel()
+            activeDirectSeq++
+            isDirectStreamLoading = false
+            directStreamFailed = false
+            return@LaunchedEffect
+        }
         if (!partyRoomId.isNullOrBlank() && partyController == null) {
             // Waiting for party room to connect — only start the spinner if not already loading.
             // The partyController LaunchedEffect will call loadUnifiedDirectStream once it arrives.
@@ -1123,236 +1169,39 @@ fun PlayerScreen(
         }
     }
 
-    val currentProfile = vm.userProfile
-    val myUserId = (vm.authState as? com.nyyrox.aniverse.data.supabase.AuthState.LoggedIn)?.userId
-        ?: currentProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
-    val partyUser = remember(currentProfile, myUserId) {
-        val uname = currentProfile.username.ifBlank { "Otaku" }
-        val dname = currentProfile.displayName.ifBlank { uname }
-        com.nyyrox.aniverse.party.PartyUser(
-            id = myUserId,
-            username = uname,
-            displayName = dname,
-            avatar = currentProfile.avatarUrl.takeIf { it.isNotBlank() },
-            effectId = currentProfile.textEffectId,
-            fontId = currentProfile.equippedFontStyle,
-            colorId = currentProfile.nameColor
-        )
-    }
-
-    val liveHostState by androidx.compose.runtime.rememberUpdatedState(
-        com.nyyrox.aniverse.party.HostState(
-            episode = currentEpisode,
-            server = activeCanonicalServerKey(),
-            audio = if (isDubSelected) "dub" else "sub",
-            dub = selectedTmdbDub ?: tmdbMovieResult?.dubs?.firstOrNull { it.selected }?.id,
-            audioTrack = activeInternalAudioTrack,
-            isMultiAudioStream = hasMultiAudioInPlayer,
-            isLoadingStream = isDirectStreamLoading,
-        )
+    PlayerWatchPartyEffects(
+        vm = vm,
+        animeId = anime.id,
+        animeTitle = anime.title,
+        partyRoomId = partyRoomId,
+        hostPartyOnStart = hostPartyOnStart,
+        partyController = partyController,
+        onPartyControllerChange = { partyController = it },
+        isPartyBusy = isPartyBusy,
+        onPartyBusyChange = { isPartyBusy = it },
+        showPartySheet = showPartySheet,
+        onShowPartySheetChange = { showPartySheet = it },
+        partyPinnedServerKey = partyPinnedServerKey,
+        onPartyPinnedServerKeyChange = { partyPinnedServerKey = it },
+        currentEpisode = currentEpisode,
+        onCurrentEpisodeChange = { currentEpisode = it },
+        currentServerType = currentServerType,
+        currentProviderId = currentProvider.id,
+        isDubSelected = isDubSelected,
+        onIsDubSelectedChange = { isDubSelected = it },
+        selectedTmdbDub = selectedTmdbDub,
+        onSelectedTmdbDubChange = { selectedTmdbDub = it },
+        onIsAutoServerChange = { isAutoServer = it },
+        tmdbMovieResult = tmdbMovieResult,
+        activeInternalAudioTrack = activeInternalAudioTrack,
+        hasMultiAudioInPlayer = hasMultiAudioInPlayer,
+        isDirectStreamLoading = isDirectStreamLoading,
+        directStreamResult = directStreamResult,
+        loadingTargetServerKey = loadingTargetServerKey,
+        resolveServerTypeForKey = ::resolveServerTypeForKey,
+        activeCanonicalServerKey = ::activeCanonicalServerKey,
+        loadUnifiedDirectStream = ::loadUnifiedDirectStream
     )
-
-    val latestCurrentEpisode by androidx.compose.runtime.rememberUpdatedState(currentEpisode)
-    val latestIsDubSelected by androidx.compose.runtime.rememberUpdatedState(isDubSelected)
-    val latestDirectStreamResult by androidx.compose.runtime.rememberUpdatedState(directStreamResult)
-    val latestIsDirectStreamLoading by androidx.compose.runtime.rememberUpdatedState(isDirectStreamLoading)
-    val latestHasMultiAudio by androidx.compose.runtime.rememberUpdatedState(hasMultiAudioInPlayer)
-    val latestSelectedTmdbDub by androidx.compose.runtime.rememberUpdatedState(selectedTmdbDub)
-    val latestLoadingTargetServerKey by androidx.compose.runtime.rememberUpdatedState(loadingTargetServerKey)
-
-    LaunchedEffect(partyRoomId) {
-        if (!partyRoomId.isNullOrBlank() && partyController == null) {
-            isPartyBusy = true
-            try {
-                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.join(
-                    scope = coroutineScope,
-                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
-                    user = partyUser,
-                    roomId = partyRoomId,
-                    animeId = anime.id,
-                    current = { liveHostState }
-                )
-                partyController = ctrl
-            } catch (e: Exception) {
-                android.util.Log.e("PlayerScreen", "Failed to join watch party", e)
-            } finally {
-                isPartyBusy = false
-            }
-        }
-    }
-
-    LaunchedEffect(hostPartyOnStart) {
-        if (hostPartyOnStart && partyController == null) {
-            isPartyBusy = true
-            try {
-                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
-                    scope = coroutineScope,
-                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
-                    user = partyUser,
-                    animeId = anime.id,
-                    animeTitle = anime.title,
-                    current = { liveHostState }
-                )
-                partyController = ctrl
-            } catch (e: Exception) {
-                android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
-            } finally {
-                isPartyBusy = false
-            }
-        }
-    }
-
-    LaunchedEffect(partyController) {
-        val ctrl = partyController ?: return@LaunchedEffect
-
-        // If joining as guest, immediately apply initial room state from the host record in a single unified load!
-        if (!ctrl.isHost) {
-            isAutoServer = false
-            val initEp = ctrl.initialEpisode.takeIf { it >= 1 } ?: latestCurrentEpisode
-            if (initEp != latestCurrentEpisode) {
-                currentEpisode = initEp
-            }
-            val initAudio = ctrl.initialAudio
-            val targetDub = if (initAudio == "dub") true else if (initAudio == "sub") false else latestIsDubSelected
-            isDubSelected = targetDub
-            val rawInitServer = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(ctrl.initialServer)
-                .takeIf { it.isNotBlank() }
-            val initServer = rawInitServer?.takeIf { resolveServerTypeForKey(it) != null }
-            partyPinnedServerKey = initServer
-            loadUnifiedDirectStream(
-                requestedServerKey = initServer,
-                targetDub = targetDub,
-                tmdbDubOverride = latestSelectedTmdbDub,
-                strictServer = initServer != null,
-                targetEpisode = initEp
-            )
-        } else if (currentServerType == null && !isDirectStreamLoading) {
-            // Host started party while on a non-pre-installed/extension server -> switch cleanly to pre-installed server
-            loadUnifiedDirectStream(
-                requestedServerKey = null,
-                targetDub = latestIsDubSelected,
-                strictServer = false,
-                targetEpisode = latestCurrentEpisode
-            )
-        }
-
-        ctrl.onEpisode = { ep ->
-            if (ep >= 1 && ep != latestCurrentEpisode) {
-                currentEpisode = ep
-                if (!ctrl.isHost) {
-                    val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
-                    loadUnifiedDirectStream(
-                        requestedServerKey = srv,
-                        targetDub = latestIsDubSelected,
-                        tmdbDubOverride = latestSelectedTmdbDub,
-                        strictServer = srv != null,
-                        targetEpisode = ep
-                    )
-                }
-            }
-        }
-        ctrl.onServer = { srvId ->
-            val canon = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(srvId)
-            val usableCanon = canon.takeIf { resolveServerTypeForKey(it) != null }
-            if (usableCanon != null) {
-                partyPinnedServerKey = usableCanon
-                isAutoServer = false
-                val currentlyLoadingCanon = latestLoadingTargetServerKey?.let {
-                    com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(it)
-                }
-                val alreadyOnTarget = usableCanon == activeCanonicalServerKey() ||
-                    (latestIsDirectStreamLoading && usableCanon == currentlyLoadingCanon)
-                val loadNeeded = !alreadyOnTarget || (latestDirectStreamResult == null && !latestIsDirectStreamLoading)
-                if (loadNeeded) {
-                    loadUnifiedDirectStream(
-                        requestedServerKey = usableCanon,
-                        targetDub = latestIsDubSelected,
-                        tmdbDubOverride = latestSelectedTmdbDub,
-                        strictServer = true,
-                        targetEpisode = latestCurrentEpisode
-                    )
-                }
-            }
-        }
-        ctrl.onDub = { dub ->
-            if (dub != latestIsDubSelected) {
-                isDubSelected = dub
-                val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
-                if (!latestHasMultiAudio || latestDirectStreamResult == null) {
-                    loadUnifiedDirectStream(
-                        requestedServerKey = srv,
-                        targetDub = dub,
-                        tmdbDubOverride = latestSelectedTmdbDub,
-                        strictServer = srv != null,
-                        targetEpisode = latestCurrentEpisode
-                    )
-                }
-            }
-        }
-        ctrl.onDubId = { dubId ->
-            if (dubId.isNotBlank() && dubId != latestSelectedTmdbDub) {
-                selectedTmdbDub = dubId
-                val srv = partyPinnedServerKey?.takeIf { resolveServerTypeForKey(it) != null }
-                if (srv != null && !latestHasMultiAudio) {
-                    loadUnifiedDirectStream(
-                        requestedServerKey = srv,
-                        targetDub = latestIsDubSelected,
-                        tmdbDubOverride = dubId,
-                        strictServer = true,
-                        targetEpisode = latestCurrentEpisode
-                    )
-                }
-            }
-        }
-        ctrl.onAudioTrack = { track ->
-            val inferred = com.nyyrox.aniverse.party.PartySync.inferAudioModeFromTrack(track)
-            if (!latestHasMultiAudio && inferred != null) {
-                val wantDub = inferred == "dub"
-                if (wantDub != latestIsDubSelected) {
-                    isDubSelected = wantDub
-                    val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
-                    loadUnifiedDirectStream(
-                        requestedServerKey = srv,
-                        targetDub = wantDub,
-                        tmdbDubOverride = latestSelectedTmdbDub,
-                        strictServer = srv != null,
-                        targetEpisode = latestCurrentEpisode
-                    )
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(currentEpisode) {
-        if (partyController?.isHost == true) {
-            partyController?.localEpisode(currentEpisode)
-        }
-    }
-    LaunchedEffect(partyController, currentServerType, currentProvider.id, directStreamResult?.serverId, isDirectStreamLoading) {
-        if (partyController?.isHost == true && !isDirectStreamLoading) {
-            val srv = activeCanonicalServerKey()
-            if (srv.isNotBlank()) {
-                partyController?.localServer(srv)
-            }
-        }
-    }
-    LaunchedEffect(isDubSelected) {
-        if (partyController?.isHost == true) {
-            partyController?.localAudio(isDubSelected)
-        }
-    }
-    LaunchedEffect(selectedTmdbDub) {
-        if (partyController?.isHost == true) {
-            partyController?.localDub(selectedTmdbDub)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            partyController?.destroy()
-            partyController = null
-        }
-    }
 
     var malIdState by remember(anime.id) { mutableStateOf<Int?>(anime.idMal) }
     var isResolvingMalId by remember(anime.id) { mutableStateOf(malIdState == null && currentProvider.requiresMalId) }
@@ -1387,29 +1236,7 @@ fun PlayerScreen(
 
     val isMalIdLoading = currentProvider.requiresMalId && malIdState == null && isResolvingMalId
     val isTmdbIdLoading = currentProvider.requiresTmdbId && tmdbIdState == null && isResolvingTmdbId
-    val tmdbFailed = currentProvider.requiresTmdbId && !isResolvingTmdbId && tmdbIdState == null
-
-
-    val downloadedAnimeList by vm.downloadManager.downloadedAnime.collectAsState()
-    val activeAnimeTasks by vm.downloadManager.animeTasks.collectAsState()
-    val isCurrentEpDownloaded = remember(anime.id, currentEpisode, downloadedAnimeList) {
-        vm.isAnimeEpisodeDownloaded(anime.id, currentEpisode)
-    }
-    val downloadedEpInfo = remember(anime.id, currentEpisode, downloadedAnimeList) {
-        if (isCurrentEpDownloaded) vm.getDownloadedAnimeEpisode(anime.id, currentEpisode) else null
-    }
-    val isCurrentEpDownloading = remember(anime.id, currentEpisode, activeAnimeTasks) {
-        activeAnimeTasks.containsKey("${anime.id}:$currentEpisode")
-    }
-    val failedTaskForCurrentAnime = remember(activeAnimeTasks, anime.id) {
-        activeAnimeTasks.values.firstOrNull { it.animeId == anime.id && it.status == com.nyyrox.aniverse.data.download.DownloadStatus.FAILED }
-    }
-
-    var playOfflineMode by remember(anime.id, currentEpisode, isCurrentEpDownloaded) {
-        mutableStateOf(isCurrentEpDownloaded)
-    }
-
-    val isPlayingOffline = isCurrentEpDownloaded && playOfflineMode && downloadedEpInfo != null
+    val tmdbFailed = currentProvider.requiresTmdbId && !isResolvingMalId && !isResolvingTmdbId && tmdbIdState == null
 
     val isStreamLoading = !isPlayingOffline && ((currentProvider.isDirectStream && isDirectStreamLoading) || isAnimeSaltLoading || isMalIdLoading || isTmdbIdLoading)
 
@@ -1895,7 +1722,7 @@ fun PlayerScreen(
                             AnimeLoadingTopOverlay()
                         }
                     }
-                } else if (!adopting && ((directStreamFailed && currentProvider.isDirectStream) || animeSaltFailed || animeSaltNoMapping || tmdbFailed || streamUrlMissing)) {
+                } else if (!isPlayingOffline && !adopting && ((directStreamFailed && currentProvider.isDirectStream) || animeSaltFailed || animeSaltNoMapping || tmdbFailed || streamUrlMissing)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2079,13 +1906,13 @@ fun PlayerScreen(
                         onBack = handleExit,
                         onCollapseToMiniPlayer = handleExit,
                         onDragDownDelta = { dy ->
-                            if (!isScreenExiting) {
+                            if (!isFullscreen && !isScreenExiting) {
                                 val next = (dy / maxDragPx).coerceIn(0f, 1f)
                                 coroutineScope.launch { dragProgress.snapTo(next) }
                             }
                         },
                         onDragDownRelease = { dy ->
-                            if (!isScreenExiting) {
+                            if (!isFullscreen && !isScreenExiting) {
                                 val releaseProg = (dy / maxDragPx).coerceIn(0f, 1f)
                                 coroutineScope.launch {
                                     if (releaseProg > 0.35f) {
@@ -2109,8 +1936,12 @@ fun PlayerScreen(
                         malId = malIdState ?: anime.idMal,
                         anilistId = anime.id,
                         season = season,
-                        serverSkipIntervals = remember(directStreamResult) {
-                            listOfNotNull(directStreamResult?.introSkip, directStreamResult?.outroSkip)
+                        serverSkipIntervals = remember(isPlayingOffline, downloadedEpInfo, directStreamResult) {
+                            if (isPlayingOffline) {
+                                listOfNotNull(downloadedEpInfo?.introSkip, downloadedEpInfo?.outroSkip)
+                            } else {
+                                listOfNotNull(directStreamResult?.introSkip, directStreamResult?.outroSkip)
+                            }
                         },
                         maxEpisode = maxEpisode,
                         onSelectEpisode = { newEp ->
@@ -2164,6 +1995,7 @@ fun PlayerScreen(
                             }
                         },
                         onPlaybackFailed = {
+                            if (!isPlayingOffline) {
                             val activeTmdbRes = tmdbMovieResult
                             val currentUrlNow = directStreamResult?.streamUrl.orEmpty()
                             val failedQual = activeTmdbRes?.streams?.firstOrNull { it.streamUrl == currentUrlNow }?.resolutionNum
@@ -2238,14 +2070,31 @@ fun PlayerScreen(
                                     isDirectStreamLoading = false
                                 }
                             }
+                            }
                         },
-                        availableServers = remember(directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn, animeTmdbTarget, installedExtensions, pluginStates, partyController) {
-                            buildAnimeServerOptions(inParty = partyController != null)
+                        availableServers = remember(isCurrentEpDownloaded, downloadedEpInfo, directStreamResult, availableDirectServers, isAcdnMapped, audioAvailability.hasAcdn, animeTmdbTarget, installedExtensions, pluginStates, partyController) {
+                            val list = buildAnimeServerOptions(inParty = partyController != null)
+                            if (isCurrentEpDownloaded && downloadedEpInfo != null) {
+                                listOf(
+                                    com.nyyrox.aniverse.data.extractor.StreamServerOption(
+                                        serverId = "downloaded_offline",
+                                        serverName = "Downloaded (Offline)",
+                                        streamUrl = downloadedEpInfo!!.filePath,
+                                        isHls = false,
+                                        headers = emptyMap()
+                                    )
+                                ) + list
+                            } else {
+                                list
+                            }
                         },
                         onSelectServer = { selectedOpt ->
-                            if (partyController?.isPartyGuest == true) {
+                            if (selectedOpt.serverId == "downloaded_offline") {
+                                playOfflineMode = true
+                            } else if (partyController?.isPartyGuest == true) {
                                 android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
+                                playOfflineMode = false
                                 isAutoServer = false
                                 storageManager.setAutoServerEnabled(false)
                                 storageManager.savePreferredServerId(selectedOpt.serverId)
@@ -2376,9 +2225,14 @@ fun PlayerScreen(
         }
         val isDirect = selectedSourceMode == "DIRECT"
         val epGridColumns = if (useTabletSplitLayout) 4 else 5
+        var isSpoilerFree by remember { mutableStateOf(storageManager.isSpoilerFreeMode()) }
+
+        val nextSeasonRel = remember(anime.relations) {
+            findNextSeasonRelation(anime.relations)
+        }
 
         val renderHeaderSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-            // ───────── Header: title + one quiet meta line ─────────
+            // ───────── Header: title + spoiler-free eye toggle + quiet meta line ─────────
             item(key = "header") {
                 val metaLine = listOfNotNull(
                     anime.score?.let { "★ $it%" },
@@ -2394,26 +2248,75 @@ fun PlayerScreen(
                         .padding(horizontal = 20.dp)
                         .padding(top = 20.dp)
                 ) {
-                    Text(
-                        text = anime.displayTitle,
-                        fontSize = if (useTabletSplitLayout) 21.sp else 24.sp,
-                        lineHeight = if (useTabletSplitLayout) 27.sp else 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = playerTextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = anime.displayTitle,
+                            fontSize = if (useTabletSplitLayout) 21.sp else 24.sp,
+                            lineHeight = if (useTabletSplitLayout) 27.sp else 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = playerTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isMovie) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .size(34.dp)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val next = !isSpoilerFree
+                                        isSpoilerFree = next
+                                        storageManager.setSpoilerFreeMode(next)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpoilerFree) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (isSpoilerFree) "Show episode spoilers" else "Hide episode spoilers",
+                                    tint = if (isSpoilerFree) playerTextPrimary else playerTextMuted,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
                     if (!isMovie) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Ep $currentEpisode  ·  ${customEpName ?: "Episode $currentEpisode"}",
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = playerTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val epNameModifier = if (isSpoilerFree) {
+                            Modifier
+                                .blur(5.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                .then(
+                                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                                    else Modifier.alpha(0.72f)
+                                )
+                        } else {
+                            Modifier
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Ep $currentEpisode  ·  ",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary
+                            )
+                            Text(
+                                text = customEpName ?: "Episode $currentEpisode",
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = epNameModifier.weight(1f, fill = false)
+                            )
+                        }
                     }
                     if (metaLine.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
@@ -2442,7 +2345,7 @@ fun PlayerScreen(
                             onClick = { showPartySheet = true }
                         )
 
-                        // Server Switcher Chip (moved from compact player HUD onto Player Page)
+                        // Server Switcher Chip (includes Downloaded (Offline) when episode is downloaded)
                         var pageServerMenuOpen by remember { mutableStateOf(false) }
                         val menuBg = if (isDark) Color(0xFF1C1C1C) else Color.White
                         Box {
@@ -2457,9 +2360,14 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Dns, contentDescription = "Switch Server", tint = playerTextPrimary, modifier = Modifier.size(14.dp))
+                                Icon(
+                                    imageVector = if (isPlayingOffline) Icons.Default.DownloadDone else Icons.Default.Dns,
+                                    contentDescription = "Switch Server",
+                                    tint = if (isPlayingOffline) Color(0xFF4ADE80) else playerTextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    text = currentProvider.name,
+                                    text = if (isPlayingOffline) "Downloaded" else currentProvider.name,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = playerTextPrimary,
@@ -2470,39 +2378,80 @@ fun PlayerScreen(
                             DropdownMenu(
                                 expanded = pageServerMenuOpen,
                                 onDismissRequest = { pageServerMenuOpen = false },
-                                modifier = Modifier.background(menuBg)
+                                modifier = Modifier
+                                    .background(menuBg)
+                                    .width(268.dp)
                             ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Auto (Best Anime Server)",
-                                            color = if (isAutoServer) Color(0xFF4ADE80) else playerTextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isAutoServer) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        pageServerMenuOpen = false
-                                        if (partyController?.isPartyGuest == true) {
-                                            android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            isAutoServer = true
-                                            storageManager.setAutoServerEnabled(true)
-                                            loadUnifiedDirectStream(requestedServerKey = null, targetDub = isDubSelected, strictServer = false)
+                                val dropdownAnimeExts = if (partyController != null) {
+                                    emptyList()
+                                } else {
+                                    com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType = "anime")
+                                }
+                                val isExtActive = dropdownAnimeExts.any { it.serverId.equals(currentProvider.id, ignoreCase = true) }
+                                var serverTabPage by remember(pageServerMenuOpen) { mutableStateOf(if (isExtActive) 1 else 0) }
+                                val extIdsSet = dropdownAnimeExts.map { it.serverId.lowercase() }.toHashSet()
+                                val preInstalledAnimeServers = buildAnimeServerOptions(inParty = partyController != null)
+                                    .filterNot { it.serverId.lowercase() in extIdsSet }
+
+                                // 2-side slider switcher: Pre-Installed | Extensions
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0x16FFFFFF))
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Pre-Installed",
+                                        1 to "Extensions (${dropdownAnimeExts.size})"
+                                    ).forEach { (tabIdx, tabLabel) ->
+                                        val selTab = serverTabPage == tabIdx
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (selTab) playerTextPrimary else Color.Transparent)
+                                                .clickable { serverTabPage = tabIdx }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = tabLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selTab) playerBg else playerTextMuted,
+                                                maxLines = 1
+                                            )
                                         }
                                     }
-                                )
-                                val pageServerList = buildAnimeServerOptions(inParty = partyController != null)
-                                    .map { it.serverId to it.serverName }
-                                pageServerList.forEach { (srvId, srvName) ->
-                                    val isSel = !isAutoServer && (currentProvider.id.equals(srvId, ignoreCase = true) || currentProvider.name.equals(srvName, ignoreCase = true))
+                                }
+
+                                if (serverTabPage == 0) {
+                                    if (isCurrentEpDownloaded && downloadedEpInfo != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Downloaded (Offline)",
+                                                    color = if (isPlayingOffline) Color(0xFF4ADE80) else playerTextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isPlayingOffline) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            onClick = {
+                                                pageServerMenuOpen = false
+                                                playOfflineMode = true
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = srvName,
-                                                color = if (isSel) playerTextPrimary else playerTextSecondary,
+                                                text = "Auto (Best Anime Server)",
+                                                color = if (!isPlayingOffline && isAutoServer) Color(0xFF4ADE80) else playerTextPrimary,
                                                 fontSize = 13.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = if (!isPlayingOffline && isAutoServer) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
                                         onClick = {
@@ -2510,15 +2459,142 @@ fun PlayerScreen(
                                             if (partyController?.isPartyGuest == true) {
                                                 android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
                                             } else {
-                                                isAutoServer = false
-                                                storageManager.setAutoServerEnabled(false)
-                                                storageManager.savePreferredServerId(srvId)
-                                                vm.setPreferredServer(srvId)
-                                                partyController?.localServer(srvId)
-                                                loadUnifiedDirectStream(requestedServerKey = srvId, targetDub = isDubSelected, strictServer = true)
+                                                playOfflineMode = false
+                                                isAutoServer = true
+                                                storageManager.setAutoServerEnabled(true)
+                                                loadUnifiedDirectStream(requestedServerKey = null, targetDub = isDubSelected, strictServer = false)
                                             }
                                         }
                                     )
+                                    preInstalledAnimeServers.forEach { opt ->
+                                        val isSel = !isPlayingOffline && !isAutoServer && (currentProvider.id.equals(opt.serverId, ignoreCase = true) || currentProvider.name.equals(opt.serverName, ignoreCase = true))
+                                        val audioTag = when {
+                                            opt.serverName.equals("ACDN", ignoreCase = true) -> "MULTI"
+                                            isDubSelected -> "DUB"
+                                            else -> "SUB"
+                                        }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = opt.serverName,
+                                                        color = if (isSel) playerTextPrimary else playerTextSecondary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                    Text(
+                                                        text = audioTag,
+                                                        color = if (isSel) Color(0xFF4ADE80) else playerTextMuted,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                pageServerMenuOpen = false
+                                                if (partyController?.isPartyGuest == true) {
+                                                    android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    playOfflineMode = false
+                                                    isAutoServer = false
+                                                    storageManager.setAutoServerEnabled(false)
+                                                    storageManager.savePreferredServerId(opt.serverId)
+                                                    vm.setPreferredServer(opt.serverId)
+                                                    partyController?.localServer(opt.serverId)
+                                                    loadUnifiedDirectStream(requestedServerKey = opt.serverId, targetDub = isDubSelected, strictServer = true)
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    if (dropdownAnimeExts.isEmpty()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "No anime extensions installed",
+                                                    color = playerTextMuted,
+                                                    fontSize = 12.sp
+                                                )
+                                            },
+                                            onClick = { pageServerMenuOpen = false }
+                                        )
+                                    } else {
+                                        dropdownAnimeExts.forEach { ext ->
+                                            val isSel = !isPlayingOffline && !isAutoServer && currentProvider.id.equals(ext.serverId, ignoreCase = true)
+                                            val shortBadge = when (ext.kind) {
+                                                com.nyyrox.aniverse.data.config.ExtensionKind.ANIYOMI_EXT -> "AY"
+                                                com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN -> "CS3"
+                                                com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON -> "STR"
+                                                else -> "JS"
+                                            }
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        if (ext.iconUrl.isNotBlank()) {
+                                                            coil3.compose.AsyncImage(
+                                                                model = ext.iconUrl,
+                                                                contentDescription = ext.name,
+                                                                modifier = Modifier
+                                                                    .size(20.dp)
+                                                                    .clip(RoundedCornerShape(5.dp))
+                                                            )
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(20.dp)
+                                                                    .clip(RoundedCornerShape(5.dp))
+                                                                    .background(Color(0x22FFFFFF)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = shortBadge,
+                                                                    fontSize = 8.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = playerTextPrimary
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = ext.name,
+                                                            color = if (isSel) playerTextPrimary else playerTextSecondary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                            modifier = Modifier.weight(1f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = shortBadge,
+                                                            color = if (isSel) Color(0xFF4ADE80) else playerTextMuted,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(5.dp))
+                                                                .background(Color(0x18FFFFFF))
+                                                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    pageServerMenuOpen = false
+                                                    playOfflineMode = false
+                                                    isAutoServer = false
+                                                    storageManager.setAutoServerEnabled(false)
+                                                    storageManager.savePreferredServerId(ext.serverId)
+                                                    vm.setPreferredServer(ext.serverId)
+                                                    loadUnifiedDirectStream(requestedServerKey = ext.serverId, targetDub = isDubSelected, strictServer = true)
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2708,7 +2784,7 @@ fun PlayerScreen(
         }
 
         val renderOfflineBanner: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-            if (isPlayingOffline) {
+            if (isCurrentEpDownloaded && downloadedEpInfo != null) {
                 item(key = "offline_banner") {
                     Row(
                         modifier = Modifier
@@ -2724,15 +2800,20 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.DownloadDone, contentDescription = null, tint = playerTextPrimary, modifier = Modifier.size(16.dp))
-                            Text("Playing offline copy", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = playerTextPrimary)
+                            Icon(Icons.Default.DownloadDone, contentDescription = null, tint = if (isPlayingOffline) Color(0xFF4ADE80) else playerTextPrimary, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (isPlayingOffline) "Playing offline copy" else "Offline copy available",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playerTextPrimary
+                            )
                         }
                         Text(
-                            text = "Switch to online",
+                            text = if (isPlayingOffline) "Switch to online" else "Switch to offline",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = playerTextPrimary,
-                            modifier = Modifier.clickable { playOfflineMode = false }
+                            modifier = Modifier.clickable { playOfflineMode = !isPlayingOffline }
                         )
                     }
                 }
@@ -3043,10 +3124,31 @@ fun PlayerScreen(
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 currentEpisode = epNum
                             },
-                            overview = epStillInfo?.overview?.takeIf { it.isNotBlank() }
+                            overview = epStillInfo?.overview?.takeIf { it.isNotBlank() },
+                            spoilerFree = isSpoilerFree
                         )
                     }
                 }
+                if (currentEpisode >= maxEpisode && nextSeasonRel != null) {
+                    nextSeasonBannerItem(nextSeasonRel, onPlayAnime)
+                }
+            }
+        }
+
+        val renderCommentsSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+            item(key = "comments_section") {
+                Spacer(Modifier.height(18.dp))
+                com.nyyrox.aniverse.ui.components.ZenkaiCommentsSection(
+                    targetId = anime.id.toString(),
+                    targetType = "anime",
+                    targetTitle = anime.displayTitle,
+                    targetPoster = anime.cover,
+                    currentUserId = (vm.authState as? com.nyyrox.aniverse.data.supabase.AuthState.LoggedIn)?.userId
+                        ?: vm.supabaseRepo.getCurrentUserId(),
+                    tokenProvider = { vm.supabaseRepo.getAuthToken() },
+                    onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
+                    inlineEmbedded = true
+                )
             }
         }
 
@@ -3059,8 +3161,32 @@ fun PlayerScreen(
                     episodeName = customEpName,
                     episodeOverview = currentEpInfo?.overview,
                     isMovie = isMovie,
-                    maxEpisode = maxEpisode
+                    maxEpisode = maxEpisode,
+                    spoilerFree = isSpoilerFree
                 )
+            }
+        }
+
+        val renderWatchOrderSection: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+            if (anime.relations.isNotEmpty()) {
+                item(key = "watch_order_section") {
+                    PlayerWatchOrderSection(
+                        relations = anime.relations,
+                        onOpenRelation = { rel ->
+                            val isNovel = rel.format.equals("NOVEL", ignoreCase = true) ||
+                                rel.format.equals("LIGHT_NOVEL", ignoreCase = true)
+                            val isManga = rel.type.equals("MANGA", ignoreCase = true) ||
+                                rel.format.equals("MANGA", ignoreCase = true) ||
+                                rel.format.equals("ONE_SHOT", ignoreCase = true) ||
+                                rel.relationType.equals("ADAPTATION", ignoreCase = true)
+                            when {
+                                isNovel -> vm.openNovelDetail(rel.title, rel.title, rel.cover)
+                                isManga -> vm.openMangaDetail(rel.id.toString(), rel.title, rel.cover)
+                                else -> vm.openDetail(rel.id)
+                            }
+                        }
+                    )
+                }
             }
         }
 
@@ -3115,7 +3241,9 @@ fun PlayerScreen(
                                 ) {
                                     renderHeaderSection()
                                     renderOfflineBanner()
+                                    renderCommentsSection()
                                     renderOverviewSection()
+                                    renderWatchOrderSection()
                                 }
                             }
                             Box(
@@ -3152,7 +3280,9 @@ fun PlayerScreen(
                                     renderHeaderSection()
                                     renderOfflineBanner()
                                     renderEpisodesSection()
+                                    renderCommentsSection()
                                     renderOverviewSection()
+                                    renderWatchOrderSection()
                                 }
                             }
                         }
@@ -3314,95 +3444,29 @@ fun PlayerScreen(
     }
 
     if (showDownloadOptionsSheet) {
-        DownloadAnimeOptionsSheet(
+        PlayerDownloadSheetHost(
+            vm = vm,
             anime = anime,
-            episode = targetDownloadEpisode,
-            episodeTitle = targetDownloadTitle ?: if (isMovie) anime.displayTitle else null,
-            episodesRange = targetDownloadRange,
-            initialProvider = currentProvider,
+            isMovie = isMovie,
+            targetDownloadEpisode = targetDownloadEpisode,
+            targetDownloadTitle = targetDownloadTitle,
+            targetDownloadRange = targetDownloadRange,
+            currentProvider = currentProvider,
             availableDirectServers = availableDirectServers,
+            isPlayingOffline = isPlayingOffline,
+            selectedTmdbStreamUrl = selectedTmdbStreamUrl,
+            activeStreamUrl = activeStreamUrl,
+            activeDirectHeaders = activeDirectHeaders,
+            tmdbMovieResult = tmdbMovieResult,
+            pinnedAnimeCandidate = pinnedAnimeCandidate,
             onDismiss = {
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
             },
-            onStartDownload = { provider, quality, audio, selectedSubLangs, exportTo ->
+            onStartClose = {
                 showDownloadOptionsSheet = false
                 targetDownloadRange = null
-                vm.downloadAnimeEpisode(
-                    anime = anime,
-                    episode = targetDownloadEpisode,
-                    provider = provider,
-                    episodeTitle = targetDownloadTitle,
-                    quality = quality,
-                    audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs,
-                    exportTo = exportTo
-                )
-                android.widget.Toast.makeText(
-                    context,
-                    "Queued ${if (isMovie) "Movie" else "Ep $targetDownloadEpisode"} for download ($quality - $audio)",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-            },
-            onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs, exportTo ->
-                showDownloadOptionsSheet = false
-                targetDownloadRange = null
-                vm.downloadAnimeEpisodes(
-                    anime = anime,
-                    episodes = eps,
-                    provider = provider,
-                    quality = quality,
-                    audio = audio,
-                    selectedSubtitleLanguages = selectedSubLangs,
-                    exportTo = exportTo
-                )
-                android.widget.Toast.makeText(
-                    context,
-                    "Queued ${eps.size} episodes for download ($quality - $audio)",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
             }
-        )
-    }
-
-    com.nyyrox.aniverse.party.WatchPartyVoiceBridge(partyController)
-
-    if (showPartySheet) {
-        com.nyyrox.aniverse.party.PartySheet(
-            party = partyController,
-            busy = isPartyBusy,
-            onStart = {
-                isPartyBusy = true
-                coroutineScope.launch {
-                    try {
-                        val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
-                            scope = coroutineScope,
-                            cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
-                            user = partyUser,
-                            animeId = anime.id,
-                            animeTitle = anime.title,
-                            current = { liveHostState }
-                        )
-                        partyController = ctrl
-                    } catch (e: Exception) {
-                        android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
-                    } finally {
-                        isPartyBusy = false
-                    }
-                }
-            },
-            onLeave = {
-                val ctrl = partyController
-                if (ctrl != null && ctrl.isHost) {
-                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        com.nyyrox.aniverse.party.WatchRoomRepository.deleteWatchRoom(ctrl.roomId)
-                    }
-                }
-                partyController?.destroy()
-                partyController = null
-                showPartySheet = false
-            },
-            onDismiss = { showPartySheet = false }
         )
     }
 
@@ -3428,109 +3492,530 @@ fun PlayerScreen(
     }
 
     if (showAnimeManualSearchDialog) {
-        AlertDialog(
-            onDismissRequest = { showAnimeManualSearchDialog = false },
-            containerColor = Color(0xFF141418),
-            titleContentColor = Color.White,
-            title = {
-                Text("Search ${currentProvider.name}", fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+        PlayerAnimeManualSearchDialog(
+            providerName = currentProvider.name,
+            query = animeManualQuery,
+            onQueryChange = { animeManualQuery = it },
+            isSearching = isSearchingAnimeManual,
+            candidates = animeManualCandidates,
+            error = animeManualError,
+            onSearch = { q ->
+                if (q.length < 2) {
+                    animeManualError = "Enter at least 2 characters"
+                    animeManualCandidates = emptyList()
+                } else {
+                    isSearchingAnimeManual = true
+                    animeManualError = null
+                    coroutineScope.launch {
+                        val hits = searchCurrentAnimeSource(q)
+                        isSearchingAnimeManual = false
+                        animeManualCandidates = hits
+                        if (hits.isEmpty()) animeManualError = "No results found on ${currentProvider.name}"
+                    }
+                }
             },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        androidx.compose.material3.OutlinedTextField(
-                            value = animeManualQuery,
-                            onValueChange = { animeManualQuery = it },
-                            singleLine = true,
-                            label = { Text("Search title", fontSize = 12.sp) },
-                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedLabelColor = Color.White,
-                                unfocusedLabelColor = Color(0xFFA1A1AA),
-                                cursorColor = Color.White
-                            ),
-                            modifier = Modifier.weight(1f)
+            onPickCandidate = ::pickAnimeManualCandidate,
+            onDismiss = { showAnimeManualSearchDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun PlayerWatchPartyEffects(
+    vm: MainViewModel,
+    animeId: Int,
+    animeTitle: String,
+    partyRoomId: String?,
+    hostPartyOnStart: Boolean,
+    partyController: com.nyyrox.aniverse.party.WatchPartyController?,
+    onPartyControllerChange: (com.nyyrox.aniverse.party.WatchPartyController?) -> Unit,
+    isPartyBusy: Boolean,
+    onPartyBusyChange: (Boolean) -> Unit,
+    showPartySheet: Boolean,
+    onShowPartySheetChange: (Boolean) -> Unit,
+    partyPinnedServerKey: String?,
+    onPartyPinnedServerKeyChange: (String?) -> Unit,
+    currentEpisode: Int,
+    onCurrentEpisodeChange: (Int) -> Unit,
+    currentServerType: com.nyyrox.aniverse.data.extractor.ServerType?,
+    currentProviderId: String,
+    isDubSelected: Boolean,
+    onIsDubSelectedChange: (Boolean) -> Unit,
+    selectedTmdbDub: String?,
+    onSelectedTmdbDubChange: (String?) -> Unit,
+    onIsAutoServerChange: (Boolean) -> Unit,
+    tmdbMovieResult: com.nyyrox.aniverse.data.movie.MovieStreamResult?,
+    activeInternalAudioTrack: com.nyyrox.aniverse.party.AudioTrackRef?,
+    hasMultiAudioInPlayer: Boolean,
+    isDirectStreamLoading: Boolean,
+    directStreamResult: com.nyyrox.aniverse.data.extractor.DirectStreamResult?,
+    loadingTargetServerKey: String?,
+    resolveServerTypeForKey: (String) -> com.nyyrox.aniverse.data.extractor.ServerType?,
+    activeCanonicalServerKey: () -> String,
+    loadUnifiedDirectStream: (
+        requestedServerKey: String?,
+        targetDub: Boolean,
+        tmdbDubOverride: String?,
+        strictServer: Boolean,
+        targetEpisode: Int
+    ) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val currentProfile = vm.userProfile
+    val myUserId = (vm.authState as? com.nyyrox.aniverse.data.supabase.AuthState.LoggedIn)?.userId
+        ?: currentProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+    val partyUser = remember(currentProfile, myUserId) {
+        val uname = currentProfile.username.ifBlank { "Otaku" }
+        val dname = currentProfile.displayName.ifBlank { uname }
+        com.nyyrox.aniverse.party.PartyUser(
+            id = myUserId,
+            username = uname,
+            displayName = dname,
+            avatar = currentProfile.avatarUrl.takeIf { it.isNotBlank() },
+            effectId = currentProfile.textEffectId,
+            fontId = currentProfile.equippedFontStyle,
+            colorId = currentProfile.nameColor
+        )
+    }
+
+    val liveHostState by androidx.compose.runtime.rememberUpdatedState(
+        com.nyyrox.aniverse.party.HostState(
+            episode = currentEpisode,
+            server = activeCanonicalServerKey(),
+            audio = if (isDubSelected) "dub" else "sub",
+            dub = selectedTmdbDub ?: tmdbMovieResult?.dubs?.firstOrNull { it.selected }?.id,
+            audioTrack = activeInternalAudioTrack,
+            isMultiAudioStream = hasMultiAudioInPlayer,
+            isLoadingStream = isDirectStreamLoading,
+        )
+    )
+
+    val latestCurrentEpisode by androidx.compose.runtime.rememberUpdatedState(currentEpisode)
+    val latestIsDubSelected by androidx.compose.runtime.rememberUpdatedState(isDubSelected)
+    val latestDirectStreamResult by androidx.compose.runtime.rememberUpdatedState(directStreamResult)
+    val latestIsDirectStreamLoading by androidx.compose.runtime.rememberUpdatedState(isDirectStreamLoading)
+    val latestHasMultiAudio by androidx.compose.runtime.rememberUpdatedState(hasMultiAudioInPlayer)
+    val latestSelectedTmdbDub by androidx.compose.runtime.rememberUpdatedState(selectedTmdbDub)
+    val latestLoadingTargetServerKey by androidx.compose.runtime.rememberUpdatedState(loadingTargetServerKey)
+
+    LaunchedEffect(partyRoomId) {
+        if (!partyRoomId.isNullOrBlank() && partyController == null) {
+            onPartyBusyChange(true)
+            try {
+                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.join(
+                    scope = coroutineScope,
+                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                    user = partyUser,
+                    roomId = partyRoomId,
+                    animeId = animeId,
+                    current = { liveHostState }
+                )
+                onPartyControllerChange(ctrl)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerScreen", "Failed to join watch party", e)
+            } finally {
+                onPartyBusyChange(false)
+            }
+        }
+    }
+
+    LaunchedEffect(hostPartyOnStart) {
+        if (hostPartyOnStart && partyController == null) {
+            onPartyBusyChange(true)
+            try {
+                val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
+                    scope = coroutineScope,
+                    cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                    user = partyUser,
+                    animeId = animeId,
+                    animeTitle = animeTitle,
+                    current = { liveHostState }
+                )
+                onPartyControllerChange(ctrl)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
+            } finally {
+                onPartyBusyChange(false)
+            }
+        }
+    }
+
+    LaunchedEffect(partyController) {
+        val ctrl = partyController ?: return@LaunchedEffect
+
+        if (!ctrl.isHost) {
+            onIsAutoServerChange(false)
+            val initEp = ctrl.initialEpisode.takeIf { it >= 1 } ?: latestCurrentEpisode
+            if (initEp != latestCurrentEpisode) {
+                onCurrentEpisodeChange(initEp)
+            }
+            val initAudio = ctrl.initialAudio
+            val targetDub = if (initAudio == "dub") true else if (initAudio == "sub") false else latestIsDubSelected
+            onIsDubSelectedChange(targetDub)
+            val rawInitServer = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(ctrl.initialServer)
+                .takeIf { it.isNotBlank() }
+            val initServer = rawInitServer?.takeIf { resolveServerTypeForKey(it) != null }
+            onPartyPinnedServerKeyChange(initServer)
+            loadUnifiedDirectStream(
+                initServer,
+                targetDub,
+                latestSelectedTmdbDub,
+                initServer != null,
+                initEp
+            )
+        } else if (currentServerType == null && !isDirectStreamLoading) {
+            loadUnifiedDirectStream(
+                null,
+                latestIsDubSelected,
+                null,
+                false,
+                latestCurrentEpisode
+            )
+        }
+
+        ctrl.onEpisode = { ep ->
+            if (ep >= 1 && ep != latestCurrentEpisode) {
+                onCurrentEpisodeChange(ep)
+                if (!ctrl.isHost) {
+                    val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
+                    loadUnifiedDirectStream(
+                        srv,
+                        latestIsDubSelected,
+                        latestSelectedTmdbDub,
+                        srv != null,
+                        ep
+                    )
+                }
+            }
+        }
+        ctrl.onServer = { srvId ->
+            val canon = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(srvId)
+            val usableCanon = canon.takeIf { resolveServerTypeForKey(it) != null }
+            if (usableCanon != null) {
+                onPartyPinnedServerKeyChange(usableCanon)
+                onIsAutoServerChange(false)
+                val currentlyLoadingCanon = latestLoadingTargetServerKey?.let {
+                    com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(it)
+                }
+                val alreadyOnTarget = usableCanon == activeCanonicalServerKey() ||
+                    (latestIsDirectStreamLoading && usableCanon == currentlyLoadingCanon)
+                val loadNeeded = !alreadyOnTarget || (latestDirectStreamResult == null && !latestIsDirectStreamLoading)
+                if (loadNeeded) {
+                    loadUnifiedDirectStream(
+                        usableCanon,
+                        latestIsDubSelected,
+                        latestSelectedTmdbDub,
+                        true,
+                        latestCurrentEpisode
+                    )
+                }
+            }
+        }
+        ctrl.onDub = { dub ->
+            if (dub != latestIsDubSelected) {
+                onIsDubSelectedChange(dub)
+                val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
+                if (!latestHasMultiAudio || latestDirectStreamResult == null) {
+                    loadUnifiedDirectStream(
+                        srv,
+                        dub,
+                        latestSelectedTmdbDub,
+                        srv != null,
+                        latestCurrentEpisode
+                    )
+                }
+            }
+        }
+        ctrl.onDubId = { dubId ->
+            if (dubId.isNotBlank() && dubId != latestSelectedTmdbDub) {
+                onSelectedTmdbDubChange(dubId)
+                val srv = partyPinnedServerKey?.takeIf { resolveServerTypeForKey(it) != null }
+                if (srv != null && !latestHasMultiAudio) {
+                    loadUnifiedDirectStream(
+                        srv,
+                        latestIsDubSelected,
+                        dubId,
+                        true,
+                        latestCurrentEpisode
+                    )
+                }
+            }
+        }
+        ctrl.onAudioTrack = { track ->
+            val inferred = com.nyyrox.aniverse.party.PartySync.inferAudioModeFromTrack(track)
+            if (!latestHasMultiAudio && inferred != null) {
+                val wantDub = inferred == "dub"
+                if (wantDub != latestIsDubSelected) {
+                    onIsDubSelectedChange(wantDub)
+                    val srv = partyPinnedServerKey ?: activeCanonicalServerKey().takeIf { it.isNotBlank() }
+                    loadUnifiedDirectStream(
+                        srv,
+                        wantDub,
+                        latestSelectedTmdbDub,
+                        srv != null,
+                        latestCurrentEpisode
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentEpisode) {
+        if (partyController?.isHost == true) {
+            partyController?.localEpisode(currentEpisode)
+        }
+    }
+    LaunchedEffect(partyController, currentServerType, currentProviderId, directStreamResult?.serverId, isDirectStreamLoading) {
+        if (partyController?.isHost == true && !isDirectStreamLoading) {
+            val srv = activeCanonicalServerKey()
+            if (srv.isNotBlank()) {
+                partyController?.localServer(srv)
+            }
+        }
+    }
+    LaunchedEffect(isDubSelected) {
+        if (partyController?.isHost == true) {
+            partyController?.localAudio(isDubSelected)
+        }
+    }
+    LaunchedEffect(selectedTmdbDub) {
+        if (partyController?.isHost == true) {
+            partyController?.localDub(selectedTmdbDub)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            partyController?.destroy()
+            onPartyControllerChange(null)
+        }
+    }
+
+    com.nyyrox.aniverse.party.WatchPartyVoiceBridge(partyController)
+
+    if (showPartySheet) {
+        com.nyyrox.aniverse.party.PartySheet(
+            party = partyController,
+            busy = isPartyBusy,
+            onStart = {
+                onPartyBusyChange(true)
+                coroutineScope.launch {
+                    try {
+                        val ctrl = com.nyyrox.aniverse.party.WatchPartyController.host(
+                            scope = coroutineScope,
+                            cfg = com.nyyrox.aniverse.party.AniverseSupabaseConfig,
+                            user = partyUser,
+                            animeId = animeId,
+                            animeTitle = animeTitle,
+                            current = { liveHostState }
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White)
-                                .clickable(enabled = !isSearchingAnimeManual) {
-                                    val q = animeManualQuery.trim()
-                                    if (q.length < 2) {
-                                        animeManualError = "Enter at least 2 characters"
-                                        animeManualCandidates = emptyList()
-                                    } else {
-                                        isSearchingAnimeManual = true
-                                        animeManualError = null
-                                        coroutineScope.launch {
-                                            val hits = searchCurrentAnimeSource(q)
-                                            isSearchingAnimeManual = false
-                                            animeManualCandidates = hits
-                                            if (hits.isEmpty()) animeManualError = "No results found on ${currentProvider.name}"
-                                        }
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSearchingAnimeManual) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
-                            } else {
-                                Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.Black, modifier = Modifier.size(18.dp))
-                            }
+                        onPartyControllerChange(ctrl)
+                    } catch (e: Exception) {
+                        android.util.Log.e("PlayerScreen", "Failed to host watch party", e)
+                    } finally {
+                        onPartyBusyChange(false)
+                    }
+                }
+            },
+            onLeave = {
+                val ctrl = partyController
+                if (ctrl != null && ctrl.isHost) {
+                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        com.nyyrox.aniverse.party.WatchRoomRepository.deleteWatchRoom(ctrl.roomId)
+                    }
+                }
+                partyController?.destroy()
+                onPartyControllerChange(null)
+                onShowPartySheetChange(false)
+            },
+            onDismiss = { onShowPartySheetChange(false) }
+        )
+    }
+}
+
+@Composable
+private fun PlayerDownloadSheetHost(
+    vm: MainViewModel,
+    anime: Anime,
+    isMovie: Boolean,
+    targetDownloadEpisode: Int,
+    targetDownloadTitle: String?,
+    targetDownloadRange: IntRange?,
+    currentProvider: com.nyyrox.aniverse.data.Provider,
+    availableDirectServers: List<com.nyyrox.aniverse.data.Provider>,
+    isPlayingOffline: Boolean,
+    selectedTmdbStreamUrl: String?,
+    activeStreamUrl: String,
+    activeDirectHeaders: Map<String, String>,
+    tmdbMovieResult: com.nyyrox.aniverse.data.movie.MovieStreamResult?,
+    pinnedAnimeCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate?,
+    onDismiss: () -> Unit,
+    onStartClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val animeHintHolder = remember {
+        object {
+            var value: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
+        }
+    }
+    val activePlayingDownloadUrl = when {
+        isPlayingOffline -> null
+        selectedTmdbStreamUrl?.startsWith("http", ignoreCase = true) == true -> selectedTmdbStreamUrl
+        activeStreamUrl.startsWith("http", ignoreCase = true) -> activeStreamUrl
+        else -> null
+    }
+    DownloadAnimeOptionsSheet(
+        anime = anime,
+        episode = targetDownloadEpisode,
+        episodeTitle = targetDownloadTitle ?: if (isMovie) anime.displayTitle else null,
+        episodesRange = targetDownloadRange,
+        initialProvider = currentProvider,
+        availableDirectServers = availableDirectServers,
+        initialStreamUrl = activePlayingDownloadUrl,
+        initialHeaders = activeDirectHeaders,
+        initialStreams = tmdbMovieResult?.streams,
+        initialPinnedCandidate = pinnedAnimeCandidate,
+        onSelectionHint = { animeHintHolder.value = it },
+        onDismiss = onDismiss,
+        onStartDownload = { provider, quality, audio, selectedSubLangs, exportTo ->
+            onStartClose()
+            vm.downloadAnimeEpisode(
+                anime = anime,
+                episode = targetDownloadEpisode,
+                provider = provider,
+                episodeTitle = targetDownloadTitle,
+                quality = quality,
+                audio = audio,
+                selectedSubtitleLanguages = selectedSubLangs,
+                exportTo = exportTo,
+                selectionHint = animeHintHolder.value
+            )
+            android.widget.Toast.makeText(
+                context,
+                "Queued ${if (isMovie) "Movie" else "Ep $targetDownloadEpisode"} for download ($quality - $audio)",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        },
+        onStartBatchDownload = { eps, provider, quality, audio, selectedSubLangs, exportTo ->
+            onStartClose()
+            vm.downloadAnimeEpisodes(
+                anime = anime,
+                episodes = eps,
+                provider = provider,
+                quality = quality,
+                audio = audio,
+                selectedSubtitleLanguages = selectedSubLangs,
+                exportTo = exportTo,
+                selectionHint = animeHintHolder.value
+            )
+            android.widget.Toast.makeText(
+                context,
+                "Queued ${eps.size} episodes for download ($quality - $audio)",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    )
+}
+
+@Composable
+private fun PlayerAnimeManualSearchDialog(
+    providerName: String,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    isSearching: Boolean,
+    candidates: List<com.nyyrox.aniverse.data.movie.MovieManualCandidate>,
+    error: String?,
+    onSearch: (String) -> Unit,
+    onPickCandidate: (com.nyyrox.aniverse.data.movie.MovieManualCandidate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141418),
+        titleContentColor = Color.White,
+        title = {
+            Text("Search $providerName", fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        label = { Text("Search title", fontSize = 12.sp) },
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedLabelColor = Color.White,
+                            unfocusedLabelColor = Color(0xFFA1A1AA),
+                            cursorColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White)
+                            .clickable(enabled = !isSearching) { onSearch(query.trim()) }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSearching) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        } else {
+                            Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.Black, modifier = Modifier.size(18.dp))
                         }
                     }
-                    if (!animeManualError.isNullOrBlank()) {
-                        Text(animeManualError.orEmpty(), color = Color(0xFFA1A1AA), fontSize = 12.sp)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        animeManualCandidates.forEach { cand ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .clickable { pickAnimeManualCandidate(cand) }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (cand.posterUrl.startsWith("http")) {
-                                    AsyncImage(
-                                        model = cand.posterUrl,
-                                        contentDescription = null,
-                                        modifier = Modifier.width(38.dp).height(54.dp).clip(RoundedCornerShape(6.dp))
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cand.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    val meta = listOfNotNull(cand.year?.toString(), cand.type.uppercase()).joinToString(" · ")
-                                    if (meta.isNotBlank()) Text(meta, color = Color(0xFFA1A1AA), fontSize = 11.sp)
-                                }
+                }
+                if (!error.isNullOrBlank()) {
+                    Text(error, color = Color(0xFFA1A1AA), fontSize = 12.sp)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    candidates.forEach { cand ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .clickable { onPickCandidate(cand) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (cand.posterUrl.startsWith("http")) {
+                                AsyncImage(
+                                    model = cand.posterUrl,
+                                    contentDescription = null,
+                                    modifier = Modifier.width(38.dp).height(54.dp).clip(RoundedCornerShape(6.dp))
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cand.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val meta = listOfNotNull(cand.year?.toString(), cand.type.uppercase()).joinToString(" · ")
+                                if (meta.isNotBlank()) Text(meta, color = Color(0xFFA1A1AA), fontSize = 11.sp)
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAnimeManualSearchDialog = false }) { Text("Close", color = Color.White) }
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Color.White) }
+        }
+    )
 }
 
 @Composable
@@ -3972,7 +4457,8 @@ fun PlayerEpisodeRow(
     modifier: Modifier = Modifier,
     glass: Boolean = true,
     overview: String? = null, // kept for API compatibility; synopsis now lives in the Overview section
-    isMovie: Boolean = false
+    isMovie: Boolean = false,
+    spoilerFree: Boolean = false
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF0A0A0A)
@@ -3980,6 +4466,22 @@ fun PlayerEpisodeRow(
     val borderCol = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
     val accent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
     val rowBg = if (isSelected) (if (isDark) Color(0x0FFFFFFF) else Color(0x0A000000)) else Color.Transparent
+    val hideSpoilers = spoilerFree && !isMovie
+    val thumbBlurMod = if (hideSpoilers) {
+        Modifier.blur(8.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
+    } else {
+        Modifier
+    }
+    val titleBlurMod = if (hideSpoilers) {
+        Modifier
+            .blur(5.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+            .then(
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                else Modifier.alpha(0.72f)
+            )
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = modifier
@@ -4007,8 +4509,19 @@ fun PlayerEpisodeRow(
                 model = still,
                 contentDescription = "Episode $episode",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().then(thumbBlurMod)
             )
+            if (hideSpoilers) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(
+                                alpha = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) 0.55f else 0.10f
+                            )
+                        )
+                )
+            }
             if (!isMovie) {
                 Box(
                     modifier = Modifier
@@ -4056,7 +4569,8 @@ fun PlayerEpisodeRow(
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = textPrimary,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = titleBlurMod
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4108,6 +4622,229 @@ fun PlayerEpisodeRow(
 }
 
 /** Overview tab: what's playing, the show's facts, genres and synopsis. Pure monochrome styling. */
+private fun findNextSeasonRelation(
+    relations: List<com.nyyrox.aniverse.data.MediaRelation>
+): com.nyyrox.aniverse.data.MediaRelation? = relations.firstOrNull { rel ->
+    rel.type.equals("ANIME", ignoreCase = true) &&
+        rel.relationType.equals("SEQUEL", ignoreCase = true) &&
+        !rel.status.equals("NOT_YET_RELEASED", ignoreCase = true) &&
+        !rel.status.equals("CANCELLED", ignoreCase = true)
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.nextSeasonBannerItem(
+    nextSeasonRel: com.nyyrox.aniverse.data.MediaRelation,
+    onPlayAnime: (Int, Int) -> Unit
+) {
+    item(key = "next_season_banner") {
+        PlayerNextSeasonCard(
+            title = nextSeasonRel.displayTitle,
+            subtitle = listOfNotNull(
+                nextSeasonRel.format?.takeIf { it.isNotBlank() },
+                nextSeasonRel.episodes?.let { "$it eps" }
+            ).joinToString(" · ").ifBlank { "Next Season" },
+            coverUrl = nextSeasonRel.cover,
+            buttonLabel = "Play Next Season",
+            onClick = { onPlayAnime(nextSeasonRel.id, 1) }
+        )
+    }
+}
+
+@Composable
+internal fun PlayerNextSeasonCard(
+    title: String,
+    subtitle: String,
+    coverUrl: String?,
+    buttonLabel: String = "Play Next Season",
+    onClick: () -> Unit
+) {
+    val isDark = LocalIsDark.current
+    val surfaceElevated = if (isDark) Color(0xFF141418) else Color(0xFFF4F4F5)
+    val borderCol = if (isDark) Color(0x28FFFFFF) else Color(0x1F000000)
+    val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
+    val textSecondary = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val accent = com.nyyrox.aniverse.ui.theme.LocalAppColors.current.brand
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(surfaceElevated)
+            .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(46.dp)
+                    .aspectRatio(0.72f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE4E4E7))
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = "SEASON ENDED · UP NEXT",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = accent
+            )
+            Text(
+                text = title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(accent)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = buttonLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlayerWatchOrderSection(
+    relations: List<com.nyyrox.aniverse.data.MediaRelation>,
+    onOpenRelation: (com.nyyrox.aniverse.data.MediaRelation) -> Unit
+) {
+    if (relations.isEmpty()) return
+    val isDark = LocalIsDark.current
+    val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
+    val textSecondary = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val surfaceElevated = if (isDark) Color(0xFF18181B) else Color(0xFFE4E4E7)
+    val borderCol = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
+
+    val prequels = remember(relations) { relations.filter { it.relationType.equals("PREQUEL", ignoreCase = true) } }
+    val sequels = remember(relations) { relations.filter { it.relationType.equals("SEQUEL", ignoreCase = true) } }
+    val adaptations = remember(relations) {
+        relations.filter { it.relationType.equals("ADAPTATION", ignoreCase = true) || it.relationType.equals("SOURCE", ignoreCase = true) }
+    }
+    val others = remember(relations) { relations.filter { it !in prequels && it !in sequels && it !in adaptations } }
+    val groups = remember(prequels, sequels, adaptations, others) {
+        listOf(
+            "PREQUEL · WATCH BEFORE" to prequels,
+            "SEQUEL · WATCH NEXT" to sequels,
+            "SOURCE & ADAPTATION" to adaptations,
+            "SIDE STORIES & RELATED" to others
+        ).filter { it.second.isNotEmpty() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .padding(top = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Hairline()
+        Spacer(Modifier.height(6.dp))
+        SectionLabel("WATCH ORDER")
+        groups.forEach { (groupTitle, list) ->
+            Text(
+                text = groupTitle,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+                color = textSecondary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            list.forEach { rel ->
+                val isNotReleased = rel.status.equals("NOT_YET_RELEASED", ignoreCase = true)
+                val badge = rel.format?.takeIf { it.isNotBlank() } ?: rel.type
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(surfaceElevated.copy(alpha = 0.65f))
+                        .border(0.8.dp, borderCol, RoundedCornerShape(10.dp))
+                        .clickable { onOpenRelation(rel) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AsyncImage(
+                        model = rel.cover,
+                        contentDescription = rel.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(44.dp)
+                            .aspectRatio(0.72f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (isDark) Color(0xFF222228) else Color(0xFFD4D4D8))
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = rel.displayTitle,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TagChip(
+                                text = badge.uppercase(java.util.Locale.US),
+                                fg = textPrimary,
+                                bg = Color.Transparent,
+                                border = borderCol
+                            )
+                            TagChip(
+                                text = rel.displayRelationType,
+                                fg = textSecondary,
+                                bg = Color.Transparent,
+                                border = borderCol
+                            )
+                            if (isNotReleased) {
+                                TagChip(
+                                    text = "Upcoming",
+                                    fg = textSecondary,
+                                    bg = Color.Transparent,
+                                    border = borderCol
+                                )
+                            } else if (rel.episodes != null && rel.episodes > 0) {
+                                TagChip(
+                                    text = "${rel.episodes} eps",
+                                    fg = textSecondary,
+                                    bg = Color.Transparent,
+                                    border = borderCol
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PlayerOverview(
     anime: Anime,
@@ -4116,7 +4853,8 @@ internal fun PlayerOverview(
     episodeOverview: String?,
     isMovie: Boolean,
     maxEpisode: Int,
-    seasonNumber: Int? = null
+    seasonNumber: Int? = null,
+    spoilerFree: Boolean = false
 ) {
     val isDark = LocalIsDark.current
     val textPrimary = if (isDark) Color.White else Color(0xFF09090B)
@@ -4150,6 +4888,16 @@ internal fun PlayerOverview(
     ) {
         // Currently playing episode
         if (!isMovie && !episodeOverview.isNullOrBlank()) {
+            val epSpoilerMod = if (spoilerFree) {
+                Modifier
+                    .blur(5.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) Modifier.alpha(0.08f)
+                        else Modifier.alpha(0.72f)
+                    )
+            } else {
+                Modifier
+            }
             SectionLabel(if (seasonNumber != null) "SEASON $seasonNumber · EPISODE $episode" else "EPISODE $episode")
             Spacer(Modifier.height(8.dp))
             if (!episodeName.isNullOrBlank()) {
@@ -4157,7 +4905,8 @@ internal fun PlayerOverview(
                     text = episodeName,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = textPrimary
+                    color = textPrimary,
+                    modifier = epSpoilerMod
                 )
                 Spacer(Modifier.height(6.dp))
             }
@@ -4167,7 +4916,8 @@ internal fun PlayerOverview(
                 lineHeight = 21.sp,
                 color = textSecondary,
                 maxLines = if (epExpanded) Int.MAX_VALUE else 4,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = epSpoilerMod
             )
             if (episodeOverview.length > 170) {
                 Text(

@@ -201,15 +201,15 @@ class MangaDexRepository(
         val limit = 500
         val baseFeed = "$apiBase/manga/$cleanId/feed?contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&order[chapter]=asc&limit=$limit"
 
-        // Try English first (en and en-us)
-        var firstJson = fetchJson("$baseFeed&translatedLanguage[]=en&translatedLanguage[]=en-us&offset=0")
-        var isEn = true
+        val wantJa = MangaRepository.preferredMangaLanguage.equals("ja", ignoreCase = true)
+        var activeLangParam = if (wantJa) "&translatedLanguage[]=ja" else "&translatedLanguage[]=en&translatedLanguage[]=en-us"
+        var firstJson = fetchJson("$baseFeed$activeLangParam&offset=0")
         var total = firstJson?.optInt("total", 0) ?: 0
         var allData = firstJson?.optJSONArray("data")
 
         if (allData == null || allData.length() == 0) {
+            activeLangParam = ""
             firstJson = fetchJson("$baseFeed&offset=0")
-            isEn = false
             total = firstJson?.optInt("total", 0) ?: 0
             allData = firstJson?.optJSONArray("data")
         }
@@ -229,8 +229,7 @@ class MangaDexRepository(
 
             val deferredPages = offsets.map { off ->
                 async {
-                    val langParam = if (isEn) "&translatedLanguage[]=en&translatedLanguage[]=en-us" else ""
-                    val pageJson = fetchJson("$baseFeed$langParam&offset=$off")
+                    val pageJson = fetchJson("$baseFeed$activeLangParam&offset=$off")
                     pageJson?.optJSONArray("data")
                 }
             }

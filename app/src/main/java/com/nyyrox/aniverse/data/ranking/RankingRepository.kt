@@ -99,6 +99,44 @@ object RankingRepository {
         }
     }
 
+    suspend fun fetchMyRank(userId: String, currentTopList: List<RankedUser>? = null): Pair<RankedUser, Int>? = withContext(Dispatchers.IO) {
+        if (userId.isBlank()) return@withContext null
+        val topList = currentTopList ?: cachedRows
+        if (topList != null) {
+            val idx = topList.indexOfFirst { it.id == userId }
+            if (idx >= 0) return@withContext topList[idx] to (idx + 1)
+        }
+        try {
+            val profileUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,level,total_xp,exp,name_color,equipped_text_effect,equipped_font_style,equipped_title&id=eq.${java.net.URLEncoder.encode(userId, "UTF-8")}&limit=1"
+            val req = Request.Builder()
+                .url(profileUrl)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                .header("Accept", "application/json")
+                .build()
+            val me = httpClient.newCall(req).execute().use { resp ->
+                parseRankedUsers(resp.body?.string() ?: "").firstOrNull()
+            } ?: return@withContext null
+
+            val countUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id&username=not.is.null&total_xp=gt.${me.totalXp}&limit=1"
+            val countReq = Request.Builder()
+                .url(countUrl)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                .header("Prefer", "count=exact")
+                .header("Range-Unit", "items")
+                .header("Range", "0-0")
+                .build()
+            val higherCount = httpClient.newCall(countReq).execute().use { resp ->
+                val range = resp.header("Content-Range") ?: ""
+                range.substringAfter("/", "").toIntOrNull() ?: 0
+            }
+            me to (higherCount + 1)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun parseRankedUsers(jsonStr: String): List<RankedUser> {
         if (jsonStr.isBlank() || !jsonStr.startsWith("[")) return emptyList()
         return try {
@@ -114,9 +152,13 @@ object RankingRepository {
                 val name = displayName.ifBlank { username }
                 val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }
                 val frame = obj.optString("frame").takeIf { it.isNotBlank() && it != "null" }
-                val level = minOf(obj.optInt("level", 1), 30).coerceAtLeast(1)
                 val totalXp = obj.optLong("total_xp", 0L).let {
                     if (it <= 0L) obj.optLong("exp", 0L) else it
+                }
+                val level = if (totalXp > 0L) {
+                    com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(totalXp)
+                } else {
+                    obj.optInt("level", 1).coerceAtLeast(1)
                 }
                 val nameColor = obj.optString("name_color").takeIf { it.isNotBlank() && it != "null" && it != "default" }
                 val equippedTextEffect = obj.optString("equipped_text_effect").takeIf { it.isNotBlank() && it != "null" && it != "none" }

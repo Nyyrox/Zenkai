@@ -2858,18 +2858,27 @@ private fun CharacterRow(char: AnimeCharacter, p: HomePalette) {
 
 /** One row of up to 3 people (photo, name, subtitle). No card. */
 @Composable
-internal fun PeopleRow(people: List<Triple<String, String?, String?>>, p: HomePalette) {
+internal fun PeopleRow(
+    people: List<Triple<String, String?, String?>>,
+    p: HomePalette,
+    onItemClick: ((Int) -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .padding(horizontal = 18.dp)
             .fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        people.forEach { (name, image, sub) ->
+        people.forEachIndexed { idx, (name, image, sub) ->
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 140.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (onItemClick != null) Modifier.clickable { onItemClick(idx) }
+                        else Modifier
+                    )
                     .padding(horizontal = 2.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)

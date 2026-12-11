@@ -38,12 +38,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import com.nyyrox.aniverse.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -153,7 +157,8 @@ fun HomeScreen(
                         onPlayAnime = onPlayClick, onReadManga = { _, _ -> }, onReadNovel = { _, _ -> },
                         onRemoveAnime = { vm.removeHistory(it) },
                         onRemoveManga = { }, onRemoveNovel = { },
-                        title = "Continue Anime"
+                        title = "Continue Anime",
+                        trailingContent = { ContinueWatchingSyncActions(vm, p) }
                     )
                 }
             }
@@ -196,8 +201,9 @@ fun HomeScreen(
                             HomeCategory.SERIES -> "tv"
                             else -> "all"
                         },
-                        extraAfterContinue = if (effectiveCategory == HomeCategory.ALL) allAnimeContinue else null,
-                        extraAfterPopular = if (effectiveCategory == HomeCategory.ALL) allAnimeShelves else null
+                        extraAfterContinue = null,
+                        extraAfterPopular = if (effectiveCategory == HomeCategory.ALL) allAnimeShelves else null,
+                        onPlayAnime = if (effectiveCategory == HomeCategory.ALL) onPlayClick else null
                     )
 
                     HomeCategory.ANIME -> AnimeHomeContent(
@@ -305,14 +311,24 @@ internal fun HomeCategoryBar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     // Brand wordmark
-                    Text(
-                        text = "ZENKAI",
-                        color = p.text,
-                        fontSize = if (profile.usesRail) 24.sp else 22.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 2.sp,
-                        maxLines = 1
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_zenkai_notification),
+                            contentDescription = "Z",
+                            tint = p.text,
+                            modifier = Modifier.size(if (profile.usesRail) 26.dp else 24.dp)
+                        )
+                        Spacer(Modifier.width(1.dp))
+                        Text(
+                            text = "ENKAI",
+                            color = p.text,
+                            fontFamily = FontFamily(Font(R.font.chakra_petch, FontWeight.Bold)),
+                            fontSize = if (profile.usesRail) 23.sp else 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.2.sp,
+                            maxLines = 1
+                        )
+                    }
 
                     Spacer(Modifier.width(8.dp))
 

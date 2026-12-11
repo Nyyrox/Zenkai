@@ -136,7 +136,8 @@ fun MovieDetailsScreen(
     isCovered: Boolean = false,
     extensionRequestToken: String? = null,
     onPlayExtension: ((token: String, season: Int, episode: Int, audio: String?) -> Unit)? = null,
-    onExtensionMovieClick: ((com.nyyrox.aniverse.data.movie.ExtensionCatalogItem) -> Unit)? = null
+    onExtensionMovieClick: ((com.nyyrox.aniverse.data.movie.ExtensionCatalogItem) -> Unit)? = null,
+    onBookmarksChanged: () -> Unit = {}
 ) {
     val p = rememberHomePalette()
     val context = LocalContext.current
@@ -218,6 +219,9 @@ fun MovieDetailsScreen(
     var downloadTargetEpTitle by remember { mutableStateOf<String?>(null) }
     var downloadTargetRange by remember { mutableStateOf<IntRange?>(null) }
     var downloadTargetSeasons by remember { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieSeason>>(emptyList()) }
+    var selectedCastMember by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieCast?>(null) }
+    var castCredits by remember { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieItem>>(emptyList()) }
+    var castCreditsLoading by remember { mutableStateOf(false) }
 
     val knownTitle = cachedTitle ?: savedHistory?.title
     val rawPoster = cachedPoster ?: savedHistory?.posterUrl ?: savedHistory?.poster
@@ -238,15 +242,25 @@ fun MovieDetailsScreen(
                             selectedExtDub = state.dubStatuses.first()
                         }
                     } else {
-                        errorMessage = "Could not load details from extension."
+                        val offline = downloadManager.getOfflineMovieDetails(effectiveId)
+                        if (offline != null) {
+                            details = offline
+                        } else {
+                            errorMessage = "Could not load details from extension."
+                        }
                     }
                 } else {
-                    val d = MovieRepository.getDetails(id, type)
+                    val d = MovieRepository.getDetails(id, type) ?: downloadManager.getOfflineMovieDetails(id)
                     details = d
                     if (d == null) errorMessage = "Could not load title information."
                 }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Failed to load details"
+                val offline = downloadManager.getOfflineMovieDetails(effectiveId)
+                if (offline != null) {
+                    details = offline
+                } else {
+                    errorMessage = e.message ?: "Failed to load details"
+                }
             } finally {
                 isLoading = false
             }
@@ -260,14 +274,19 @@ fun MovieDetailsScreen(
             isLoadingEpisodes = true
             try {
                 val extState = extDetailState
-                if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
+                val onlineEps = if (extState != null && extState.episodesByDubAndSeason.isNotEmpty()) {
                     val dubKey = selectedExtDub?.takeIf { it in extState.episodesByDubAndSeason }
                         ?: extState.episodesByDubAndSeason.keys.first()
-                    seasonEpisodes = extState.episodesByDubAndSeason[dubKey]?.get(selectedSeason).orEmpty()
+                    extState.episodesByDubAndSeason[dubKey]?.get(selectedSeason).orEmpty()
                 } else if (id > 0) {
-                    seasonEpisodes = MovieRepository.getEpisodes(id, selectedSeason)
+                    MovieRepository.getEpisodes(id, selectedSeason)
+                } else emptyList()
+                seasonEpisodes = onlineEps.ifEmpty {
+                    downloadManager.getOfflineSeasonEpisodes(effectiveId, selectedSeason)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                seasonEpisodes = downloadManager.getOfflineSeasonEpisodes(effectiveId, selectedSeason)
+            }
             isLoadingEpisodes = false
         }
     }
@@ -441,6 +460,7 @@ fun MovieDetailsScreen(
                     val fullPoster = normalizeTmdbImageUrl(d.poster, isBackdrop = false)
                     val fullBackdrop = normalizeTmdbImageUrl(d.backdrop ?: d.poster, isBackdrop = true)
                     isBookmarked = storage.toggleMovieBookmark(id, type, d.title, fullPoster, fullBackdrop)
+                    onBookmarksChanged()
                     android.widget.Toast.makeText(
                         context,
                         if (isBookmarked) "Saved to Bookmarks" else "Removed from Bookmarks",
@@ -1359,11 +1379,27 @@ fun MovieDetailsScreen(
                                     item(key = "cast_empty") { EmptyNote("No cast information available.", p) }
                                 } else {
                                     item(key = "cast_header") { SectionHeader("CAST & CREW", d.cast.size, p) }
+                                    val castChunks = d.cast.chunked(3)
                                     itemsIndexed(
-                                        d.cast.map { Triple(it.name, it.photoUrl, it.character) }.chunked(3),
+                                        castChunks,
                                         key = { i, _ -> "mcast_$i" }
-                                    ) { i, row ->
-                                        Box(Modifier.staggerIn(i, seen, "mcast_$i")) { PeopleRow(row, p) }
+                                    ) { i, rowCast ->
+                                        Box(Modifier.staggerIn(i, seen, "mcast_$i")) {
+                                            PeopleRow(
+                                                people = rowCast.map { Triple(it.name, it.photoUrl, it.character) },
+                                                p = p,
+                                                onItemClick = { idxInRow ->
+                                                    val actor = rowCast.getOrNull(idxInRow) ?: return@PeopleRow
+                                                    selectedCastMember = actor
+                                                    castCredits = emptyList()
+                                                    castCreditsLoading = true
+                                                    scope.launch {
+                                                        castCredits = MovieRepository.getPersonCredits(actor.id)
+                                                        castCreditsLoading = false
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1600,8 +1636,10 @@ fun MovieDetailsScreen(
                             overview = d.overview,
                             year = d.year,
                             imdbId = d.imdbId,
+                            initialDubId = selectedExtDub,
                             initialServerId = downloadServerId,
                             onServerChange = { downloadServerId = it },
+                            initialExtensionToken = extensionRequestToken,
                             onDismiss = {
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
@@ -1612,6 +1650,9 @@ fun MovieDetailsScreen(
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
+                                val targetEpObj = if (isTv && downloadTargetSeason == selectedSeason) {
+                                    seasonEpisodes.firstOrNull { it.episodeNumber == downloadTargetEpisode }
+                                } else null
                                 downloadManager.downloadMovie(
                                     id = id,
                                     title = d.title,
@@ -1628,7 +1669,15 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value,
+                                    episodeStill = targetEpObj?.stillUrl ?: fullBackdrop ?: fullPoster,
+                                    episodeOverview = targetEpObj?.overview?.takeIf { it.isNotBlank() } ?: d.overview,
+                                    runtime = targetEpObj?.runtime ?: d.runtime,
+                                    seasons = d.seasons,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1640,9 +1689,11 @@ fun MovieDetailsScreen(
                                 showDownloadOptionsSheet = false
                                 downloadTargetRange = null
                                 downloadTargetSeasons = emptyList()
-                                val titlesMap = if (batchSeason == selectedSeason) {
-                                    seasonEpisodes.associate { it.episodeNumber to it.name }
-                                } else emptyMap()
+                                val batchEps = if (batchSeason == selectedSeason) seasonEpisodes else emptyList()
+                                val titlesMap = batchEps.associate { it.episodeNumber to it.name }
+                                val stillsMap = batchEps.mapNotNull { ep -> ep.stillUrl?.let { ep.episodeNumber to it } }.toMap()
+                                val overviewsMap = batchEps.mapNotNull { ep -> ep.overview.takeIf { it.isNotBlank() }?.let { ep.episodeNumber to it } }.toMap()
+                                val runtimesMap = batchEps.mapNotNull { ep -> ep.runtime?.let { ep.episodeNumber to it } }.toMap()
                                 downloadManager.downloadMovieEpisodes(
                                     id = id,
                                     title = d.title,
@@ -1658,7 +1709,15 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value,
+                                    episodeStills = stillsMap,
+                                    episodeOverviews = overviewsMap,
+                                    episodeRuntimes = runtimesMap,
+                                    seasons = d.seasons,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1684,7 +1743,11 @@ fun MovieDetailsScreen(
                                     selectedSubtitleLanguages = selectedSubLangs,
                                     serverId = downloadServerId,
                                     imdbId = d.imdbId,
-                                    exportTo = exportTo
+                                    exportTo = exportTo,
+                                    selectionHint = hintHolder.value,
+                                    genres = d.genres.map { it.name },
+                                    rating = d.rating,
+                                    status = d.status
                                 )
                                 android.widget.Toast.makeText(
                                     context,
@@ -1806,6 +1869,135 @@ fun MovieDetailsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedCastMember != null) {
+        val actor = selectedCastMember!!
+        ModalBottomSheet(
+            onDismissRequest = { selectedCastMember = null },
+            containerColor = p.bg,
+            contentColor = p.text
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(520.dp)
+                    .padding(horizontal = 18.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AsyncImage(
+                        model = actor.photoUrl,
+                        contentDescription = actor.name,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(p.skeleton),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = actor.name,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (actor.character.isNotBlank()) {
+                            Text(
+                                text = "as ${actor.character}",
+                                fontSize = 12.sp,
+                                color = p.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "Movies & Series (${castCredits.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.textSub
+                )
+                Spacer(Modifier.height(10.dp))
+
+                if (castCreditsLoading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator(color = p.accentA, strokeWidth = 2.dp)
+                    }
+                } else if (castCredits.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No credits found", color = p.textMuted, fontSize = 13.sp)
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(castCredits.size, key = { "${castCredits[it].type}_${castCredits[it].id}_$it" }) { idx ->
+                            val item = castCredits[idx]
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedCastMember = null
+                                        onMovieClick?.invoke(item.id, item.type, item.title, item.posterUrl)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.68f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.skeleton)
+                                ) {
+                                    AsyncImage(
+                                        model = item.posterUrl,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = if (item.type == "tv") "TV" else "MOVIE",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = item.title,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.text,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

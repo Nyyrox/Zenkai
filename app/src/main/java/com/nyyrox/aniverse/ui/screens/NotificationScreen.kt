@@ -113,7 +113,10 @@ fun handleNotificationUrl(
                 if (path.isNotBlank()) onNavigateToDirectChat(path)
                 else onNavigateToCommunity("general")
             }
+            "hub_beta", "hub-beta" -> onNavigate("hub_beta")
+            "hub" -> onNavigate(if (path.isNotBlank()) "hub:$path" else "hub")
             "anime", "detail" -> if (path.isNotBlank()) onNavigate("detail:$path")
+            "movie", "tv" -> if (path.isNotBlank()) onNavigate("movie_detail:$path:$host")
             "manga" -> if (path.isNotBlank()) onNavigate("manga_detail:$path")
             "novel" -> if (path.isNotBlank()) onNavigate("novel_detail:$path")
             "notifications" -> onNavigate("notifications")
@@ -185,7 +188,7 @@ fun NotificationScreen(
     var selectedNotificationForDetails by remember { mutableStateOf<AppNotification?>(null) }
 
     LaunchedEffect(Unit) {
-        vm.loadNotifications()
+        vm.loadNotifications(isSilent = true)
     }
 
     val allNotifs = vm.notifications

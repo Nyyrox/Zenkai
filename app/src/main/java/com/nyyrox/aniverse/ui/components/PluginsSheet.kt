@@ -252,7 +252,7 @@ fun PluginsSheet(
                     onSuccess = { "Installed ${it.name}" },
                     onFailure = { it.message ?: "Install failed" }
                 ),
-                Toast.LENGTH_SHORT
+                if (res.isFailure) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
             ).show()
         }
     }
@@ -328,9 +328,16 @@ fun PluginsSheet(
                                 scope.launch {
                                     val updated = ZenkaiPluginManager.syncAllRepos(context)
                                     val extUpdates = ZenkaiPluginManager.checkInstalledExtensionUpdates(context)
+                                    val autoUpdated = if (ZenkaiPluginManager.isAutoUpdateExtensionsEnabled(context) && extUpdates > 0) {
+                                        ZenkaiPluginManager.autoUpdateExtensionsIfNeeded(context)
+                                    } else 0
                                     Toast.makeText(
                                         context,
-                                        "Synced repositories · $updated rule(s), $extUpdates update(s)",
+                                        if (autoUpdated > 0) {
+                                            "Synced repositories · $autoUpdated extension(s) auto-updated"
+                                        } else {
+                                            "Synced repositories · $updated rule(s), $extUpdates update(s)"
+                                        },
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -391,6 +398,50 @@ fun PluginsSheet(
                                 )
                             }
                         }
+                    }
+                    HorizontalDivider(color = MonoHairline, thickness = 0.7.dp)
+
+                    var autoUpdateExtensions by remember {
+                        mutableStateOf(ZenkaiPluginManager.isAutoUpdateExtensionsEnabled(context))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !autoUpdateExtensions
+                                autoUpdateExtensions = next
+                                ZenkaiPluginManager.setAutoUpdateExtensionsEnabled(context, next)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Auto-update extensions",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MonoTextPrimary
+                            )
+                            Text(
+                                text = "Automatically update installed extensions when syncing",
+                                fontSize = 11.sp,
+                                color = MonoTextMuted
+                            )
+                        }
+                        Switch(
+                            checked = autoUpdateExtensions,
+                            onCheckedChange = { next ->
+                                autoUpdateExtensions = next
+                                ZenkaiPluginManager.setAutoUpdateExtensionsEnabled(context, next)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = Color.White,
+                                uncheckedThumbColor = MonoTextMuted,
+                                uncheckedTrackColor = Color(0xFF1A1A1F)
+                            )
+                        )
                     }
                     HorizontalDivider(color = MonoHairline, thickness = 0.7.dp)
 

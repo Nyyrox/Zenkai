@@ -25,6 +25,7 @@ enum class ExtensionKind(val serverPrefix: String, val badge: String) {
     STREMIO_ADDON("stremio_", "Stremio"),
     JS_MOVIE_PROVIDER("js_", "JS Video"),
     CS3_PLUGIN("cs3_", "CS3 Plugin"),
+    ANIYOMI_EXT("aniyomi_", "Aniyomi"),
     JS_NOVEL_PLUGIN("jsnov_", "JS Novel"),
     JS_MANGA_PLUGIN("jsmanga_", "JS Manga")
 }
@@ -637,6 +638,13 @@ object ZenkaiPluginManager {
             url = PHISHER_REPO_MANIFEST,
             kind = "cs_plugins",
             isBuiltin = true
+        ),
+        PluginRepoSource(
+            id = "swak_manga_repo",
+            name = "Manga & JP RAW Extensions (WeLoMa / MangaFire)",
+            url = "https://raw.githubusercontent.com/Swakshan/mangayomi-swak-extensions/main/index.json",
+            kind = "mangayomi_js",
+            isBuiltin = true
         )
     )
 
@@ -797,6 +805,7 @@ object ZenkaiPluginManager {
             val appCtx = context.applicationContext
             pluginScriptsDir = java.io.File(appCtx.filesDir, "zenkai_plugins").apply { mkdirs() }
             CloudStreamCs3Runtime.init(appCtx)
+            AniyomiRuntime.init(appCtx)
             val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = p
             _directDecryptFirst.value = p.getBoolean(KEY_DIRECT_DECRYPT_FIRST, true)
@@ -874,7 +883,10 @@ object ZenkaiPluginManager {
             }
         }.getOrDefault(emptyList())
         _installedExtensions.value = list
-        return list.any { it.kind == ExtensionKind.CS3_PLUGIN && it.enabled && it.pluginFilePath.isNotBlank() }
+        return list.any {
+            (it.kind == ExtensionKind.CS3_PLUGIN || it.kind == ExtensionKind.ANIYOMI_EXT) &&
+                it.enabled && it.pluginFilePath.isNotBlank()
+        }
     }
 
     private fun preloadEnabledCs3Plugins(appCtx: Context) {
@@ -889,6 +901,9 @@ object ZenkaiPluginManager {
                     typesChanged = true
                     ext.copy(types = resolvedTypes)
                 } else ext
+            } else if (ext.kind == ExtensionKind.ANIYOMI_EXT && ext.enabled && ext.pluginFilePath.isNotBlank()) {
+                runCatching { AniyomiRuntime.loadPlugin(appCtx, ext) }
+                ext
             } else ext
         }
         if (typesChanged) {
@@ -941,7 +956,8 @@ object ZenkaiPluginManager {
             it.enabled &&
                 (it.kind == ExtensionKind.STREMIO_ADDON ||
                     it.kind == ExtensionKind.JS_MOVIE_PROVIDER ||
-                    it.kind == ExtensionKind.CS3_PLUGIN) &&
+                    it.kind == ExtensionKind.CS3_PLUGIN ||
+                    it.kind == ExtensionKind.ANIYOMI_EXT) &&
                 it.supportsMediaType(mediaType)
         }
 
@@ -993,6 +1009,9 @@ object ZenkaiPluginManager {
                 if (ext.kind == ExtensionKind.CS3_PLUGIN && context != null) {
                     if (enabled) CloudStreamCs3Runtime.loadPlugin(context, ext)
                     else CloudStreamCs3Runtime.unloadPlugin(ext.serverId)
+                } else if (ext.kind == ExtensionKind.ANIYOMI_EXT && context != null) {
+                    if (enabled) AniyomiRuntime.loadPlugin(context, ext)
+                    else AniyomiRuntime.unloadPlugin(ext.serverId)
                 }
                 ext.copy(enabled = enabled)
             } else ext
@@ -1008,9 +1027,22 @@ object ZenkaiPluginManager {
             val hit = if (hasServerMatch) ext.serverId.equals(pluginId, ignoreCase = true) else ext.id.equals(pluginId, ignoreCase = true)
             if (hit) {
                 if (ext.kind == ExtensionKind.CS3_PLUGIN) {
-                    CloudStreamCs3Runtime.unloadPlugin(ext.serverId)
+                    CloudStreamCs3Runtime.purgePluginFiles(context, ext.serverId)
                     runCatching {
-                        if (ext.pluginFilePath.isNotBlank()) java.io.File(ext.pluginFilePath).delete()
+                        if (ext.pluginFilePath.isNotBlank()) {
+                            val f = java.io.File(ext.pluginFilePath)
+                            f.setWritable(true, true)
+                            f.delete()
+                        }
+                    }
+                } else if (ext.kind == ExtensionKind.ANIYOMI_EXT) {
+                    AniyomiRuntime.unloadPlugin(ext.serverId)
+                    runCatching {
+                        if (ext.pluginFilePath.isNotBlank()) {
+                            val f = java.io.File(ext.pluginFilePath)
+                            f.setWritable(true)
+                            f.delete()
+                        }
                     }
                 }
                 runCatching {
@@ -1498,6 +1530,16 @@ object ZenkaiPluginManager {
             }
         }
 
+        // 0b. Aniyomi Extension APK (.apk)
+        if (noQuery.endsWith(".apk")) {
+            val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+                ?: return@withContext Result.failure(IllegalStateException("Context unavailable to install Aniyomi APK"))
+            val res = installAniyomiApkFromUrl(ctx, httpUrl, customName = customName)
+            return@withContext res.map { ext ->
+                "Installed ${ext.kind.badge}: ${ext.name} (v${ext.version})"
+            }
+        }
+
         // 1. Direct JavaScript Plugin (.js)
         if (noQuery.endsWith(".js")) {
             val code = fetchTextUrl(httpUrl)
@@ -1785,6 +1827,10 @@ object ZenkaiPluginManager {
             }
             tempArchiveFile.setWritable(true, true)
             if (finalFile.canonicalPath != tempArchiveFile.canonicalPath && !tempArchiveFile.renameTo(finalFile)) {
+                if (finalFile.exists()) {
+                    finalFile.setWritable(true, true)
+                    finalFile.delete()
+                }
                 tempArchiveFile.copyTo(finalFile, overwrite = true)
                 tempArchiveFile.delete()
             }
@@ -1898,6 +1944,51 @@ object ZenkaiPluginManager {
         )
     }
 
+    private suspend fun installAniyomiApkFromUrl(
+        context: Context,
+        apkUrl: String,
+        customName: String? = null,
+        entry: ExternalRepoPluginEntry? = null
+    ): Result<InstalledExtensionPlugin> {
+        val rawName = customName ?: entry?.name ?: apkUrl.substringAfterLast("/").substringBefore("?").removeSuffix(".apk")
+        val idBase = (entry?.internalName?.takeIf { it.isNotBlank() } ?: rawName)
+            .lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "_")
+            .trim('_')
+            .ifBlank { "aniyomi_${apkUrl.hashCode().toUInt()}" }
+
+        val apkFile = AniyomiRuntime.downloadAndPrepareApk(context, apkUrl, idBase)
+            .getOrElse { return Result.failure(it) }
+
+        val plugin = InstalledExtensionPlugin(
+            id = idBase,
+            name = rawName.removePrefix("Aniyomi: ").trim().ifBlank { rawName },
+            kind = ExtensionKind.ANIYOMI_EXT,
+            version = entry?.versionText?.ifBlank { "1.0.0" } ?: "1.0.0",
+            sourceUrl = apkUrl,
+            pluginFilePath = apkFile.absolutePath,
+            iconUrl = entry?.iconUrl.orEmpty(),
+            author = entry?.authors?.joinToString(", ").orEmpty(),
+            description = entry?.description?.ifBlank { "Aniyomi Anime Extension" } ?: "Aniyomi Anime Extension",
+            types = listOf("anime"),
+            enabled = true,
+            repoUrl = entry?.repoUrl.orEmpty(),
+            lang = entry?.lang?.ifBlank { "en" } ?: "en",
+            fileSizeBytes = apkFile.length(),
+            repositoryUrl = entry?.repositoryUrl.orEmpty()
+        )
+        val loaded = AniyomiRuntime.loadPlugin(context, plugin)
+        if (loaded.isFailure) {
+            runCatching {
+                apkFile.setWritable(true)
+                apkFile.delete()
+            }
+            return Result.failure(loaded.exceptionOrNull() ?: IllegalStateException("Failed to load Aniyomi extension"))
+        }
+        upsertInstalledExtension(context, plugin, preserveEnabled = false)
+        return Result.success(plugin)
+    }
+
     suspend fun installCatalogEntry(
         context: Context?,
         entry: ExternalRepoPluginEntry
@@ -1912,6 +2003,11 @@ object ZenkaiPluginManager {
             val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
                 ?: return@withContext Result.failure(IllegalStateException("Context unavailable to install .cs3 plugin"))
             return@withContext installCs3FromUrl(ctx, targetUrl, entry = entry)
+        }
+        if (noQuery.endsWith(".apk") || entry.pluginKind == ExtensionKind.ANIYOMI_EXT) {
+            val ctx = context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
+                ?: return@withContext Result.failure(IllegalStateException("Context unavailable to install Aniyomi APK"))
+            return@withContext installAniyomiApkFromUrl(ctx, targetUrl, customName = entry.name, entry = entry)
         }
         if (noQuery.endsWith("/manifest.json") || entry.pluginKind == ExtensionKind.STREMIO_ADDON) {
             val addon = StremioAddonAdapter.fetchManifest(targetUrl)
@@ -2016,6 +2112,32 @@ object ZenkaiPluginManager {
         Result.success(next)
     }
 
+    private const val KEY_AUTO_UPDATE_EXTENSIONS = "auto_update_extensions"
+
+    fun isAutoUpdateExtensionsEnabled(context: Context? = null): Boolean {
+        if (context != null) init(context)
+        return prefs?.getBoolean(KEY_AUTO_UPDATE_EXTENSIONS, true) ?: true
+    }
+
+    fun setAutoUpdateExtensionsEnabled(context: Context, enabled: Boolean) {
+        init(context)
+        prefs?.edit()?.putBoolean(KEY_AUTO_UPDATE_EXTENSIONS, enabled)?.apply()
+    }
+
+    suspend fun autoUpdateExtensionsIfNeeded(context: Context): Int = withContext(Dispatchers.IO) {
+        init(context)
+        if (!isAutoUpdateExtensionsEnabled(context)) return@withContext 0
+        runCatching { syncAllRepos(context) }
+        runCatching { checkInstalledExtensionUpdates(context) }
+        val toUpdate = _installedExtensions.value.filter { it.hasUpdate }
+        var updatedCount = 0
+        for (ext in toUpdate) {
+            val res = runCatching { updateInstalledExtension(context, ext.serverId) }.getOrNull()
+            if (res?.isSuccess == true) updatedCount++
+        }
+        updatedCount
+    }
+
     suspend fun checkInstalledExtensionUpdates(context: Context?): Int = withContext(Dispatchers.IO) {
         if (context != null) init(context)
         var updates = 0
@@ -2023,7 +2145,7 @@ object ZenkaiPluginManager {
         val refreshed = current.map { ext ->
             val remoteVer = when (ext.kind) {
                 ExtensionKind.STREMIO_ADDON -> StremioAddonAdapter.fetchManifest(ext.manifestUrl.ifBlank { ext.sourceUrl })?.version
-                ExtensionKind.CS3_PLUGIN -> ext.remoteVersion
+                ExtensionKind.CS3_PLUGIN, ExtensionKind.ANIYOMI_EXT -> ext.remoteVersion
                 ExtensionKind.JS_MOVIE_PROVIDER, ExtensionKind.JS_NOVEL_PLUGIN, ExtensionKind.JS_MANGA_PLUGIN -> {
                     val code = ext.sourceUrl.takeIf { it.startsWith("http") }?.let { fetchTextUrl(it) }
                     if (!code.isNullOrBlank()) ZenkaiJsEngine.inferJsPluginMetadata(code, ext.sourceUrl).version else null
@@ -2428,18 +2550,29 @@ object ZenkaiPluginManager {
             fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.trim().orEmpty()
             val name = str("name")
             if (name.isBlank()) continue
-            val internalName = str("internalName").ifBlank { str("id") }.ifBlank { name }
+            val rawApk = str("apk")
+            val pkgName = str("pkg")
+            val isAniyomiApk = rawApk.isNotBlank() && pkgName.isNotBlank()
+            val internalName = str("internalName").ifBlank { pkgName }.ifBlank { str("id") }.ifBlank { name }
             val verText = str("version").ifBlank { "1" }
             val ver = (o["version"] as? JsonPrimitive)?.intOrNull ?: verText.substringBefore(".").toIntOrNull() ?: 1
             val status = (o["status"] as? JsonPrimitive)?.intOrNull ?: 1
-            val desc = str("description").ifBlank { str("site") }
-            val rawUrl = str("scriptUrl").ifBlank { str("filename").let { fn -> if (fn.isNotBlank() && repoBase.isNotBlank() && !fn.startsWith("http")) "$repoBase/${fn.trimStart('/')}" else "" } }
-                .ifBlank { str("url") }
+            val desc = str("description").ifBlank { str("site") }.ifBlank { if (isAniyomiApk) "Aniyomi Anime Extension" else "" }
+            val rawUrl = if (isAniyomiApk) {
+                if (rawApk.startsWith("http")) rawApk else if (repoBase.isNotBlank()) "$repoBase/apk/${rawApk.trimStart('/')}" else rawApk
+            } else {
+                str("scriptUrl").ifBlank { str("filename").let { fn -> if (fn.isNotBlank() && repoBase.isNotBlank() && !fn.startsWith("http")) "$repoBase/${fn.trimStart('/')}" else "" } }
+                    .ifBlank { str("url") }
+            }
             val absUrl = if (rawUrl.isNotBlank() && !rawUrl.startsWith("http") && !rawUrl.startsWith("stremio://") && repoBase.isNotBlank()) {
                 "$repoBase/${rawUrl.trimStart('/')}"
             } else rawUrl
             val icon = str("iconUrl").ifBlank { str("logo") }.let { ic ->
-                if (ic.isNotBlank() && !ic.startsWith("http") && repoBase.isNotBlank()) "$repoBase/${ic.trimStart('/')}" else ic
+                when {
+                    ic.isNotBlank() && !ic.startsWith("http") && repoBase.isNotBlank() -> "$repoBase/${ic.trimStart('/')}"
+                    ic.isBlank() && isAniyomiApk && repoBase.isNotBlank() -> "$repoBase/icon/$pkgName.png"
+                    else -> ic
+                }
             }
             val lang = str("lang").ifBlank { str("language") }
             val fileSizeBytes = (o["fileSize"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.toLongOrNull() ?: 0L
@@ -2449,11 +2582,12 @@ object ZenkaiPluginManager {
             }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(str("author").takeIf { it.isNotBlank() })
             val tvTypes = ((o["tvTypes"] as? JsonArray) ?: (o["supportedTypes"] as? JsonArray))?.mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()?.takeIf { t -> t.isNotBlank() }
-            }.orEmpty()
+            }.orEmpty().let { list -> if (list.isEmpty() && isAniyomiApk) listOf("Anime") else list }
 
             val kindStr = str("kind").ifBlank { str("pluginType") }.lowercase()
             val cleanLower = absUrl.substringBefore("?").lowercase()
             val detectedKind = when {
+                isAniyomiApk || kindStr == "aniyomi" || cleanLower.endsWith(".apk") -> ExtensionKind.ANIYOMI_EXT
                 kindStr == "cs3" || cleanLower.endsWith(".cs3") -> ExtensionKind.CS3_PLUGIN
                 kindStr == "stremio" || cleanLower.endsWith("/manifest.json") -> ExtensionKind.STREMIO_ADDON
                 kindStr.contains("manga") || kindStr.contains("tachiyomi") || kindStr.contains("mangayomi") -> ExtensionKind.JS_MANGA_PLUGIN

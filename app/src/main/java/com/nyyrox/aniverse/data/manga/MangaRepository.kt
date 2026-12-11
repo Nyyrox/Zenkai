@@ -16,6 +16,9 @@ import org.json.JSONObject
 object MangaRepository {
     private const val TAG = "MangaRepository"
 
+    @Volatile
+    var preferredMangaLanguage: String = "en"
+
     val mangaDex = MangaDexRepository()
     val comicK = ComicKRepository()
     val manhua = ManhuaRepository(comicK)

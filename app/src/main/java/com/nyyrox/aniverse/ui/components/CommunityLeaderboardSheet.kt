@@ -81,6 +81,7 @@ fun CommunityLeaderboardSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var users by remember { mutableStateOf<List<RankedUser>?>(null) }
+    var myRankPair by remember { mutableStateOf<Pair<RankedUser, Int>?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var loadFailed by remember { mutableStateOf(false) }
 
@@ -91,6 +92,9 @@ fun CommunityLeaderboardSheet(
             try {
                 val list = RankingRepository.fetchLeaderboard(forceRefresh = force)
                 users = list
+                if (!myUserId.isNullOrBlank()) {
+                    myRankPair = RankingRepository.fetchMyRank(myUserId, list)
+                }
             } catch (_: Exception) {
                 loadFailed = true
             } finally {
@@ -172,32 +176,24 @@ fun CommunityLeaderboardSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = { load(force = true) },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardBg)
-                            .border(1.dp, borderColor, CircleShape)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             Icons.Default.Refresh,
                             contentDescription = "Refresh",
                             tint = textPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cardBg)
-                            .border(1.dp, borderColor, CircleShape)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = "Close",
                             tint = textPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -320,37 +316,30 @@ fun CommunityLeaderboardSheet(
                 }
             }
 
-            if (onOpenAscension != null) {
+            myRankPair?.let { (meUser, myRankNum) ->
                 Spacer(Modifier.height(10.dp))
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.12f))
-                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            onDismiss()
-                            onOpenAscension()
-                        }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.08f))
+                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "View Zenkai Ascension System & Quests",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accent
-                        )
-                        Text(
-                            text = "➔",
-                            fontSize = 13.sp,
-                            color = accent
-                        )
-                    }
+                    Text(
+                        text = "YOUR RANK",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        letterSpacing = 0.9.sp,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+                    )
+                    LeaderboardRow(
+                        user = meUser,
+                        rankNum = myRankNum,
+                        isMe = true,
+                        onUserClick = onOpenUserProfile
+                    )
                 }
             }
         }
@@ -384,7 +373,7 @@ private fun PodiumHighlightRow(
                 medalColor = Color(0xFFC0C0C0),
                 medalEmoji = "#2",
                 badgeBorder = Color(0xFF94A3B8),
-                cardHeight = 160.dp,
+                cardHeight = 174.dp,
                 avatarSize = 46.dp,
                 modifier = Modifier.weight(1f),
                 onUserClick = onUserClick,
@@ -403,7 +392,7 @@ private fun PodiumHighlightRow(
                 medalColor = Color(0xFFFFD700),
                 medalEmoji = "#1",
                 badgeBorder = Color(0xFFFFD700),
-                cardHeight = 184.dp,
+                cardHeight = 196.dp,
                 avatarSize = 54.dp,
                 modifier = Modifier.weight(1.15f),
                 onUserClick = onUserClick,
@@ -420,7 +409,7 @@ private fun PodiumHighlightRow(
                 medalColor = Color(0xFFCD7F32),
                 medalEmoji = "#3",
                 badgeBorder = Color(0xFFD97706),
-                cardHeight = 150.dp,
+                cardHeight = 168.dp,
                 avatarSize = 44.dp,
                 modifier = Modifier.weight(1f),
                 onUserClick = onUserClick,
@@ -505,14 +494,27 @@ private fun PodiumCard(
                 modifier = Modifier.size(avatarSize + 12.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val safeAvatar = user.avatarUrl?.takeIf { it.isNotBlank() && it != "null" }
+                    ?: "https://s4.anilist.co/file/anilistcdn/character/large/b40-8D6V25dI379y.png"
                 SubcomposeAsyncImage(
-                    model = user.avatarUrl ?: "https://s4.anilist.co/file/anilistcdn/character/large/b40-8D6V25dI379y.png",
+                    model = safeAvatar,
                     contentDescription = user.name,
                     modifier = Modifier
                         .size(avatarSize)
                         .clip(CircleShape)
+                        .background(medalColor.copy(alpha = 0.14f), CircleShape)
                         .border(1.5.dp, medalColor.copy(alpha = 0.6f), CircleShape),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    error = {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = user.name.trim().firstOrNull()?.uppercase() ?: "?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = medalColor
+                            )
+                        }
+                    }
                 )
                 if (frameOverlayUrl != null) {
                     ApngDecorationImage(
@@ -550,7 +552,7 @@ private fun PodiumCard(
             // Level & XP pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0x22FFFFFF))
@@ -558,9 +560,11 @@ private fun PodiumCard(
             ) {
                 Text(
                     text = "Lv ${user.level}",
-                    fontSize = 10.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Black,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     text = "•",
@@ -569,9 +573,11 @@ private fun PodiumCard(
                 )
                 Text(
                     text = "${user.totalXp} XP",
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = Color(0xCCFFFFFF)
+                    color = Color(0xCCFFFFFF),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -606,11 +612,10 @@ private fun LeaderboardRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 3.5.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(rowBg)
-            .border(1.dp, rowBorder, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Transparent)
             .clickable { onUserClick(user.username) }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Rank Number

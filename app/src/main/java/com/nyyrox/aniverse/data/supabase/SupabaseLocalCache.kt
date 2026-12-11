@@ -17,12 +17,12 @@ object SupabaseLocalCache {
     private const val PREFS_NAME = "zk_supabase_meta"
     private const val CACHE_DIR_NAME = "zk_sb_cache"
 
-    const val TTL_PROFILE_SELF_MS = 5 * 60 * 1000L
-    const val TTL_PROFILE_PUBLIC_MS = 15 * 60 * 1000L
-    const val TTL_USER_SYNC_COOLDOWN_MS = 3 * 60 * 1000L
-    const val TTL_NOTIFICATIONS_MS = 5 * 60 * 1000L
-    const val TTL_LEADERBOARD_MS = 10 * 60 * 1000L
-    const val TTL_DM_PARTNERS_MS = 2 * 60 * 1000L
+    const val TTL_PROFILE_SELF_MS = 15 * 60 * 1000L
+    const val TTL_PROFILE_PUBLIC_MS = 60 * 60 * 1000L
+    const val TTL_USER_SYNC_COOLDOWN_MS = 10 * 60 * 1000L
+    const val TTL_NOTIFICATIONS_MS = 24 * 60 * 60 * 1000L
+    const val TTL_LEADERBOARD_MS = 30 * 60 * 1000L
+    const val TTL_DM_PARTNERS_MS = 10 * 60 * 1000L
     const val TTL_CONFIG_MS = 24 * 60 * 60 * 1000L
     const val TTL_MISSING_TABLE_MS = 24 * 60 * 60 * 1000L
 

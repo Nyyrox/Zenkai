@@ -145,13 +145,17 @@ enum class DiscoverTab(val label: String, val noun: String) {
 
 internal data class DiscoverFilters(
     val genre: String? = null,
+    val genres: Set<String> = emptySet(),
     val format: String? = null,   // label, mapped per tab (anime format / manga type)
     val status: String? = null,   // label, mapped per tab
     val year: Int? = null,
     val sort: String = "Popularity"
 ) {
+    val activeGenres: Set<String>
+        get() = if (genres.isNotEmpty()) genres else setOfNotNull(genre)
+
     val activeCount: Int
-        get() = listOfNotNull(genre, format, status, year).size
+        get() = activeGenres.size + listOfNotNull(format, status, year).size
 }
 
 internal data class DiscoverManga(val id: String, val title: String, val poster: String?)
@@ -264,9 +268,11 @@ private val DISCOVER_NOVEL_SOURCES = listOf(
 )
 
 private val ANIME_MANGA_GENRES = listOf(
-    "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror", "Isekai", "Magic", "Mecha",
-    "Music", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen",
-    "Slice of Life", "Sports", "Supernatural", "Thriller"
+    "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror", "Isekai",
+    "Mahou Shoujo", "Martial Arts", "Mecha", "Military", "Music", "Mystery",
+    "Psychological", "Romance", "Samurai", "School", "Sci-Fi", "Seinen",
+    "Shoujo", "Shounen", "Slice of Life", "Sports", "Super Power",
+    "Supernatural", "Thriller", "Vampire"
 )
 
 private fun genresFor(tab: DiscoverTab): List<String> = when (tab) {
@@ -360,22 +366,32 @@ private suspend fun discoverFetch(
             "Updated" -> "Recently Updated"
             else -> "Popular"
         }
+        val selectedTags = f.activeGenres
+        val primaryGenre = selectedTags.firstOrNull()
         val items = vm.fetchDiscoverAnimePage(
             page = page,
             search = q,
-            genre = f.genre,
+            genre = primaryGenre,
             status = f.status?.let { statusesFor(tab)[it] },
             sort = sortApi,
             year = f.year,
             format = f.format?.let { formatsFor(tab)[it] }
         )
-        DiscoverPage(items.map { it.toDiscoverItem() }, items.isNotEmpty())
+        val filtered = if (selectedTags.size > 1) {
+            items.filter { a ->
+                val gLower = a.genres.map { it.lowercase() }.toSet()
+                selectedTags.all { tag -> tag.lowercase() in gLower }
+            }
+        } else items
+        DiscoverPage(filtered.map { it.toDiscoverItem() }, items.isNotEmpty())
     }
 
     DiscoverTab.MOVIES, DiscoverTab.SERIES -> {
         val type = if (tab == DiscoverTab.MOVIES) "movie" else "tv"
         val genreList = if (tab == DiscoverTab.MOVIES) MovieRepository.MOVIE_GENRES else MovieRepository.TV_GENRES
-        val genreId = f.genre?.let { name -> genreList.firstOrNull { it.name == name }?.id }
+        val selectedTags = f.activeGenres
+        val genreIdsSelected = selectedTags.mapNotNull { name -> genreList.firstOrNull { it.name == name }?.id }
+        val primaryGenreId = genreIdsSelected.firstOrNull()
         val sortApi = when (f.sort) {
             "Rating" -> "vote_average.desc"
             "Newest" -> if (type == "movie") "primary_release_date.desc" else "first_air_date.desc"
@@ -384,15 +400,13 @@ private suspend fun discoverFetch(
         val raw = if (q.isNotEmpty()) {
             MovieRepository.search(q, type, page)
         } else {
-            MovieRepository.discover(type, genreId, f.year?.toString(), sortApi, page)
+            MovieRepository.discover(type, primaryGenreId, f.year?.toString(), sortApi, page)
         }
-        // Search can't filter server-side, so apply genre/year here.
-        val shown = if (q.isNotEmpty()) {
-            raw.filter { m ->
-                (genreId == null || genreId in m.genreIds) &&
-                    (f.year == null || m.year == f.year.toString())
-            }
-        } else raw
+        // Search or multi-tag filter client-side.
+        val shown = raw.filter { m ->
+            (genreIdsSelected.isEmpty() || genreIdsSelected.all { gid -> gid in m.genreIds }) &&
+                (q.isEmpty() || f.year == null || m.year == f.year.toString())
+        }
         DiscoverPage(shown.map { it.toDiscoverItem() }, raw.isNotEmpty())
     }
 
@@ -403,9 +417,10 @@ private suspend fun discoverFetch(
             "Newest" -> "START_DATE_DESC"
             else -> "POPULARITY_DESC"
         }
+        val selectedTags = f.activeGenres
         val res = DiscoverRepository.browseManga(
             query = q.ifBlank { null },
-            genre = f.genre,
+            genre = selectedTags.firstOrNull(),
             sort = sortApi,
             country = f.format?.let { formatsFor(tab)[it] },
             status = f.status?.let { statusesFor(tab)[it] },
@@ -1341,12 +1356,15 @@ fun DiscoverScreen(
                             if (showFilterUi) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(genresFor(tab), key = { it }) { g ->
+                                        val active = filters.activeGenres
+                                        val isSelected = g in active
                                         DiscoverChip(
                                             label = g,
-                                            selected = filters.genre == g,
+                                            selected = isSelected,
                                             c = c,
                                             onClick = {
-                                                setFilters(filters.copy(genre = if (filters.genre == g) null else g))
+                                                val next = if (isSelected) active - g else active + g
+                                                setFilters(filters.copy(genres = next, genre = next.firstOrNull()))
                                             }
                                         )
                                     }
@@ -1812,7 +1830,9 @@ private fun DiscoverFilterSheet(
 
         val genres = genresFor(tab)
         if (genres.isNotEmpty()) {
-            DiscoverSelectField("Genre", draft.genre, genres, c, isSearchable = true) { draft = draft.copy(genre = it) }
+            DiscoverSelectField("Genre", draft.genre, genres, c, isSearchable = true) { g ->
+                draft = draft.copy(genre = g, genres = setOfNotNull(g))
+            }
         }
         val formats = formatsFor(tab)
         if (formats.isNotEmpty()) {

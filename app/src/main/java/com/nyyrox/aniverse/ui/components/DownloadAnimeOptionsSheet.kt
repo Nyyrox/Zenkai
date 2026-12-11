@@ -41,6 +41,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,6 +127,11 @@ fun DownloadAnimeOptionsSheet(
     episodesRange: IntRange? = null,
     initialProvider: Provider? = null,
     availableDirectServers: List<Provider>? = null,
+    initialStreamUrl: String? = null,
+    initialHeaders: Map<String, String> = emptyMap(),
+    initialStreams: List<com.nyyrox.aniverse.data.movie.MovieStream>? = null,
+    initialPinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    onSelectionHint: ((com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint) -> Unit)? = null,
     onDismiss: () -> Unit,
     onStartDownload: (provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit = { _, _, _, _, _ -> },
     onStartBatchDownload: ((episodes: List<Int>, provider: Provider, quality: String, audio: String, selectedSubtitleLanguages: Set<String>, exportTo: Uri?) -> Unit)? = null
@@ -200,36 +207,52 @@ fun DownloadAnimeOptionsSheet(
         mutableStateOf(savedQuality ?: "720p")
     }
 
-    val availableProviders = remember(selectedAudio, availableDirectServers, isAcdnMapped, animeTmdbTarget) {
+    val isExtensionDirectPlayback = remember(initialProvider) {
+        initialProvider != null && com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(initialProvider.id) != null
+    }
+    val installedExtensionProviders = remember(isExtensionDirectPlayback) {
+        if (isExtensionDirectPlayback) emptyList()
+        else com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType = "anime").map { ext ->
+            val shortTag = when (ext.kind) {
+                com.nyyrox.aniverse.data.config.ExtensionKind.ANIYOMI_EXT -> "AY"
+                com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN -> "CS3"
+                com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON -> "STR"
+                else -> "JS"
+            }
+            Provider(
+                id = ext.serverId,
+                name = ext.name,
+                pattern = ext.iconUrl,
+                serverBadge = shortTag,
+                isDirectStream = true,
+                isMultiAudio = true
+            )
+        }
+    }
+
+    val builtinProviders = remember(selectedAudio, availableDirectServers, isAcdnMapped, initialProvider, isExtensionDirectPlayback) {
+        if (isExtensionDirectPlayback && initialProvider != null) {
+            return@remember listOf(initialProvider)
+        }
         val isDubSelected = selectedAudio.equals("dub", ignoreCase = true)
-        val isMultiSelected = selectedAudio.equals("multi", ignoreCase = true)
         val audioKey = if (isDubSelected) "dub" else "sub"
 
         val list = mutableListOf<Provider>()
-        if (isMultiSelected) {
-            if (isAcdnMapped) {
-                list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
-            }
-        } else {
-            // ACDN is removed from SUB and DUB in downloads; only available under MULTI
-            list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
-            list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
-            list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
+        if (isAcdnMapped) {
+            list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
         }
-
-        val tgt = animeTmdbTarget
-        if (tgt != null) {
-            com.nyyrox.aniverse.data.movie.MovieRepository.getDownloadDirectServers(tgt.tmdbId, tgt.tmdbType)
-                .forEach { (idKey, label) ->
-                    if (idKey == "moviebox" || !tgt.imdbId.isNullOrBlank()) {
-                        if (list.none { it.id.equals(idKey, ignoreCase = true) }) {
-                            list.add(Provider(idKey, label, "https://zenkaii.pages.dev", "Direct", isDirectStream = true, isMultiAudio = true))
-                        }
-                    }
-                }
-        }
-
+        list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
+        list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
+        list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
         list
+    }
+
+    val availableProviders = remember(builtinProviders, installedExtensionProviders, isExtensionDirectPlayback, initialProvider) {
+        if (isExtensionDirectPlayback && initialProvider != null) {
+            listOf(initialProvider)
+        } else {
+            (builtinProviders + installedExtensionProviders).distinctBy { it.id.lowercase() }
+        }
     }
 
     var selectedProvider by remember(selectedAudio, initialProvider, availableProviders) {
@@ -282,6 +305,84 @@ fun DownloadAnimeOptionsSheet(
         val fetchMbDub = selectedMovieBoxDub
         withContext(Dispatchers.IO) {
             try {
+                val canReusePlayingUrl = rescanNonce == 0 &&
+                    !initialStreamUrl.isNullOrBlank() &&
+                    initialStreamUrl.startsWith("http", ignoreCase = true) &&
+                    initialProvider != null &&
+                    fetchProvId.equals(initialProvider.id, ignoreCase = true)
+                val samePinnedCandidate = initialPinnedCandidate?.takeIf {
+                    it.sourceServerId.equals(fetchProvId, ignoreCase = true)
+                }
+
+                if (canReusePlayingUrl && (!initialStreams.isNullOrEmpty() || !com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(fetchProvId))) {
+                    val activeUrl = initialStreamUrl!!
+                    val inspected = DownloadAudioInspector.inspectDownloadStream(
+                        streamUrl = activeUrl,
+                        headers = initialHeaders,
+                        formatHint = initialStreams?.firstOrNull { it.streamUrl == activeUrl || it.downloadUrl == activeUrl }?.format
+                            ?: if (activeUrl.contains(".m3u8", true)) "hls" else if (activeUrl.contains(".mkv", true)) "mkv" else "mp4"
+                    )
+                    val scanned = if (!initialStreams.isNullOrEmpty()) {
+                        val firstHls = initialStreams.firstOrNull { it.format == "hls" || it.streamUrl.contains(".m3u8", true) }
+                        if (initialStreams.size == 1 && firstHls != null) {
+                            (inspected.qualities.takeIf { it.isNotEmpty() }
+                                ?: DirectStreamResolver.scanAvailableQualities(firstHls.streamUrl, firstHls.headers)
+                                    .map { QualityOption(it.id, it.label, it.resolution, it.approxSize) })
+                                .map { it.copy(formatTag = "HLS", directUrl = firstHls.streamUrl, directHeaders = firstHls.headers.ifEmpty { initialHeaders }) }
+                        } else {
+                            buildMovieQualityOptions(initialStreams, inspected).map { opt ->
+                                val matchedStream = opt.streamUrl?.let { optUrl ->
+                                    initialStreams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
+                                }
+                                QualityOption(
+                                    id = opt.id,
+                                    label = opt.label,
+                                    resolution = opt.resolution,
+                                    approxSize = opt.approxSize,
+                                    formatTag = opt.formatTag,
+                                    specTag = opt.specTag,
+                                    directUrl = opt.streamUrl?.takeIf { it.startsWith("http") },
+                                    directHeaders = matchedStream?.headers.orEmpty().ifEmpty { initialHeaders }
+                                )
+                            }
+                        }
+                    } else {
+                        inspected.qualities.takeIf { it.isNotEmpty() }
+                            ?: DirectStreamResolver.scanAvailableQualities(activeUrl, initialHeaders)
+                                .map { QualityOption(it.id, it.label, it.resolution, it.approxSize, directUrl = activeUrl, directHeaders = initialHeaders) }
+                    }
+                    withContext(Dispatchers.Main) {
+                        streamInspection = inspected
+                        activeResolvedUrl = activeUrl
+                        activeResolvedHeaders = initialHeaders
+                        if (inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
+                            selectedHlsAudioToken = if (fetchAudio.equals("MULTI", ignoreCase = true) ||
+                                (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(fetchProvId) &&
+                                    DownloadAudioInspector.shouldDefaultToAllHlsAudio(inspected.hlsAudioTracks, fetchMbDub))
+                            ) {
+                                DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
+                            } else {
+                                DownloadAudioInspector.selectDefaultSingleHlsTrack(inspected.hlsAudioTracks, fetchAudio)?.id
+                            }
+                        }
+                        if (scanned.isNotEmpty()) {
+                            scannedQualities = scanned.map {
+                                if (it.directUrl.isNullOrBlank()) it.copy(directUrl = activeUrl, directHeaders = initialHeaders) else it
+                            }
+                            val matchedOpt = scanned.firstOrNull { it.directUrl == activeUrl }
+                            if (matchedOpt != null) {
+                                selectedQuality = matchedOpt.id
+                            } else if (scanned.none { it.id.equals(selectedQuality, ignoreCase = true) }) {
+                                selectedQuality = scanned.firstOrNull { it.id.contains("720") }?.id
+                                    ?: scanned.firstOrNull { it.id.contains("1080") }?.id
+                                    ?: scanned.first().id
+                            }
+                        }
+                        isScanningQualities = false
+                    }
+                    return@withContext
+                }
+
                 if (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(fetchProvId)) {
                     val tgt = animeTmdbTarget ?: com.nyyrox.aniverse.data.movie.MovieRepository.resolveAnimeTmdbTarget(
                         anilistId = anime.id,
@@ -291,47 +392,62 @@ fun DownloadAnimeOptionsSheet(
                         format = anime.format
                     )
                     val isMovieBoxSrv = fetchProvId.equals("moviebox", ignoreCase = true)
-                        val res = if (tgt != null) {
-                            com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
-                                id = tgt.tmdbId,
-                                type = tgt.tmdbType,
-                                season = tgt.season,
-                                episode = tgt.episode,
-                                title = anime.title,
-                                year = anime.seasonYear?.toString(),
-                                dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(fetchMbDub) else null,
-                                serverId = fetchProvId,
-                                imdbId = tgt.imdbId,
-                                onPartialResult = { partial ->
-                                    if (partial.streams.isNotEmpty()) {
-                                        val partialOpts = buildMovieQualityOptions(partial.streams, null).map { opt ->
-                                            val matchedStream = opt.streamUrl?.let { optUrl ->
-                                                partial.streams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
-                                            }
-                                            QualityOption(
-                                                id = opt.id,
-                                                label = opt.label,
-                                                resolution = opt.resolution,
-                                                approxSize = opt.approxSize,
-                                                formatTag = opt.formatTag,
-                                                specTag = opt.specTag,
-                                                directUrl = opt.streamUrl?.takeIf { it.startsWith("http") },
-                                                directHeaders = matchedStream?.headers.orEmpty().ifEmpty { partial.headers }
-                                            )
+                    val res = if (samePinnedCandidate != null) {
+                        com.nyyrox.aniverse.data.movie.MovieRepository.resolveManualCandidate(
+                            candidate = samePinnedCandidate,
+                            fallbackTmdbId = tgt?.tmdbId ?: 0,
+                            fallbackType = tgt?.tmdbType ?: if (anime.isMovie) "movie" else "tv",
+                            season = tgt?.season ?: 1,
+                            episode = tgt?.episode ?: episode,
+                            dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(fetchMbDub) else null,
+                            fallbackImdbId = tgt?.imdbId,
+                            serverId = fetchProvId
+                        )
+                    } else if (tgt != null) {
+                        com.nyyrox.aniverse.data.movie.MovieRepository.fetchMovieStream(
+                            id = tgt.tmdbId,
+                            type = tgt.tmdbType,
+                            season = tgt.season,
+                            episode = tgt.episode,
+                            title = anime.title,
+                            year = anime.seasonYear?.toString(),
+                            dubId = if (isMovieBoxSrv) DownloadAudioInspector.stripHlsAudioTokenForMovieBox(fetchMbDub) else null,
+                            serverId = fetchProvId,
+                            imdbId = tgt.imdbId,
+                            anilistId = anime.id,
+                            malId = anime.idMal,
+                            audio = if (fetchAudio.equals("DUB", ignoreCase = true)) "dub" else "sub",
+                            animeEpisode = episode,
+                            onPartialResult = { partial ->
+                                if (partial.streams.isNotEmpty()) {
+                                    val partialOpts = buildMovieQualityOptions(partial.streams, null).map { opt ->
+                                        val matchedStream = opt.streamUrl?.let { optUrl ->
+                                            partial.streams.firstOrNull { (it.downloadUrl?.takeIf { u -> u.isNotBlank() } ?: it.streamUrl) == optUrl }
                                         }
-                                        if (partialOpts.isNotEmpty()) {
-                                            uiScope.launch(Dispatchers.Main) {
-                                                if (selectedProvider.id == fetchProvId && selectedAudio == fetchAudio) {
-                                                    scannedQualities = partialOpts
-                                                    activeResolvedUrl = partialOpts.firstOrNull()?.directUrl
-                                                    activeResolvedHeaders = partialOpts.firstOrNull()?.directHeaders.orEmpty()
-                                                }
+                                        QualityOption(
+                                            id = opt.id,
+                                            label = opt.label,
+                                            resolution = opt.resolution,
+                                            approxSize = opt.approxSize,
+                                            formatTag = opt.formatTag,
+                                            specTag = opt.specTag,
+                                            directUrl = opt.streamUrl?.takeIf { it.startsWith("http") },
+                                            directHeaders = matchedStream?.headers.orEmpty().ifEmpty { partial.headers }
+                                        )
+                                    }
+                                    if (partialOpts.isNotEmpty()) {
+                                        uiScope.launch(Dispatchers.Main) {
+                                            if (selectedProvider.id == fetchProvId && selectedAudio == fetchAudio) {
+                                                scannedQualities = partialOpts
+                                                activeResolvedUrl = partialOpts.firstOrNull()?.directUrl
+                                                activeResolvedHeaders = partialOpts.firstOrNull()?.directHeaders.orEmpty()
                                             }
                                         }
                                     }
                                 }
-                            )
-                        } else null
+                            }
+                        )
+                    } else null
 
                     val targetStream = res?.streams?.firstOrNull()
                     val inspected = if (targetStream != null && targetStream.streamUrl.startsWith("http")) {
@@ -384,7 +500,10 @@ fun DownloadAnimeOptionsSheet(
                         }
                         streamInspection = inspected
                         if (inspected != null && inspected.hlsAudioTracks.isNotEmpty() && selectedHlsAudioToken == null) {
-                            selectedHlsAudioToken = if (selectedAudio.equals("MULTI", ignoreCase = true)) {
+                            selectedHlsAudioToken = if (selectedAudio.equals("MULTI", ignoreCase = true) ||
+                                (com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(fetchProvId) &&
+                                    DownloadAudioInspector.shouldDefaultToAllHlsAudio(inspected.hlsAudioTracks, fetchMbDub))
+                            ) {
                                 DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN
                             } else {
                                 DownloadAudioInspector.selectDefaultSingleHlsTrack(inspected.hlsAudioTracks, selectedAudio)?.id
@@ -696,13 +815,11 @@ fun DownloadAnimeOptionsSheet(
                         }
                     }
                 } else {
-                    val audioOptions = if (isAcdnMapped) {
-                        if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed", "MULTI" to "Multi")
-                        else listOf("SUB" to "Subbed", "MULTI" to "Multi")
-                    } else {
-                        if (hasDubAvailable) listOf("SUB" to "Subbed", "DUB" to "Dubbed")
-                        else listOf("SUB" to "Subbed")
-                    }
+                    val audioOptions = listOf(
+                        "SUB" to "Subbed",
+                        "DUB" to "Dubbed",
+                        "MULTI" to "Multi"
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         audioOptions.forEach { (key, sub) ->
                             val sel = selectedAudio == key
@@ -725,7 +842,11 @@ fun DownloadAnimeOptionsSheet(
                 val animeHlsTracks = streamInspection?.hlsAudioTracks.orEmpty()
                 if (animeHlsTracks.isNotEmpty()) {
                     Text(
-                        text = "HLS Audio (${animeHlsTracks.size} tracks) · single track selected by default",
+                        text = if (selectedHlsAudioToken == DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN && animeHlsTracks.size > 1) {
+                            "HLS Audio (${animeHlsTracks.size} tracks) · all tracks selected"
+                        } else {
+                            "HLS Audio (${animeHlsTracks.size} tracks)"
+                        },
                         color = Soft,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -959,23 +1080,13 @@ fun DownloadAnimeOptionsSheet(
                 }
             }
 
-            // Server selection
+            // Server selection (extension direct playback = single locked server; otherwise 2-page swipeable Pre-Installed | Extensions)
             Column(Modifier.floatIn(3, dragPx), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("DOWNLOAD SERVER · CHOOSE SOURCE")
-                availableProviders.forEach { prov ->
-                    val sel = selectedProvider.id == prov.id
-                    val isAcdn = prov.name.contains("ACDN", ignoreCase = true)
-                    val isDub = prov.isDub || selectedAudio.equals("DUB", ignoreCase = true)
-                    val badgeText = when {
-                        isAcdn -> "MULTI-AUDIO (SUB + DUB)"
-                        prov.name.contains("Flix", ignoreCase = true) -> if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
-                        prov.name.contains("Vidstream", ignoreCase = true) -> if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
-                        prov.name.contains("Megaplay", ignoreCase = true) -> if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
-                        else -> "DIRECT HD"
-                    }
+                if (isExtensionDirectPlayback && initialProvider != null) {
                     GlassOption(
-                        selected = sel,
-                        onClick = { selectedProvider = prov },
+                        selected = true,
+                        onClick = { selectedProvider = initialProvider },
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.CenterStart,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
@@ -985,11 +1096,11 @@ fun DownloadAnimeOptionsSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = prov.name,
+                                text = initialProvider.name,
                                 modifier = Modifier.weight(1f, fill = false),
-                                color = if (sel) Color.White else Soft,
+                                color = Color.White,
                                 fontSize = 14.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1000,15 +1111,122 @@ fun DownloadAnimeOptionsSheet(
                                     .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
-                                Text(badgeText, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text(initialProvider.serverBadge.ifBlank { "EXTENSION" }, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                             Spacer(Modifier.weight(1f))
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                tint = if (sel) Color.White else Color.Transparent,
+                                tint = Color.White,
                                 modifier = Modifier.size(17.dp)
                             )
+                        }
+                    }
+                } else {
+                    val dlServerScope = androidx.compose.runtime.rememberCoroutineScope()
+                    val dlServerPagerState = rememberPagerState(
+                        initialPage = if (installedExtensionProviders.any { it.id == selectedProvider.id }) 1 else 0,
+                        pageCount = { 2 }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            0 to "Pre-Installed",
+                            1 to "Extensions (${installedExtensionProviders.size})"
+                        ).forEach { (pageIdx, label) ->
+                            val tabSel = dlServerPagerState.currentPage == pageIdx
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (tabSel) Color.White else Color(0x16FFFFFF))
+                                    .border(1.dp, if (tabSel) Color.White else Color(0x28FFFFFF), CircleShape)
+                                    .clickable { dlServerScope.launch { dlServerPagerState.animateScrollToPage(pageIdx) } }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (tabSel) Color.Black else Soft,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    HorizontalPager(
+                        state = dlServerPagerState,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { page ->
+                        val pageList = if (page == 0) builtinProviders else installedExtensionProviders
+                        if (page == 1 && pageList.isEmpty()) {
+                            Text(
+                                text = "No extensions installed. Install Aniyomi, CloudStream, or Stremio extensions in Plugins.",
+                                color = Muted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pageList.forEach { prov ->
+                                    val sel = selectedProvider.id == prov.id
+                                    val isAcdn = prov.name.contains("ACDN", ignoreCase = true)
+                                    val isDub = prov.isDub || selectedAudio.equals("DUB", ignoreCase = true)
+                                    val isMulti = selectedAudio.equals("MULTI", ignoreCase = true)
+                                    val badgeText = when {
+                                        page == 1 -> prov.serverBadge.ifBlank { "EXTENSION" }
+                                        isAcdn -> "MULTI-AUDIO (SUB + DUB)"
+                                        prov.name.contains("Flix", ignoreCase = true) -> if (isMulti) "SUB / DUB" else if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
+                                        prov.name.contains("Vidstream", ignoreCase = true) -> if (isMulti) "SUB / DUB" else if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
+                                        prov.name.contains("Megaplay", ignoreCase = true) -> if (isMulti) "SUB / DUB" else if (isDub) "ENGLISH DUB" else "JAPANESE SUB"
+                                        else -> "DIRECT HD"
+                                    }
+                                    GlassOption(
+                                        selected = sel,
+                                        onClick = { selectedProvider = prov },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.CenterStart,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (page == 1 && prov.pattern.startsWith("http", ignoreCase = true)) {
+                                                coil3.compose.AsyncImage(
+                                                    model = prov.pattern,
+                                                    contentDescription = prov.name,
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                )
+                                            }
+                                            Text(
+                                                text = prov.name,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                                color = if (sel) Color.White else Soft,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0x18FFFFFF))
+                                                    .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(badgeText, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = if (sel) Color.White else Color.Transparent,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1164,6 +1382,24 @@ fun DownloadAnimeOptionsSheet(
                             }
                             val dispatch: (Uri?) -> Unit = { chosenTree ->
                                 storage.saveDownloadSettings(effectiveAudio, selectedQuality, selectedProvider.id)
+                                val isMulti = effectiveAudio.contains("MULTI", ignoreCase = true) ||
+                                    effectiveAudio.contains("ALL_AUDIO", ignoreCase = true) ||
+                                    streamInspection?.multiAudioDetected == true
+                                val pinnedCand = initialPinnedCandidate?.takeIf {
+                                    it.sourceServerId.equals(selectedProvider.id, ignoreCase = true)
+                                }
+                                onSelectionHint?.invoke(
+                                    com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint(
+                                        season = 1,
+                                        episode = episode,
+                                        streamUrl = directUrlForExternal,
+                                        headers = directHeadersForExternal,
+                                        format = pickedQualityOpt?.formatTag?.lowercase()?.takeIf { it.isNotBlank() } ?: streamInspection?.format,
+                                        expectsMultiAudio = isMulti,
+                                        preferredHostTag = pickedQualityOpt?.label,
+                                        pinnedCandidate = pinnedCand
+                                    )
+                                )
                                 if (episodesRange != null && onStartBatchDownload != null) {
                                     onStartBatchDownload(episodesRange.toList(), selectedProvider, selectedQuality, effectiveAudio, selectedCaptionLangs, chosenTree)
                                 } else {

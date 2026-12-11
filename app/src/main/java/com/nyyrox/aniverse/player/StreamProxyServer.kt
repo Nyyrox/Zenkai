@@ -2000,6 +2000,7 @@ object StreamProxyServer {
         output: OutputStream
     ) {
         var resp: Response? = null
+        var headersSent = false
         try {
             resp = executeWithRetries(targetUrl, headers, null, "GET")
             val code = resp.code
@@ -2067,12 +2068,16 @@ object StreamProxyServer {
             headerSb.append("Content-Length: ${contentBytes.size}\r\n")
             headerSb.append("Connection: close\r\n\r\n")
 
+            headersSent = true
             output.write(headerSb.toString().toByteArray(Charsets.UTF_8))
             output.write(contentBytes)
             output.flush()
         } catch (e: Exception) {
             Log.w(TAG, "M3U8 proxy error: ${e.message}")
             try { resp?.close() } catch (_: Exception) {}
+            if (!headersSent) {
+                sendHttpError(output, 502, e.message ?: "Upstream playlist error")
+            }
         }
     }
 
@@ -2088,6 +2093,7 @@ object StreamProxyServer {
         output: OutputStream
     ) {
         var resp: Response? = null
+        var headersSent = false
         try {
             resp = executeWithRetries(targetUrl, headers, rangeHeader, method)
             val code = resp.code
@@ -2126,6 +2132,7 @@ object StreamProxyServer {
                     sb.append("Content-Type: text/vtt; charset=utf-8\r\n")
                     sb.append("Content-Length: ${vttBytes.size}\r\n")
                     sb.append("Connection: close\r\n\r\n")
+                    headersSent = true
                     output.write(sb.toString().toByteArray(Charsets.UTF_8))
                     output.write(vttBytes)
                     output.flush()
@@ -2223,6 +2230,7 @@ object StreamProxyServer {
             resp.header("Last-Modified")?.let { headerSb.append("Last-Modified: $it\r\n") }
             headerSb.append("Connection: close\r\n\r\n")
 
+            headersSent = true
             output.write(headerSb.toString().toByteArray(Charsets.UTF_8))
             output.flush()
 
@@ -2248,6 +2256,9 @@ object StreamProxyServer {
         } catch (e: Exception) {
             Log.w(TAG, "Media proxy stream error: ${e.message}")
             try { resp?.close() } catch (_: Exception) {}
+            if (!headersSent) {
+                sendHttpError(output, 502, e.message ?: "Upstream stream error")
+            }
         }
     }
 

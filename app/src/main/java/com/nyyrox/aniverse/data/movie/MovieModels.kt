@@ -1,5 +1,17 @@
 package com.nyyrox.aniverse.data.movie
 
+internal fun resolveMovieArtUrl(raw: String?, tmdbSize: String): String? {
+    val clean = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        clean.startsWith("http", ignoreCase = true) ||
+            clean.startsWith("file:", ignoreCase = true) ||
+            clean.startsWith("content:", ignoreCase = true) ||
+            clean.startsWith("/data/") ||
+            clean.startsWith("/storage/") -> clean
+        else -> "https://image.tmdb.org/t/p/$tmdbSize$clean"
+    }
+}
+
 data class MovieItem(
     val id: Int,
     val type: String, // "movie" or "tv"
@@ -9,13 +21,25 @@ data class MovieItem(
     val year: String?,
     val rating: Double?,
     val overview: String,
-    val genreIds: List<Int> = emptyList()
+    val genreIds: List<Int> = emptyList(),
+    val releaseDate: String? = null
 ) {
     val posterUrl: String?
-        get() = poster?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(poster, "w500")
 
     val backdropUrl: String?
-        get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+        get() = resolveMovieArtUrl(backdrop, "w1280")
+
+    fun isUnreleased(): Boolean {
+        val today = runCatching { java.time.LocalDate.now().toString() }.getOrNull() ?: return false
+        val rd = releaseDate?.trim().orEmpty()
+        if (rd.length >= 10 && Regex("""^\d{4}-\d{2}-\d{2}$""").matches(rd.take(10))) {
+            return rd.take(10) > today
+        }
+        val yr = year?.trim()?.take(4)?.toIntOrNull() ?: return false
+        val curYear = runCatching { java.time.LocalDate.now().year }.getOrNull() ?: return false
+        return yr > curYear
+    }
 }
 
 fun MovieItem.toAnime(): com.nyyrox.aniverse.data.Anime {
@@ -92,8 +116,21 @@ data class MovieCast(
 data class MovieSeason(
     val seasonNumber: Int,
     val name: String,
-    val episodeCount: Int
-)
+    val episodeCount: Int,
+    val airDate: String? = null
+) {
+    fun isReleased(): Boolean {
+        if (episodeCount <= 0) return false
+        val raw = airDate?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            ?: return true
+        val dateOnly = raw.take(10)
+        if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(dateOnly)) return true
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getDefault()
+        }.format(java.util.Date())
+        return dateOnly <= today
+    }
+}
 
 data class MovieEpisode(
     val episodeNumber: Int,
@@ -104,7 +141,7 @@ data class MovieEpisode(
     val airDate: String?
 ) {
     val stillUrl: String?
-        get() = still?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(still, "w500")
 }
 
 data class MovieDetails(
@@ -132,13 +169,13 @@ data class MovieDetails(
     val imdbId: String? = null
 ) {
     val posterUrl: String?
-        get() = poster?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(poster, "w500")
 
     val backdropUrl: String?
-        get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+        get() = resolveMovieArtUrl(backdrop, "w1280")
 
     val logoUrl: String?
-        get() = logo?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveMovieArtUrl(logo, "w500")
 }
 
 data class MovieDub(
@@ -161,6 +198,7 @@ data class MovieStream(
     val headers: Map<String, String> = emptyMap(),
     val isSeekable: Boolean = true,
     val useProxy: Boolean = false,
+    val isDownloadOnly: Boolean = false,
     val drmScheme: String? = null,
     val drmKeyId: String? = null,
     val drmKey: String? = null,
@@ -187,6 +225,7 @@ data class MovieStreamResult(
     val duration: Double? = null,
     val dubs: List<MovieDub> = emptyList(),
     val streams: List<MovieStream> = emptyList(),
+    val downloadableFiles: List<MovieStream> = emptyList(),
     val subtitles: List<MovieSubtitle> = emptyList(),
     val headers: Map<String, String> = emptyMap(),
     val externalTorrentUris: List<String> = emptyList(),
@@ -224,13 +263,25 @@ data class MovieHistoryItem(
     val episode: Int = 1,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val status: String = "plan_to_watch"
 ) {
     val posterUrl: String?
         get() = poster?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w500$it" }
 
     val backdropUrl: String?
         get() = backdrop?.let { if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it" }
+}
+
+private fun isDownloadMirrorLabel(quality: String?): Boolean {
+    val l = quality.orEmpty().lowercase()
+    return l.contains("[download]") || l.contains("download server") || l.contains("direct download")
+}
+
+private fun mirrorSeekPriority(stream: MovieStream): Int {
+    if (!stream.isSeekable) return 2
+    if (isDownloadMirrorLabel(stream.quality)) return 1
+    return 0
 }
 
 /**
@@ -240,13 +291,14 @@ data class MovieHistoryItem(
  * selectable manually and allowing playback buffer step-down.
  */
 fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
-    if (streams.isEmpty()) return null
-    val non4k = streams.filter { (it.resolutionNum ?: 1080) <= 1080 }
-    val pool = non4k.ifEmpty { streams }
+    val streamable = streams.filterNot { it.isDownloadOnly }
+    if (streamable.isEmpty()) return null
+    val non4k = streamable.filter { (it.resolutionNum ?: 1080) <= 1080 }
+    val pool = non4k.ifEmpty { streamable }
     return pool.minWithOrNull(
         compareBy<MovieStream>(
-            // 1. Prefer seekable mirrors (Range-supporting CDNs) over unseekable (e.g. googleusercontent)
-            { if (it.isSeekable) 0 else 1 },
+            // 1. Prefer seekable streaming mirrors over [Download] and unseekable mirrors
+            { mirrorSeekPriority(it) },
             // 2. Prefer reasonable bitrates/sizes (<= 2.4 GB or unknown size/HLS) before multi-GB raw rips
             { if (it.format.equals("hls", ignoreCase = true) || it.size == null || it.size <= 2_400_000_000L) 0 else 1 },
             // 3. Prefer highest resolution within pool (e.g. 1080 -> 720 -> 480 -> 360)
@@ -256,7 +308,7 @@ fun pickOptimalAutoStream(streams: List<MovieStream>): MovieStream? {
             // 5. Prefer lighter/faster encode when multiple variants share the same resolution
             { it.size ?: Long.MAX_VALUE }
         )
-    ) ?: streams.firstOrNull()
+    ) ?: streamable.firstOrNull()
 }
 
 fun scoreHdrSpec(quality: String?): Int {
@@ -286,21 +338,22 @@ fun scoreAudioSpec(quality: String?): Int {
  * E-AC-3 5.1/Atmos/TrueHD, 10-bit HEVC/AV1), breaking ties in favor of seekable CDNs and richer bitrates.
  */
 fun pickBestQualityStream(streams: List<MovieStream>): MovieStream? {
-    if (streams.isEmpty()) return null
-    return streams.minWithOrNull(
+    val streamable = streams.filterNot { it.isDownloadOnly }
+    if (streamable.isEmpty()) return null
+    return streamable.minWithOrNull(
         compareBy<MovieStream>(
             // 1. Highest resolution first (2160 > 1440 > 1080 > 720)
             { -(it.resolutionNum ?: 1080) },
-            // 2. HDR10 / HDR10+ / Dolby Vision first
+            // 2. Prefer seekable streaming mirrors over [Download] / unseekable mirrors at the same resolution
+            { mirrorSeekPriority(it) },
+            // 3. HDR10 / HDR10+ / Dolby Vision first
             { -scoreHdrSpec(it.quality) },
-            // 3. Best multi-channel audio (TrueHD/Atmos > DD+ 5.1/EAC3 > 5.1/DTS/AC3)
+            // 4. Best multi-channel audio (TrueHD/Atmos > DD+ 5.1/EAC3 > 5.1/DTS/AC3)
             { -scoreAudioSpec(it.quality) },
-            // 4. 10-bit HEVC / AV1 before 8-bit x264 at equal resolution/HDR/audio
+            // 5. 10-bit HEVC / AV1 before 8-bit x264 at equal resolution/HDR/audio
             { val q = it.quality; if (q.contains("HEVC", true) || q.contains("10bit", true) || q.contains("x265", true) || q.contains("AV1", true)) 0 else 1 },
-            // 5. Prefer seekable CDN mirrors when quality tier matches
-            { if (it.isSeekable) 0 else 1 },
             // 6. Larger encode / REMUX bitrate first (with unknown/HLS treated cleanly after explicit high-bitrate files)
             { -(it.size ?: 0L) }
         )
-    ) ?: streams.firstOrNull()
+    ) ?: streamable.firstOrNull()
 }

@@ -178,6 +178,8 @@ enum class MediaTab(val label: String) {
 
     ANIME("Anime"),
 
+    MOVIES("Movies"),
+
     MANGA("Manga"),
 
     NOVELS("Novels")
@@ -213,6 +215,8 @@ fun WatchlistScreen(
 
     onReadNovel: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
 
+    onMovieClick: (movieId: Int, type: String) -> Unit = { _, _ -> },
+
     onBack: (() -> Unit)? = null
 
 ) {
@@ -242,6 +246,8 @@ fun WatchlistScreen(
     // Status change dialog state
 
     var statusDialogAnimeItem by remember { mutableStateOf<WatchlistItem?>(null) }
+    var selectedMovieStatusFilter by remember { mutableStateOf<WatchlistStatus?>(null) }
+    var statusDialogMovieItem by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem?>(null) }
     var pendingDeleteTarget by remember { mutableStateOf<PendingDeleteTarget?>(null) }
 
     val aniListAccount = vm.aniListAccount
@@ -680,6 +686,8 @@ fun WatchlistScreen(
 
                             MediaTab.ANIME -> vm.watchlist.size
 
+                            MediaTab.MOVIES -> vm.movieBookmarks.size
+
                             MediaTab.MANGA -> vm.mangaBookmarks.size
 
                             MediaTab.NOVELS -> vm.novelHistoryList.size
@@ -991,6 +999,170 @@ fun WatchlistScreen(
 
                 }
 
+                MediaTab.MOVIES -> {
+                    item {
+                        val movieStatusList = listOf(
+                            Pair<WatchlistStatus?, String>(null, "All (${vm.movieBookmarks.size})"),
+                            Pair<WatchlistStatus?, String>(WatchlistStatus.WATCHING, "Watching (${vm.movieBookmarks.count { WatchlistStatus.fromString(it.status) == WatchlistStatus.WATCHING }})"),
+                            Pair<WatchlistStatus?, String>(WatchlistStatus.PLAN_TO_WATCH, "Plan to watch (${vm.movieBookmarks.count { WatchlistStatus.fromString(it.status) == WatchlistStatus.PLAN_TO_WATCH }})"),
+                            Pair<WatchlistStatus?, String>(WatchlistStatus.COMPLETED, "Completed (${vm.movieBookmarks.count { WatchlistStatus.fromString(it.status) == WatchlistStatus.COMPLETED }})"),
+                            Pair<WatchlistStatus?, String>(WatchlistStatus.REWATCHING, "Rewatching (${vm.movieBookmarks.count { WatchlistStatus.fromString(it.status) == WatchlistStatus.REWATCHING }})"),
+                            Pair<WatchlistStatus?, String>(WatchlistStatus.DROPPED, "Dropped (${vm.movieBookmarks.count { WatchlistStatus.fromString(it.status) == WatchlistStatus.DROPPED }})")
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(end = 16.dp)
+                        ) {
+                            items(movieStatusList) { itemPair ->
+                                val status = itemPair.first
+                                val label = itemPair.second
+                                val isSelected = selectedMovieStatusFilter == status
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(100))
+                                        .background(if (isSelected) colors.textPrimary else colors.surfaceElevated)
+                                        .clickable { selectedMovieStatusFilter = status }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) colors.surface else colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val filteredMovies = vm.movieBookmarks.filter {
+                        selectedMovieStatusFilter == null || WatchlistStatus.fromString(it.status) == selectedMovieStatusFilter
+                    }
+                    if (filteredMovies.isEmpty()) {
+                        item {
+                            EmptyLibraryState(
+                                title = if (vm.movieBookmarks.isEmpty()) "No saved movies or series" else "No titles in this status",
+                                subtitle = if (vm.movieBookmarks.isEmpty()) "Tap the bookmark icon on any movie or series to save it here." else "Tap a status pill on any card to move it here."
+                            )
+                        }
+                    } else {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                filteredMovies.chunked(gridColumns).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        for (m in rowItems) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                val posterUrl = m.poster?.takeIf { it.isNotBlank() }?.let { raw ->
+                                                    if (raw.startsWith("http") || raw.startsWith("/data/") || raw.startsWith("file:")) raw
+                                                    else "https://image.tmdb.org/t/p/w342$raw"
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(colors.surface)
+                                                        .border(1.dp, colors.glass.border, RoundedCornerShape(12.dp))
+                                                        .clickable { onMovieClick(m.id, m.type) }
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(0.72f)
+                                                            .background(colors.surfaceElevated)
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = posterUrl,
+                                                            contentDescription = m.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopStart)
+                                                                .padding(6.dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .background(Color.Black.copy(alpha = 0.72f))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (m.type.equals("tv", ignoreCase = true)) "SERIES" else "MOVIE",
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color.White
+                                                            )
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(6.dp)
+                                                                .size(26.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.Black.copy(alpha = 0.68f))
+                                                                .clickable {
+                                                                    pendingDeleteTarget = PendingDeleteTarget(
+                                                                        title = m.title,
+                                                                        dialogTitle = "Remove Saved Title?",
+                                                                        dialogMessage = "Remove \"${m.title}\" from saved movies & series?",
+                                                                        onConfirm = {
+                                                                            vm.removeMovieBookmark(m.id, m.type)
+                                                                            Toast.makeText(context, "Removed from saved", Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                    )
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.DeleteOutline,
+                                                                contentDescription = "Remove",
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = m.title,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = colors.textPrimary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)
+                                                    )
+                                                    val st = WatchlistStatus.fromString(m.status)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(colors.surfaceElevated)
+                                                            .clickable { statusDialogMovieItem = m }
+                                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = st.label,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = colors.textSecondary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        repeat(gridColumns - rowItems.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 MediaTab.NOVELS -> {
 
                     if (vm.novelHistoryList.isEmpty()) {
@@ -1218,6 +1390,79 @@ fun WatchlistScreen(
 
         }
 
+    }
+
+    if (statusDialogMovieItem != null) {
+        val mItem = statusDialogMovieItem!!
+        val curStatus = WatchlistStatus.fromString(mItem.status)
+        ModalBottomSheet(
+            onDismissRequest = { statusDialogMovieItem = null },
+            containerColor = colors.surface,
+            contentColor = colors.textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Update Status",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = mItem.title,
+                    fontSize = 13.sp,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                val statuses = listOf(
+                    WatchlistStatus.WATCHING to "Watching",
+                    WatchlistStatus.PLAN_TO_WATCH to "Plan to watch",
+                    WatchlistStatus.COMPLETED to "Completed",
+                    WatchlistStatus.REWATCHING to "Rewatching",
+                    WatchlistStatus.DROPPED to "Dropped"
+                )
+                statuses.forEach { (st, label) ->
+                    val isSelected = curStatus == st
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
+                            .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(12.dp))
+                            .clickable {
+                                vm.updateMovieBookmarkStatus(mItem.id, mItem.type, st)
+                                statusDialogMovieItem = null
+                                Toast.makeText(context, "Status: $label", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = colors.textPrimary
+                        )
+                        if (isSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 
     pendingDeleteTarget?.let { target ->

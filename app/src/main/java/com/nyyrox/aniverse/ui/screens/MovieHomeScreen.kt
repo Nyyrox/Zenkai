@@ -74,7 +74,8 @@ fun MovieHomeScreen(
     /** Optional rows injected right after Continue Watching (used by the "All" tab for anime). */
     extraAfterContinue: (LazyListScope.() -> Unit)? = null,
     /** Optional rows injected after the Popular rows (used by the "All" tab for anime shelves). */
-    extraAfterPopular: (LazyListScope.() -> Unit)? = null
+    extraAfterPopular: (LazyListScope.() -> Unit)? = null,
+    onPlayAnime: ((animeId: Int, episode: Int) -> Unit)? = null
 ) {
     val p = rememberHomePalette()
     val scope = rememberCoroutineScope()
@@ -82,6 +83,7 @@ fun MovieHomeScreen(
 
     var selectedGenre by remember { mutableStateOf<MovieGenre?>(null) }
     var pendingRemoveMovie by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem?>(null) }
+    var pendingRemoveAnime by remember { mutableStateOf<com.nyyrox.aniverse.data.WatchHistoryItem?>(null) }
 
     // Shelves raw items & mapped to Anime
     var heroItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
@@ -89,6 +91,7 @@ fun MovieHomeScreen(
     var popularTv by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var nowPlayingItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var topRatedItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
+    var comingSoonItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
     var genreDiscoverItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
 
     val idTypeMap = remember { mutableMapOf<Int, String>() }
@@ -118,25 +121,38 @@ fun MovieHomeScreen(
                     val popularTvDef = async { runCatching { MovieRepository.getPopular("tv", 1) }.getOrDefault(emptyList()) }
                     val nowPlayingDef = async { runCatching { MovieRepository.getNowPlaying(currentType, 1) }.getOrDefault(emptyList()) }
                     val topRatedDef = async { runCatching { MovieRepository.getTopRated(currentType, 1) }.getOrDefault(emptyList()) }
+                    val upcomingDef = async { runCatching { MovieRepository.getUpcoming(tType, 1) }.getOrDefault(emptyList()) }
 
-                    val trending = trendingDef.await()
-                    val popM = popularMoviesDef.await()
-                    val popT = popularTvDef.await()
-                    val nowP = nowPlayingDef.await()
-                    val topR = topRatedDef.await()
+                    val rawTrending = trendingDef.await()
+                    val rawPopM = popularMoviesDef.await()
+                    val rawPopT = popularTvDef.await()
+                    val rawNowP = nowPlayingDef.await()
+                    val rawTopR = topRatedDef.await()
+                    val rawUpcoming = upcomingDef.await()
 
-                    trending.forEach { idTypeMap[it.id] = it.type }
-                    popM.forEach { idTypeMap[it.id] = "movie" }
-                    popT.forEach { idTypeMap[it.id] = "tv" }
-                    nowP.forEach { idTypeMap[it.id] = it.type }
-                    topR.forEach { idTypeMap[it.id] = it.type }
+                    val trending = rawTrending.filterNot { it.isUnreleased() }
+                    val popM = rawPopM.filterNot { it.isUnreleased() }
+                    val popT = rawPopT.filterNot { it.isUnreleased() }
+                    val nowP = rawNowP.filterNot { it.isUnreleased() }
+                    val topR = rawTopR.filterNot { it.isUnreleased() }
+                    val comingSoon = (
+                        rawTrending.filter { it.isUnreleased() } +
+                            rawPopM.filter { it.isUnreleased() } +
+                            rawPopT.filter { it.isUnreleased() } +
+                            rawNowP.filter { it.isUnreleased() } +
+                            rawUpcoming
+                        ).filter { mediaType == "all" || it.type.equals(mediaType, ignoreCase = true) }
+                        .distinctBy { "${it.type}:${it.id}" }
+
+                    (trending + popM + popT + nowP + topR + comingSoon).forEach { idTypeMap[it.id] = it.type }
 
                     popularMovies = popM
                     popularTv = popT
                     nowPlayingItems = nowP
                     topRatedItems = topR
+                    comingSoonItems = comingSoon
 
-                    // Choose hero items: prefer items with backdrops, otherwise posters
+                    // Choose hero items from released titles only
                     val withBackdrops = (trending + popM + popT + nowP).filter { !it.backdrop.isNullOrBlank() }.distinctBy { it.id }
                     heroItems = if (withBackdrops.isNotEmpty()) {
                         withBackdrops.take(6)
@@ -148,7 +164,7 @@ fun MovieHomeScreen(
                         vm.loadMovieArtwork(item.id, item.type)
                     }
 
-                    if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty()) {
+                    if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty() && comingSoon.isEmpty()) {
                         if (mediaType != "all" || vm.trending.isEmpty()) {
                             hasError = true
                         }
@@ -177,6 +193,7 @@ fun MovieHomeScreen(
         popularTv = emptyList()
         nowPlayingItems = emptyList()
         topRatedItems = emptyList()
+        comingSoonItems = emptyList()
         runCatching { listState.scrollToItem(0) }
         loadData()
     }
@@ -217,6 +234,7 @@ fun MovieHomeScreen(
     val popularTvShows = remember(popularTv) { popularTv.map { it.toAnime() } }
     val nowPlayingShows = remember(nowPlayingItems) { nowPlayingItems.map { it.toAnime() } }
     val topRatedShows = remember(topRatedItems) { topRatedItems.map { it.toAnime() } }
+    val comingSoonShows = remember(comingSoonItems) { comingSoonItems.map { it.toAnime() } }
     val genreShows = remember(genreDiscoverItems) { genreDiscoverItems.map { it.toAnime() } }
 
     fun resolveType(animeId: Int): String {
@@ -229,11 +247,13 @@ fun MovieHomeScreen(
             ?: popularTv.find { it.id == animeId }
             ?: nowPlayingItems.find { it.id == animeId }
             ?: topRatedItems.find { it.id == animeId }
+            ?: comingSoonItems.find { it.id == animeId }
             ?: genreDiscoverItems.find { it.id == animeId }
     }
 
     val hasContent = heroShows.isNotEmpty() || popularMovies.isNotEmpty() || popularTv.isNotEmpty() ||
-        nowPlayingItems.isNotEmpty() || topRatedItems.isNotEmpty() || (mediaType == "all" && vm.trending.isNotEmpty())
+        nowPlayingItems.isNotEmpty() || topRatedItems.isNotEmpty() || comingSoonItems.isNotEmpty() ||
+        (mediaType == "all" && vm.trending.isNotEmpty())
 
     GlassBackdropHost(
         background = { HomeBackdrop(p) }
@@ -292,34 +312,64 @@ fun MovieHomeScreen(
                         }
                     }
 
-                    // 2. CONTINUE WATCHING (Unified ContinueTile design) - only the selected type
-                    val historyList = vm.movieHistory.filter { mediaType == "all" || it.type == mediaType }
-                    if (historyList.isNotEmpty()) {
+                    // 2. CONTINUE WATCHING (Unified ContinueTile design: movies + series + anime when "all")
+                    val movieEntries = vm.movieHistory.filter { mediaType == "all" || it.type == mediaType }
+                    val animeEntries = if (mediaType == "all" && onPlayAnime != null) vm.history else emptyList()
+                    val mergedContinue = run {
+                        val combined = mutableListOf<Pair<Long, ContinueEntry>>()
+                        movieEntries.forEach { h ->
+                            val pos = h.positionMs
+                            val dur = h.durationMs
+                            val left = if (dur > pos && dur > 0L) ((dur - pos) / 60000L).coerceAtLeast(1L) else 0L
+                            val epLabel = if (h.type == "tv") "S${h.season} · EP ${h.episode}" else "Movie"
+                            val sub = epLabel + if (dur > 0L) " · ${left}m left" else ""
+                            combined += h.timestamp to ContinueEntry(
+                                key = "movie_${h.type}_${h.id}_${h.season}_${h.episode}",
+                                kind = ContinueKind.MOVIE,
+                                title = h.title,
+                                subtitle = sub,
+                                progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f,
+                                image = { h.backdropUrl ?: h.posterUrl },
+                                onOpen = { onPlayMovie(h.id, h.type, h.season, h.episode) },
+                                onRemove = { pendingRemoveMovie = h }
+                            )
+                        }
+                        animeEntries.forEach { a ->
+                            val ep = a.lastEpisode
+                            val pos = a.positionMs
+                            val dur = a.durationMs
+                            val left = if (dur > pos && dur > 0L) ((dur - pos) / 60000L).coerceAtLeast(1L) else 0L
+                            val sub = "EP $ep" + if (dur > 0L) " · ${left}m left" else ""
+                            combined += a.timestamp to ContinueEntry(
+                                key = "anime_${a.animeId}",
+                                kind = ContinueKind.ANIME,
+                                title = a.title,
+                                subtitle = sub,
+                                progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f,
+                                image = { vm.tmdbEpisodeStills["${a.animeId}_$ep"]?.takeIf { it.isNotBlank() } ?: a.banner?.takeIf { it.isNotBlank() } ?: a.cover },
+                                onOpen = { onPlayAnime?.invoke(a.animeId, ep) },
+                                onRemove = { pendingRemoveAnime = a },
+                                loadStill = { vm.loadHistoryEpisodeStill(a.animeId, ep) }
+                            )
+                        }
+                        combined.sortedByDescending { it.first }.map { it.second }
+                    }
+                    if (mergedContinue.isNotEmpty()) {
                         item(key = "movie_continue_section") {
                             Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                SectionTitle("Continue Watching", p, "Pick up where you left off")
+                                SectionTitle(
+                                    title = "Continue Watching",
+                                    p = p,
+                                    subtitle = "Pick up where you left off",
+                                    trailingContent = { ContinueWatchingSyncActions(vm, p) }
+                                )
                                 val continueRowState = rememberLazyListState()
                                 LazyRow(
                                     state = continueRowState,
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    itemsIndexed(historyList, key = { _, h -> "mh_${h.id}_${h.season}_${h.episode}" }) { i, h ->
-                                        val pos = h.positionMs
-                                        val dur = h.durationMs
-                                        val left = if (dur > pos && dur > 0L) ((dur - pos) / 60000L).coerceAtLeast(1L) else 0L
-                                        val epLabel = if (h.type == "tv") "S${h.season} · EP ${h.episode}" else "Movie"
-                                        val sub = epLabel + if (dur > 0L) " · ${left}m left" else ""
-                                        val entry = ContinueEntry(
-                                            key = "movie_${h.id}_${h.season}_${h.episode}",
-                                            kind = ContinueKind.MOVIE,
-                                            title = h.title,
-                                            subtitle = sub,
-                                            progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f,
-                                            image = { h.backdropUrl ?: h.posterUrl },
-                                            onOpen = { onPlayMovie(h.id, h.type, h.season, h.episode) },
-                                            onRemove = { pendingRemoveMovie = h }
-                                        )
+                                    itemsIndexed(mergedContinue, key = { _, e -> e.key }) { i, entry ->
                                         ContinueTile(entry, p, Modifier.rowTilt(continueRowState, i))
                                     }
                                 }
@@ -410,6 +460,27 @@ fun MovieHomeScreen(
                         }
                     }
 
+                    // 6b. COMING SOON (Unreleased movies & upcoming series)
+                    if (comingSoonShows.isNotEmpty()) {
+                        item(key = "movie_coming_soon") {
+                            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                SectionTitle(
+                                    title = "Coming Soon",
+                                    p = p,
+                                    subtitle = "Upcoming releases & announcements"
+                                )
+                                AnimeRow(
+                                    list = comingSoonShows,
+                                    p = p,
+                                    onAnimeClick = { animeId ->
+                                        val item = comingSoonItems.find { it.id == animeId } ?: findItem(animeId)
+                                        onMovieClick(animeId, resolveType(animeId), item?.title, item?.posterUrl ?: item?.backdropUrl)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     // 7. TOP RATED ALL TIME
                     if (topRatedShows.isNotEmpty()) {
                         item(key = "movie_top_rated") {
@@ -490,6 +561,16 @@ fun MovieHomeScreen(
                 cancelText = "Cancel",
                 onConfirm = { vm.removeMovieHistory(h.id, h.type) },
                 onDismiss = { pendingRemoveMovie = null }
+            )
+        }
+        pendingRemoveAnime?.let { a ->
+            com.nyyrox.aniverse.ui.components.RemoveConfirmDialog(
+                title = "Remove from History?",
+                message = "Remove \"${a.title}\" from continue watching?",
+                confirmText = "Remove",
+                cancelText = "Cancel",
+                onConfirm = { vm.removeHistory(a.animeId) },
+                onDismiss = { pendingRemoveAnime = null }
             )
         }
     }

@@ -36,7 +36,15 @@ data class AnimeDownloadTask(
     val error: String? = null,
     val localFilePath: String? = null,
     val subtitleLanguages: Set<String>? = null,
-    val exportTreeUri: String? = null
+    val exportTreeUri: String? = null,
+    val preferredStreamUrl: String? = null,
+    val preferredStreamHeaders: Map<String, String> = emptyMap(),
+    val preferredFormat: String? = null,
+    val expectsMultiAudio: Boolean = false,
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class MovieDownloadTask(
@@ -69,7 +77,11 @@ data class MovieDownloadTask(
     val preferredStreamUrl: String? = null,
     val preferredStreamHeaders: Map<String, String> = emptyMap(),
     val preferredFormat: String? = null,
-    val expectsMultiAudio: Boolean = false
+    val expectsMultiAudio: Boolean = false,
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class DownloadStreamSelectionHint(
@@ -79,7 +91,10 @@ data class DownloadStreamSelectionHint(
     val headers: Map<String, String> = emptyMap(),
     val format: String? = null,
     val expectsMultiAudio: Boolean = false,
-    val preferredHostTag: String? = null
+    val preferredHostTag: String? = null,
+    val pinnedCandidate: com.nyyrox.aniverse.data.movie.MovieManualCandidate? = null,
+    val pinnedExtensionToken: String? = null,
+    val pinnedEpisodeDataUrl: String? = null
 )
 
 data class NovelDownloadTask(
@@ -141,7 +156,9 @@ data class DownloadedAnimeEpisode(
     val sizeBytes: Long = 0L,
     val downloadedAt: Long = System.currentTimeMillis(),
     val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList(),
-    val audio: String? = null
+    val audio: String? = null,
+    val introSkip: com.nyyrox.aniverse.data.SkipInterval? = null,
+    val outroSkip: com.nyyrox.aniverse.data.SkipInterval? = null
 )
 
 data class DownloadedMovie(
@@ -165,6 +182,9 @@ data class DownloadedMovieEpisode(
     val movieTitle: String = "",
     val poster: String? = null,
     val backdrop: String? = null,
+    val episodeStill: String? = null,
+    val episodeOverview: String? = null,
+    val runtime: Int? = null,
     val overview: String? = null,
     val filePath: String,
     val localUri: String = filePath,
@@ -172,7 +192,9 @@ data class DownloadedMovieEpisode(
     val downloadedAt: Long = System.currentTimeMillis(),
     val quality: String = "Auto HD",
     val subtitles: List<com.nyyrox.aniverse.data.subtitles.SubtitleTrack> = emptyList(),
-    val audio: String? = null
+    val audio: String? = null,
+    val introSkip: com.nyyrox.aniverse.data.SkipInterval? = null,
+    val outroSkip: com.nyyrox.aniverse.data.SkipInterval? = null
 )
 
 data class DownloadedNovel(

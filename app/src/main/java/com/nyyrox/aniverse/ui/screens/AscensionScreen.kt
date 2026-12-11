@@ -441,7 +441,7 @@ fun AscensionScreen(
 
         // ── 3. Minimal Monochrome Tabs (with Brand Red active state) ──
         item {
-            val tabs = listOf("Hunter Ranks", "Quests & Missions", "Cosmetic Armory")
+            val tabs = listOf("Hunter Ranks", "Cosmetic Armory")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -598,61 +598,8 @@ fun AscensionScreen(
                 }
             }
 
-            // Tab 1: Quests & Missions
+            // Tab 1: Cosmetic Armory (Colors, Fonts, Text Effects, Titles)
             1 -> {
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "DAILY COMMISSIONS",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = MonoTextMuted,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                    )
-                }
-
-                items(dailyQuests) { quest ->
-                    MinimalQuestRow(
-                        quest = quest,
-                        isClaimed = vm.isQuestClaimedToday(quest.id),
-                        onClaim = {
-                            if (vm.claimQuestReward(quest.id, quest.xpReward)) {
-                                Toast.makeText(context, "+${quest.xpReward} XP Claimed!", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                }
-
-                item {
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "WEEKLY EXPEDITIONS",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = MonoTextMuted,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                    )
-                }
-
-                items(weeklyQuests) { quest ->
-                    MinimalQuestRow(
-                        quest = quest,
-                        isClaimed = vm.isQuestClaimedToday(quest.id),
-                        onClaim = {
-                            if (vm.claimQuestReward(quest.id, quest.xpReward)) {
-                                Toast.makeText(context, "+${quest.xpReward} XP Claimed!", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Tab 2: Cosmetic Armory (Colors, Fonts, Text Effects, Titles)
-            2 -> {
                 item {
                     Spacer(Modifier.height(6.dp))
 

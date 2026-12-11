@@ -17,8 +17,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 183
-        versionName = "1.7.6"
+        versionCode = 188
+        versionName = "1.7.8-beta.4"
         setProperty("archivesBaseName", "ZENKAI")
     }
 
@@ -157,6 +157,12 @@ dependencies {
 
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.8.1")
+
+    // Aniyomi extension host compatibility dependencies
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     // Sandboxed JavaScript Extension Engine (QuickJS for Nuvio/LNReader-style hot-updatable JS plugins)
     implementation("io.github.dokar3:quickjs-kt:1.0.5")
@@ -193,6 +199,7 @@ dependencies {
     implementation("com.fleeksoft.ksoup:ksoup:0.2.2")
     implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.6.2")
     implementation("org.conscrypt:conscrypt-android:2.5.2")
+    implementation("io.reactivex:rxjava:1.3.8")
     implementation("com.google.android.material:material:1.12.0")
 
     testImplementation("junit:junit:4.13.2")

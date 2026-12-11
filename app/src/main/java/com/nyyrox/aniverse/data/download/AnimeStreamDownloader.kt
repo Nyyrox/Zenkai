@@ -334,10 +334,18 @@ class AnimeStreamDownloader(
         // 4. Concurrently download all video and audio segments with concurrency limiter (4 concurrent downloads)
         val concurrency = 4
         val semaphore = Semaphore(concurrency)
-        val downloadedCount = AtomicInteger(0)
-        val totalDownloadedBytes = AtomicLong(0L)
+        val downloadedCount = AtomicInteger(preExistingCount.get())
+        val totalDownloadedBytes = AtomicLong(preExistingBytes.get())
         val startTime = System.currentTimeMillis()
         var lastReportTime = 0L
+
+        if (preExistingCount.get() > 0 && !isCancelled()) {
+            val initCount = preExistingCount.get()
+            val initBytes = preExistingBytes.get()
+            val initProg = if (totalSegments > 0) (initCount.toFloat() / totalSegments).coerceIn(0f, 0.98f) else 0f
+            val estTotal = if (initCount > 0) initBytes * totalSegments / initCount else initBytes
+            onProgress(initProg, initBytes, estTotal, "Resuming...", initCount, totalSegments)
+        }
 
         val videoSegmentFiles = Array<File?>(videoSegments.size) { null }
 
@@ -350,7 +358,8 @@ class AnimeStreamDownloader(
                         ensureActive()
 
                         val segFile = File(segmentsDir, "video_seg_${String.format("%05d", seg.index)}.${if (isFmp4) "m4s" else "ts"}")
-                        if (!segFile.exists() || segFile.length() < 100L) {
+                        val wasPreExisting = segFile.exists() && segFile.length() >= 100L
+                        if (!wasPreExisting) {
                             val rawBytes = downloadSegmentBytesWithRetry(seg, headers, isCancelled)
                             val finalBytes = if (seg.keyUri != null && keysCache.containsKey(seg.keyUri)) {
                                 decryptAes128(rawBytes, keysCache[seg.keyUri]!!, seg.keyIv, seg.sequenceNumber)
@@ -365,6 +374,7 @@ class AnimeStreamDownloader(
                         }
 
                         videoSegmentFiles[seg.index] = segFile
+                        if (wasPreExisting) return@withPermit
                         val currentCount = downloadedCount.incrementAndGet()
                         val currentBytes = totalDownloadedBytes.addAndGet(segFile.length())
 
@@ -395,7 +405,8 @@ class AnimeStreamDownloader(
                             ensureActive()
 
                             val segFile = File(segmentsDir, "audio_${trackIdx}_seg_${String.format("%05d", seg.index)}.$audioExt")
-                            if (!segFile.exists() || segFile.length() < 100L) {
+                            val wasPreExisting = segFile.exists() && segFile.length() >= 100L
+                            if (!wasPreExisting) {
                                 val rawBytes = downloadSegmentBytesWithRetry(seg, headers, isCancelled)
                                 val finalBytes = if (seg.keyUri != null && keysCache.containsKey(seg.keyUri)) {
                                     decryptAes128(rawBytes, keysCache[seg.keyUri]!!, seg.keyIv, seg.sequenceNumber)
@@ -408,6 +419,7 @@ class AnimeStreamDownloader(
                                 partFile.renameTo(segFile)
                             }
 
+                            if (wasPreExisting) return@withPermit
                             val currentCount = downloadedCount.incrementAndGet()
                             val currentBytes = totalDownloadedBytes.addAndGet(segFile.length())
 
@@ -593,6 +605,7 @@ class AnimeStreamDownloader(
                 val explicitAllAudio = parsedSelection?.isAllAudio == true ||
                     prefTrim.equals("MULTI", ignoreCase = true) ||
                     prefTrim.contains("MULTI-AUDIO", ignoreCase = true) ||
+                    prefTrim.contains("Multi Audio", ignoreCase = true) ||
                     prefTrim.equals(DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN, ignoreCase = true) ||
                     prefTrim.endsWith("::${DownloadAudioInspector.HLS_ALL_AUDIO_TOKEN}", ignoreCase = true)
 
@@ -603,7 +616,7 @@ class AnimeStreamDownloader(
                         val cn = cand.name.lowercase()
                         baseGroup.none { ex ->
                             (cl.isNotBlank() && ex.language.equals(cl, true)) ||
-                                ex.name.equals(cn, true)
+                                (cn.isNotBlank() && ex.name.equals(cn, true))
                         }
                     }
                     tracksToDownload.addAll((baseGroup + extraByLang).distinctBy { it.uri })
@@ -1403,6 +1416,9 @@ class AnimeStreamDownloader(
         val cleanPath = url.substringBefore("?").lowercase()
         val hintLower = formatHint?.trim()?.lowercase().orEmpty()
         if (cleanPath.endsWith(".m3u8") || hintLower == "hls") return true to "mp4"
+        if (cleanPath.endsWith(".7z") || hintLower == "7z") return false to "7z"
+        if (cleanPath.endsWith(".rar") || hintLower == "rar") return false to "rar"
+        if (cleanPath.endsWith(".zip") || url.contains(".zip", ignoreCase = true) || hintLower == "zip") return false to "zip"
         if (cleanPath.endsWith(".mkv") || url.contains(".mkv", ignoreCase = true) || hintLower == "mkv") return false to "mkv"
         if (cleanPath.endsWith(".webm") || hintLower == "webm") return false to "webm"
         if (cleanPath.endsWith(".mp4")) return false to "mp4"
@@ -1436,11 +1452,17 @@ class AnimeStreamDownloader(
                 val headText = if (totalRead > 0) String(buf, 0, totalRead, Charsets.UTF_8).trimStart() else ""
                 val isEbmlMkv = totalRead >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
                 val isFtypMp4 = totalRead >= 8 && buf[4] == 'f'.code.toByte() && buf[5] == 't'.code.toByte() && buf[6] == 'y'.code.toByte() && buf[7] == 'p'.code.toByte()
+                val isPkZip = totalRead >= 2 && buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte()
+                val isRarArc = totalRead >= 4 && buf[0] == 0x52.toByte() && buf[1] == 0x61.toByte() && buf[2] == 0x72.toByte() && buf[3] == 0x21.toByte()
+                val is7zArc = totalRead >= 4 && buf[0] == 0x37.toByte() && buf[1] == 0x7A.toByte() && buf[2] == 0xBC.toByte() && buf[3] == 0xAF.toByte()
                 when {
                     ct.contains("mpegurl") || headText.startsWith("#EXTM3U") -> true to "mp4"
+                    ct.contains("x-7z") || disp.contains(".7z") || is7zArc -> false to "7z"
+                    ct.contains("rar") || disp.contains(".rar") || isRarArc -> false to "rar"
+                    ct.contains("zip") || disp.contains(".zip") || isPkZip -> false to "zip"
                     ct.contains("matroska") || ct.contains("webm") || disp.contains(".mkv") || isEbmlMkv -> false to "mkv"
                     isFtypMp4 || disp.contains(".mp4") -> false to "mp4"
-                    ct.contains("video/") || ct.contains("octet-stream") -> false to if (hintLower == "mkv") "mkv" else "mp4"
+                    ct.contains("video/") || ct.contains("octet-stream") -> false to if (hintLower in setOf("mkv", "zip", "rar", "7z", "webm")) hintLower else "mp4"
                     else -> null
                 }
             }
@@ -1454,7 +1476,7 @@ class AnimeStreamDownloader(
         if (peeked != null) return peeked
 
         val low = url.lowercase()
-        val isExplicitDirectFmt = hintLower in setOf("mkv", "mp4", "webm")
+        val isExplicitDirectFmt = hintLower in setOf("mkv", "mp4", "webm", "zip", "rar", "7z")
         val isLikelyBinary = isExplicitDirectFmt ||
             low.contains("googleusercontent") || low.contains("r2.dev") ||
             low.contains("r2.cloudflarestorage") || low.contains("pixeldrain") ||
@@ -1551,10 +1573,12 @@ class AnimeStreamDownloader(
                 val masterPlFile = File(outputDir, "playlist.m3u8")
                 val mSb = StringBuilder()
                 mSb.append("#EXTM3U\n#EXT-X-VERSION:$hlsVersion\n")
-                for (track in audioTracks) {
+                val hasExplicitDefault = audioTracks.any { it.isDefault }
+                for ((listPos, track) in audioTracks.withIndex()) {
                     val trackIdx = track.index
                     val isSingle = audioTracks.size == 1
-                    val defStr = if (isSingle || track.isDefault) "YES" else "NO"
+                    val isTrackDefault = track.isDefault || (!hasExplicitDefault && listPos == 0)
+                    val defStr = if (isSingle || isTrackDefault) "YES" else "NO"
                     val forcedStr = if (isSingle) ",FORCED=YES" else ""
                     val langStr = if (!track.language.isNullOrBlank()) "LANGUAGE=\"${track.language}\"," else ""
                     val safeName = track.name.replace("\"", "")

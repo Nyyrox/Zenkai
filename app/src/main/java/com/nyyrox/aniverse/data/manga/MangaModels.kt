@@ -120,7 +120,8 @@ data class MangaHome(
     val topRated: List<MangaCard> = emptyList(),
     val manhwa: List<MangaCard> = emptyList(),
     val latest: List<MangaCard> = emptyList(),
-    val newRelease: List<MangaCard> = emptyList()
+    val newRelease: List<MangaCard> = emptyList(),
+    val genres: Map<String, List<MangaCard>> = emptyMap()
 )
 
 enum class MangaBookmarkType {

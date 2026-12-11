@@ -103,6 +103,7 @@ import com.nyyrox.aniverse.ui.screens.BrowseScreen
 import com.nyyrox.aniverse.ui.screens.DiscoverScreen
 import com.nyyrox.aniverse.ui.screens.AscensionScreen
 import com.nyyrox.aniverse.ui.screens.CommunityScreen
+import com.nyyrox.aniverse.ui.screens.ZenkaiHubScreen
 import com.nyyrox.aniverse.ui.screens.MessagesInboxScreen
 import com.nyyrox.aniverse.ui.screens.MovieHomeScreen
 import com.nyyrox.aniverse.ui.screens.MovieDetailsScreen
@@ -452,6 +453,12 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         }
     }
 
+    LaunchedEffect(vm.pendingPublicProfileId) {
+        val target = vm.pendingPublicProfileId ?: return@LaunchedEffect
+        vm.pendingPublicProfileId = null
+        push("public_profile:$target")
+    }
+
     LaunchedEffect(deepLinkUri) {
         if (!deepLinkUri.isNullOrBlank()) {
             try {
@@ -639,7 +646,22 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                     deepLinkUri.startsWith("novel_detail:") || deepLinkUri.startsWith("movie_detail:") ||
                     deepLinkUri.startsWith("direct_chat:") || deepLinkUri.startsWith("player:") ||
                     deepLinkUri.startsWith("movie_player:") -> deepLinkUri
-                    deepLinkUri == "community" || deepLinkUri == "notifications" || deepLinkUri.startsWith("notifications:") || deepLinkUri == "downloads" || deepLinkUri == "party" || deepLinkUri == "watch_together" -> deepLinkUri
+                    segments.firstOrNull()?.equals("hub-beta", true) == true || segments.firstOrNull()?.equals("hub_beta", true) == true || uri.host.equals("hub_beta", true) || uri.host.equals("hub-beta", true) -> "hub_beta"
+                    segments.firstOrNull()?.equals("hub", true) == true || uri.host.equals("hub", true) -> {
+                        val pid = uri.getQueryParameter("post")?.toLongOrNull()
+                            ?: segments.drop(1).firstOrNull()?.toLongOrNull()
+                            ?: segments.firstOrNull { it.all { c -> c.isDigit() } }?.toLongOrNull()
+                        if (pid != null) "hub:$pid" else "hub"
+                    }
+                    segments.firstOrNull()?.equals("u", true) == true || uri.host.equals("u", true) -> {
+                        val handle = if (uri.host.equals("u", true)) {
+                            segments.firstOrNull()
+                        } else {
+                            segments.drop(1).firstOrNull()
+                        }?.trim()?.removePrefix("@")
+                        if (!handle.isNullOrBlank()) "public_profile:$handle" else null
+                    }
+                    deepLinkUri == "community" || deepLinkUri == "hub" || deepLinkUri.startsWith("hub:") || deepLinkUri == "notifications" || deepLinkUri.startsWith("notifications:") || deepLinkUri == "downloads" || deepLinkUri == "party" || deepLinkUri == "watch_together" -> deepLinkUri
                     uri.getQueryParameter("room") != null -> {
                         val room = uri.getQueryParameter("room")
                         val aId = uri.getQueryParameter("animeId")?.toIntOrNull()
@@ -903,6 +925,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onAvatarPicker = { push("avatar_picker") },
                                         onBannerPicker = { push("banner_picker") },
                                         onOpenDecorations = { push("decorations") },
+                                        onOpenCustomize = { tab -> push("customize_profile:$tab") },
                                         onOpenNotifications = { push("notifications") },
                                         onOpenRankings = { push("community_rankings") },
                                         onOpenUserProfile = { push("public_profile:$it") },
@@ -919,13 +942,24 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
-                                screen == "community" -> {
-                                    CommunityScreen(
+                                screen == "hub_beta" -> {
+                                    com.nyyrox.aniverse.ui.screens.ZenkaiHubBetaScreen(
+                                        onBack = { pop() },
+                                        onOpenHub = { push("hub") },
+                                        onOpenCommunity = { push("discord_hub") }
+                                    )
+                                }
+
+                                screen == "community" || screen == "hub" || screen.startsWith("hub:") -> {
+                                    ZenkaiHubScreen(
                                         vm = vm,
+                                        initialTab = 0,
+                                        focusPostId = screen.removePrefix("hub:").toLongOrNull(),
                                         onBack = { switchTab("home") },
                                         onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
                                         onOpenUserProfile = { uname -> push("public_profile:$uname") },
-                                        onOpenAscension = { push("ascension") }
+                                        onOpenAscension = { push("ascension") },
+                                        onOpenCustomize = { push("customize_profile:0") }
                                     )
                                 }
 
@@ -967,6 +1001,16 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
+                                screen == "customize_profile" || screen.startsWith("customize_profile:") -> {
+                                    val initTab = screen.substringAfter(":", "0").toIntOrNull() ?: 0
+                                    com.nyyrox.aniverse.ui.screens.ProfileCustomizeScreen(
+                                        vm = vm,
+                                        initialTab = initTab,
+                                        onBack = { pop() },
+                                        onNavigate = { push(it) }
+                                    )
+                                }
+
                                 screen == "decorations" -> {
                                     DecorationClosetScreen(
                                         vm = vm,
@@ -979,8 +1023,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         vm = vm,
                                         onBack = { pop() },
                                         onOpenCustomize = {
-                                            pop()
-                                            switchTab("profile")
+                                            push("customize_profile:4")
                                         }
                                     )
                                 }
@@ -1067,7 +1110,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onAnimeClick = { vm.openAnimeDetail(it) },
                                         onMangaClick = { vm.openMangaDetail(it) },
                                         onNovelClick = { vm.openNovelDetail(it) },
-                                        onDirectChatClick = { push("direct_chat:$it") }
+                                        onDirectChatClick = { push("direct_chat:$it") },
+                                        onOpenHubPost = { pid -> push("hub:$pid") }
                                     )
                                 }
 
@@ -1140,6 +1184,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onNovelClick = { vm.openNovelDetail(it) },
                                         onReadNovel = { nSlug, chSlug -> push("novel_reader:$nSlug:$chSlug") },
+                                        onMovieClick = { mId, mType -> push("movie_detail:$mId:$mType") },
                                         onBack = if (navStack.size > 1) { { pop() } } else null
                                     )
                                 }
@@ -1208,7 +1253,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onExtensionMovieClick = { nextItem ->
                                             val nextTok = com.nyyrox.aniverse.data.movie.ExtensionBrowseRepository.registerLaunchRequest(nextItem)
                                             push("movie_detail_ext:$nextTok")
-                                        }
+                                        },
+                                        onBookmarksChanged = { vm.refreshMovieBookmarks() }
                                     )
                                 }
 
@@ -1243,7 +1289,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         cachedTitle = cachedTitle,
                                         cachedPoster = cachedPoster,
-                                        isCovered = isMovieCovered
+                                        isCovered = isMovieCovered,
+                                        onBookmarksChanged = { vm.refreshMovieBookmarks() }
                                     )
                                 }
 
@@ -1391,6 +1438,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     initialProviderId = playerProviderId,
                                     partyRoomId = playerPartyRoomId,
                                     hostPartyOnStart = playerHostPartyOnStart,
+                                    onPlayAnime = { nextId, nextEp ->
+                                        push("player:$nextId:$nextEp:")
+                                    },
                                     onBack = {
                                         if (!playerOpenedFromDetail && vm.activeDetailAnimeId != null) {
                                             vm.closeAnimeDetail()
@@ -1428,6 +1478,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
                                         extensionRequestToken = extPlayerToken,
                                         initialAudio = extPlayerAudio,
+                                        vm = vm,
                                         onBack = { pop() }
                                     )
                                 } else {
@@ -1439,6 +1490,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         partyRoomId = moviePlayerPartyRoomId,
                                         hostPartyOnStart = moviePlayerHostPartyOnStart,
                                         onOpenMovie = { mId, mType, _, _ -> push("movie_detail:$mId:$mType") },
+                                        vm = vm,
                                         onBack = { pop() }
                                     )
                                 }

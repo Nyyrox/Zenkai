@@ -121,8 +121,9 @@ object LevelAndStreakSystem {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val now = Date()
         val todayStr = sdf.format(now)
+        val cleanLast = lastActiveDateStr?.trim()?.take(10)
 
-        if (lastActiveDateStr == todayStr) {
+        if (cleanLast == todayStr) {
             // Already logged in today
             return StreakResult(
                 newStreak = currentStreak.coerceAtLeast(1),
@@ -139,7 +140,7 @@ object LevelAndStreakSystem {
         val yesterdayStr = sdf.format(cal.time)
 
         val newStreak: Int
-        if (lastActiveDateStr == yesterdayStr) {
+        if (cleanLast == yesterdayStr) {
             // Consecutive day: streak incremented!
             newStreak = currentStreak + 1
         } else {

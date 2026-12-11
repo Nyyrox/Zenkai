@@ -43,6 +43,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -378,7 +380,13 @@ private fun GlassPill(label: String, icon: ImageVector?, p: HomePalette, onClick
 }
 
 @Composable
-internal fun SectionTitle(title: String, p: HomePalette, subtitle: String? = null, onSeeAll: (() -> Unit)? = null) {
+internal fun SectionTitle(
+    title: String,
+    p: HomePalette,
+    subtitle: String? = null,
+    onSeeAll: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
     Row(
         Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.Bottom
@@ -390,11 +398,110 @@ internal fun SectionTitle(title: String, p: HomePalette, subtitle: String? = nul
                 Text(subtitle, color = p.textMuted, fontSize = 12.sp, maxLines = 1)
             }
         }
+        trailingContent?.invoke()
         if (onSeeAll != null) {
             Text(
                 "See all", color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.tap(onSeeAll).padding(6.dp)
             )
+        }
+    }
+}
+
+@Composable
+internal fun ContinueWatchingSyncActions(
+    vm: MainViewModel,
+    p: HomePalette
+) {
+    val context = LocalContext.current
+    var isPushing by remember { mutableStateOf(false) }
+    var isPulling by remember { mutableStateOf(false) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(bottom = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clickable(
+                    enabled = !isPushing && !isPulling,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    isPushing = true
+                    vm.pushToCloud { ok ->
+                        isPushing = false
+                        val signedIn = vm.authState::class.simpleName == "LoggedIn"
+                        android.widget.Toast.makeText(
+                            context,
+                            when {
+                                ok -> "Progress pushed to cloud"
+                                !signedIn -> "Sign in to push progress"
+                                else -> "Could not push progress, try again"
+                            },
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isPushing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 1.7.dp,
+                    color = p.accentText
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.CloudUpload,
+                    contentDescription = "Push to cloud",
+                    tint = p.textMuted,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clickable(
+                    enabled = !isPushing && !isPulling,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    isPulling = true
+                    vm.pullFromCloud { ok ->
+                        isPulling = false
+                        val signedIn = vm.authState::class.simpleName == "LoggedIn"
+                        android.widget.Toast.makeText(
+                            context,
+                            when {
+                                ok -> "Pulled latest progress from cloud"
+                                !signedIn -> "Sign in to pull progress"
+                                else -> "No newer cloud progress found"
+                            },
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isPulling) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 1.7.dp,
+                    color = p.accentText
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.CloudDownload,
+                    contentDescription = "Pull from cloud",
+                    tint = p.textMuted,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
     }
 }
@@ -1012,7 +1119,8 @@ internal fun ContinueRow(
     onRemoveManga: (String) -> Unit,
     onRemoveNovel: (String) -> Unit,
     title: String = "Continue Watching",
-    subtitle: String? = "Pick up where you left off"
+    subtitle: String? = "Pick up where you left off",
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     var pendingRemoveEntry by remember { mutableStateOf<ContinueEntry?>(null) }
 
@@ -1099,7 +1207,7 @@ internal fun ContinueRow(
     if (entries.isEmpty()) return
 
     Column(Modifier.fillMaxWidth()) {
-        SectionTitle(title, p, subtitle)
+        SectionTitle(title, p, subtitle, trailingContent = trailingContent)
         val st = rememberLazyListState()
         LazyRow(
             state = st,
@@ -1336,14 +1444,27 @@ private fun HomeFeed(
 
     val genreShelves = remember(
         vm.actionAnime, vm.fantasyAnime, vm.topRated, vm.scifiAnime,
-        vm.romanceAnime, vm.newReleases, vm.upcomingAnime, vm.popular
+        vm.romanceAnime, vm.newReleases, vm.upcomingAnime, vm.popular, vm.extraGenreAnime
     ) {
+        val extra = vm.extraGenreAnime
         listOfNotNull(
             if (vm.actionAnime.isNotEmpty()) ("Action & Adrenaline" to vm.actionAnime) else null,
             if (vm.fantasyAnime.isNotEmpty()) ("Fantasy & Magic" to vm.fantasyAnime) else null,
             if (vm.topRated.isNotEmpty()) ("Masterpieces & Critically Acclaimed" to vm.topRated) else null,
             if (vm.scifiAnime.isNotEmpty()) ("Sci-Fi & Cyberpunk" to vm.scifiAnime) else null,
-            if (vm.romanceAnime.isNotEmpty()) ("Romance & Slice of Life" to vm.romanceAnime) else null,
+            if (vm.romanceAnime.isNotEmpty()) ("Romance & Drama" to vm.romanceAnime) else null,
+            extra["Adventure"]?.takeIf { it.isNotEmpty() }?.let { "Adventure & Quests" to it },
+            extra["Comedy"]?.takeIf { it.isNotEmpty() }?.let { "Comedy & Laughs" to it },
+            extra["Drama"]?.takeIf { it.isNotEmpty() }?.let { "Drama & Emotion" to it },
+            extra["Mystery"]?.takeIf { it.isNotEmpty() }?.let { "Mystery & Detective" to it },
+            extra["Psychological"]?.takeIf { it.isNotEmpty() }?.let { "Psychological & Mind Games" to it },
+            extra["Slice of Life"]?.takeIf { it.isNotEmpty() }?.let { "Slice of Life & Cozy" to it },
+            extra["Supernatural"]?.takeIf { it.isNotEmpty() }?.let { "Supernatural & Occult" to it },
+            extra["Sports"]?.takeIf { it.isNotEmpty() }?.let { "Sports & Rivalry" to it },
+            extra["Horror"]?.takeIf { it.isNotEmpty() }?.let { "Horror & Dark" to it },
+            extra["Thriller"]?.takeIf { it.isNotEmpty() }?.let { "Thriller & Suspense" to it },
+            extra["Music"]?.takeIf { it.isNotEmpty() }?.let { "Music & Performance" to it },
+            extra["Mecha"]?.takeIf { it.isNotEmpty() }?.let { "Mecha & Robots" to it },
             if (vm.newReleases.isNotEmpty()) ("Fresh Broadcast Hits" to vm.newReleases) else null,
             if (vm.upcomingAnime.isNotEmpty()) ("Highly Anticipated" to vm.upcomingAnime) else null,
             if (vm.popular.isNotEmpty()) ("Fan Favorite Hits" to vm.popular) else null
@@ -1423,9 +1544,18 @@ private fun HomeFeed(
                     onLoadEpisodeStill = { id, ep -> vm.loadHistoryEpisodeStill(id, ep) },
                     onPlayAnime = onPlayClick, onReadManga = { _, _ -> }, onReadNovel = { _, _ -> },
                     onRemoveAnime = { vm.removeHistory(it) },
-                    onRemoveManga = { }, onRemoveNovel = { }
+                    onRemoveManga = { }, onRemoveNovel = { },
+                    trailingContent = { ContinueWatchingSyncActions(vm, p) }
                 )
             }
+        }
+
+        item(key = "home_community_buzz") {
+            com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
+                onOpenAnime = onAnimeClick,
+                onOpenMovie = { id, type -> vm.openMovieDetail(id, type) },
+                onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) }
+            )
         }
 
         if (trendingTopEpisodes.isNotEmpty()) {
@@ -1509,8 +1639,15 @@ private fun HomeFeed(
         shelf("home_scifi_anime", "Sci-Fi & Cyberpunk", vm.scifiAnime)
         if ("scifi" in breakSlots) episodeBreak("scifi", breakPool, 4, vm, p, onAnimeClick, onPlayClick)
 
-        shelf("home_romance_anime", "Romance & Slice of Life", vm.romanceAnime)
+        shelf("home_romance_anime", "Romance & Drama", vm.romanceAnime)
         if ("romance" in breakSlots) episodeBreak("romance", breakPool, 5, vm, p, onAnimeClick, onPlayClick)
+
+        shelf("home_adventure_anime", "Adventure & Quests", vm.extraGenreAnime["Adventure"].orEmpty())
+        shelf("home_comedy_anime", "Comedy & Laughs", vm.extraGenreAnime["Comedy"].orEmpty())
+        shelf("home_mystery_anime", "Mystery & Detective", vm.extraGenreAnime["Mystery"].orEmpty())
+        shelf("home_supernatural_anime", "Supernatural & Occult", vm.extraGenreAnime["Supernatural"].orEmpty())
+        shelf("home_sports_anime", "Sports & Rivalry", vm.extraGenreAnime["Sports"].orEmpty())
+        shelf("home_slice_of_life_anime", "Slice of Life & Cozy", vm.extraGenreAnime["Slice of Life"].orEmpty())
 
         val featureSpotlight = vm.scifiAnime.firstOrNull() ?: vm.fantasyAnime.firstOrNull()
         if (featureSpotlight != null && featureSpotlight.id != spotlight1?.id && featureSpotlight.id != actionSpotlight?.id) {
@@ -1700,7 +1837,8 @@ fun OfflineHomeScreenContent(
                         onPlayAnime = onPlayClick, onReadManga = onMangaReadClick, onReadNovel = onNovelReadClick,
                         onRemoveAnime = { vm.removeHistory(it) },
                         onRemoveManga = { vm.removeMangaHistory(it) },
-                        onRemoveNovel = { vm.removeNovelHistory(it) }
+                        onRemoveNovel = { vm.removeNovelHistory(it) },
+                        trailingContent = { ContinueWatchingSyncActions(vm, p) }
                     )
                 }
             }

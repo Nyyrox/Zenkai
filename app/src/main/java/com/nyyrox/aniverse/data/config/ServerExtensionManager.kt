@@ -89,15 +89,6 @@ object ServerExtensionManager {
             )
         ),
         ExtensionSpec(
-            id = "4khdhub",
-            name = "4KHDHub",
-            urlKeys = mapOf(
-                "4khdhub" to "https://4khdhub.one",
-                "hubcloud" to "https://hubcloud.mov",
-                "hubdrive" to "https://hubdrive.space"
-            )
-        ),
-        ExtensionSpec(
             id = "streamplay",
             name = "StreamPlay"
         ),

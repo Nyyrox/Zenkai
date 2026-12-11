@@ -34,6 +34,7 @@
     </queries>
 
     <application
+        android:name=".ZenkaiApplication"
         android:largeHeap="true"
         android:theme="@style/Theme.Aniverse" 
         android:label="Zenkai" 
@@ -107,12 +108,16 @@
                 <data android:scheme="https" android:host="zenkaii.pages.dev" android:pathPrefix="/movies" />
                 <data android:scheme="https" android:host="zenkai.pages.dev" android:pathPrefix="/movies" />
                 <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/movies" />
+                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/hub" />
+                <data android:scheme="https" android:host="zenkai.cfd" android:pathPrefix="/u" />
                 <data android:scheme="zenkai" android:host="watch" />
                 <data android:scheme="aniverse" android:host="watch" />
                 <data android:scheme="zenkai" android:host="party" />
                 <data android:scheme="aniverse" android:host="party" />
                 <data android:scheme="zenkai" android:host="movies" />
                 <data android:scheme="aniverse" android:host="movies" />
+                <data android:scheme="zenkai" android:host="hub" />
+                <data android:scheme="zenkai" android:host="u" />
             </intent-filter>
 
             <!-- Universal App Opener Links: https://aniverse-kt.vercel.app, https://aniverse.app -->
@@ -146,6 +151,12 @@
                     android:host="s" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CrashActivity"
+            android:process=":crash"
+            android:exported="false"
+            android:theme="@style/Theme.Aniverse" />
 
         <activity
             android:name=".ProfileActivity"

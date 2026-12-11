@@ -10,9 +10,11 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.nyyrox.aniverse.MainActivity
+import com.nyyrox.aniverse.R
 
 /**
  * Media3 MediaSessionService that provides the system media notification with
@@ -22,6 +24,7 @@ import com.nyyrox.aniverse.MainActivity
 class PlayerNotificationService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var boundPlayer: Player? = null
 
     companion object {
         const val CHANNEL_ID     = "playback_channel"
@@ -42,19 +45,37 @@ class PlayerNotificationService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        rebuildSession()
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(CHANNEL_ID)
+            .setNotificationId(NOTIFICATION_ID)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_zenkai_notification)
+            }
+        setMediaNotificationProvider(notificationProvider)
+        rebuildSession(force = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_ATTACH, ACTION_START, ACTION_UPDATE -> rebuildSession()
+            ACTION_ATTACH, ACTION_START -> rebuildSession(force = false)
+            ACTION_UPDATE -> {
+                val realPlayer = ActivePlayerHolder.player
+                val currentSession = mediaSession
+                if (currentSession != null && realPlayer != null && boundPlayer === realPlayer) {
+                    onUpdateNotification(currentSession, true)
+                } else {
+                    rebuildSession(force = false)
+                }
+            }
             ACTION_DETACH, ACTION_STOP -> {
                 mediaSession?.let { session ->
                     removeSession(session)
                     session.release()
                     mediaSession = null
                 }
+                boundPlayer = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -62,9 +83,13 @@ class PlayerNotificationService : MediaSessionService() {
         return START_NOT_STICKY
     }
 
-    /** Replaces the current MediaSession with one bound to the active player. */
-    private fun rebuildSession() {
+    /** Replaces the current MediaSession with one bound to the active player when needed. */
+    private fun rebuildSession(force: Boolean = false) {
         val realPlayer = ActivePlayerHolder.player
+        if (!force && mediaSession != null && boundPlayer === realPlayer && realPlayer != null) {
+            onUpdateNotification(mediaSession!!, true)
+            return
+        }
         val targetPlayer: Player = if (realPlayer != null) {
             object : ForwardingPlayer(realPlayer) {
                 override fun getAvailableCommands(): Player.Commands {
@@ -136,8 +161,12 @@ class PlayerNotificationService : MediaSessionService() {
             .build()
 
         mediaSession = newSession
+        boundPlayer = realPlayer
         addSession(newSession)
         ActivePlayerHolder.onSessionReady?.invoke(newSession)
+        if (realPlayer != null) {
+            onUpdateNotification(newSession, true)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession

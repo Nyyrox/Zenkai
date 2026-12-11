@@ -8,8 +8,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
@@ -215,6 +222,19 @@ fun ExpandableOttTopBar(
     modifier: Modifier = Modifier
 ) {
     val p = rememberHomePalette()
+    val installedPlugins by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.installedExtensions.collectAsState()
+    val serverExts by com.nyyrox.aniverse.data.config.ServerExtensionManager.items.collectAsState()
+    val updateCount = remember(installedPlugins, serverExts) {
+        installedPlugins.count { it.hasUpdate } + serverExts.count { it.hasUpdate }
+    }
+    var updateBubbleFaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(expanded) {
+        if (!expanded && updateCount > 0) {
+            updateBubbleFaded = true
+        }
+    }
+
     val fraction by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 220f),
@@ -300,12 +320,69 @@ fun ExpandableOttTopBar(
 
                     Spacer(Modifier.weight(1f))
 
-                    OttProfileBubble(
-                        p = p,
-                        avatarUrl = userAvatarUrl,
-                        decorationId = avatarDecorationId,
-                        frameId = avatarFrameId,
-                        onClick = onProfileClick
+                    Box {
+                        OttProfileBubble(
+                            p = p,
+                            avatarUrl = userAvatarUrl,
+                            decorationId = avatarDecorationId,
+                            frameId = avatarFrameId,
+                            onClick = {
+                                if (updateCount > 0 && updateBubbleFaded) {
+                                    updateBubbleFaded = false
+                                } else {
+                                    onProfileClick()
+                                }
+                            }
+                        )
+                        if (updateCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 1.dp, y = (-1).dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF38BDF8))
+                                    .border(1.5.dp, if (p.dark) Color(0xFF101013) else Color.White, CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Extension Update Available floating bubble near Profile
+            AnimatedVisibility(
+                visible = updateCount > 0 && !updateBubbleFaded,
+                enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.9f, animationSpec = tween(240)),
+                exit = fadeOut(tween(220)) + scaleOut(targetScale = 0.92f, animationSpec = tween(220)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = barHeight + 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .shadow(8.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (p.dark) Color(0xFF161822) else Color.White)
+                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            updateBubbleFaded = true
+                            onProfileClick()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF38BDF8))
+                    )
+                    Text(
+                        text = if (updateCount == 1) "Extension update available" else "$updateCount extension updates available",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.text
                     )
                 }
             }

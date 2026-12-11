@@ -49,17 +49,20 @@ import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +83,10 @@ import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import com.nyyrox.aniverse.data.ascension.getHunterRank
 import com.nyyrox.aniverse.data.ascension.getLevelProgress
+import com.nyyrox.aniverse.data.community.HubAuthorStats
+import com.nyyrox.aniverse.data.community.HubFollowStatus
+import com.nyyrox.aniverse.data.community.HubPost
+import com.nyyrox.aniverse.data.community.HubRepository
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.data.supabase.CloudProfile
 import com.nyyrox.aniverse.data.supabase.CloudWatchlistItem
@@ -90,6 +97,7 @@ import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
 import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -102,6 +110,9 @@ fun PublicProfileScreen(
     onMangaClick: ((String) -> Unit)? = null,
     onNovelClick: ((String) -> Unit)? = null,
     onDirectChatClick: ((String) -> Unit)? = null,
+    onOpenHubPost: ((Long) -> Unit)? = null,
+    showBackButton: Boolean = true,
+    onCustomizeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -146,9 +157,16 @@ fun PublicProfileScreen(
     var publicWatchlist by remember { mutableStateOf<List<CloudWatchlistItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isWatchlistLoading by remember { mutableStateOf(true) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var userComments by remember(userId) { mutableStateOf<List<com.nyyrox.aniverse.data.community.D1Comment>>(emptyList()) }
+    var userPosts by remember(userId) { mutableStateOf<List<HubPost>>(emptyList()) }
+    var authorStats by remember(userId) { mutableStateOf(HubAuthorStats()) }
+    var followStatus by remember(userId) { mutableStateOf(HubFollowStatus()) }
+    var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
+    val refreshScope = rememberCoroutineScope()
 
-    LaunchedEffect(cleanTarget, isSelf) {
+    fun loadAll(force: Boolean) {
         if (isSelf) {
             val effXp = maxOf(vm.userProfile.totalXp, vm.userProfile.exp)
             val effLvl = getLevelProgress(effXp).level
@@ -167,7 +185,8 @@ fun PublicProfileScreen(
                 equippedTextEffect = vm.userProfile.textEffectId,
                 equippedFontStyle = vm.userProfile.equippedFontStyle,
                 nameColor = vm.userProfile.nameColor,
-                isWatchlistPrivate = vm.userProfile.isWatchlistPrivate
+                isWatchlistPrivate = vm.userProfile.isWatchlistPrivate,
+                isVerified = vm.cloudProfile?.isVerified ?: false
             )
             publicWatchlist = vm.watchlist.map { item ->
                 CloudWatchlistItem(
@@ -186,19 +205,63 @@ fun PublicProfileScreen(
                 )
             }
             isLoading = false
-            isWatchlistLoading = false
+            isWatchlistLoading = vm.watchlist.isEmpty() && !myUserId.isNullOrBlank()
+            if (vm.watchlist.isEmpty() && !myUserId.isNullOrBlank()) {
+                vm.fetchPublicWatchlist(myUserId) { list ->
+                    if (list.isNotEmpty()) publicWatchlist = list
+                    isWatchlistLoading = false
+                }
+            }
+            if (force) {
+                refreshScope.launch {
+                    val target = myUserId ?: cleanTarget
+                    if (target.isNotBlank()) {
+                        userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
+                    }
+                    if (!myUserId.isNullOrBlank()) {
+                        vm.fetchPublicWatchlist(myUserId) { list ->
+                            if (list.isNotEmpty()) publicWatchlist = list
+                        }
+                    }
+                    isRefreshing = false
+                }
+            }
         } else {
-            isLoading = true
-            isWatchlistLoading = true
-
-            vm.fetchPublicProfile(cleanTarget) { profile ->
+            if (!force) {
+                isLoading = true
+                isWatchlistLoading = true
+            }
+            vm.fetchPublicProfile(cleanTarget, forceRefresh = true) { profile ->
                 cloudProfile = profile
                 isLoading = false
                 val resolvedId = profile?.id?.takeIf { it.isNotBlank() } ?: cleanTarget
                 vm.fetchPublicWatchlist(resolvedId) { list ->
                     publicWatchlist = list
                     isWatchlistLoading = false
+                    isRefreshing = false
                 }
+                refreshScope.launch {
+                    if (resolvedId.isNotBlank()) {
+                        userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(resolvedId)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(cleanTarget, isSelf) {
+        loadAll(force = false)
+    }
+
+    LaunchedEffect(cloudProfile?.id, cleanTarget) {
+        val target = cloudProfile?.id?.takeIf { it.isNotBlank() } ?: cleanTarget
+        if (target.isNotBlank()) {
+            userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
+            if (target != "local") {
+                val tok = vm.supabaseRepo.getAuthToken()
+                userPosts = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30).posts
+                authorStats = HubRepository.fetchAuthorStats(target)
+                followStatus = HubRepository.fetchFollowStatus(target, tok)
             }
         }
     }
@@ -297,6 +360,15 @@ fun PublicProfileScreen(
             }
         } else {
             val deviceProfile = LocalZenkaiDeviceProfile.current
+            @OptIn(ExperimentalMaterial3Api::class)
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    isRefreshing = true
+                    loadAll(force = true)
+                },
+                modifier = Modifier.fillMaxSize()
+            ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(deviceProfile.adaptiveColumns),
                 modifier = Modifier.fillMaxSize(),
@@ -347,7 +419,7 @@ fun PublicProfileScreen(
                                 )
                         )
 
-                        // Floating Top Bar: Back & Share
+                        // Floating Top Bar: Back & Customize / Share
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -356,41 +428,75 @@ fun PublicProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            if (showBackButton) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.5f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.size(38.dp))
                             }
 
-                            IconButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Zenkai Profile", "https://zenkai.cfd/u/$username")
-                                    clipboard.setPrimaryClip(clip)
-                                    Toast.makeText(context, "Profile link copied to clipboard", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = "Share",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
-                                )
+                                if (isSelf && onCustomizeClick != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                            .clickable { onCustomizeClick() }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Palette,
+                                            contentDescription = "Customize",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Customize",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = ClipData.newPlainText("Zenkai Profile", "https://zenkai.cfd/u/$username")
+                                        clipboard.setPrimaryClip(clip)
+                                        Toast.makeText(context, "Profile link copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.5f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Share",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -424,12 +530,8 @@ fun PublicProfileScreen(
                                     contentScale = ContentScale.Crop
                                 )
 
-                                if (!avatarFrame.isNullOrBlank() && avatarFrame != "none") {
-                                    val resolvedFrame = if (avatarFrame.startsWith("http") || avatarFrame.startsWith("data:")) {
-                                        avatarFrame
-                                    } else {
-                                        "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/$avatarFrame.png"
-                                    }
+                                val resolvedFrame = com.nyyrox.aniverse.ui.components.decorations.resolveAvatarOverlayUrl(avatarFrame)
+                                if (resolvedFrame != null) {
                                     ApngDecorationImage(
                                         url = resolvedFrame,
                                         contentDescription = null,
@@ -524,15 +626,23 @@ fun PublicProfileScreen(
 
                         Spacer(Modifier.height(18.dp))
 
-                        // User Display Name with Shader Effect & Font Style
-                        TextEffectRenderer(
-                            effectId = textEffect,
-                            text = displayName,
-                            fontId = fontStyle,
-                            colorId = nameColor,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black
-                        )
+                        // User Display Name with Shader Effect & Font Style + Verified Badge
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            TextEffectRenderer(
+                                effectId = textEffect,
+                                text = displayName,
+                                fontId = fontStyle,
+                                colorId = nameColor,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            if (profile?.isVerified == true || (isSelf && vm.cloudProfile?.isVerified == true)) {
+                                com.nyyrox.aniverse.ui.components.AnimatedVerifiedBadge(size = 20.dp)
+                            }
+                        }
 
                         // Handle (@username)
                         Text(
@@ -732,7 +842,193 @@ fun PublicProfileScreen(
                     }
                 }
 
+                // ── 3B. COMPACT HUB INSIGHTS & TWO-SIDED PROFILE TABS ──
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .offset(y = (-36).dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Compact Hub Insights & Follow row (Followers, Posts, Likes, Views + Follow button)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0D0D10))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${followStatus.followersCount}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Followers",
+                                    fontSize = 10.5.sp,
+                                    color = textMuted
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${authorStats.postsCount}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Posts",
+                                    fontSize = 10.5.sp,
+                                    color = textMuted
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${authorStats.totalLikes}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Likes",
+                                    fontSize = 10.5.sp,
+                                    color = textMuted
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${authorStats.totalViews}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Views",
+                                    fontSize = 10.5.sp,
+                                    color = textMuted
+                                )
+                            }
+                            if (!isSelf && profile?.id?.isNotBlank() == true && profile.id != "local") {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (followStatus.following) Color(0xFF1E1E24) else Color.White)
+                                        .clickable {
+                                            val targetUid = profile.id
+                                            val prev = followStatus
+                                            followStatus = prev.copy(
+                                                following = !prev.following,
+                                                followersCount = (prev.followersCount + if (prev.following) -1 else 1).coerceAtLeast(0)
+                                            )
+                                            refreshScope.launch {
+                                                val tok = vm.supabaseRepo.getValidAuthToken()
+                                                if (tok.isNullOrBlank()) {
+                                                    followStatus = prev
+                                                    Toast.makeText(context, "Sign in to follow users", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    val res = HubRepository.toggleFollow(tok, targetUid)
+                                                    if (res == null) followStatus = prev
+                                                    else followStatus = followStatus.copy(following = res.first, followersCount = res.second)
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = if (followStatus.following) "Following" else "Follow",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (followStatus.following) Color(0xFFA1A1AA) else Color.Black
+                                    )
+                                }
+                            }
+                        }
+
+                        // Two-sided Switcher: Posts & Comments | Watchlist & Watching
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Color(0xFF141418))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val actSelected = profileSectionTab == 0
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (actSelected) Color.White else Color.Transparent)
+                                    .clickable { profileSectionTab = 0 }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Posts & Comments (${userPosts.size + userComments.size})",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (actSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (actSelected) Color.Black else textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val wlSelected = profileSectionTab == 1
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (wlSelected) Color.White else Color.Transparent)
+                                    .clickable { profileSectionTab = 1 }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Watchlist (${if (isWatchlistPrivate) "Private" else publicWatchlist.size})",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (wlSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (wlSelected) Color.Black else textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (isSelf) {
+                            val isPrivateNow = vm.userProfile.isWatchlistPrivate
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF141418))
+                                    .clickable {
+                                        vm.updatePrivacySettings(isWatchlistPrivate = !isPrivateNow)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isPrivateNow) "Watchlist Visibility: Private (Tap to make Public)" else "Watchlist Visibility: Public (Tap to make Private)",
+                                    fontSize = 11.sp,
+                                    color = textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // ── 4. WATCHLIST SECTION (Matching Web Public Profile Watchlist Panel) ──
+                if (profileSectionTab == 1) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
@@ -871,7 +1167,7 @@ fun PublicProfileScreen(
                 }
 
                 // ── 5. WATCHLIST POSTER GRID ITEMS ──
-                if (!isWatchlistPrivate && !isWatchlistLoading) {
+                if (profileSectionTab == 1 && !isWatchlistPrivate && !isWatchlistLoading) {
                     items(filteredList, key = { "${it.animeId}-${it.id}" }) { item ->
                         Column(
                             modifier = Modifier
@@ -963,6 +1259,185 @@ fun PublicProfileScreen(
                         }
                     }
                 }
+                }
+                // ── 6. USER HUB POSTS & COMMENTS SECTION ──
+                if (profileSectionTab == 0) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .offset(y = (-24).dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Hub Posts",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "${userPosts.size}",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = textMuted
+                            )
+                        }
+                        if (userPosts.isEmpty()) {
+                            Text(
+                                text = "No Hub posts yet.",
+                                fontSize = 12.5.sp,
+                                color = textMuted,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                        } else {
+                            userPosts.forEach { p ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF0D0D10))
+                                        .clickable { onOpenHubPost?.invoke(p.id) }
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (p.mediaUrls.isNotEmpty()) {
+                                        AsyncImage(
+                                            model = p.mediaUrls.first(),
+                                            contentDescription = p.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF15151A))
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = p.title,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "${p.score} likes · ${p.views} views",
+                                                fontSize = 10.5.sp,
+                                                color = textMuted
+                                            )
+                                        }
+                                        if (p.body.isNotBlank()) {
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = p.body,
+                                                fontSize = 12.sp,
+                                                color = textSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Comments",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "${userComments.size}",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = textMuted
+                            )
+                        }
+                        if (userComments.isEmpty()) {
+                            Text(
+                                text = "No comments yet.",
+                                fontSize = 12.5.sp,
+                                color = textMuted,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            userComments.forEach { c ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.04f))
+                                        .border(1.dp, borderColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            val numId = c.targetId.split(":").lastOrNull()?.toIntOrNull() ?: return@clickable
+                                            if (c.targetType == "movie" || c.targetType == "tv") {
+                                                vm.openMovieDetail(numId, c.targetType)
+                                            } else {
+                                                onAnimeClick?.invoke(numId)
+                                            }
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    if (!c.targetPoster.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = c.targetPoster,
+                                            contentDescription = c.targetTitle,
+                                            modifier = Modifier
+                                                .width(42.dp)
+                                                .height(60.dp)
+                                                .clip(RoundedCornerShape(8.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = c.targetTitle ?: c.targetId,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = c.body,
+                                            fontSize = 13.sp,
+                                            color = textPrimary,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            }
             }
         }
     }

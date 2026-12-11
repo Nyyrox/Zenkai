@@ -49,14 +49,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -65,6 +69,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -85,6 +93,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -111,6 +120,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -119,6 +131,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import com.nyyrox.aniverse.data.Anime
+import com.nyyrox.aniverse.data.community.CommunityRoomSocket
+import com.nyyrox.aniverse.data.community.RoomOnlineUser
+import com.nyyrox.aniverse.data.community.RoomTypingUser
 import com.nyyrox.aniverse.data.ascension.calculateLevelFromXp
 import com.nyyrox.aniverse.data.ascension.getHunterRank
 import com.nyyrox.aniverse.data.supabase.AuthState
@@ -264,6 +279,30 @@ val CHANNELS = listOf(
             "A detail everyone missed:",
             "How do you think it ends?"
         )
+    ),
+    CommunityChannel(
+        id = "Suggestions",
+        label = "suggestions",
+        icon = Icons.Default.Lightbulb,
+        desc = "Feature requests & ideas for Zenkai",
+        tint = Color(0xFFFBBF24),
+        starters = listOf(
+            "Feature idea: add…",
+            "Please improve…",
+            "Extension or server request:"
+        )
+    ),
+    CommunityChannel(
+        id = "Error Reports",
+        label = "error-reports",
+        icon = Icons.Default.BugReport,
+        desc = "Player bugs, extension logs & mismatched shows",
+        tint = Color(0xFFEF4444),
+        starters = listOf(
+            "Server not loading on episode…",
+            "Wrong show matched on MovieBox…",
+            "Extension failed with logs:"
+        )
     )
 )
 
@@ -272,7 +311,7 @@ private const val MAX_MSG_LEN = 600
 
 /* ------------------------------------------------------------------ Media, replies, reactions */
 
-private data class CmReaction(val emoji: String, val count: Int, val mine: Boolean)
+data class CmReaction(val emoji: String, val count: Int, val mine: Boolean)
 
 private class CmEmoji(val e: String, val res: Int)
 
@@ -295,17 +334,70 @@ private fun cmOpenUrl(context: Context, url: String) {
     }
 }
 
+private val CM_EMOJI_TOKEN_ONLY = Regex("""\[EMOJI\|https?://[^|\]\s]+\|([^\]]*)\]""")
+
+internal val CM_INPUT_EMOJI_VISUAL_TRANSFORM = VisualTransformation { original ->
+    val src = original.text
+    val matches = CM_EMOJI_TOKEN_ONLY.findAll(src).toList()
+    if (matches.isEmpty()) {
+        return@VisualTransformation TransformedText(original, OffsetMapping.Identity)
+    }
+    val sb = StringBuilder()
+    val origToTrans = IntArray(src.length + 1)
+    val transToOrigList = mutableListOf<Int>()
+    var cursor = 0
+
+    for (m in matches) {
+        val start = m.range.first
+        val end = m.range.last + 1
+        while (cursor < start) {
+            origToTrans[cursor] = sb.length
+            transToOrigList.add(cursor)
+            sb.append(src[cursor])
+            cursor++
+        }
+        val label = ":${m.groupValues[1].ifBlank { "emoji" }}:"
+        val transStart = sb.length
+        sb.append(label)
+        for (i in start until end) {
+            origToTrans[i] = if (i == start) transStart else sb.length
+        }
+        for (j in label.indices) {
+            transToOrigList.add(if (j == 0) start else end)
+        }
+        cursor = end
+    }
+    while (cursor < src.length) {
+        origToTrans[cursor] = sb.length
+        transToOrigList.add(cursor)
+        sb.append(src[cursor])
+        cursor++
+    }
+    origToTrans[src.length] = sb.length
+    transToOrigList.add(src.length)
+
+    val transToOrig = transToOrigList.toIntArray()
+    val mapping = object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int =
+            origToTrans[offset.coerceIn(0, origToTrans.lastIndex)]
+        override fun transformedToOriginal(offset: Int): Int =
+            transToOrig[offset.coerceIn(0, transToOrig.lastIndex)]
+    }
+    TransformedText(androidx.compose.ui.text.AnnotatedString(sb.toString()), mapping)
+}
+
 private sealed class CmSeg {
     data class Text(val v: String) : CmSeg()
     data class Media(val url: String, val video: Boolean, val alt: String) : CmSeg()
+    data class Emoji(val url: String, val name: String) : CmSeg()
     data class Link(val url: String) : CmSeg()
 }
 
-// "[GIF|url|title]" tokens (what this screen sends) or any bare http(s) URL
-private val CM_TOKEN = Regex("""\[GIF\|(https?://[^|\]\s]+)\|([^\]]*)\]|(https?://[^\s<>"']+)""", RegexOption.IGNORE_CASE)
+// "[EMOJI|url|name]", ":noto-<id>:", ":7tv-<id>:", "[GIF|url|title]" tokens or any bare http(s) URL
+private val CM_TOKEN = Regex("""\[EMOJI\|(https?://[^|\]\s]+)\|([^\]]*)\]|\[GIF\|(https?://[^|\]\s]+)\|([^\]]*)\]|:(noto|7tv)-([0-9A-Za-z_]+):|(https?://[^\s<>"']+)""", RegexOption.IGNORE_CASE)
 private val CM_VIDEO = Regex("""\.(mp4|webm|mov|m4v)(\?|#|$)""", RegexOption.IGNORE_CASE)
 private val CM_IMAGE = Regex("""\.(gif|jpe?g|png|webp|avif|bmp)(\?|#|$)""", RegexOption.IGNORE_CASE)
-private val CM_IMG_HOST = Regex("""^https?://(?:[\w-]+\.)?(?:giphy\.com/media|tenor\.com/|media\.tenor\.com|i\.giphy\.com)""", RegexOption.IGNORE_CASE)
+private val CM_IMG_HOST = Regex("""^https?://(?:[\w-]+\.)?(?:giphy\.com/media|tenor\.com/|media\.tenor\.com|i\.giphy\.com|cdn\.7tv\.app)""", RegexOption.IGNORE_CASE)
 private val CM_TAIL = Regex("""[.,;:!?)\]]+$""")
 private val CM_GIFISH = Regex("gif|giphy|tenor", RegexOption.IGNORE_CASE)
 
@@ -314,22 +406,36 @@ private fun parseCm(text: String): List<CmSeg> {
     var last = 0
     for (m in CM_TOKEN.findAll(text)) {
         if (m.range.first > last) out += CmSeg.Text(text.substring(last, m.range.first))
-        val tok = m.groupValues[1]
-        var url = if (tok.isNotEmpty()) tok else m.groupValues[3]
-        var tail = ""
-        if (tok.isEmpty()) {
-            val t = CM_TAIL.find(url)
-            if (t != null) {
-                tail = t.value
-                url = url.dropLast(tail.length)
+        val emojiTok = m.groupValues[1]
+        val gifTok = m.groupValues[3]
+        val shortKind = m.groupValues[5].lowercase()
+        val shortId = m.groupValues[6]
+        if (emojiTok.isNotEmpty()) {
+            out += CmSeg.Emoji(emojiTok, m.groupValues[2].ifBlank { "emoji" })
+        } else if (shortKind.isNotEmpty() && shortId.isNotEmpty()) {
+            val url = if (shortKind == "noto") {
+                "https://fonts.gstatic.com/s/e/notoemoji/latest/$shortId/512.webp"
+            } else {
+                "https://cdn.7tv.app/emote/$shortId/2x.webp"
             }
+            out += CmSeg.Emoji(url, shortId)
+        } else {
+            var url = if (gifTok.isNotEmpty()) gifTok else m.groupValues[7]
+            var tail = ""
+            if (gifTok.isEmpty()) {
+                val t = CM_TAIL.find(url)
+                if (t != null) {
+                    tail = t.value
+                    url = url.dropLast(tail.length)
+                }
+            }
+            out += when {
+                CM_VIDEO.containsMatchIn(url) -> CmSeg.Media(url, true, m.groupValues[4])
+                gifTok.isNotEmpty() || CM_IMAGE.containsMatchIn(url) || CM_IMG_HOST.containsMatchIn(url) -> CmSeg.Media(url, false, m.groupValues[4])
+                else -> CmSeg.Link(url)
+            }
+            if (tail.isNotEmpty()) out += CmSeg.Text(tail)
         }
-        out += when {
-            CM_VIDEO.containsMatchIn(url) -> CmSeg.Media(url, true, m.groupValues[2])
-            tok.isNotEmpty() || CM_IMAGE.containsMatchIn(url) || CM_IMG_HOST.containsMatchIn(url) -> CmSeg.Media(url, false, m.groupValues[2])
-            else -> CmSeg.Link(url)
-        }
-        if (tail.isNotEmpty()) out += CmSeg.Text(tail)
         last = m.range.last + 1
     }
     if (last < text.length) out += CmSeg.Text(text.substring(last))
@@ -342,6 +448,7 @@ private fun cmPreview(text: String): String =
         when (it) {
             is CmSeg.Text -> it.v
             is CmSeg.Link -> "link"
+            is CmSeg.Emoji -> ":${it.name}:"
             is CmSeg.Media -> if (it.video) "🎬 Video" else if (CM_GIFISH.containsMatchIn(it.url)) "GIF" else "📷 Photo"
         }
     }.replace("||", "").replace(Regex("\\s+"), " ").trim().take(120)
@@ -618,6 +725,8 @@ private fun CmMenuRow(icon: ImageVector, label: String, tint: Color, bg: Color =
 @Composable
 private fun CmMessageMenu(
     mine: Boolean,
+    canPin: Boolean = false,
+    isPinned: Boolean = false,
     preview: String,
     myReacts: Set<String>,
     onDismiss: () -> Unit,
@@ -625,6 +734,7 @@ private fun CmMessageMenu(
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onEdit: () -> Unit,
+    onPin: () -> Unit = {},
     onUnsend: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -670,6 +780,14 @@ private fun CmMessageMenu(
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.glass.border.copy(alpha = 0.6f), thickness = 0.8.dp)
                 CmMenuRow(Icons.AutoMirrored.Filled.Reply, "Reply", colors.textPrimary, onClick = onReply)
                 CmMenuRow(Icons.Default.ContentCopy, "Copy", colors.textPrimary, onClick = onCopy)
+                if (canPin) {
+                    CmMenuRow(
+                        Icons.Default.PushPin,
+                        if (isPinned) "Unpin" else "Pin message",
+                        CM_CRIMSON_EDGE,
+                        onClick = onPin
+                    )
+                }
                 if (mine) {
                     CmMenuRow(Icons.Default.Edit, "Edit", colors.textPrimary, onClick = onEdit)
                     CmMenuRow(
@@ -835,16 +953,60 @@ fun CommunityScreen(
     var selectedChannelId by remember { mutableStateOf("General") }
     val activeChannel = CHANNELS.find { it.id == selectedChannelId } ?: CHANNELS.first()
 
-    var messages by remember { mutableStateOf<List<CommunityMessage>>(emptyList()) }
+    val roomSocket = remember(activeChannel.label, currentUserId) {
+        CommunityRoomSocket(
+            scope = scope,
+            channelSlug = activeChannel.label,
+            channelId = activeChannel.id,
+            myUserIdProvider = { currentUserId },
+            tokenProvider = { force -> vm.supabaseRepo.getValidAuthToken(force) }
+        )
+    }
+    DisposableEffect(roomSocket) {
+        onDispose { roomSocket.close() }
+    }
+
+    val messages by roomSocket.messages.collectAsState()
+    val pinnedMessages by roomSocket.pins.collectAsState()
+    val reactions by roomSocket.reactions.collectAsState()
+    val onlineUsers by roomSocket.onlineUsers.collectAsState()
+    val typingUsers by roomSocket.typingUsers.collectAsState()
+    val roomProfiles by roomSocket.profiles.collectAsState()
+    val isLoading by roomSocket.isLoading.collectAsState()
+    val isConnected by roomSocket.isConnected.collectAsState()
+    var activePinIndex by remember(selectedChannelId) { mutableIntStateOf(0) }
+    val isMeVerified = vm.cloudProfile?.isVerified == true ||
+        (currentUserId != null && roomProfiles[currentUserId]?.isVerified == true)
+
     val rows = remember(messages) { buildRows(messages) }
     var senderProfiles by remember { mutableStateOf<Map<String, CloudProfile>>(vm.cachedProfiles) }
-    var isLoading by remember { mutableStateOf(true) }
+    val hydratedAvatarUids = remember { mutableSetOf<String>() }
+    LaunchedEffect(roomProfiles) {
+        if (roomProfiles.isNotEmpty()) {
+            roomProfiles.values.forEach { vm.cacheProfile(it) }
+            senderProfiles = senderProfiles + roomProfiles
+        }
+    }
+    LaunchedEffect(messages, selectedChannelId) {
+        val missing = messages.mapNotNull { it.userId?.takeIf { id -> id.isNotBlank() } }
+            .distinct()
+            .filter { uid ->
+                val cur = senderProfiles[uid] ?: vm.cachedProfiles[uid]
+                (cur?.avatarUrl.isNullOrBlank()) && hydratedAvatarUids.add(uid)
+            }
+        if (missing.isNotEmpty()) {
+            val fetched = vm.supabaseRepo.getProfilesByIds(missing)
+            if (fetched.isNotEmpty()) {
+                fetched.values.forEach { vm.cacheProfile(it) }
+                senderProfiles = senderProfiles + fetched
+            }
+        }
+    }
+
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
     // Replies, reactions, long-press menu
-    var reactions by remember { mutableStateOf<Map<String, List<CmReaction>>>(emptyMap()) }
-    var reactBusy by remember { mutableIntStateOf(0) }
     var menuMsg by remember { mutableStateOf<CommunityMessage?>(null) }
     var replyTarget by remember { mutableStateOf<CommunityMessage?>(null) }
     var flashId by remember { mutableStateOf<String?>(null) }
@@ -870,6 +1032,8 @@ fun CommunityScreen(
     // GIF Attachment for Community
     var selectedGifItem by remember { mutableStateOf<GifItem?>(null) }
     var showGifPicker by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    var showChannelSheet by remember { mutableStateOf(false) }
 
     // Room pulse bottom sheet
     var showPulseSheet by remember { mutableStateOf(false) }
@@ -928,229 +1092,38 @@ fun CommunityScreen(
         }
     }
 
-    fun parseCommunityPostsArray(arr: JSONArray, channelId: String): List<CommunityMessage> {
-        val list = mutableListOf<CommunityMessage>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            list.add(
-                CommunityMessage(
-                    id = obj.optString("id", UUID.randomUUID().toString()),
-                    userId = obj.optNullableString("user_id"),
-                    username = obj.optString("username", "Otaku"),
-                    avatarUrl = obj.optNullableString("avatar_url"),
-                    frame = obj.optNullableString("frame"),
-                    category = obj.optString("category", channelId),
-                    title = obj.optString("title", ""),
-                    content = obj.optString("content", ""),
-                    animeId = obj.optNullableString("anime_id"),
-                    animeTitle = obj.optNullableString("anime_title"),
-                    animeImage = obj.optNullableString("anime_image"),
-                    likes = obj.optInt("likes", 0),
-                    isLikedByMe = likedMsgIds[obj.optString("id")] == true,
-                    pinned = obj.optBoolean("pinned", false),
-                    edited = obj.optBoolean("edited", false),
-                    createdAt = obj.optString("created_at", ""),
-                    replyTo = obj.optNullableString("reply_to"),
-                    replyName = obj.optJSONObject("reply_snap")?.optNullableString("name"),
-                    replyText = obj.optJSONObject("reply_snap")?.optNullableString("text")
-                )
-            )
-        }
-        return list
-    }
-
-    // Load messages from Supabase (full recent 80 on open, tiny delta gt created_at during polling)
-    suspend fun fetchPosts(channelId: String, afterCreatedAt: String? = null): List<CommunityMessage> {
-        return withContext(Dispatchers.IO) {
-            try {
-                val baseSelect = "id,user_id,username,avatar_url,frame,category,title,content,anime_id,anime_title,anime_image,likes,pinned,edited,created_at,reply_to,reply_snap"
-                val url = if (!afterCreatedAt.isNullOrBlank()) {
-                    "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&created_at=gt.${Uri.encode(afterCreatedAt)}&select=$baseSelect&order=created_at.asc&limit=40"
-                } else {
-                    "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?category=eq.${Uri.encode(channelId)}&select=$baseSelect&order=created_at.desc&limit=80"
-                }
-                val token = vm.supabaseRepo.getAuthToken()
-                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                val request = Request.Builder()
-                    .url(url)
-                    .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", authHeader)
-                    .build()
-                cmHttp.newCall(request).execute().use { response ->
-                    val body = response.body?.string() ?: ""
-                    if (response.isSuccessful && body.isNotBlank()) {
-                        val arr = JSONArray(body)
-                        val parsed = parseCommunityPostsArray(arr, channelId)
-                        if (afterCreatedAt.isNullOrBlank()) {
-                            val chronological = parsed.reversed()
-                            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.putRawJson("cm_posts_$channelId", body)
-                            chronological
-                        } else {
-                            parsed
-                        }
-                    } else {
-                        emptyList()
-                    }
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-    }
-
-    // Reaction counts for the channel (null = RPC missing / network error: keep what we have)
-    suspend fun fetchReactions(channelId: String): Map<String, List<CmReaction>>? {
-        return withContext(Dispatchers.IO) {
-            try {
-                val token = vm.supabaseRepo.getAuthToken()
-                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                val body = JSONObject().put("p_category", channelId).toString().toRequestBody("application/json".toMediaTypeOrNull())
-                val request = Request.Builder()
-                    .url("${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/get_community_reactions")
-                    .post(body)
-                    .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", authHeader)
-                    .build()
-                cmHttp.newCall(request).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) return@withContext null
-                    val arr = JSONArray(text)
-                    val map = mutableMapOf<String, MutableList<CmReaction>>()
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        map.getOrPut(o.getString("post_id")) { mutableListOf() }
-                            .add(CmReaction(o.getString("emoji"), o.optInt("n", 0), o.optBoolean("mine", false)))
-                    }
-                    map
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    // Initial channel load (instant APK cache warm-start + network refresh)
-    LaunchedEffect(selectedChannelId) {
-        val cachedPosts = withContext(Dispatchers.IO) {
-            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache
-                .getRawJson("cm_posts_$selectedChannelId", 6 * 3600_000L)
-                ?.let { raw ->
-                    try {
-                        parseCommunityPostsArray(JSONArray(raw), selectedChannelId).reversed()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-        }
-        isLoading = cachedPosts.isNullOrEmpty()
-        if (!cachedPosts.isNullOrEmpty()) {
-            messages = cachedPosts
-        }
-        reactions = emptyMap()
-        replyTarget = null
-        val initial = fetchPosts(selectedChannelId)
-        if (initial.isNotEmpty() || cachedPosts.isNullOrEmpty()) {
-            messages = initial
-        }
-        isLoading = false
-        fetchReactions(selectedChannelId)?.let { reactions = it }
-    }
-
-    // Scroll to bottom on initial channel load or when rows change
+    // Scroll to bottom on initial channel load or new messages when already near bottom
     var initialScrolledForChannel by remember(selectedChannelId) { mutableStateOf(false) }
-    LaunchedEffect(rows.size, selectedChannelId) {
-        if (rows.isNotEmpty() && !initialScrolledForChannel) {
+    LaunchedEffect(rows.size, selectedChannelId, senderProfiles.size) {
+        if (rows.isNotEmpty() && (!initialScrolledForChannel || !listState.canScrollForward)) {
             delay(50)
-            listState.scrollToItem(rows.size - 1)
+            listState.scrollToItem(rows.size - 1, scrollOffset = 10_000)
             initialScrolledForChannel = true
         }
     }
 
-    // Incremental delta polling every 12s (full reconcile every 60s, reactions every 24s)
-    LaunchedEffect(selectedChannelId) {
-        var pollTick = 0
-        while (isActive) {
-            delay(12_000L)
-            pollTick++
-            val currentReal = messages.filter { !it.isPending }
-            val lastIso = currentReal.lastOrNull()?.createdAt?.takeIf { it.isNotBlank() }
-
-            if (pollTick % 5 == 0 || lastIso == null) {
-                val updated = fetchPosts(selectedChannelId)
-                if (updated.isNotEmpty() && cmSig(updated) != cmSig(currentReal)) {
-                    val wasAtBottom = !listState.canScrollForward
-                    val pending = messages.filter { it.isPending && updated.none { u -> u.id == it.id } }
-                    messages = updated + pending
-                    if (wasAtBottom && updated.size > currentReal.size) {
-                        delay(60)
-                        val newRows = buildRows(messages)
-                        if (newRows.isNotEmpty()) {
-                            listState.animateScrollToItem(newRows.size - 1)
-                        }
-                    }
-                }
-            } else {
-                val delta = fetchPosts(selectedChannelId, afterCreatedAt = lastIso)
-                if (delta.isNotEmpty()) {
-                    val wasAtBottom = !listState.canScrollForward
-                    val existingIds = currentReal.map { it.id }.toSet()
-                    val freshMsgs = delta.filter { it.id !in existingIds }
-                    if (freshMsgs.isNotEmpty()) {
-                        val merged = currentReal + freshMsgs
-                        val pending = messages.filter { it.isPending && merged.none { u -> u.id == it.id } }
-                        messages = merged + pending
-                        if (wasAtBottom) {
-                            delay(60)
-                            val newRows = buildRows(messages)
-                            if (newRows.isNotEmpty()) {
-                                listState.animateScrollToItem(newRows.size - 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (pollTick % 2 == 0) {
-                val rx = fetchReactions(selectedChannelId)
-                if (rx != null && reactBusy == 0) reactions = rx
-            }
-        }
-    }
-
-    // Like message action via RPC
+    // Like message action -> ❤️ reaction over WebSocket
     fun onLikePost(msg: CommunityMessage) {
         if (likedMsgIds[msg.id] == true) return
+        val token = vm.supabaseRepo.getAuthToken()
+        if (token.isNullOrBlank()) {
+            Toast.makeText(context, "Log in to react", Toast.LENGTH_SHORT).show()
+            return
+        }
         likedMsgIds[msg.id] = true
-        messages = messages.map {
-            if (it.id == msg.id) it.copy(likes = it.likes + 1, isLikedByMe = true) else it
-        }
-
-        scope.launch(Dispatchers.IO) {
-            try {
-                val client = OkHttpClient()
-                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/like_community_post"
-                val payload = JSONObject().apply {
-                    put("target_post_id", msg.id)
-                }
-                val token = vm.supabaseRepo.getAuthToken()
-                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                val reqBody = payload.toString().toRequestBody("application/json".toMediaTypeOrNull())
-                val request = Request.Builder()
-                    .url(url)
-                    .post(reqBody)
-                    .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", authHeader)
-                    .build()
-                client.newCall(request).execute()
-            } catch (_: Exception) {}
-        }
+        roomSocket.toggleReaction(msg.id, "❤️")
     }
 
-    // Send message action
+    // Send message action via Cloudflare WebSocket
     fun sendMessage() {
         val rawContent = inputText.trim()
         if (rawContent.isBlank() && selectedGifItem == null) return
         if (isSending) return
+        val token = vm.supabaseRepo.getAuthToken()
+        if (token.isNullOrBlank()) {
+            Toast.makeText(context, "Could not send message. Please log in.", Toast.LENGTH_SHORT).show()
+            return
+        }
         isSending = true
 
         val content = if (selectedGifItem != null) {
@@ -1164,157 +1137,47 @@ fun CommunityScreen(
 
         val currentTag = taggedAnime
         val currentReply = replyTarget
-        val tempId = "temp-${System.currentTimeMillis()}"
-        val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }.format(Date())
-
-        val optimisticMsg = CommunityMessage(
-            id = tempId,
-            userId = currentUserId,
-            username = formattedAuthor,
-            avatarUrl = myAvatar,
-            frame = myFrame,
-            category = selectedChannelId,
-            title = content.take(60),
-            content = content,
+        val ok = roomSocket.sendMessage(
+            text = content,
+            replyTo = currentReply?.id,
+            replyUser = currentReply?.let { nameOf(it) },
+            replyText = currentReply?.let { cmPreview(it.content) },
             animeId = currentTag?.id?.toString(),
             animeTitle = currentTag?.title,
-            animeImage = currentTag?.cover,
-            likes = 0,
-            isLikedByMe = false,
-            pinned = false,
-            edited = false,
-            createdAt = nowIso,
-            isPending = true,
-            replyTo = currentReply?.id,
-            replyName = currentReply?.let { nameOf(it) },
-            replyText = currentReply?.let { cmPreview(it.content) }
+            animeImage = currentTag?.cover
         )
-
-        messages = messages + optimisticMsg
+        isSending = false
+        if (!ok) {
+            Toast.makeText(context, "Reconnecting to chat… try again in a second", Toast.LENGTH_SHORT).show()
+            return
+        }
         inputText = ""
         taggedAnime = null
         replyTarget = null
-
-        scope.launch {
-            val newRows = buildRows(messages)
-            if (newRows.isNotEmpty()) {
-                listState.scrollToItem(newRows.size - 1)
-            }
-            val success = withContext(Dispatchers.IO) {
-                try {
-                    val client = OkHttpClient()
-                    val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts"
-                    val payload = JSONObject().apply {
-                        if (!currentUserId.isNullOrBlank()) {
-                            put("user_id", currentUserId)
-                        }
-                        put("title", optimisticMsg.title)
-                        put("content", content)
-                        put("username", formattedAuthor)
-                        put("avatar_url", if (myAvatar != null) myAvatar else JSONObject.NULL)
-                        put("frame", if (myFrame != null) myFrame else JSONObject.NULL)
-                        put("category", selectedChannelId)
-                        put("anime_title", if (currentTag?.title != null) currentTag.title else JSONObject.NULL)
-                        put("anime_id", if (currentTag?.id != null) currentTag.id.toString() else JSONObject.NULL)
-                        put("anime_image", if (currentTag?.cover != null) currentTag.cover else JSONObject.NULL)
-                        put("likes", 0)
-                        put("pinned", false)
-                        put("edited", false)
-                        if (currentReply != null) {
-                            put("reply_to", currentReply.id)
-                            put("reply_snap", JSONObject().put("name", nameOf(currentReply)).put("text", cmPreview(currentReply.content)))
-                        }
-                    }
-                    val token = vm.supabaseRepo.getAuthToken()
-                    val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                    val reqBody = payload.toString().toRequestBody("application/json".toMediaTypeOrNull())
-                    val request = Request.Builder()
-                        .url(url)
-                        .post(reqBody)
-                        .header("apikey", SupabaseManager.ANON_KEY)
-                        .header("Authorization", authHeader)
-                        .header("Prefer", "return=representation")
-                        .build()
-                    val response = client.newCall(request).execute()
-                    val ok = response.isSuccessful
-                    if (!ok) {
-                        android.util.Log.e("CommunityScreen", "Send post failed: code=${response.code} body=${response.body?.string()}")
-                    }
-                    ok
-                } catch (e: Exception) {
-                    android.util.Log.e("CommunityScreen", "Send post exception", e)
-                    false
-                }
-            }
-            isSending = false
-            if (!success) {
-                Toast.makeText(context, "Could not send message. Please log in.", Toast.LENGTH_SHORT).show()
-                messages = messages.filter { it.id != tempId }
-                inputText = rawContent
-                replyTarget = currentReply
-            } else {
-                val refreshed = fetchPosts(selectedChannelId)
-                if (refreshed.isNotEmpty()) messages = refreshed
-            }
-        }
     }
 
-    // Delete post action
+    // Delete post action via WebSocket
     fun deletePost(msg: CommunityMessage) {
-        messages = messages.filter { it.id != msg.id }
-        scope.launch(Dispatchers.IO) {
-            try {
-                val client = OkHttpClient()
-                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?id=eq.${msg.id}"
-                val token = vm.supabaseRepo.getAuthToken()
-                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                val request = Request.Builder()
-                    .url(url)
-                    .delete()
-                    .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", authHeader)
-                    .build()
-                client.newCall(request).execute()
-            } catch (_: Exception) {}
+        if (!roomSocket.deleteMessage(msg.id)) {
+            Toast.makeText(context, "Could not delete message", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Save edited post
+    // Save edited post via WebSocket
     fun saveEdit(msg: CommunityMessage, newContent: String) {
         val trimmed = newContent.trim()
         if (trimmed.isBlank() || isSavingEdit) return
         isSavingEdit = true
-        messages = messages.map {
-            if (it.id == msg.id) it.copy(content = trimmed, edited = true) else it
-        }
-        editingMessage = null
-
-        scope.launch(Dispatchers.IO) {
-            try {
-                val client = OkHttpClient()
-                val url = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_posts?id=eq.${msg.id}"
-                val token = vm.supabaseRepo.getAuthToken()
-                val authHeader = if (!token.isNullOrBlank()) "Bearer $token" else "Bearer ${SupabaseManager.ANON_KEY}"
-                val payload = JSONObject().apply {
-                    put("content", trimmed)
-                    put("edited", true)
-                }
-                val reqBody = payload.toString().toRequestBody("application/json".toMediaTypeOrNull())
-                val request = Request.Builder()
-                    .url(url)
-                    .patch(reqBody)
-                    .header("apikey", SupabaseManager.ANON_KEY)
-                    .header("Authorization", authHeader)
-                    .build()
-                client.newCall(request).execute()
-            } catch (_: Exception) {}
-            isSavingEdit = false
+        val ok = roomSocket.editMessage(msg.id, trimmed)
+        isSavingEdit = false
+        if (ok) {
+            editingMessage = null
+        } else {
+            Toast.makeText(context, "Could not save edit", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Toggle an emoji reaction (optimistic; rolled back if the request fails)
+    // Toggle an emoji reaction via WebSocket
     fun onReact(msg: CommunityMessage, emoji: String) {
         if (msg.isPending) return
         val token = vm.supabaseRepo.getAuthToken()
@@ -1322,35 +1185,7 @@ fun CommunityScreen(
             Toast.makeText(context, "Log in to react", Toast.LENGTH_SHORT).show()
             return
         }
-        val had = reactions[msg.id]?.any { it.emoji == emoji && it.mine } == true
-        reactions = reactions + (msg.id to cmBump(reactions[msg.id], emoji, !had))
-        reactBusy++
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                try {
-                    val base = "${SupabaseManager.SUPABASE_URL}/rest/v1/community_reactions"
-                    val builder = if (!had) {
-                        val body = JSONObject().put("post_id", msg.id).put("emoji", emoji).toString().toRequestBody("application/json".toMediaTypeOrNull())
-                        Request.Builder().url(base).post(body).header("Prefer", "return=minimal")
-                    } else {
-                        val uid = if (!currentUserId.isNullOrBlank()) "&user_id=eq.$currentUserId" else ""
-                        Request.Builder().url("$base?post_id=eq.${Uri.encode(msg.id)}&emoji=eq.${Uri.encode(emoji)}$uid").delete()
-                    }
-                    val request = builder
-                        .header("apikey", SupabaseManager.ANON_KEY)
-                        .header("Authorization", "Bearer $token")
-                        .build()
-                    cmHttp.newCall(request).execute().use { it.isSuccessful || it.code == 409 }
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            reactBusy--
-            if (!ok) {
-                reactions = reactions + (msg.id to cmBump(reactions[msg.id], emoji, had))
-                Toast.makeText(context, "Could not react", Toast.LENGTH_SHORT).show()
-            }
-        }
+        roomSocket.toggleReaction(msg.id, emoji)
     }
 
     fun jumpTo(id: String) {
@@ -1382,7 +1217,7 @@ fun CommunityScreen(
             ) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
@@ -1392,12 +1227,29 @@ fun CommunityScreen(
                     )
                 }
 
-                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = { showChannelSheet = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Menu,
+                        contentDescription = "Switch Channel",
+                        tint = textPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
 
-                Column {
+                Spacer(Modifier.width(6.dp))
+
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showChannelSheet = true }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
                     Text(
                         text = "Community",
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = textPrimary
                     )
@@ -1409,7 +1261,7 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF22C55E))
+                                .background(if (isConnected) Color(0xFF22C55E) else Color(0xFFF59E0B))
                         )
                         Text(
                             text = "#${activeChannel.label}",
@@ -1420,84 +1272,149 @@ fun CommunityScreen(
                     }
                 }
 
+                // Online Users Avatar Stack in header empty space near channel tag
+                if (onlineUsers.isNotEmpty()) {
+                    Spacer(Modifier.width(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showPulseSheet = true }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(modifier = Modifier.height(22.dp)) {
+                            onlineUsers.take(4).forEachIndexed { idx, onlineUser ->
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = (idx * 13).dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(pageBg)
+                                        .border(1.5.dp, pageBg, CircleShape)
+                                        .padding(1.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = onlineUser.avatarUrl?.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[idx % ANILIST_TMDB_AVATARS.size],
+                                        contentDescription = onlineUser.displayName ?: onlineUser.username ?: "User",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                        }
+                        val stackExtraWidth = ((onlineUsers.take(4).size - 1).coerceAtLeast(0) * 13).dp
+                        Spacer(Modifier.width(stackExtraWidth))
+                        Text(
+                            text = "${onlineUsers.size}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF22C55E)
+                        )
+                    }
+                }
+
                 Spacer(Modifier.weight(1f))
 
-                // Leaderboard / Ranking Trophy Button - Clean Icon, No Box/Border
+                // Leaderboard / Ranking Trophy Button - Clean Transparent Icon
                 IconButton(
                     onClick = { showLeaderboardSheet = true },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Default.EmojiEvents,
                         contentDescription = "Rankings & Leaderboard",
                         tint = Color(0xFFFFD700),
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
-                Spacer(Modifier.width(4.dp))
-
-                // Room Pulse / Active Chatters Button - Clean Icon, No Box/Border
+                // Room Pulse / Active Chatters Button - Clean Transparent Icon
                 IconButton(
                     onClick = { showPulseSheet = true },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Default.Groups,
                         contentDescription = "Room Pulse",
                         tint = textPrimary,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
 
-            // Channel Selector Horizontal Pills
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(CHANNELS) { ch ->
-                    val isSelected = ch.id == selectedChannelId
-                    val activePillBrush = Brush.horizontalGradient(listOf(CM_CRIMSON_BRIGHT, CM_CRIMSON_DEEP))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.background(activePillBrush, CircleShape)
-                                } else {
-                                    Modifier.background(cardElevated, CircleShape)
-                                }
-                            )
-                            .border(
-                                1.dp,
-                                if (isSelected) CM_CRIMSON_EDGE.copy(alpha = 0.55f) else borderColor,
-                                CircleShape
-                            )
-                            .clickable {
-                                selectedChannelId = ch.id
+            // Telegram-style multi-pin banner
+            if (pinnedMessages.isNotEmpty()) {
+                val safeIdx = activePinIndex % pinnedMessages.size
+                val activePin = pinnedMessages[safeIdx]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .clickable {
+                            jumpTo(activePin.id)
+                            if (pinnedMessages.size > 1) {
+                                activePinIndex = (activePinIndex + 1) % pinnedMessages.size
                             }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.width(3.dp).height(26.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        val chOnBrand = com.nyyrox.aniverse.ui.components.contrastOnAccent(CM_CRIMSON_BRIGHT)
+                        pinnedMessages.take(4).forEachIndexed { i, _ ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (i == safeIdx) CM_CRIMSON_EDGE else textMuted.copy(alpha = 0.3f))
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = CM_CRIMSON_EDGE,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "#${ch.label}",
-                            fontSize = 12.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) chOnBrand else textMuted
+                            text = "Pinned Message" + (if (pinnedMessages.size > 1) " · ${safeIdx + 1}/${pinnedMessages.size}" else "") + " · ${activePin.author}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CM_CRIMSON_EDGE,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = cmPreview(activePin.text).ifBlank { activePin.text },
+                            fontSize = 12.sp,
+                            color = textPrimary.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isMeVerified) {
+                        IconButton(
+                            onClick = { roomSocket.pinMessage(activePin.id, false) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Unpin",
+                                tint = textMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(top = 4.dp),
-                color = borderColor.copy(alpha = 0.5f),
-                thickness = 0.8.dp
-            )
 
             // Message Stream
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1680,195 +1597,209 @@ fun CommunityScreen(
                                         bottomEnd = if (isMe && item.last) 4.dp else 18.dp
                                     )
 
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .alpha(if (msg.isPending) 0.55f else 1.0f)
-                                            .padding(top = if (item.first) 8.dp else 2.dp),
-                                        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
-                                    ) {
-                                        // Sender Header (only on first message of cluster)
-                                        if (item.first) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    val isVerifiedSender = senderProfile?.isVerified == true ||
+                                        (isMe && vm.cloudProfile?.isVerified == true)
+                                    val resolvedLiveFrame = com.nyyrox.aniverse.ui.components.decorations.resolveAvatarOverlayUrl(liveFrame)
+                                    val flashBg by animateColorAsState(
+                                        if (flashId == msg.id) CM_CRIMSON.copy(alpha = 0.14f) else Color.Transparent,
+                                        tween(300),
+                                        label = "flash"
+                                    )
+
+                                    val swipeOffset = remember(msg.id) { androidx.compose.animation.core.Animatable(0f) }
+                                    var triggeredReply by remember(msg.id) { mutableStateOf(false) }
+
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        val swipeProgress = (swipeOffset.value / 95f).coerceIn(0f, 1f)
+                                        if (swipeOffset.value > 2f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 8.dp)
+                                                    .size(28.dp)
+                                                    .graphicsLayer {
+                                                        alpha = swipeProgress
+                                                        val s = 0.65f + 0.4f * swipeProgress
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (triggeredReply) CM_CRIMSON.copy(alpha = 0.22f)
+                                                        else Color.White.copy(alpha = 0.08f)
+                                                    ),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                if (isMe) {
-                                                    // Reversed order for self: (edited) -> Time -> Lv Badge -> Name
-                                                    if (msg.edited) {
-                                                        Text(
-                                                            text = "edited",
-                                                            fontSize = 9.sp,
-                                                            fontStyle = FontStyle.Italic,
-                                                            color = textMuted.copy(alpha = 0.6f)
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = formatTime(msg.createdAt),
-                                                        fontSize = 10.sp,
-                                                        color = textMuted.copy(alpha = 0.75f)
-                                                    )
-                                                    if (liveLevel > 0) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(100))
-                                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
-                                                                .border(
-                                                                    BorderStroke(0.6.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)),
-                                                                    RoundedCornerShape(100)
-                                                                )
-                                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Text(
-                                                                text = "Lv $liveLevel",
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                fontFamily = FontFamily.Monospace,
-                                                                color = if (isDark) Color.White.copy(alpha = 0.82f) else textSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                    TextEffectRenderer(
-                                                        text = displayAuthorName,
-                                                        effectId = liveTextEffect,
-                                                        fontId = liveFontStyle,
-                                                        colorId = liveNameColor,
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.clickable {
-                                                            onOpenUserProfile?.invoke(displayHandle)
-                                                        }
-                                                    )
-                                                } else {
-                                                    // Normal order for others: Name -> Lv Badge -> Time -> (edited)
-                                                    TextEffectRenderer(
-                                                        text = displayAuthorName,
-                                                        effectId = liveTextEffect,
-                                                        fontId = liveFontStyle,
-                                                        colorId = liveNameColor,
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.clickable {
-                                                            onOpenUserProfile?.invoke(displayHandle)
-                                                        }
-                                                    )
-                                                    if (liveLevel > 0) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(100))
-                                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
-                                                                .border(
-                                                                    BorderStroke(0.6.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)),
-                                                                    RoundedCornerShape(100)
-                                                                )
-                                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Text(
-                                                                text = "Lv $liveLevel",
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                fontFamily = FontFamily.Monospace,
-                                                                color = if (isDark) Color.White.copy(alpha = 0.82f) else textSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                    Text(
-                                                        text = formatTime(msg.createdAt),
-                                                        fontSize = 10.sp,
-                                                        color = textMuted.copy(alpha = 0.75f)
-                                                    )
-                                                    if (msg.edited) {
-                                                        Text(
-                                                            text = "edited",
-                                                            fontSize = 9.sp,
-                                                            fontStyle = FontStyle.Italic,
-                                                            color = textMuted.copy(alpha = 0.6f)
-                                                        )
-                                                    }
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                                    contentDescription = "Reply",
+                                                    tint = if (triggeredReply) CM_CRIMSON_EDGE else textMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
                                         }
 
-                                        // Bubble Row with Avatar on Last
-                                        Row(
-                                            verticalAlignment = Alignment.Bottom,
-                                            horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            if (!isMe) {
-                                                if (item.last) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .clickable { onOpenUserProfile?.invoke(displayHandle) },
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        SubcomposeAsyncImage(
-                                                            model = liveAvatar,
-                                                            contentDescription = displayAuthorName,
-                                                            modifier = Modifier
-                                                                .size(28.dp)
-                                                                .clip(CircleShape),
-                                                            contentScale = ContentScale.Crop
-                                                        )
-                                                        if (!liveFrame.isNullOrBlank() && liveFrame != "none") {
-                                                            val frameUrl = if (liveFrame.startsWith("http")) liveFrame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${liveFrame}.png"
-                                                            ApngDecorationImage(
-                                                                url = frameUrl,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(34.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .offset { androidx.compose.ui.unit.IntOffset(kotlin.math.round(swipeOffset.value).toInt(), 0) }
+                                            .pointerInput(msg.id, msg.isPending) {
+                                                if (msg.isPending) return@pointerInput
+                                                detectHorizontalDragGestures(
+                                                    onHorizontalDrag = { change, dragAmount ->
+                                                        if (dragAmount > 0f || swipeOffset.value > 0f) {
+                                                            change.consume()
+                                                            val damped = dragAmount * (1f - (swipeOffset.value / 190f).coerceIn(0f, 0.7f))
+                                                            val next = (swipeOffset.value + damped).coerceIn(0f, 150f)
+                                                            scope.launch { swipeOffset.snapTo(next) }
+                                                            if (next >= 95f && !triggeredReply) {
+                                                                triggeredReply = true
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        if (triggeredReply || swipeOffset.value >= 95f) {
+                                                            replyTarget = msg
+                                                        }
+                                                        triggeredReply = false
+                                                        scope.launch {
+                                                            swipeOffset.animateTo(
+                                                                0f,
+                                                                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+                                                            )
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        triggeredReply = false
+                                                        scope.launch {
+                                                            swipeOffset.animateTo(
+                                                                0f,
+                                                                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
                                                             )
                                                         }
                                                     }
-                                                } else {
-                                                    Spacer(Modifier.width(34.dp))
-                                                }
-                                                Spacer(Modifier.width(6.dp))
+                                                )
                                             }
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(flashBg)
+                                            .combinedClickable(
+                                                onClick = {},
+                                                onLongClick = {
+                                                    if (!msg.isPending) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        menuMsg = msg
+                                                    }
+                                                },
+                                                onDoubleClick = { onLikePost(msg) }
+                                            )
+                                            .alpha(if (msg.isPending) 0.55f else 1.0f)
+                                            .padding(horizontal = 4.dp, vertical = if (item.first) 6.dp else 2.dp),
+                                        horizontalArrangement = Arrangement.Start,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        if (item.first) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clickable { onOpenUserProfile?.invoke(displayHandle) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SubcomposeAsyncImage(
+                                                    model = liveAvatar,
+                                                    contentDescription = displayAuthorName,
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(CircleShape),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                if (resolvedLiveFrame != null) {
+                                                    ApngDecorationImage(
+                                                        url = resolvedLiveFrame,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(38.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Spacer(Modifier.width(38.dp))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.Start
+                                        ) {
+                                            // Sender Header on the PFP line (only on first message of cluster)
+                                            if (item.first) {
+                                                Row(
+                                                    modifier = Modifier.padding(bottom = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    TextEffectRenderer(
+                                                        text = displayAuthorName,
+                                                        effectId = liveTextEffect,
+                                                        fontId = liveFontStyle,
+                                                        colorId = liveNameColor,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable {
+                                                            onOpenUserProfile?.invoke(displayHandle)
+                                                        }
+                                                    )
+                                                    if (isVerifiedSender) {
+                                                        com.nyyrox.aniverse.ui.components.AnimatedVerifiedBadge(size = 15.dp)
+                                                    }
+                                                    if (liveLevel > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(100))
+                                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                                                .border(
+                                                                    BorderStroke(0.6.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)),
+                                                                    RoundedCornerShape(100)
+                                                                )
+                                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "Lv $liveLevel",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                color = if (isDark) Color.White.copy(alpha = 0.82f) else textSecondary
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = formatTime(msg.createdAt),
+                                                        fontSize = 10.sp,
+                                                        color = textMuted.copy(alpha = 0.75f)
+                                                    )
+                                                    if (msg.edited) {
+                                                        Text(
+                                                            text = "edited",
+                                                            fontSize = 9.sp,
+                                                            fontStyle = FontStyle.Italic,
+                                                            color = textMuted.copy(alpha = 0.6f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            // Clean flat message body (no bubble)
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalAlignment = Alignment.Start
+                                            ) {
 
                                             val segs = remember(msg.content) { parseCm(msg.content) }
-                                            val mediaOnly = msg.replyTo == null && msg.animeTitle.isNullOrBlank() && segs.isNotEmpty() && segs.all { it is CmSeg.Media }
-                                            val bubbleBrush = when {
-                                                mediaOnly -> Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
-                                                isMe -> Brush.linearGradient(listOf(CM_CRIMSON_BRIGHT, CM_CRIMSON_DEEP))
-                                                isDark -> Brush.linearGradient(listOf(Color(0xFF161820), Color(0xFF13151C)))
-                                                else -> Brush.linearGradient(listOf(Color.White, Color(0xFFF8F9FB)))
-                                            }
-                                            val bubbleBorder = when {
-                                                mediaOnly -> Color.Transparent
-                                                isMe -> CM_CRIMSON_EDGE.copy(alpha = 0.50f)
-                                                isDark -> Color(0x20FFFFFF)
-                                                else -> Color(0x16000000)
-                                            }
-                                            val isMeInk = com.nyyrox.aniverse.ui.components.contrastOnAccent(CM_CRIMSON_BRIGHT)
-                                            val msgTextColor = when {
-                                                isMe -> isMeInk
-                                                isDark -> Color(0xFFF3F4F6)
-                                                else -> Color(0xFF0F172A)
-                                            }
-                                            val flashBorder by animateColorAsState(if (flashId == msg.id) CM_CRIMSON_EDGE else bubbleBorder, tween(300), label = "flash")
+                                            val msgTextColor = if (isDark) Color(0xFFF3F4F6) else Color(0xFF0F172A)
 
-                                            // Main Message Bubble - Balanced Crimson Red (user) & Graphite/Snow (others)
+                                            // Clean Flat Message Body (double-tap to like, long-press for menu)
                                             Column(
-                                                modifier = Modifier
-                                                    .widthIn(min = 40.dp, max = 290.dp)
-                                                    .clip(bubbleShape)
-                                                    .background(bubbleBrush, bubbleShape)
-                                                    .border(1.dp, flashBorder, bubbleShape)
-                                                    .combinedClickable(
-                                                        onClick = {},
-                                                        onLongClick = {
-                                                            if (!msg.isPending) {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                menuMsg = msg
-                                                            }
-                                                        },
-                                                        onDoubleClick = { onLikePost(msg) }
-                                                    )
-                                                    .padding(horizontal = if (mediaOnly) 4.dp else 13.dp, vertical = if (mediaOnly) 4.dp else 9.dp)
+                                                modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 // Reply quote
                                                 if (msg.replyTo != null) {
@@ -1877,7 +1808,7 @@ fun CommunityScreen(
                                                         name = if (target != null) nameOf(target) else msg.replyName ?: "Message",
                                                         text = if (target != null) cmPreview(target.content) else msg.replyText ?: "Original message",
                                                         accent = CM_CRIMSON,
-                                                        isMe = isMe,
+                                                        isMe = false,
                                                         onClick = if (target != null) ({ jumpTo(target.id) }) else null
                                                     )
                                                 }
@@ -1887,22 +1818,10 @@ fun CommunityScreen(
                                                     it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
                                                 }
                                                 if (attachedShow != null) {
-                                                    val cardBg = when {
-                                                        isMe -> Color.Black.copy(alpha = 0.22f)
-                                                        isDark -> Color.White.copy(alpha = 0.06f)
-                                                        else -> Color.Black.copy(alpha = 0.05f)
-                                                    }
-                                                    val cardTextColor = when {
-                                                        isMe -> Color.White
-                                                        isDark -> Color.White
-                                                        else -> Color(0xFF0F172A)
-                                                    }
-                                                    val cardSubColor = when {
-                                                        isMe -> Color.White.copy(alpha = 0.80f)
-                                                        isDark -> Color.White.copy(alpha = 0.70f)
-                                                        else -> Color(0xFF475569)
-                                                    }
-                                                    val cardWatchColor = if (isMe) Color.White.copy(alpha = 0.94f) else CM_CRIMSON
+                                                    val cardBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+                                                    val cardTextColor = if (isDark) Color.White else Color(0xFF0F172A)
+                                                    val cardSubColor = if (isDark) Color.White.copy(alpha = 0.70f) else Color(0xFF475569)
+                                                    val cardWatchColor = CM_CRIMSON
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -1964,114 +1883,145 @@ fun CommunityScreen(
                                                     }
                                                 }
 
-                                                // Text (spoilers), GIFs, photos, videos and links
+                                                // Text (spoilers), inline animated emojis, GIFs, photos, videos and links
                                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    segs.forEachIndexed { i, seg ->
-                                                        when (seg) {
-                                                            is CmSeg.Text -> CommunityMessageRichText(
-                                                                content = seg.v.trim(),
-                                                                msgId = "${msg.id}-$i",
-                                                                isMe = isMe,
-                                                                revealedSpoilers = revealedSpoilers,
-                                                                textColor = msgTextColor
-                                                            )
-                                                            is CmSeg.Media -> CmMediaBlock(seg)
-                                                            is CmSeg.Link -> Text(
-                                                                text = seg.url,
-                                                                fontSize = 12.5.sp,
-                                                                color = if (isMe) Color(0xFFFDE8EA) else Color(0xFFF87171),
-                                                                textDecoration = TextDecoration.Underline,
-                                                                modifier = Modifier.clickable {
-                                                                    cmOpenUrl(context, seg.url)
+                                                    val hasInlineEmoji = segs.any { it is CmSeg.Emoji } &&
+                                                        segs.none { it is CmSeg.Text && it.v.contains("||") }
+                                                    if (hasInlineEmoji && segs.none { it is CmSeg.Media || it is CmSeg.Link }) {
+                                                        val inlineMap = mutableMapOf<String, androidx.compose.foundation.text.InlineTextContent>()
+                                                        val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                                                            segs.forEachIndexed { idx, seg ->
+                                                                when (seg) {
+                                                                    is CmSeg.Text -> append(seg.v)
+                                                                    is CmSeg.Emoji -> {
+                                                                        val idKey = "em_$idx"
+                                                                        appendInlineContent(idKey, ":${seg.name}:")
+                                                                        inlineMap[idKey] = androidx.compose.foundation.text.InlineTextContent(
+                                                                            androidx.compose.ui.text.Placeholder(
+                                                                                width = 21.sp,
+                                                                                height = 21.sp,
+                                                                                placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.Center
+                                                                            )
+                                                                        ) {
+                                                                            val req = remember(seg.url) {
+                                                                                coil3.request.ImageRequest.Builder(context)
+                                                                                    .data(seg.url)
+                                                                                    .memoryCacheKey(seg.url)
+                                                                                    .diskCacheKey(seg.url)
+                                                                                    .build()
+                                                                            }
+                                                                            AsyncImage(
+                                                                                model = req,
+                                                                                contentDescription = seg.name,
+                                                                                modifier = Modifier.fillMaxSize(),
+                                                                                contentScale = ContentScale.Fit
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    else -> {}
                                                                 }
-                                                            )
+                                                            }
                                                         }
-                                                    }
-                                                }
-                                            }
-
-                                            if (isMe) {
-                                                Spacer(Modifier.width(6.dp))
-                                                if (item.last) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .clickable { onOpenUserProfile?.invoke(displayHandle) },
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        SubcomposeAsyncImage(
-                                                            model = liveAvatar,
-                                                            contentDescription = displayAuthorName,
-                                                            modifier = Modifier
-                                                                .size(28.dp)
-                                                                .clip(CircleShape),
-                                                            contentScale = ContentScale.Crop
+                                                        Text(
+                                                            text = annotated,
+                                                            inlineContent = inlineMap,
+                                                            color = msgTextColor,
+                                                            fontSize = 14.sp,
+                                                            lineHeight = 21.sp
                                                         )
-                                                        if (!liveFrame.isNullOrBlank() && liveFrame != "none") {
-                                                            val frameUrl = if (liveFrame.startsWith("http")) liveFrame else "https://cdn.jsdelivr.net/gh/SillyTavern/SillyTavern-AvatarDecorations@main/png/${liveFrame}.png"
-                                                            ApngDecorationImage(
-                                                                url = frameUrl,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(34.dp)
-                                                            )
+                                                    } else {
+                                                        segs.forEachIndexed { i, seg ->
+                                                            when (seg) {
+                                                                is CmSeg.Text -> CommunityMessageRichText(
+                                                                    content = seg.v.trim(),
+                                                                    msgId = "${msg.id}-$i",
+                                                                    isMe = isMe,
+                                                                    revealedSpoilers = revealedSpoilers,
+                                                                    textColor = msgTextColor
+                                                                )
+                                                                is CmSeg.Media -> CmMediaBlock(seg)
+                                                                is CmSeg.Emoji -> {
+                                                                    val req = remember(seg.url) {
+                                                                        coil3.request.ImageRequest.Builder(context)
+                                                                            .data(seg.url)
+                                                                            .memoryCacheKey(seg.url)
+                                                                            .diskCacheKey(seg.url)
+                                                                            .build()
+                                                                    }
+                                                                    AsyncImage(
+                                                                        model = req,
+                                                                        contentDescription = seg.name,
+                                                                        modifier = Modifier.size(22.dp),
+                                                                        contentScale = ContentScale.Fit
+                                                                    )
+                                                                }
+                                                                is CmSeg.Link -> Text(
+                                                                    text = seg.url,
+                                                                    fontSize = 12.5.sp,
+                                                                    color = if (isMe) Color(0xFFFDE8EA) else Color(0xFFF87171),
+                                                                    textDecoration = TextDecoration.Underline,
+                                                                    modifier = Modifier.clickable {
+                                                                        cmOpenUrl(context, seg.url)
+                                                                    }
+                                                                )
+                                                            }
                                                         }
                                                     }
-                                                } else {
-                                                    Spacer(Modifier.width(34.dp))
                                                 }
                                             }
-                                        }
 
-                                        // Like + emoji reactions (aligned under bubble)
+                                        // Like + emoji reactions (only shown when liked or reacted; double-tap to like!)
                                         val rlist = (reactions[msg.id] ?: emptyList()).sortedWith(
                                             compareByDescending<CmReaction> { it.count }.thenBy { r -> CM_REACTIONS.indexOfFirst { it.e == r.emoji } }
                                         )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(
-                                                    start = if (isMe) 8.dp else 40.dp,
-                                                    end = if (isMe) 40.dp else 8.dp,
-                                                    top = 2.dp,
-                                                    bottom = 2.dp
-                                                ),
-                                            horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                        if (msg.likes > 0 || msg.isLikedByMe || rlist.isNotEmpty()) {
                                             Row(
-                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp, bottom = 2.dp),
+                                                horizontalArrangement = Arrangement.Start,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                CmPill(selected = msg.isLikedByMe, tint = CM_CRIMSON, border = borderColor, onClick = { onLikePost(msg) }) {
-                                                    Icon(
-                                                        imageVector = if (msg.isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                                        contentDescription = "Like",
-                                                        tint = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    if (msg.likes > 0) {
-                                                        Text(
-                                                            text = "${msg.likes}",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted
-                                                        )
+                                                Row(
+                                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (msg.likes > 0 || msg.isLikedByMe) {
+                                                        CmPill(selected = msg.isLikedByMe, tint = CM_CRIMSON, border = borderColor, onClick = { onLikePost(msg) }) {
+                                                            Icon(
+                                                                imageVector = if (msg.isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                                contentDescription = "Like",
+                                                                tint = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                            if (msg.likes > 0) {
+                                                                Text(
+                                                                    text = "${msg.likes}",
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (msg.isLikedByMe) CM_CRIMSON_EDGE else textMuted
+                                                                )
+                                                            }
+                                                        }
                                                     }
-                                                }
-                                                rlist.forEach { r ->
-                                                    CmPill(selected = r.mine, tint = CM_CRIMSON, border = borderColor, onClick = { onReact(msg, r.emoji) }) {
-                                                        CmEmojiIcon(r.emoji, 14.dp)
-                                                        Text(
-                                                            text = "${r.count}",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = if (r.mine) textPrimary else textMuted
-                                                        )
+                                                    rlist.forEach { r ->
+                                                        CmPill(selected = r.mine, tint = CM_CRIMSON, border = borderColor, onClick = { onReact(msg, r.emoji) }) {
+                                                            CmEmojiIcon(r.emoji, 14.dp)
+                                                            Text(
+                                                                text = "${r.count}",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (r.mine) textPrimary else textMuted
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
+                                    }
+                                        }
+                                    }
                                     }
                                 }
                             }
@@ -2099,7 +2049,7 @@ fun CommunityScreen(
                             .clickable {
                                 scope.launch {
                                     if (rows.isNotEmpty()) {
-                                        listState.animateScrollToItem(rows.size - 1)
+                                        listState.animateScrollToItem(rows.size - 1, scrollOffset = 10_000)
                                     }
                                 }
                             }
@@ -2126,21 +2076,19 @@ fun CommunityScreen(
                 }
             }
 
-            // Bottom Composer Dock - Sleek floating pill composer with balanced Crimson send action
+            // Bottom Composer Dock - Seamless same-color pill composer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(pageBg.copy(alpha = 0.98f))
+                    .background(pageBg)
             ) {
-                HorizontalDivider(color = borderColor.copy(alpha = 0.45f), thickness = 0.75.dp)
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    val previewSurface = if (isDark) Color(0xFF161923) else Color(0xFFECEEF3)
-                    val previewBorder = borderColor.copy(alpha = 0.75f)
+                    val previewSurface = pageBg
+                    val previewBorder = borderColor.copy(alpha = 0.45f)
 
                     // Replying-to bar
                     replyTarget?.let { rt ->
@@ -2263,10 +2211,69 @@ fun CommunityScreen(
                         }
                     }
 
+                    if (typingUsers.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val shown = typingUsers.take(3)
+                            Box(modifier = Modifier.height(20.dp)) {
+                                shown.forEachIndexed { idx, typer ->
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = (idx * 12).dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(pageBg)
+                                            .border(1.5.dp, pageBg, CircleShape)
+                                            .padding(1.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = typer.avatarUrl?.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[idx % ANILIST_TMDB_AVATARS.size],
+                                            contentDescription = typer.displayName,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(((shown.size - 1).coerceAtLeast(0) * 12).dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "•••",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted
+                                )
+                            }
+                            Text(
+                                text = if (typingUsers.size <= 3) {
+                                    "${typingUsers.joinToString(", ") { it.displayName }} ${if (typingUsers.size == 1) "is" else "are"} typing…"
+                                } else {
+                                    "Several people are typing…"
+                                },
+                                fontSize = 11.5.sp,
+                                color = textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     val canSend = (inputText.isNotBlank() || selectedGifItem != null) && !isSending
-                    val composerBg = if (isDark) Color(0xFF14161E) else Color(0xFFF1F3F7)
+                    val composerBg = pageBg
                     val composerBorder by animateColorAsState(
-                        targetValue = if (canSend) CM_CRIMSON.copy(alpha = 0.65f) else borderColor.copy(alpha = 0.85f),
+                        targetValue = if (canSend) CM_CRIMSON.copy(alpha = 0.65f) else borderColor.copy(alpha = 0.40f),
                         animationSpec = tween(180),
                         label = "cmComposerBorder"
                     )
@@ -2308,26 +2315,33 @@ fun CommunityScreen(
 
                         Box(
                             modifier = Modifier
-                                .padding(start = 2.dp, end = 4.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(
-                                    if (selectedGifItem != null) CM_CRIMSON.copy(alpha = 0.16f)
-                                    else if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f)
-                                )
-                                .border(
-                                    width = 0.9.dp,
-                                    color = if (selectedGifItem != null) CM_CRIMSON.copy(alpha = 0.7f) else borderColor.copy(alpha = 0.6f),
-                                    shape = RoundedCornerShape(7.dp)
-                                )
+                                .padding(start = 2.dp, end = 2.dp)
+                                .clip(CircleShape)
                                 .clickable { showGifPicker = true }
-                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "GIF",
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (selectedGifItem != null) CM_CRIMSON_EDGE else textSecondary
+                                color = if (selectedGifItem != null) CM_CRIMSON_EDGE else textMuted
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { showEmojiPicker = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mood,
+                                contentDescription = "Online Emojis",
+                                tint = textMuted,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
@@ -2346,7 +2360,13 @@ fun CommunityScreen(
                             }
                             BasicTextField(
                                 value = inputText,
-                                onValueChange = { if (it.length <= MAX_MSG_LEN) inputText = it },
+                                onValueChange = {
+                                    if (it.length <= MAX_MSG_LEN) {
+                                        inputText = it
+                                        if (it.isNotBlank()) roomSocket.onTyping() else roomSocket.stopTyping()
+                                    }
+                                },
+                                visualTransformation = CM_INPUT_EMOJI_VISUAL_TRANSFORM,
                                 textStyle = TextStyle(
                                     color = textPrimary,
                                     fontSize = 14.sp,
@@ -2408,6 +2428,8 @@ fun CommunityScreen(
     menuMsg?.let { mm ->
         CmMessageMenu(
             mine = isMineMsg(mm),
+            canPin = isMeVerified && !mm.isPending,
+            isPinned = pinnedMessages.any { it.id == mm.id },
             preview = cmPreview(mm.content),
             myReacts = reactions[mm.id].orEmpty().filter { it.mine }.map { it.emoji }.toSet(),
             onDismiss = { menuMsg = null },
@@ -2420,6 +2442,11 @@ fun CommunityScreen(
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
             },
             onEdit = { menuMsg = null; editingMessage = mm; editTextValue = mm.content },
+            onPin = {
+                menuMsg = null
+                val currentlyPinned = pinnedMessages.any { it.id == mm.id }
+                roomSocket.pinMessage(mm.id, !currentlyPinned)
+            },
             onUnsend = { menuMsg = null; deletePost(mm) }
         )
     }
@@ -2545,6 +2572,78 @@ fun CommunityScreen(
         }
     }
 
+    // ------------------------------------------------------------- Channel Switcher Sheet (Hamburger)
+    if (showChannelSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showChannelSheet = false },
+            sheetState = sheetState,
+            containerColor = if (isDark) Color(0xFF14151A) else Color.White,
+            contentColor = textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Channels",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textPrimary
+                )
+                CHANNELS.forEach { ch ->
+                    val isSel = ch.id == selectedChannelId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSel) ch.tint.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                selectedChannelId = ch.id
+                                showChannelSheet = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = ch.icon,
+                            contentDescription = null,
+                            tint = if (isSel) ch.tint else textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "#${ch.label}",
+                                fontSize = 14.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isSel) textPrimary else textSecondary
+                            )
+                            Text(
+                                text = ch.desc,
+                                fontSize = 11.5.sp,
+                                color = textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSel) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = ch.tint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+
     // ------------------------------------------------------------- GIF Picker Sheet
     if (showGifPicker) {
         GifPickerModal(
@@ -2554,6 +2653,191 @@ fun CommunityScreen(
                 showGifPicker = false
             }
         )
+    }
+
+    // ------------------------------------------------------------- Online Animated Emoji Picker Sheet
+    if (showEmojiPicker) {
+        OnlineEmojiPickerModal(
+            onDismiss = { showEmojiPicker = false },
+            onSelectEmote = { emote ->
+                val token = "[EMOJI|${emote.url}|${emote.name.split(' ').firstOrNull().orEmpty().ifBlank { "emoji" }}]"
+                inputText = if (inputText.isBlank()) {
+                    "$token ".take(MAX_MSG_LEN)
+                } else {
+                    val sep = if (inputText.endsWith(" ")) "" else " "
+                    "$inputText$sep$token ".take(MAX_MSG_LEN)
+                }
+                showEmojiPicker = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OnlineEmojiPickerModal(
+    onDismiss: () -> Unit,
+    onSelectEmote: (com.nyyrox.aniverse.data.OnlineEmote) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    var activeTag by remember { mutableStateOf("emojis") }
+    var emotes by remember { mutableStateOf(com.nyyrox.aniverse.data.SevenTvEmoteRepository.ANIMATED_EMOJIS) }
+    var loading by remember { mutableStateOf(false) }
+
+    val quickTags = listOf("emojis", "anime", "pepe", "gojo", "anya", "cat", "meme", "crying")
+
+    LaunchedEffect(searchQuery, activeTag) {
+        val q = searchQuery.trim().ifBlank { activeTag }
+        if (q == "emojis") {
+            emotes = com.nyyrox.aniverse.data.SevenTvEmoteRepository.ANIMATED_EMOJIS
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        if (searchQuery.isNotBlank()) delay(250)
+        emotes = com.nyyrox.aniverse.data.SevenTvEmoteRepository.searchEmotes(q, limit = 60)
+        loading = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF14151A),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(470.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("😊", fontSize = 18.sp)
+                    Text("Emojis", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (emotes.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("${emotes.size}", fontSize = 11.sp, color = Color(0xFF9CA3AF))
+                        }
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF9CA3AF))
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1D1F27))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF6B7280), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text("Search emojis…", color = Color(0xFF6B7280), fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        cursorBrush = SolidColor(Color(0xFF8B5CF6)),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(quickTags) { tag ->
+                    val sel = searchQuery.isBlank() && activeTag == tag
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (sel) Color.White else Color(0xFF1D1F27))
+                            .clickable {
+                                searchQuery = ""
+                                activeTag = tag
+                            }
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = tag.replaceFirstChar { it.uppercase() },
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) Color.Black else Color(0xFFD1D5DB)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color(0xFF8B5CF6), strokeWidth = 2.dp)
+                }
+            } else if (emotes.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No emojis found", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                }
+            } else {
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(minSize = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(emotes.size, key = { emotes[it].id }) { idx ->
+                        val emote = emotes[idx]
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .clickable { onSelectEmote(emote) }
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val pickerContext = LocalContext.current
+                            val emoteReq = remember(emote.url) {
+                                coil3.request.ImageRequest.Builder(pickerContext)
+                                    .data(emote.url)
+                                    .memoryCacheKey(emote.url)
+                                    .diskCacheKey(emote.url)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = emoteReq,
+                                contentDescription = emote.name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

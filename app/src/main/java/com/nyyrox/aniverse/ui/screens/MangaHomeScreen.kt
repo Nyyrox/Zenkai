@@ -248,6 +248,37 @@ fun MangaHomeScreen(
                             }
                         }
 
+                        // 6b. AniList Manga Genre Shelves
+                        val mangaGenreShelves = listOf(
+                            Triple("Action", "Action & Martial Arts", "High-stakes battles & shonen hits"),
+                            Triple("Fantasy", "Fantasy & Isekai", "Magic, dungeons & other worlds"),
+                            Triple("Romance", "Romance & Shojo", "Heartfelt stories & relationships"),
+                            Triple("Adventure", "Adventure & Quests", "Epic journeys & exploration"),
+                            Triple("Comedy", "Comedy & Laughs", "Lighthearted & gag series"),
+                            Triple("Drama", "Drama & Emotion", "Deep character-driven stories"),
+                            Triple("Mystery", "Mystery & Thriller", "Suspense, detectives & secrets"),
+                            Triple("Psychological", "Psychological & Mind Games", "Twists, strategy & intense drama"),
+                            Triple("Supernatural", "Supernatural & Occult", "Spirits, curses & powers"),
+                            Triple("Sci-Fi", "Sci-Fi & Cyberpunk", "Futuristic worlds & tech"),
+                            Triple("Slice of Life", "Slice of Life", "Cozy everyday stories"),
+                            Triple("Horror", "Horror & Dark", "Chilling & eerie tales"),
+                            Triple("Sports", "Sports & Rivalry", "Tournaments & team spirit"),
+                            Triple("Manhua", "Trending Manhua", "Top Chinese cultivation & action")
+                        )
+                        mangaGenreShelves.forEach { (key, title, subtitle) ->
+                            val list = vm.mangaHome.genres[key].orEmpty()
+                            if (list.isNotEmpty()) {
+                                item("manga_genre_$key") {
+                                    SectionHeader(title, p, subtitle = subtitle)
+                                    MangaRail(
+                                        list = list,
+                                        p = p,
+                                        onMangaClick = onMangaClick
+                                    )
+                                }
+                            }
+                        }
+
                         // 7. Bookmarks Rail (if any exist)
                         if (vm.mangaBookmarks.isNotEmpty()) {
                             item("bookmarks_rail") {

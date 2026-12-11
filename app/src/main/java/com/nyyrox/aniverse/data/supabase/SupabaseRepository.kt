@@ -153,7 +153,9 @@ data class CloudProfile(
 
     @SerialName("equipped_font_style") val equippedFontStyle: String? = null,
 
-    @SerialName("equipped_title") val equippedTitle: String? = null
+    @SerialName("equipped_title") val equippedTitle: String? = null,
+
+    @SerialName("is_verified") val isVerified: Boolean? = false
 
 )
 
@@ -611,7 +613,7 @@ class SupabaseRepository {
 
     companion object {
         private const val COMPACT_PROFILE_SELECT =
-            "id,username,display_name,avatar_url,frame,equipped_frame,level,total_xp,equipped_title,equipped_text_effect,equipped_font_style,name_color,watchlist_private,created_at,updated_at"
+            "id,username,display_name,avatar_url,frame,equipped_frame,level,total_xp,login_streak,last_login_date,equipped_title,equipped_text_effect,equipped_font_style,name_color,watchlist_private,is_verified,created_at,updated_at"
 
         private val sharedHttp = OkHttpClient.Builder()
             .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
@@ -810,12 +812,14 @@ class SupabaseRepository {
         val bio = cleanJsonString(obj, "bio")
         val totalXp = obj.optLong("total_xp", obj.optLong("exp", 0L))
         val level = obj.optInt("level", 1)
-        val streakCount = obj.optInt("login_streak", obj.optInt("streak_count", 0))
+        val streakCount = obj.optInt("login_streak", obj.optInt("streak_count", 1)).coerceAtLeast(1)
+        val lastActiveDate = cleanJsonString(obj, "last_login_date") ?: cleanJsonString(obj, "last_active_date")
         val equippedTitle = cleanJsonString(obj, "equipped_title")
         val equippedTextEffect = cleanJsonString(obj, "equipped_text_effect") ?: cleanJsonString(obj, "text_effect")
         val equippedFontStyle = cleanJsonString(obj, "equipped_font_style")
         val nameColor = cleanJsonString(obj, "name_color")
         val isWatchlistPrivate = obj.optBoolean("watchlist_private", obj.optBoolean("is_watchlist_private", false))
+        val isVerified = obj.optBoolean("is_verified", false)
         val createdAt = cleanJsonString(obj, "created_at")
         val updatedAt = cleanJsonString(obj, "updated_at")
 
@@ -831,11 +835,13 @@ class SupabaseRepository {
             totalXp = totalXp,
             level = level,
             streakCount = streakCount,
+            lastActiveDate = lastActiveDate,
             equippedTitle = equippedTitle,
             equippedTextEffect = equippedTextEffect,
             equippedFontStyle = equippedFontStyle,
             nameColor = nameColor,
             isWatchlistPrivate = isWatchlistPrivate,
+            isVerified = isVerified,
             createdAt = createdAt,
             updatedAt = updatedAt
         )
@@ -1049,6 +1055,16 @@ class SupabaseRepository {
     }
 
     fun getAuthToken(): String? {
+        return client.auth.currentSessionOrNull()?.accessToken
+    }
+
+    suspend fun getValidAuthToken(forceRefresh: Boolean = false): String? {
+        val session = client.auth.currentSessionOrNull()
+        val expMs = session?.expiresAt?.toEpochMilliseconds() ?: 0L
+        val isExpiring = session == null || expMs <= System.currentTimeMillis() + 60_000L
+        if (forceRefresh || isExpiring) {
+            runCatching { client.auth.refreshCurrentSession() }
+        }
         return client.auth.currentSessionOrNull()?.accessToken
     }
 
@@ -1754,111 +1770,44 @@ class SupabaseRepository {
 
                 }
 
-                // 2. Server-side Rate Limit check via RPC (3 uploads / 7 days)
-
                 val effectiveUserId = if (userId.isNotBlank()) userId else "local_user"
-
-                val rpcPayload = buildJsonObject {
-
-                    put("p_user_id", effectiveUserId)
-
-                    put("p_upload_type", prefix)
-
-                    put("p_file_size", bytes.size.toLong())
-
-                }
-
                 val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
 
-                val rpcUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/check_and_record_upload"
-
-                val rpcRequest = Request.Builder()
-
-                    .url(rpcUrl)
-
-                    .addHeader("apikey", SupabaseManager.ANON_KEY)
-
-                    .addHeader("Authorization", "Bearer $token")
-
-                    .addHeader("Content-Type", "application/json")
-
-                    .post(rpcPayload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
-
-                    .build()
-
-                val okHttpClient = OkHttpClient()
-
-                val rpcResponse = okHttpClient.newCall(rpcRequest).execute()
-
-                val rpcBody = rpcResponse.body?.string() ?: ""
-
-                if (!rpcResponse.isSuccessful) {
-
-                    return@withContext Result.failure(Exception("Server validation failed: $rpcBody"))
-
-                }
-
-                val jsonElement = org.json.JSONObject(rpcBody)
-
-                val allowed = jsonElement.optBoolean("allowed", false)
-
-                val message = jsonElement.optString("message", "")
-
-                if (!allowed) {
-
-                    return@withContext Result.failure(Exception(if (message.isNotBlank()) message else "Weekly upload limit reached (3 uploads per week)."))
-
-                }
-
                 val ext = when {
-
                     mimeType.contains("gif", ignoreCase = true) -> "gif"
-
                     mimeType.contains("png", ignoreCase = true) -> "png"
-
                     mimeType.contains("webp", ignoreCase = true) -> "webp"
-
                     else -> "jpg"
-
                 }
 
                 val fileName = "${effectiveUserId}_${prefix}_${System.currentTimeMillis()}.$ext"
-
-                val uploadUrl = "${SupabaseManager.SUPABASE_URL}/storage/v1/object/user_uploads/$fileName"
-
                 val mediaType = mimeType.toMediaTypeOrNull()
+                val targets = listOf(
+                    "user_uploads/$fileName",
+                    "share-cards/user_uploads/$fileName"
+                )
+                var lastErr = "Unknown error"
+                for (objectPath in targets) {
+                    val uploadUrl = "${SupabaseManager.SUPABASE_URL}/storage/v1/object/$objectPath"
+                    val uploadRequest = Request.Builder()
+                        .url(uploadUrl)
+                        .addHeader("apikey", SupabaseManager.ANON_KEY)
+                        .addHeader("Authorization", "Bearer $token")
+                        .addHeader("x-upsert", "true")
+                        .addHeader("Content-Type", mimeType)
+                        .post(bytes.toRequestBody(mediaType))
+                        .build()
 
-                val requestBody = bytes.toRequestBody(mediaType)
-
-                val uploadRequest = Request.Builder()
-
-                    .url(uploadUrl)
-
-                    .addHeader("apikey", SupabaseManager.ANON_KEY)
-
-                    .addHeader("Authorization", "Bearer $token")
-
-                    .addHeader("Content-Type", mimeType)
-
-                    .post(requestBody)
-
-                    .build()
-
-                val response = okHttpClient.newCall(uploadRequest).execute()
-
-                if (response.isSuccessful) {
-
-                    val publicUrl = "${SupabaseManager.SUPABASE_URL}/storage/v1/object/public/user_uploads/$fileName"
-
-                    Result.success(publicUrl)
-
-                } else {
-
-                    val err = response.body?.string() ?: "Unknown error"
-
-                    Result.failure(Exception("Upload failed ($err)"))
-
+                    sharedHttp.newCall(uploadRequest).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val publicUrl = "${SupabaseManager.SUPABASE_URL}/storage/v1/object/public/$objectPath"
+                            return@withContext Result.success(publicUrl)
+                        } else {
+                            lastErr = response.body?.string() ?: "HTTP ${response.code}"
+                        }
+                    }
                 }
+                Result.failure(Exception("Upload failed ($lastErr)"))
 
             } catch (e: Exception) {
 

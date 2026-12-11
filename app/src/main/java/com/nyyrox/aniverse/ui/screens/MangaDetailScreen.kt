@@ -801,7 +801,6 @@ fun MangaDetailScreen(
                                     Row(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(p.chipBg)
                                             .clickable {
                                                 val added = vm.toggleMangaBookmark(
                                                     mangaId = currentMangaId,
@@ -811,14 +810,14 @@ fun MangaDetailScreen(
                                                 )
                                                 isBookmarked = added
                                             }
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                             contentDescription = "Bookmark",
                                             tint = if (isBookmarked) p.rating else p.text,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
 
@@ -826,7 +825,6 @@ fun MangaDetailScreen(
                                     Row(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(p.chipBg)
                                             .clickable {
                                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                                     type = "text/plain"
@@ -834,14 +832,14 @@ fun MangaDetailScreen(
                                                 }
                                                 context.startActivity(Intent.createChooser(shareIntent, "Share Manga"))
                                             }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Share,
                                             contentDescription = "Share",
                                             tint = p.text,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
@@ -927,18 +925,58 @@ fun MangaDetailScreen(
 
                                 // SERVER Section (matching zenkai web Image 1)
                                 Spacer(Modifier.height(14.dp))
+                                var selectedMangaLang by remember { mutableStateOf(MangaRepository.preferredMangaLanguage) }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "SERVER",
-                                        color = p.textMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "SERVER",
+                                            color = p.textMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(p.chipBg)
+                                                .padding(2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            listOf("en" to "EN", "ja" to "JP").forEach { (code, label) ->
+                                                val isLangSel = selectedMangaLang.equals(code, ignoreCase = true)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(if (isLangSel) (if (p.dark) Color.White else Color(0xFF0D0A0B)) else Color.Transparent)
+                                                        .clickable(enabled = !switchingSource) {
+                                                            if (!isLangSel) {
+                                                                selectedMangaLang = code
+                                                                MangaRepository.preferredMangaLanguage = code
+                                                                val reloadSource = if (code == "ja") MangaSource.MANGADEX else (activeSource ?: MangaSource.WEEBCENTRAL)
+                                                                chapters = emptyList()
+                                                                switchToServer(reloadSource)
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isLangSel) (if (p.dark) Color.Black else Color.White) else p.textMuted
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (switchingSource) {
                                         CircularProgressIndicator(
                                             color = p.accentA,
@@ -949,7 +987,11 @@ fun MangaDetailScreen(
                                 }
                                 Spacer(Modifier.height(6.dp))
 
-                                val allSources = MangaRepository.PREFERRED_SOURCE_ORDER
+                                val allSources = if (selectedMangaLang.equals("ja", ignoreCase = true)) {
+                                    listOf(MangaSource.MANGADEX)
+                                } else {
+                                    MangaRepository.PREFERRED_SOURCE_ORDER
+                                }
                                 val avail = availableSourcesList.ifEmpty { info?.availableSources ?: emptyList() }
 
                                 LazyRow(
@@ -1202,64 +1244,70 @@ fun MangaDetailScreen(
                                     fontWeight = FontWeight.Bold
                                 )
 
+                                // Asc / Desc sort button
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            sortAscending = !sortAscending
+                                            selectedChunkIndex = 0
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.SwapVert,
+                                        contentDescription = null,
+                                        tint = p.text,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (sortAscending) "Oldest" else "Newest",
+                                        color = p.text,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            // Full-width chapter search bar (no wrapping)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.chipBg.copy(alpha = 0.65f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    // Search filter in chapters
-                                    Box(
-                                        modifier = Modifier
-                                            .width(135.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(p.chipBg)
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Search, null, tint = p.textMuted, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            BasicTextField(
-                                                value = chapterSearch,
-                                                onValueChange = {
-                                                    chapterSearch = it
-                                                    selectedChunkIndex = 0
-                                                },
-                                                singleLine = true,
-                                                textStyle = TextStyle(color = p.text, fontSize = 12.sp),
-                                                cursorBrush = SolidColor(p.accentA),
-                                                decorationBox = { inner ->
-                                                    if (chapterSearch.isEmpty()) {
-                                                        Text("Search chapter…", color = p.textMuted, fontSize = 12.sp)
-                                                    }
-                                                    inner()
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    // Asc / Desc sort button
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(p.chipBg)
-                                            .clickable {
-                                                sortAscending = !sortAscending
+                                    Icon(Icons.Default.Search, null, tint = p.textMuted, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        BasicTextField(
+                                            value = chapterSearch,
+                                            onValueChange = {
+                                                chapterSearch = it
                                                 selectedChunkIndex = 0
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textStyle = TextStyle(color = p.text, fontSize = 13.sp),
+                                            cursorBrush = SolidColor(p.accentA),
+                                            decorationBox = { inner ->
+                                                if (chapterSearch.isEmpty()) {
+                                                    Text(
+                                                        "Search chapter…",
+                                                        color = p.textMuted,
+                                                        fontSize = 13.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                inner()
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Default.SwapVert,
-                                            contentDescription = null,
-                                            tint = p.text,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = if (sortAscending) "Oldest" else "Newest",
-                                            color = p.text,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium
                                         )
                                     }
                                 }
@@ -1651,7 +1699,6 @@ fun MangaDetailScreen(
                         Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(p.chipBg)
                             .zenkaiFocus(shape = CircleShape)
                             .clickable { onBack() },
                         contentAlignment = Alignment.Center
@@ -1660,7 +1707,7 @@ fun MangaDetailScreen(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = p.text,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -1850,9 +1897,8 @@ private fun MangaServerFinderView(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(p.chipBg)
                     .clickable { onBack() }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(

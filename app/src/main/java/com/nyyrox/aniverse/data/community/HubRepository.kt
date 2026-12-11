@@ -1,0 +1,454 @@
+package com.nyyrox.aniverse.data.community
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class HubPost(
+    val id: Long,
+    val uid: String,
+    val uname: String?,
+    val dname: String?,
+    val avatar: String?,
+    val frame: String?,
+    val level: Int,
+    val isVerified: Boolean,
+    val tag: String,
+    val title: String,
+    val body: String,
+    val mediaUrls: List<String>,
+    val animeTitle: String?,
+    val score: Int,
+    val views: Int,
+    val commentsCount: Int,
+    val ts: Long
+) {
+    val authorName: String
+        get() = dname?.takeIf { it.isNotBlank() && it != "null" }
+            ?: uname?.takeIf { it.isNotBlank() && it != "null" }
+            ?: "Otaku"
+}
+
+data class HubFeedResult(
+    val posts: List<HubPost>,
+    val myVotes: Map<Long, Int>,
+    val myBookmarks: Set<Long>,
+    val followingUids: Set<String> = emptySet()
+)
+
+data class HubFollowStatus(
+    val followersCount: Int = 0,
+    val followingCount: Int = 0,
+    val following: Boolean = false
+)
+
+data class HubAuthorStats(
+    val postsCount: Int = 0,
+    val totalLikes: Int = 0,
+    val totalViews: Int = 0
+)
+
+data class HubPostLiker(
+    val uid: String,
+    val uname: String?,
+    val dname: String,
+    val avatar: String?,
+    val level: Int,
+    val isVerified: Boolean,
+    val ts: Long
+)
+
+object HubRepository {
+    private const val BASE_URL = "https://zenkai-chat-worker.alammahfooz9276.workers.dev"
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val sha = CommentsRepository.getApkSha256Hex()
+            val req = chain.request().newBuilder()
+                .header("User-Agent", "ZenkaiAndroid/1.0")
+                .apply { if (sha.isNotBlank()) header("X-Zenkai-Apk-Sha", sha) }
+                .build()
+            chain.proceed(req)
+        }
+        .build()
+
+    private fun parseMediaJson(raw: String?): List<String> {
+        if (raw.isNullOrBlank() || raw == "null") return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val u = arr.optString(i)
+                    if (u.startsWith("http")) add(u)
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun parsePost(o: JSONObject): HubPost = HubPost(
+        id = o.optLong("id", 0L),
+        uid = o.optString("uid"),
+        uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+        dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" },
+        avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+        frame = o.optString("frame").takeIf { it.isNotBlank() && it != "null" },
+        level = o.optInt("lvl", 1),
+        isVerified = o.optInt("verified", 0) == 1 || o.optBoolean("verified", false),
+        tag = o.optString("tag", "#Discussion"),
+        title = o.optString("title"),
+        body = o.optString("body"),
+        mediaUrls = parseMediaJson(o.optString("media_json")),
+        animeTitle = o.optString("anime_title").takeIf { it.isNotBlank() && it != "null" },
+        score = o.optInt("score", 0),
+        views = o.optInt("views", 0),
+        commentsCount = o.optInt("comments_count", 0),
+        ts = o.optLong("ts", System.currentTimeMillis())
+    )
+
+    suspend fun fetchFeed(
+        sort: String = "hot",
+        tag: String? = null,
+        query: String? = null,
+        uid: String? = null,
+        token: String? = null,
+        offset: Int = 0,
+        limit: Int = 25
+    ): HubFeedResult = withContext(Dispatchers.IO) {
+        try {
+            val params = buildList {
+                add("sort=${URLEncoder.encode(sort, "UTF-8")}")
+                if (!tag.isNullOrBlank() && !tag.equals("All", true)) {
+                    add("tag=${URLEncoder.encode(tag, "UTF-8")}")
+                }
+                if (!query.isNullOrBlank()) {
+                    add("q=${URLEncoder.encode(query.trim(), "UTF-8")}")
+                }
+                if (!uid.isNullOrBlank()) {
+                    add("uid=${URLEncoder.encode(uid, "UTF-8")}")
+                }
+                if (offset > 0) add("offset=$offset")
+                add("limit=$limit")
+            }.joinToString("&")
+
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/feed?$params")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet())
+                val root = JSONObject(resp.body?.string() ?: "{}")
+                val arr = root.optJSONArray("posts") ?: JSONArray()
+                val posts = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parsePost(it)) }
+                    }
+                }
+                val votesMap = mutableMapOf<Long, Int>()
+                root.optJSONObject("my_votes")?.let { vo ->
+                    val keys = vo.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        k.toLongOrNull()?.let { pid -> votesMap[pid] = vo.optInt(k, 0) }
+                    }
+                }
+                val bookmarks = mutableSetOf<Long>()
+                root.optJSONArray("my_bookmarks")?.let { ba ->
+                    for (i in 0 until ba.length()) {
+                        val id = ba.optLong(i, 0L)
+                        if (id > 0L) bookmarks.add(id)
+                    }
+                }
+                val followingUids = mutableSetOf<String>()
+                root.optJSONArray("following_uids")?.let { fa ->
+                    for (i in 0 until fa.length()) {
+                        val u = fa.optString(i)
+                        if (u.isNotBlank()) followingUids.add(u)
+                    }
+                }
+                HubFeedResult(posts, votesMap, bookmarks, followingUids)
+            }
+        } catch (_: Throwable) {
+            HubFeedResult(emptyList(), emptyMap(), emptySet())
+        }
+    }
+
+    suspend fun fetchBookmarks(token: String): HubFeedResult = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet())
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/bookmarks")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet())
+                val root = JSONObject(resp.body?.string() ?: "{}")
+                val arr = root.optJSONArray("posts") ?: JSONArray()
+                val posts = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parsePost(it)) }
+                    }
+                }
+                val bookmarks = posts.map { it.id }.toSet()
+                val votesMap = mutableMapOf<Long, Int>()
+                root.optJSONObject("my_votes")?.let { vo ->
+                    val keys = vo.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        k.toLongOrNull()?.let { pid -> votesMap[pid] = vo.optInt(k, 0) }
+                    }
+                }
+                HubFeedResult(posts, votesMap, bookmarks)
+            }
+        } catch (_: Throwable) {
+            HubFeedResult(emptyList(), emptyMap(), emptySet())
+        }
+    }
+
+    suspend fun fetchPostById(postId: Long, token: String? = null): HubPost? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val postObj = JSONObject(resp.body?.string() ?: "{}").optJSONObject("post") ?: return@withContext null
+                parsePost(postObj)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun uploadMedia(context: Context, uri: Uri, token: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalStateException("Could not read image"))
+            if (bytes.size > 5 * 1024 * 1024) {
+                return@withContext Result.failure(IllegalStateException("Image exceeds 5 MB limit"))
+            }
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/upload")
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", mime)
+                .post(bytes.toRequestBody(mime.toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                    return@withContext Result.failure(IllegalStateException(err?.ifBlank { null } ?: "Upload failed (${resp.code})"))
+                }
+                val url = JSONObject(raw).optString("url")
+                if (url.startsWith("http")) Result.success(url)
+                else Result.failure(IllegalStateException("Invalid upload response"))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun createPost(
+        token: String,
+        tag: String,
+        title: String,
+        body: String,
+        mediaUrls: List<String> = emptyList(),
+        animeTitle: String? = null
+    ): HubPost? = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("tag", tag)
+                put("title", title)
+                put("body", body)
+                put("media", JSONArray(mediaUrls))
+                if (!animeTitle.isNullOrBlank()) put("anime_title", animeTitle)
+            }
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val postObj = JSONObject(resp.body?.string() ?: "{}").optJSONObject("post") ?: return@withContext null
+                parsePost(postObj)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun votePost(token: String, postId: Long, dir: Int): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("val", dir).put("dir", dir)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId/vote")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val o = JSONObject(resp.body?.string() ?: "{}")
+                val score = o.optInt("score", -1)
+                val myVote = if (o.has("my_vote")) o.optInt("my_vote", dir) else o.optInt("val", dir)
+                score to myVote
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun fetchPostLikes(postId: Long): List<HubPostLiker> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId/likes")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("likes") ?: return@withContext emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val uid = o.optString("uid")
+                        if (uid.isBlank()) continue
+                        add(
+                            HubPostLiker(
+                                uid = uid,
+                                uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+                                dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" } ?: "Otaku",
+                                avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                                level = o.optInt("lvl", 1).coerceAtLeast(1),
+                                isVerified = o.optBoolean("verified", false),
+                                ts = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun toggleBookmark(token: String, postId: Long): Boolean? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId/bookmark")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val o = JSONObject(resp.body?.string() ?: "{}")
+                if (o.has("saved")) o.optBoolean("saved", false) else o.optBoolean("bookmarked", false)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun deletePost(token: String, postId: Long): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun recordViews(postIds: List<Long>) = withContext(Dispatchers.IO) {
+        if (postIds.isEmpty()) return@withContext
+        try {
+            val payload = JSONObject().put("ids", JSONArray(postIds.take(25)))
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/views")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun fetchAuthorStats(uid: String): HubAuthorStats = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/stats?uid=${URLEncoder.encode(uid, "UTF-8")}")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext HubAuthorStats()
+                val o = JSONObject(resp.body?.string() ?: "{}")
+                HubAuthorStats(
+                    postsCount = o.optInt("posts_count", 0),
+                    totalLikes = o.optInt("total_likes", 0),
+                    totalViews = o.optInt("total_views", 0)
+                )
+            }
+        } catch (_: Throwable) {
+            HubAuthorStats()
+        }
+    }
+
+    suspend fun fetchFollowStatus(uid: String, token: String? = null): HubFollowStatus = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/follow/${URLEncoder.encode(uid, "UTF-8")}")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext HubFollowStatus()
+                val o = JSONObject(resp.body?.string() ?: "{}")
+                HubFollowStatus(
+                    followersCount = o.optInt("followers_count", 0),
+                    followingCount = o.optInt("following_count", 0),
+                    following = o.optBoolean("following", false)
+                )
+            }
+        } catch (_: Throwable) {
+            HubFollowStatus()
+        }
+    }
+
+    suspend fun toggleFollow(token: String, targetUid: String): Pair<Boolean, Int>? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/follow/${URLEncoder.encode(targetUid, "UTF-8")}")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val o = JSONObject(resp.body?.string() ?: "{}")
+                o.optBoolean("following", false) to o.optInt("followers_count", 0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}

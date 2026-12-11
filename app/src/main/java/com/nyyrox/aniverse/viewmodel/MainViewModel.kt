@@ -122,6 +122,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         com.nyyrox.aniverse.data.config.ServerExtensionManager.init(application.applicationContext)
         com.nyyrox.aniverse.data.config.ZenkaiPluginManager.init(application.applicationContext)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.nyyrox.aniverse.data.config.ZenkaiPluginManager.autoUpdateExtensionsIfNeeded(application.applicationContext)
+            }
+        }
     }
 
     // Light/dark choice is saved separately so it always survives restarts.
@@ -540,6 +545,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var romanceAnime by mutableStateOf<List<Anime>>(emptyList()); private set
 
+    var extraGenreAnime by mutableStateOf<Map<String, List<Anime>>>(emptyMap()); private set
+
     var homeLoading by mutableStateOf(true); private set
 
     var homeError by mutableStateOf<String?>(null); private set
@@ -591,6 +598,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Watchlist & History Data
 
     var watchlist by mutableStateOf<List<WatchlistItem>>(emptyList()); private set
+    var movieBookmarks by mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieHistoryItem>>(emptyList()); private set
 
     var history by mutableStateOf<List<WatchHistoryItem>>(emptyList()); private set
 
@@ -738,7 +746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Check for existing Supabase session
 
         checkExistingSession()
-        loadNotifications()
+        loadNotifications(isSilent = true)
 
         // Listen for direct browser / deeplink auth callbacks (deduped with checkExistingSession)
         viewModelScope.launch {
@@ -817,44 +825,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 )
 
-                // Every 60 seconds (6 ticks), grant active EXP based on activity mode
-
+                // Every 60 seconds (6 ticks), grant active EXP strictly for player / reader time
                 if (tickerCount % 6 == 0 && authState is AuthState.LoggedIn) {
-
                     val expToGrant = when (currentActivityMode) {
-
                         CurrentActivityMode.WATCHING_ANIME -> 20L
-
                         CurrentActivityMode.READING_MANGA -> 15L
-
                         CurrentActivityMode.READING_NOVEL -> 15L
-
-                        CurrentActivityMode.EXPLORING_APP -> 4L
-
+                        CurrentActivityMode.EXPLORING_APP -> 0L
                     }
-
-                    val reason = when (currentActivityMode) {
-
-                        CurrentActivityMode.WATCHING_ANIME -> "Watching Anime"
-
-                        CurrentActivityMode.READING_MANGA -> "Reading Manga"
-
-                        CurrentActivityMode.READING_NOVEL -> "Reading Novel"
-
-                        CurrentActivityMode.EXPLORING_APP -> "Active App Time"
-
+                    if (expToGrant > 0L) {
+                        val reason = when (currentActivityMode) {
+                            CurrentActivityMode.WATCHING_ANIME -> "Watching"
+                            CurrentActivityMode.READING_MANGA -> "Reading Manga"
+                            CurrentActivityMode.READING_NOVEL -> "Reading Novel"
+                            CurrentActivityMode.EXPLORING_APP -> ""
+                        }
+                        addExp(expToGrant, reason)
                     }
-
-                    addExp(expToGrant, reason)
-
                 }
 
-                // Every 15 minutes (90 ticks = 900s), poll for new notifications (cached by SupabaseLocalCache)
-
+                // Notifications auto-refresh at most once every 24 hours (or on manual refresh)
                 if (tickerCount % 90 == 0) {
-
-                    loadNotifications(isSilent = true)
-
+                    val notifPrefs = getApplication<Application>().applicationContext
+                        .getSharedPreferences("zenkai_notifs_cache", Context.MODE_PRIVATE)
+                    val lastPoll = notifPrefs.getLong("last_auto_notif_poll_ms", 0L)
+                    if (System.currentTimeMillis() - lastPoll >= 24L * 60 * 60 * 1000L) {
+                        notifPrefs.edit().putLong("last_auto_notif_poll_ms", System.currentTimeMillis()).apply()
+                        loadNotifications(isSilent = true)
+                    }
                 }
 
                 // Low-frequency Web-to-APK Profile Sync: polls at most once every 15 minutes while app is in foreground
@@ -1032,6 +1030,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshStorageData() {
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         history = storage.getHistory()
 
@@ -1046,18 +1045,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         novelHistory = novelHistoryList.associate { it.slug to it.lastChapterSlug }
 
         val loadedProfile = storage.getUserProfile()
+        val hasLoggedInAccount = !loadedProfile.id.isNullOrBlank() &&
+            loadedProfile.id != "guest" &&
+            loadedProfile.id != "null" &&
+            supabaseRepo.getCurrentUserId() != null
 
-        val streakEval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
+        val streakEval = if (hasLoggedInAccount) {
+            com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
+                lastActiveDateStr = loadedProfile.lastActiveDate,
+                currentStreak = loadedProfile.streakCount,
+                longestStreak = loadedProfile.longestStreak
+            )
+        } else {
+            null
+        }
 
-            lastActiveDateStr = loadedProfile.lastActiveDate,
-
-            currentStreak = loadedProfile.streakCount,
-
-            longestStreak = loadedProfile.longestStreak
-
-        )
-
-        val newExp = if (streakEval.isNewDay) loadedProfile.exp + streakEval.earnedExp else loadedProfile.exp
+        val newExp = if (streakEval?.isNewDay == true) loadedProfile.exp + streakEval.earnedExp else loadedProfile.exp
 
         val newLevel = com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(newExp)
 
@@ -1081,15 +1084,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             otakuRank = finalRank,
 
-            streakCount = streakEval.newStreak,
+            streakCount = streakEval?.newStreak ?: 1,
 
-            longestStreak = streakEval.newLongest,
+            longestStreak = streakEval?.newLongest ?: loadedProfile.longestStreak.coerceAtLeast(1),
 
-            lastActiveDate = streakEval.todayStr
+            lastActiveDate = streakEval?.todayStr ?: loadedProfile.lastActiveDate
 
         )
 
-        if (streakEval.isNewDay) {
+        if (streakEval?.isNewDay == true) {
 
             storage.saveUserProfile(updatedProfile)
 
@@ -1158,18 +1161,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 }
 
-                val actionDeferred = async(Dispatchers.IO) {
-
-                    try { repo.list("POPULARITY_DESC", perPage = 15, genre = "Action") } catch (_: Exception) { emptyList() }
-
-                }
-
-                val fantasyDeferred = async(Dispatchers.IO) {
-
-                    try { repo.list("POPULARITY_DESC", perPage = 15, genre = "Fantasy") } catch (_: Exception) { emptyList() }
-
-                }
-
                 val newReleasesDeferred = async(Dispatchers.IO) {
 
                     try { repo.list("START_DATE_DESC", perPage = 15, status = "RELEASING") } catch (_: Exception) { emptyList() }
@@ -1182,15 +1173,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 }
 
-                val scifiDeferred = async(Dispatchers.IO) {
+                val allHomeGenres = listOf(
+                    "Action", "Fantasy", "Sci-Fi", "Romance",
+                    "Adventure", "Comedy", "Drama", "Mystery",
+                    "Psychological", "Slice of Life", "Supernatural", "Sports",
+                    "Horror", "Thriller", "Music", "Mecha"
+                )
 
-                    try { repo.list("POPULARITY_DESC", perPage = 15, genre = "Sci-Fi") } catch (_: Exception) { emptyList() }
+                val genresBatchDeferred = async(Dispatchers.IO) {
 
-                }
-
-                val romanceDeferred = async(Dispatchers.IO) {
-
-                    try { repo.list("POPULARITY_DESC", perPage = 15, genre = "Romance") } catch (_: Exception) { emptyList() }
+                    try { repo.listGenresBatch(allHomeGenres, perPage = 15) } catch (_: Exception) { emptyMap() }
 
                 }
 
@@ -1200,17 +1192,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val tr = topRatedDeferred.await()
 
-                val a  = actionDeferred.await()
-
-                val f  = fantasyDeferred.await()
-
                 val nr = newReleasesDeferred.await()
 
                 val up = upcomingDeferred.await()
 
-                val sf = scifiDeferred.await()
+                val genreMap = genresBatchDeferred.await()
 
-                val ro = romanceDeferred.await()
+                val a  = genreMap["Action"].orEmpty()
+
+                val f  = genreMap["Fantasy"].orEmpty()
+
+                val sf = genreMap["Sci-Fi"].orEmpty()
+
+                val ro = genreMap["Romance"].orEmpty()
+
+                val extraMap = genreMap.filterKeys { it !in setOf("Action", "Fantasy", "Sci-Fi", "Romance") }
 
                 if (t.isNotEmpty())  trending     = t
 
@@ -1229,6 +1225,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (sf.isNotEmpty()) scifiAnime   = sf
 
                 if (ro.isNotEmpty()) romanceAnime = ro
+
+                if (extraMap.isNotEmpty()) extraGenreAnime = extraMap
 
                 // ── Tier 2: TMDB fallback via aniversee.vercel.app ──
 
@@ -1648,6 +1646,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             ?: romanceAnime.find { it.id == id }
 
+            ?: extraGenreAnime.values.asSequence().flatten().find { it.id == id }
+
             ?: browse.find { it.id == id }
 
             ?: homeExplore.find { it.id == id }
@@ -1830,7 +1830,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (selected?.id == id && !detailLoading) return@launch
 
-        val known = findKnownAnime(id)
+        val known = findKnownAnime(id) ?: downloadManager.getOfflineAnimeDetails(id)
 
         if (known != null && selected?.id != id) {
 
@@ -1852,7 +1852,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (selected == null) {
 
-                detailError = e.message ?: "Could not load anime details."
+                selected = downloadManager.getOfflineAnimeDetails(id)
+
+                if (selected == null) {
+
+                    detailError = e.message ?: "Could not load anime details."
+
+                }
 
             }
 
@@ -1915,6 +1921,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val result = storage.toggleWatchlist(anime, defaultStatus.id)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         if (wasInWatchlist) {
 
@@ -1939,6 +1946,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.setWatchlistStatus(anime.id, status.id, anime)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         syncWatchlistItemToCloud(anime.id)
 
@@ -1951,6 +1959,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.setWatchlistStatus(animeId, status.id)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         syncWatchlistItemToCloud(animeId)
 
@@ -1975,6 +1984,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.setWatchlistDetails(animeId, status?.id, progressEpisode, customTags, anime)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         syncWatchlistItemToCloud(animeId)
 
@@ -1987,11 +1997,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.incrementWatchlistProgress(animeId)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         syncWatchlistItemToCloud(animeId)
 
         syncWatchlistItemToTrackers(animeId)
 
+    }
+
+    fun updateMovieBookmarkStatus(id: Int, type: String, status: WatchlistStatus) {
+        storage.updateMovieBookmarkStatus(id, type, status.id)
+        movieBookmarks = storage.getMovieBookmarks()
     }
 
     fun addWatchlistCustomTag(animeId: Int, tag: String) {
@@ -2005,6 +2021,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             storage.setWatchlistDetails(animeId, customTags = updated)
 
             watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         }
 
@@ -2019,6 +2036,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.setWatchlistDetails(animeId, customTags = updated)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
     }
 
@@ -2069,6 +2087,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.removeFromWatchlist(animeId)
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         deleteWatchlistItemFromCloud(animeId)
 
@@ -2101,6 +2120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         history = storage.getHistory()
 
         watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
         // Daily cloud sync check (only upserts to Supabase once per 24 hours)
 
@@ -2160,15 +2180,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else if (delta < 0L || delta > 180_000L) {
                     // Timeline seek or rewind: re-anchor without granting free EXP
                     watchtimeExpTracker[trackerKey] = positionMs
-                }
-            }
-
-            if (durationMs > 0L && positionMs.toFloat() / durationMs.toFloat() >= 0.85f) {
-                val completionKey = "${anime.id}_${episode}"
-                if (!storage.isWatchXpAwardedToday(completionKey)) {
-                    storage.setWatchXpAwardedToday(completionKey)
-                    val completionExp = if (isMovie) 50L else 25L
-                    addExp(completionExp, if (isMovie) "Completed movie: ${anime.title}" else "Completed ep $episode: ${anime.title}")
                 }
             }
         }
@@ -2572,6 +2583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = TrackerSyncManager.pullFromTrackers(storage)
 
                 watchlist = storage.getWatchlist()
+        movieBookmarks = storage.getMovieBookmarks()
 
                 history = storage.getHistory()
 
@@ -2891,15 +2903,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     watchtimeExpTracker[trackerKey] = positionMs
                 }
             }
-
-            if (durationMs > 0L && positionMs.toFloat() / durationMs.toFloat() >= 0.85f) {
-                val completionKey = "tmdb_${id}_${season}_${episode}"
-                if (!storage.isWatchXpAwardedToday(completionKey)) {
-                    storage.setWatchXpAwardedToday(completionKey)
-                    val completionExp = if (isMovie) 50L else 25L
-                    addExp(completionExp, if (isMovie) "Completed movie: $title" else "Completed S${season}E${episode}: $title")
-                }
-            }
         }
     }
 
@@ -2909,6 +2912,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (authState is AuthState.LoggedIn) {
             pushToCloud()
         }
+    }
+
+    fun refreshMovieBookmarks() {
+        movieBookmarks = storage.getMovieBookmarks()
+    }
+
+    fun removeMovieBookmark(id: Int, type: String) {
+        if (storage.isMovieBookmarked(id, type)) {
+            storage.toggleMovieBookmark(id, type, "", null, null)
+        }
+        movieBookmarks = storage.getMovieBookmarks()
     }
 
     fun getNovelHistoryItem(slug: String): com.nyyrox.aniverse.data.novel.NovelHistoryItem? {
@@ -3568,7 +3582,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         selectedSubtitleLanguages: Set<String>? = null,
 
-        exportTo: android.net.Uri? = null
+        exportTo: android.net.Uri? = null,
+
+        selectionHint: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
 
     ) {
 
@@ -3618,7 +3634,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             exportTo = exportTo,
 
-            selectedSubtitleLanguages = selectedSubtitleLanguages
+            selectedSubtitleLanguages = selectedSubtitleLanguages,
+
+            selectionHint = selectionHint
 
         )
 
@@ -3714,7 +3732,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         selectedSubtitleLanguages: Set<String>? = null,
 
-        exportTo: android.net.Uri? = null
+        exportTo: android.net.Uri? = null,
+
+        selectionHint: com.nyyrox.aniverse.data.download.DownloadStreamSelectionHint? = null
 
     ) {
 
@@ -3754,7 +3774,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             exportTo = exportTo,
 
-            selectedSubtitleLanguages = selectedSubtitleLanguages
+            selectedSubtitleLanguages = selectedSubtitleLanguages,
+
+            selectionHint = selectionHint
 
         )
 
@@ -4786,10 +4808,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             storage.saveUserProfile(userProfile)
 
-            // Clear local Continue Watching (anime + movies/TV) on logout so new session starts clean
+            // Clear local Continue Watching, Watchlist & Bookmarks on logout so a newly logged-in account pulls cleanly
             storage.clearContinueWatching()
+            storage.getWatchlist().forEach { storage.removeFromWatchlist(it.animeId) }
+            storage.getMovieBookmarks().forEach { storage.toggleMovieBookmark(it.id, it.type, "", null, null) }
+            storage.getMangaBookmarks().forEach { storage.removeMangaBookmark(it.mangaId) }
+            storage.getNovelHistory().forEach { storage.removeNovelHistory(it.slug) }
             history = emptyList()
             movieHistory = emptyList()
+            watchlist = emptyList()
+            movieBookmarks = emptyList()
+            mangaBookmarks = emptyList()
+            novelHistoryList = emptyList()
 
             // Switch in-memory and UI state to clean Guest record so previous user's time is not shown
 
@@ -4827,21 +4857,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val localExp = if (isSameUser) userProfile.exp else 0L
 
-                val cloudStreak = profile.streakCount ?: localStreak
+                val cloudStreak = (profile.streakCount ?: localStreak).coerceAtLeast(1)
 
-                val cloudLongest = profile.longestStreak ?: localLongest
+                val cloudLongest = maxOf(profile.longestStreak ?: localLongest, cloudStreak)
 
                 val cloudLastActive = profile.lastActiveDate ?: localLastActive
 
-                // If cloud profile totalXp was nerfed/capped in backend, do not let stale localExp re-inflate it
-                val cloudTotalXp = profile.totalXp ?: profile.exp ?: 0L
-                val sanitizedLocalExp = if (cloudTotalXp in 1..23200L && localExp > 23200L) {
-                    cloudTotalXp
-                } else {
-                    localExp
-                }
-
-                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, sanitizedLocalExp)
+                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, localExp)
 
                 val streakEval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
 
@@ -4853,15 +4875,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 )
 
-                val finalExp = if (streakEval.isNewDay) cloudExp + streakEval.earnedExp else cloudExp
+                val effectiveStreak = if (isSameUser) maxOf(streakEval.newStreak, localStreak) else streakEval.newStreak
+                val effectiveLongest = maxOf(streakEval.newLongest, effectiveStreak, localLongest)
 
-                val calculatedLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(finalExp)
+                val finalExp = cloudExp
 
-                val finalLevel = if (profile.level != null && profile.level in 1..30 && calculatedLevel > 30 && cloudTotalXp <= 23200L) {
-                    profile.level
-                } else {
-                    calculatedLevel
-                }
+                val finalLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(finalExp)
 
                 val defaultRank = com.nyyrox.aniverse.data.LevelAndStreakSystem.getDefaultOtakuRank(finalLevel)
 
@@ -4929,9 +4948,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     level = finalLevel,
 
-                    streakCount = streakEval.newStreak,
+                    streakCount = effectiveStreak,
 
-                    longestStreak = streakEval.newLongest,
+                    longestStreak = effectiveLongest,
 
                     lastActiveDate = streakEval.todayStr,
 
@@ -4948,6 +4967,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalXp = finalExp
 
                 )
+
+                storage.saveUserProfile(userProfile)
+
+                if (streakEval.isNewDay || profile.lastActiveDate != streakEval.todayStr || (profile.streakCount ?: 0) < effectiveStreak) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            supabaseRepo.updateProfile(
+                                userId = userId,
+                                streakCount = effectiveStreak,
+                                lastActiveDate = streakEval.todayStr
+                            )
+                        }
+                    }
+                }
 
                 // ── Restore & Merge App Usage / Time Spent from Cloud (Strictly for this userId) ──
 
@@ -5036,6 +5069,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 storage.saveUserProfile(userProfile)
 
                 val remoteLvl = profile.level ?: 1
+                val cloudTotalXp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L)
                 if (streakEval.isNewDay || (finalExp > cloudTotalXp && finalLevel > remoteLvl)) {
 
                     try {
@@ -5243,10 +5277,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         storage.saveUserProfile(userProfile)
 
-        // Optimized: strictly only push to database when the user levels up to prevent excessive edge/cache requests.
-        // Incremental watchtime EXP is safely persisted locally in StorageManager.
-        val leveledUp = newLevel > oldLevel
-        val shouldSync = leveledUp
+        // Persist EXP locally; cloud push happens explicitly on Push, Pull, or Sign Out
+        val shouldSync = false
 
         val state = authState
 
@@ -5484,13 +5516,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun claimQuestReward(questId: String, xpReward: Int): Boolean {
-        val uid = (authState as? AuthState.LoggedIn)?.userId
-            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
-        if (storage.isQuestClaimedToday(questId, uid)) return false
-        storage.setQuestClaimedToday(questId, uid)
-        addExp(xpReward.toLong(), "Daily Quest: $questId")
-        syncDecorationsToCloud()
-        return true
+        return false
     }
 
     fun syncDecorationsToCloud() {
@@ -5552,10 +5578,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return cachedProfiles[raw] ?: cachedProfiles[clean] ?: (if (extractedHandle != null) cachedProfiles[extractedHandle] else null)
     }
 
-    fun fetchPublicProfile(userId: String, onResult: (CloudProfile?) -> Unit) {
-        val cached = getCachedProfile(userId)
-            ?: com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getProfile(userId)
-        if (cached != null) {
+    fun fetchPublicProfile(
+        userId: String,
+        forceRefresh: Boolean = false,
+        onResult: (CloudProfile?) -> Unit
+    ) {
+        val cached = if (forceRefresh) null else (
+            getCachedProfile(userId)
+                ?: com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getProfile(userId)
+            )
+        if (cached != null && !cached.createdAt.isNullOrBlank()) {
             cacheProfile(cached)
             onResult(cached)
             return
@@ -5563,9 +5595,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val p = try {
-                supabaseRepo.getPublicProfile(userId)
+                supabaseRepo.getPublicProfile(userId, forceRefresh = forceRefresh)
             } catch (_: Throwable) {
-                null
+                cached
             }
             if (p != null) {
                 cacheProfile(p)
@@ -5730,6 +5762,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    fun uploadBannerBytes(bytes: ByteArray, mimeType: String = "image/jpeg", onResult: ((Boolean, String?) -> Unit)? = null) {
+        val state = authState
+        viewModelScope.launch {
+            try {
+                val userId = if (state is AuthState.LoggedIn) state.userId else "local_user"
+                val result = supabaseRepo.uploadImage(userId, bytes, mimeType, "banner")
+                result.onSuccess { url ->
+                    updateCloudProfile(bannerUrl = url)
+                    onResult?.invoke(true, null)
+                }.onFailure { err ->
+                    onResult?.invoke(false, err.localizedMessage ?: "Upload failed")
+                }
+            } catch (e: Exception) {
+                onResult?.invoke(false, e.localizedMessage ?: "Upload failed")
+            }
+        }
+    }
+
     fun uploadAvatar(context: Context, uri: Uri, onResult: ((Boolean, String?) -> Unit)? = null) {
 
         val state = authState
@@ -5739,10 +5789,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
 
                 val bytes = withContext(Dispatchers.IO) {
-
                     context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-
-                } ?: return@launch
+                }
+                if (bytes == null) {
+                    onResult?.invoke(false, "Could not read selected image")
+                    return@launch
+                }
 
                 val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
 
@@ -5785,10 +5837,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
 
                 val bytes = withContext(Dispatchers.IO) {
-
                     context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-
-                } ?: return@launch
+                }
+                if (bytes == null) {
+                    onResult?.invoke(false, "Could not read selected image")
+                    return@launch
+                }
 
                 val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
 
@@ -6331,11 +6385,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!isSilent) isNotificationsLoading = true
             try {
                 val fetchedRaw = supabaseRepo.fetchNotifications(currentUserId, forceRefresh = !isSilent)
+                val replyNotifs = if (!currentUserId.isNullOrBlank()) {
+                    com.nyyrox.aniverse.data.community.CommentsRepository
+                        .fetchCommentReplies(currentUserId, force = !isSilent)
+                        .map { r ->
+                            val rawId = r.targetId.substringAfterLast(":")
+                            val schemeUrl = when (r.targetType) {
+                                "movie", "tv" -> "zenkai://${r.targetType}/$rawId"
+                                "hub" -> "zenkai://hub/$rawId"
+                                else -> "zenkai://anime/$rawId"
+                            }
+                            AppNotification(
+                                id = "reply_${r.id}",
+                                userId = currentUserId,
+                                title = "${r.authorName} replied to your comment",
+                                message = r.body,
+                                type = "reply",
+                                senderId = r.uid,
+                                senderName = r.authorName,
+                                senderAvatar = r.avatar,
+                                actionLabel = r.targetTitle ?: "View",
+                                actionUrl = schemeUrl,
+                                createdAt = java.time.Instant.ofEpochMilli(r.ts).toString()
+                            )
+                        }
+                } else emptyList()
+
+                val betaAnnouncement = AppNotification(
+                    id = "zenkai_hub_beta_intro_v1",
+                    userId = currentUserId,
+                    title = "Introducing Zenkai Hub (Beta)",
+                    message = "Share posts, save threads, follow creators, and join voice lounges — now in Beta!",
+                    type = "announcement",
+                    actionLabel = "Explore Beta",
+                    actionUrl = "zenkai://hub_beta",
+                    createdAt = "2026-12-11T17:00:00Z"
+                )
+
                 val localDeleted = storage.getDeletedNotificationIds()
                 val localRead = storage.getReadNotificationIds()
-                val fetched = fetchedRaw
+                val fetched = (replyNotifs + listOf(betaAnnouncement) + fetchedRaw)
+                    .distinctBy { it.id }
                     .filterNot { it.id in localDeleted }
                     .map { if (it.id in localRead) it.copy(isRead = true) else it }
+                    .sortedByDescending { it.createdAt.orEmpty() }
                 notifications = fetched
 
                 // Post unnotified items to system status bar tray (shown strictly once)
@@ -7056,6 +7149,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    var pendingPublicProfileId by mutableStateOf<String?>(null)
+
+    fun openPublicProfile(userIdOrHandle: String) {
+        val clean = userIdOrHandle.trim()
+        if (clean.isNotBlank()) {
+            pendingPublicProfileId = clean
+        }
+    }
+
     fun openDirectChat(partner: CloudProfile) {
         activeDmPartnerProfile = partner
         cacheProfile(partner)
@@ -7360,11 +7462,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pushToCloud(onComplete: ((Boolean) -> Unit)? = null) {
 
-        val uid = (authState as? AuthState.LoggedIn)?.userId ?: run {
+        val uid = (authState as? AuthState.LoggedIn)?.userId
+
+            ?: supabaseRepo.getCurrentUserId()
+
+            ?: userProfile.id?.takeIf {
+
+                it.isNotBlank() && it != "null" && it != "guest" &&
+
+                Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$").matches(it)
+
+            }
+
+        if (uid == null) {
 
             onComplete?.invoke(false)
 
             return
+
+        }
+
+        if (authState !is AuthState.LoggedIn) {
+
+            authState = AuthState.LoggedIn(uid, userProfile.email)
 
         }
 
@@ -7378,7 +7498,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             isCloudSyncing = false
 
-            onComplete?.invoke(success)
+            withContext(Dispatchers.Main) {
+
+                refreshStorageData()
+
+                onComplete?.invoke(success)
+
+            }
 
         }
 
@@ -7669,6 +7795,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun pushExtraLocalDataBeforePull(uid: String) {
+        if (userProfile.id != uid) return
+        try {
+            val remoteRow = supabaseRepo.fetchUserSync(uid, forceRefresh = true)
+            val remoteProfile = try {
+                supabaseRepo.getProfile(uid, forceRefresh = true)
+            } catch (_: Exception) {
+                null
+            }
+            val localExp = maxOf(userProfile.totalXp, userProfile.exp)
+            val remoteExp = maxOf(remoteProfile?.totalXp ?: 0L, remoteProfile?.exp ?: 0L)
+            val hasExtraExp = localExp > remoteExp
+
+            val remoteWlIds = remoteRow?.watchlist.orEmpty().map { it.id }.toSet()
+            val hasExtraWatchlist = storage.getWatchlist().any { it.animeId !in remoteWlIds }
+
+            val remoteHistById = remoteRow?.history.orEmpty().associateBy { it.id }
+            val hasExtraHistory = storage.getHistory().any { local ->
+                val remote = remoteHistById[local.animeId]
+                remote == null || local.lastEpisode > remote.ep ||
+                    (local.lastEpisode == remote.ep && (local.positionMs / 1000L) > remote.pos)
+            }
+
+            if (hasExtraExp || hasExtraWatchlist || hasExtraHistory) {
+                if (hasExtraWatchlist || hasExtraHistory) {
+                    pushAllUserDataBlocking(uid)
+                } else if (hasExtraExp) {
+                    val newLvl = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(localExp)
+                    val newRank = com.nyyrox.aniverse.data.LevelAndStreakSystem.getDefaultOtakuRank(newLvl)
+                    supabaseRepo.updateProfile(
+                        userId = uid,
+                        exp = localExp,
+                        totalXp = localExp,
+                        level = newLvl,
+                        otakuRank = userProfile.otakuRank.ifBlank { newRank }
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "pushExtraLocalDataBeforePull skipped: ${e.message}")
+        }
+    }
+
     fun pullFromCloud(onComplete: ((Boolean) -> Unit)? = null) {
 
         val uid = (authState as? AuthState.LoggedIn)?.userId
@@ -7704,6 +7873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isCloudSyncing = true
 
             val success = withContext(Dispatchers.IO) {
+                pushExtraLocalDataBeforePull(uid)
                 pullFromCloudInternal(uid, forceRefresh = true)
             }
 

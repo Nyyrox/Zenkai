@@ -79,6 +79,7 @@ fun ServersSheet(
     val showUpdatesOption by ServerExtensionManager.showUpdatesOption.collectAsState()
     val isChecking by ServerExtensionManager.isChecking.collectAsState()
     val installedExtensions by ZenkaiPluginManager.installedExtensions.collectAsState()
+    val pluginStates by ZenkaiPluginManager.plugins.collectAsState()
 
     var addonUrlInput by remember { mutableStateOf("") }
     var isInstallingAddon by remember { mutableStateOf(false) }
@@ -353,67 +354,80 @@ fun ServersSheet(
                 }
 
                 itemsIndexed(items, key = { _, item -> item.id }) { idx, item ->
+                    val isSrvEnabled = remember(pluginStates, item.id) {
+                        ZenkaiPluginManager.isPluginEnabled(item.id)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = item.name,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = item.name,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSrvEnabled) Color.White else SrvMonoMuted
+                            )
+                            Text(
+                                text = when {
+                                    !isSrvEnabled -> "Disabled"
+                                    showUpdatesOption && item.hasUpdate -> "Update available"
+                                    else -> "Active"
+                                },
+                                fontSize = 11.sp,
+                                color = SrvMonoMuted
+                            )
+                        }
 
-                        when {
-                            item.isUpdating -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            }
-                            showUpdatesOption && item.hasUpdate -> {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .clickable {
-                                            scope.launch {
-                                                ServerExtensionManager.updateServer(context, item.id, onRefreshRemoteConfig)
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "Update available",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SrvMonoObsidian
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when {
+                                item.isUpdating -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
                                     )
                                 }
-                            }
-                            else -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
+                                showUpdatesOption && item.hasUpdate -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .clickable {
+                                                scope.launch {
+                                                    ServerExtensionManager.updateServer(context, item.id, onRefreshRemoteConfig)
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Update",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SrvMonoObsidian
+                                        )
+                                    }
+                                }
+                                else -> {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = SrvMonoSilver,
+                                        tint = if (isSrvEnabled) SrvMonoSilver else SrvMonoMuted,
                                         modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Updated",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = SrvMonoSilver
                                     )
                                 }
                             }
+                            Switch(
+                                checked = isSrvEnabled,
+                                onCheckedChange = { ZenkaiPluginManager.setPluginEnabled(context, item.id, it) },
+                                colors = monoSwitchColors
+                            )
                         }
                     }
                     if (idx < items.lastIndex) {

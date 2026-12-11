@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.data.movie
 
+import com.nyyrox.aniverse.data.config.AniyomiRuntime
 import com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime
 import com.nyyrox.aniverse.data.config.ExtensionKind
 import com.nyyrox.aniverse.data.config.InstalledExtensionPlugin
@@ -152,6 +153,31 @@ object ExtensionBrowseRepository {
     fun getCachedDetailState(token: String?): ExtensionDetailState? =
         token?.let { loadedDetailCache[it] }
 
+    fun pinCandidateRequest(
+        baseReq: ExtensionLaunchRequest,
+        candidate: MovieManualCandidate,
+        fallbackType: String
+    ): ExtensionLaunchRequest {
+        val nextItem = baseReq.item.copy(
+            title = candidate.title.ifBlank { baseReq.item.title },
+            url = candidate.url.ifBlank { baseReq.item.url },
+            posterUrl = candidate.posterUrl.ifBlank { baseReq.item.posterUrl },
+            year = candidate.year ?: baseReq.item.year,
+            type = candidate.type.ifBlank { fallbackType },
+            tmdbIdHint = candidate.tmdbId ?: baseReq.item.tmdbIdHint,
+            imdbIdHint = candidate.imdbId ?: baseReq.item.imdbIdHint,
+            dataUrlOverride = candidate.url.takeIf { it.isNotBlank() }
+        )
+        val newToken = registerLaunchRequest(
+            item = nextItem,
+            season = baseReq.season,
+            episode = baseReq.episode,
+            audio = baseReq.audio,
+            episodeDataUrl = candidate.url.takeIf { it.isNotBlank() }
+        )
+        return getLaunchRequest(newToken) ?: baseReq.copy(token = newToken, item = nextItem)
+    }
+
     fun updateCachedEpisodeDataUrl(
         token: String,
         dub: String?,
@@ -208,7 +234,7 @@ object ExtensionBrowseRepository {
     fun getActiveExtensionSources(includeBuiltins: Boolean = false): List<ExtensionSourceInfo> {
         val installedVideo = ZenkaiPluginManager.getInstalledMovieProviders(mediaType = null)
             .filter { ext ->
-                includeBuiltins || ext.kind == ExtensionKind.CS3_PLUGIN || ext.kind == ExtensionKind.STREMIO_ADDON
+                includeBuiltins || ext.kind == ExtensionKind.CS3_PLUGIN || ext.kind == ExtensionKind.ANIYOMI_EXT || ext.kind == ExtensionKind.STREMIO_ADDON
             }
             .map { ext ->
                 val cats = normalizeCategoryLabels(ext.types)
@@ -224,7 +250,7 @@ object ExtensionBrowseRepository {
                     isInstalledExternal = true,
                     isCs3 = ext.kind == ExtensionKind.CS3_PLUGIN,
                     isStremio = ext.kind == ExtensionKind.STREMIO_ADDON,
-                    supportsMainPageBrowse = ext.kind == ExtensionKind.CS3_PLUGIN || isStremioSearchable
+                    supportsMainPageBrowse = ext.kind == ExtensionKind.CS3_PLUGIN || ext.kind == ExtensionKind.ANIYOMI_EXT || isStremioSearchable
                 )
             }
         val installedManga = ZenkaiPluginManager.getInstalledMangaPlugins().map { ext ->
@@ -527,6 +553,10 @@ object ExtensionBrowseRepository {
                 }
                 mapped to hasNext
             }
+            ExtensionKind.ANIYOMI_EXT -> {
+                val sections = AniyomiRuntime.getMainPage(ext.serverId, ext.name, page)
+                sections to sections.isNotEmpty()
+            }
             ExtensionKind.STREMIO_ADDON -> {
                 val (baseUrl, queryTail) = toStremioQueryTail(ext)
                 val catData = filter?.data?.takeIf { it.contains("|") }
@@ -604,6 +634,9 @@ object ExtensionBrowseRepository {
         val items = when (ext.kind) {
             ExtensionKind.CS3_PLUGIN -> {
                 CloudStreamCs3Runtime.searchMatches(ext, q, typeParam).map { it.toCatalogItem(ext.serverId, ext.name) }
+            }
+            ExtensionKind.ANIYOMI_EXT -> {
+                AniyomiRuntime.search(ext.serverId, ext.name, q, 1)
             }
             ExtensionKind.STREMIO_ADDON -> {
                 searchStremioCatalog(ext, q, typeParam)
@@ -869,6 +902,7 @@ object ExtensionBrowseRepository {
 
         val state = when (ext.kind) {
             ExtensionKind.CS3_PLUGIN -> loadCs3DetailsState(requestToken, ext, item)
+            ExtensionKind.ANIYOMI_EXT -> AniyomiRuntime.loadDetails(requestToken, ext.serverId, ext.name, item)
             ExtensionKind.STREMIO_ADDON -> loadStremioDetailsState(requestToken, ext, item)
             ExtensionKind.JS_MOVIE_PROVIDER -> buildDirectItemDetailState(requestToken, item, ext.name, ext.serverId)
             ExtensionKind.JS_NOVEL_PLUGIN, ExtensionKind.JS_MANGA_PLUGIN -> null
@@ -1138,6 +1172,10 @@ object ExtensionBrowseRepository {
                 dataUrlOverride = effDataUrl,
                 preferredApiClassName = resolvedCached?.mainApiClassName,
                 onPartialResult = onPartialResult
+            )
+            ExtensionKind.ANIYOMI_EXT -> AniyomiRuntime.getVideoLinks(
+                serverId = ext.serverId,
+                episodeUrl = effDataUrl ?: item.url
             )
             ExtensionKind.STREMIO_ADDON -> {
                 val stremioDirect = StremioAddonAdapter.resolveStreams(

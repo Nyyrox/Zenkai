@@ -167,12 +167,26 @@ class WebViewResolver(
                         }
 
                         wv.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val u = request?.url?.toString()?.lowercase().orEmpty()
+                                return u.isNotBlank() && !u.startsWith("http://") && !u.startsWith("https://")
+                            }
+
                             override fun shouldInterceptRequest(
                                 view: WebView?,
                                 webReq: WebResourceRequest?
                             ): WebResourceResponse? {
                                 val reqUrl = webReq?.url?.toString()?.takeIf { it.isNotBlank() } ?: return null
                                 val reqLow = reqUrl.lowercase()
+                                if (reqLow.startsWith("about:") || reqLow.startsWith("data:") || reqLow.startsWith("blob:")) {
+                                    return null
+                                }
+                                if (!reqLow.startsWith("http://") && !reqLow.startsWith("https://")) {
+                                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                }
                                 if (AD_HOST_MARKERS.any { reqLow.contains(it) }) {
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
@@ -193,10 +207,12 @@ class WebViewResolver(
                                     )
                                     return WebResourceResponse("text/plain", "utf-8", 200, "OK", preflightHdrs, ByteArrayInputStream(ByteArray(0)))
                                 }
-                                val built = Request.Builder()
-                                    .url(reqUrl)
-                                    .headers(reqHdrs.toHeaders())
-                                    .build()
+                                val built = runCatching {
+                                    Request.Builder()
+                                        .url(reqUrl)
+                                        .headers(reqHdrs.toHeaders())
+                                        .build()
+                                }.getOrNull() ?: return null
 
                                 val matchesIntercept = interceptUrl.containsMatchIn(reqUrl)
                                 val matchesAdditional = additionalUrls.any { it.containsMatchIn(reqUrl) }

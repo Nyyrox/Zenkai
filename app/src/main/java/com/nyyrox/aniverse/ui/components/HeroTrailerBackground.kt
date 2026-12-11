@@ -590,7 +590,9 @@ fun TrailerPlayerOverlay(
                         YouTubeTrailerExtractor.detectSafeAutoMaxHeight(context)
                     }
                     var autoMaxHeightOverride by remember(stream.videoId) { mutableStateOf<Int?>(null) }
+                    var forceHlsFallback by remember(stream.videoId) { mutableStateOf(false) }
                     var forceProgressiveFallback by remember(stream.videoId) { mutableStateOf(false) }
+                    var autoRefreshedOnce by remember(stream.videoId) { mutableStateOf(false) }
                     val maxAutoHeight = autoMaxHeightOverride ?: safeMaxHeight
                     val autoVariant = remember(stream, networkTier, maxAutoHeight) {
                         YouTubeTrailerExtractor.pickVariantForNetwork(
@@ -600,8 +602,10 @@ fun TrailerPlayerOverlay(
                         )
                     }
                     var selectedQualityId by remember(stream.videoId) { mutableStateOf("__auto__") }
-                    val activeVariant = remember(stream, selectedQualityId, autoVariant, forceProgressiveFallback) {
-                        if (forceProgressiveFallback && stream.progressiveFallback != null) {
+                    val activeVariant = remember(stream, selectedQualityId, autoVariant, forceProgressiveFallback, forceHlsFallback) {
+                        if (forceHlsFallback && !stream.hlsUrl.isNullOrBlank()) {
+                            null
+                        } else if (forceProgressiveFallback && stream.progressiveFallback != null) {
                             stream.progressiveFallback
                         } else if (selectedQualityId == "__auto__") {
                             autoVariant
@@ -609,8 +613,13 @@ fun TrailerPlayerOverlay(
                             stream.variants.find { "v_${it.height}_${it.isHls}" == selectedQualityId } ?: autoVariant
                         }
                     }
-                    val playStreamUrl = activeVariant?.streamUrl ?: stream.hlsUrl ?: stream.streamUrl
-                    val playIsHls = activeVariant?.isHls ?: (stream.hlsUrl != null && activeVariant == null)
+                    val playStreamUrl = if (forceHlsFallback && !stream.hlsUrl.isNullOrBlank()) {
+                        stream.hlsUrl!!
+                    } else {
+                        activeVariant?.streamUrl ?: stream.hlsUrl ?: stream.streamUrl
+                    }
+                    val playIsHls = (forceHlsFallback && !stream.hlsUrl.isNullOrBlank()) ||
+                        (activeVariant?.isHls ?: (stream.hlsUrl != null && activeVariant == null))
                     val playIsAdaptiveVideoOnly = activeVariant?.isAdaptiveVideoOnly ?: (!playIsHls && stream.isAdaptiveVideoOnly)
                     val playAudioUrl = when {
                         playIsHls -> null
@@ -670,11 +679,18 @@ fun TrailerPlayerOverlay(
                                 if (isFullscreen) applyFullscreen(false) else onDismiss()
                             },
                             onPlaybackFailed = {
-                                if ((activeVariant?.height ?: 0) > 1080 && autoMaxHeightOverride == null && !forceProgressiveFallback) {
+                                if ((activeVariant?.height ?: 0) > 1080 && autoMaxHeightOverride == null && !forceHlsFallback && !forceProgressiveFallback) {
                                     autoMaxHeightOverride = 1080
                                     selectedQualityId = "__auto__"
+                                } else if (!forceHlsFallback && !stream.hlsUrl.isNullOrBlank()) {
+                                    forceHlsFallback = true
                                 } else if (playIsAdaptiveVideoOnly && stream.progressiveFallback != null && !forceProgressiveFallback) {
+                                    forceHlsFallback = false
                                     forceProgressiveFallback = true
+                                } else if (!autoRefreshedOnce) {
+                                    autoRefreshedOnce = true
+                                    allKeys.forEach { YouTubeTrailerExtractor.invalidate(it) }
+                                    retryTick++
                                 }
                             },
                             headers = mapOf("User-Agent" to playUserAgent),

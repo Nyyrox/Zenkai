@@ -21,6 +21,8 @@ class DownloadNotificationReceiver : BroadcastReceiver() {
         const val ACTION_PAUSE_DOWNLOAD  = "com.nyyrox.aniverse.ACTION_PAUSE_DOWNLOAD"
         const val ACTION_RESUME_DOWNLOAD = "com.nyyrox.aniverse.ACTION_RESUME_DOWNLOAD"
         const val ACTION_RETRY_DOWNLOAD  = "com.nyyrox.aniverse.ACTION_RETRY_DOWNLOAD"
+        const val ACTION_PAUSE_ALL       = "com.nyyrox.aniverse.ACTION_PAUSE_ALL"
+        const val ACTION_RESUME_ALL      = "com.nyyrox.aniverse.ACTION_RESUME_ALL"
         const val ACTION_CANCEL_ALL      = "com.nyyrox.aniverse.ACTION_CANCEL_ALL"
 
         const val EXTRA_TYPE        = "extra_download_type"
@@ -61,6 +63,12 @@ class DownloadNotificationReceiver : BroadcastReceiver() {
                 val taskKey = "$itemId:$chapterId"
                 DownloadNotificationHelper.cancelNotification(context, taskKey)
                 DownloadManager.instance?.retryTask(type, itemId, chapterId)
+            }
+            ACTION_PAUSE_ALL -> {
+                DownloadManager.instance?.pauseAll()
+            }
+            ACTION_RESUME_ALL -> {
+                DownloadManager.instance?.resumeAll()
             }
             ACTION_CANCEL_ALL -> {
                 DownloadManager.instance?.cancelAll()
@@ -150,13 +158,17 @@ object DownloadNotificationHelper {
             .build()
     }
 
-    fun updateUnifiedForegroundNotification(context: Context, activeTasks: List<DownloadTaskInfo>) {
+    fun updateUnifiedForegroundNotification(
+        context: Context,
+        activeTasks: List<DownloadTaskInfo>,
+        force: Boolean = false
+    ) {
         if (!DownloadPreferences.isNotificationsEnabled(context) || activeTasks.isEmpty()) {
             return
         }
 
         val now = System.currentTimeMillis()
-        if (now - lastUnifiedProgressUpdate < 400L && activeTasks.none { it.progress >= 1f }) {
+        if (!force && now - lastUnifiedProgressUpdate < 400L && activeTasks.none { it.progress >= 1f }) {
             return
         }
         lastUnifiedProgressUpdate = now
@@ -178,6 +190,7 @@ object DownloadNotificationHelper {
             )
 
             val primaryTask = activeTasks.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
+                ?: activeTasks.firstOrNull { it.status == DownloadStatus.QUEUED }
                 ?: activeTasks.firstOrNull { it.status == DownloadStatus.PAUSED }
                 ?: activeTasks.first()
 
@@ -199,29 +212,30 @@ object DownloadNotificationHelper {
                 " • %.1f/%.1f MB".format(Locale.US, dlMb, totMb)
             } else ""
 
-            val stateSuffix = if (primaryTask.status == DownloadStatus.PAUSED) " (Paused)" else ""
+            val stateSuffix = when (primaryTask.status) {
+                DownloadStatus.PAUSED -> " • Paused"
+                DownloadStatus.QUEUED -> " • Queued"
+                else -> ""
+            }
             val contentText = "${primaryTask.title}: $primaryProgressPct%$speedText$sizeText$stateSuffix"
 
-            val bigStyle = NotificationCompat.BigTextStyle().bigText(
+            val queueText = if (totalActive > 1) {
                 buildString {
-                    append(contentText)
-                    if (totalActive > 1) {
-                        append("\n\nQueue:")
-                        activeTasks.drop(1).take(4).forEach { other ->
-                            val statusDesc = when (other.status) {
-                                DownloadStatus.QUEUED -> "Queued"
-                                DownloadStatus.PAUSED -> "Paused"
-                                DownloadStatus.DOWNLOADING -> "${(other.progress * 100).toInt()}%"
-                                else -> other.status.name
-                            }
-                            append("\n• ${other.itemTitle} ${other.title} ($statusDesc)")
+                    activeTasks.drop(1).take(3).forEachIndexed { idx, other ->
+                        if (idx > 0) append("\n")
+                        val statusDesc = when (other.status) {
+                            DownloadStatus.QUEUED -> "Queued"
+                            DownloadStatus.PAUSED -> "Paused"
+                            DownloadStatus.DOWNLOADING -> "${(other.progress * 100).toInt()}%"
+                            else -> other.status.name
                         }
-                        if (totalActive > 5) {
-                            append("\n• +${totalActive - 5} more queued")
-                        }
+                        append("• ${other.itemTitle} — ${other.title} ($statusDesc)")
+                    }
+                    if (totalActive > 4) {
+                        append("\n• +${totalActive - 4} more in queue")
                     }
                 }
-            )
+            } else ""
 
             // Pause / Resume action for the primary task
             val toggleActionIntent = Intent(context, DownloadNotificationReceiver::class.java).apply {
@@ -241,7 +255,7 @@ object DownloadNotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            // Cancel action for the currently downloading item
+            // Cancel action for the primary downloading item
             val cancelIntent = Intent(context, DownloadNotificationReceiver::class.java).apply {
                 action = DownloadNotificationReceiver.ACTION_CANCEL_DOWNLOAD
                 putExtra(DownloadNotificationReceiver.EXTRA_TYPE, primaryTask.type.name)
@@ -255,30 +269,80 @@ object DownloadNotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val pendingPauseAllIntent = PendingIntent.getBroadcast(
+                context,
+                ZenkaiDownloadService.NOTIFICATION_ID + 600,
+                Intent(context, DownloadNotificationReceiver::class.java).apply {
+                    action = if (isAllPaused) DownloadNotificationReceiver.ACTION_RESUME_ALL else DownloadNotificationReceiver.ACTION_PAUSE_ALL
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val pendingCancelAllIntent = PendingIntent.getBroadcast(
+                context,
+                ZenkaiDownloadService.NOTIFICATION_ID + 700,
+                Intent(context, DownloadNotificationReceiver::class.java).apply {
+                    action = DownloadNotificationReceiver.ACTION_CANCEL_ALL
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             val isIndeterminate = primaryTask.status == DownloadStatus.QUEUED ||
-                    (primaryTask.progress <= 0f && primaryTask.status == DownloadStatus.DOWNLOADING)
+                (primaryTask.progress <= 0f && primaryTask.status == DownloadStatus.DOWNLOADING)
+            val badgeText = when {
+                primaryTask.status == DownloadStatus.PAUSED -> "PAUSED"
+                primaryTask.status == DownloadStatus.QUEUED -> "QUEUED"
+                else -> "$primaryProgressPct%"
+            }
+
+            val compactView = android.widget.RemoteViews(context.packageName, R.layout.notification_zenkai_download_compact).apply {
+                setTextViewText(R.id.notif_title, titleText)
+                setTextViewText(R.id.notif_badge, badgeText)
+                setTextViewText(R.id.notif_subtitle, contentText)
+                setProgressBar(R.id.notif_progress, 100, primaryProgressPct, isIndeterminate)
+            }
+
+            val expandedView = android.widget.RemoteViews(context.packageName, R.layout.notification_zenkai_download_expanded).apply {
+                setTextViewText(R.id.notif_title, titleText)
+                setTextViewText(R.id.notif_badge, badgeText)
+                setTextViewText(R.id.notif_subtitle, contentText)
+                setProgressBar(R.id.notif_progress, 100, primaryProgressPct, isIndeterminate)
+                if (queueText.isNotBlank()) {
+                    setViewVisibility(R.id.notif_queue, android.view.View.VISIBLE)
+                    setTextViewText(R.id.notif_queue, queueText)
+                } else {
+                    setViewVisibility(R.id.notif_queue, android.view.View.GONE)
+                }
+
+                setTextViewText(R.id.btn_pause_resume, if (primaryTask.status == DownloadStatus.PAUSED) "Resume" else "Pause")
+                setOnClickPendingIntent(R.id.btn_pause_resume, pendingToggleIntent)
+                setOnClickPendingIntent(R.id.btn_cancel, pendingCancelIntent)
+
+                if (totalActive > 1) {
+                    setViewVisibility(R.id.btn_pause_all, android.view.View.VISIBLE)
+                    setViewVisibility(R.id.btn_cancel_all, android.view.View.VISIBLE)
+                    setTextViewText(R.id.btn_pause_all, if (isAllPaused) "Resume All" else "Pause All")
+                    setOnClickPendingIntent(R.id.btn_pause_all, pendingPauseAllIntent)
+                    setOnClickPendingIntent(R.id.btn_cancel_all, pendingCancelAllIntent)
+                } else {
+                    setViewVisibility(R.id.btn_pause_all, android.view.View.GONE)
+                    setViewVisibility(R.id.btn_cancel_all, android.view.View.GONE)
+                }
+            }
 
             val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
                 .setSmallIcon(R.drawable.ic_zenkai_notification)
                 .setColor(if (isAllPaused) 0xFFF59E0B.toInt() else 0xFFE11D48.toInt())
+                .setSubText(if (isAllPaused) "Paused" else if (totalActive > 1) "$totalActive in queue" else "Downloading")
                 .setContentTitle(titleText)
                 .setContentText(contentText)
-                .setStyle(bigStyle)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(compactView)
+                .setCustomBigContentView(expandedView)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setProgress(100, primaryProgressPct, isIndeterminate)
                 .setContentIntent(pendingContentIntent)
-                .addAction(
-                    if (primaryTask.status == DownloadStatus.PAUSED) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
-                    if (primaryTask.status == DownloadStatus.PAUSED) "Resume" else "Pause",
-                    pendingToggleIntent
-                )
-                .addAction(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    if (totalActive > 1) "Cancel Item" else "Cancel",
-                    pendingCancelIntent
-                )
 
             notificationManager.notify(ZenkaiDownloadService.NOTIFICATION_ID, builder.build())
         } catch (_: Exception) {}

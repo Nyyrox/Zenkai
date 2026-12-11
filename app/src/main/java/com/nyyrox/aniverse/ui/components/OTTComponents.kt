@@ -951,13 +951,13 @@ fun OttBottomDock(
 
         Spacer(Modifier.width(10.dp))
 
-        // Community: round button next to the bottom nav pill
+        // Zenkai Hub: round button next to the bottom nav pill
         GlassCircleButton(p, ambientBackdrop, 64.dp, onCommunityClick) {
             Icon(
-                imageVector = Icons.Default.Forum,
-                contentDescription = "Community Lounge",
+                painter = painterResource(id = R.drawable.ic_zenkai_notification),
+                contentDescription = "Zenkai Hub",
                 tint = p.text,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
     }

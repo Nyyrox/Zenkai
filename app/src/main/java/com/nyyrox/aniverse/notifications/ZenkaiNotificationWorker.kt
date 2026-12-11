@@ -28,7 +28,7 @@ class ZenkaiNotificationWorker(
             val client = SupabaseManager.client
             val currentUserId = client.auth.currentUserOrNull()?.id
 
-            val notifications = repository.fetchNotifications(currentUserId, forceRefresh = true)
+            val notifications = repository.fetchNotifications(currentUserId, forceRefresh = false)
             if (notifications.isEmpty()) {
                 return Result.success()
             }
@@ -65,15 +65,15 @@ class ZenkaiNotificationWorker(
                     .build()
 
                 val workRequest = PeriodicWorkRequestBuilder<ZenkaiNotificationWorker>(
-                    60, TimeUnit.MINUTES,
-                    15, TimeUnit.MINUTES
+                    24, TimeUnit.HOURS,
+                    1, TimeUnit.HOURS
                 )
                     .setConstraints(constraints)
                     .build()
 
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     WORK_NAME,
-                    ExistingPeriodicWorkPolicy.UPDATE,
+                    ExistingPeriodicWorkPolicy.KEEP,
                     workRequest
                 )
             } catch (e: Exception) {

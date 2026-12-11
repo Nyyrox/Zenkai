@@ -1313,6 +1313,24 @@ class StorageManager(context: Context) {
         prefs.edit().putString(KEY_MOVIE_HISTORY, array.toString()).apply()
     }
 
+    fun getPreferredMovieDub(id: Int, type: String): String? =
+        prefs.getString("pref_movie_dub_${type.lowercase()}_$id", null)?.takeIf { it.isNotBlank() }
+
+    fun setPreferredMovieDub(id: Int, type: String, dub: String?) {
+        val key = "pref_movie_dub_${type.lowercase()}_$id"
+        if (dub.isNullOrBlank()) prefs.edit().remove(key).apply()
+        else prefs.edit().putString(key, dub).apply()
+    }
+
+    fun getPreferredMovieQuality(id: Int, type: String): String? =
+        prefs.getString("pref_movie_quality_${type.lowercase()}_$id", null)?.takeIf { it.isNotBlank() }
+
+    fun setPreferredMovieQuality(id: Int, type: String, quality: String?) {
+        val key = "pref_movie_quality_${type.lowercase()}_$id"
+        if (quality.isNullOrBlank()) prefs.edit().remove(key).apply()
+        else prefs.edit().putString(key, quality).apply()
+    }
+
     // --- Movie & TV Bookmarks / Watchlist ---
     fun getMovieBookmarks(): List<MovieHistoryItem> {
         val raw = prefs.getString("key_movie_bookmarks", null) ?: return emptyList()
@@ -1330,7 +1348,8 @@ class StorageManager(context: Context) {
                         backdrop = obj.optNonEmptyString("backdrop"),
                         season = obj.optInt("season", 1),
                         episode = obj.optInt("episode", 1),
-                        timestamp = obj.optLong("timestamp", 0L)
+                        timestamp = obj.optLong("timestamp", 0L),
+                        status = obj.optString("status", "plan_to_watch")
                     )
                 )
             }
@@ -1383,11 +1402,37 @@ class StorageManager(context: Context) {
                     put("season", item.season)
                     put("episode", item.episode)
                     put("timestamp", item.timestamp)
+                    put("status", item.status)
                 }
             )
         }
         prefs.edit().putString("key_movie_bookmarks", array.toString()).apply()
         return nowSaved
+    }
+
+    fun updateMovieBookmarkStatus(id: Int, type: String, status: String) {
+        val list = getMovieBookmarks().toMutableList()
+        val idx = list.indexOfFirst { it.id == id && it.type.equals(type, ignoreCase = true) }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(status = status, timestamp = System.currentTimeMillis())
+            val array = JSONArray()
+            for (item in list) {
+                array.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("type", item.type)
+                        put("title", item.title)
+                        put("poster", item.poster.orEmpty())
+                        put("backdrop", item.backdrop.orEmpty())
+                        put("season", item.season)
+                        put("episode", item.episode)
+                        put("timestamp", item.timestamp)
+                        put("status", item.status)
+                    }
+                )
+            }
+            prefs.edit().putString("key_movie_bookmarks", array.toString()).apply()
+        }
     }
 
     fun removeMovieHistory(id: Int, type: String) {
@@ -1616,9 +1661,9 @@ class StorageManager(context: Context) {
             val rawExp = obj.optLong("exp", 0L)
             val rawLevel = obj.optInt("level", 1)
             val rawTotalXp = obj.optLong("totalXp", 0L).let { if (it <= 0L) rawExp else it }
-            val safeExp = if (rawLevel > 30 || rawExp > 23200L) minOf(rawExp, 23200L) else rawExp
-            val safeTotalXp = if (rawLevel > 30 || rawTotalXp > 23200L) minOf(rawTotalXp, 23200L) else rawTotalXp
-            val safeLevel = if (rawLevel > 30) 30 else rawLevel.coerceAtLeast(1)
+            val safeExp = rawExp.coerceAtLeast(0L)
+            val safeTotalXp = rawTotalXp.coerceAtLeast(0L)
+            val safeLevel = rawLevel.coerceAtLeast(1)
 
             UserProfile(
                 id = loadedId,
@@ -1829,6 +1874,14 @@ class StorageManager(context: Context) {
 
     fun setNextEpisodePreviewEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_NEXT_EPISODE_PREVIEW, enabled).apply()
+    }
+
+    fun isSpoilerFreeMode(): Boolean {
+        return prefs.getBoolean("spoiler_free_mode", false)
+    }
+
+    fun setSpoilerFreeMode(enabled: Boolean) {
+        prefs.edit().putBoolean("spoiler_free_mode", enabled).apply()
     }
 
     // --- Tracking Accounts (AniList & MAL) ---
@@ -2176,5 +2229,16 @@ class StorageManager(context: Context) {
     fun setWatchXpAwardedToday(watchKey: String) {
         val today = TimeSpentRecord.getTodayDateString()
         prefs.edit().putBoolean("watch_xp_${watchKey}_$today", true).apply()
+    }
+
+    // --- Player Decoder Mode ("auto", "hw", "sw") ---
+    fun getPlayerDecoderMode(): String {
+        val raw = prefs.getString("player_decoder_mode", "auto")?.lowercase()?.trim()
+        return if (raw in setOf("auto", "hw", "sw")) raw!! else "auto"
+    }
+
+    fun setPlayerDecoderMode(mode: String) {
+        val norm = mode.lowercase().trim().let { if (it in setOf("auto", "hw", "sw")) it else "auto" }
+        prefs.edit().putString("player_decoder_mode", norm).apply()
     }
 }

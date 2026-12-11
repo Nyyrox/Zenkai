@@ -61,6 +61,21 @@ object MovieRepository {
         .build()
 
     private val cache = ConcurrentHashMap<String, Any>()
+    private const val LIST_DISK_TTL_MS = 60 * 60 * 1000L // 1 hour persistent disk cache
+    private const val DETAILS_DISK_TTL_MS = 2 * 60 * 60 * 1000L // 2 hours persistent disk cache
+
+    private fun readDiskList(cacheKey: String, fallbackType: String): List<MovieItem>? {
+        val raw = com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getRawJson("mv_$cacheKey", LIST_DISK_TTL_MS)
+            ?: return null
+        val parsed = parseList(raw, fallbackType)
+        return parsed.takeIf { it.isNotEmpty() }
+    }
+
+    private fun writeDiskRaw(cacheKey: String, raw: String?) {
+        if (!raw.isNullOrBlank()) {
+            com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.putRawJson("mv_$cacheKey", raw)
+        }
+    }
 
     private fun parseMovieItem(json: JSONObject, fallbackType: String = "movie"): MovieItem? {
         val id = json.optInt("id", 0)
@@ -97,7 +112,8 @@ object MovieRepository {
             year = year,
             rating = rating,
             overview = overview,
-            genreIds = genreIds
+            genreIds = genreIds,
+            releaseDate = date.takeIf { it.isNotBlank() }
         )
     }
 
@@ -120,12 +136,20 @@ object MovieRepository {
 
     suspend fun getTrending(type: String = "all", page: Int = 1): List<MovieItem> = withContext(Dispatchers.IO) {
         val cacheKey = "trending:$type:$page"
+        val fbType = if (type == "tv") "tv" else "movie"
         @Suppress("UNCHECKED_CAST")
         (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+        readDiskList(cacheKey, fbType)?.let { disk ->
+            cache[cacheKey] = disk
+            return@withContext disk
+        }
 
         val res = TmdbRepository.executeTmdbGet("/trending/$type/week", "page=$page")
-        val items = parseList(res, if (type == "tv") "tv" else "movie")
-        if (items.isNotEmpty()) cache[cacheKey] = items
+        val items = parseList(res, fbType)
+        if (items.isNotEmpty()) {
+            cache[cacheKey] = items
+            writeDiskRaw(cacheKey, res)
+        }
         items
     }
 
@@ -133,10 +157,17 @@ object MovieRepository {
         val cacheKey = "popular:$type:$page"
         @Suppress("UNCHECKED_CAST")
         (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+        readDiskList(cacheKey, type)?.let { disk ->
+            cache[cacheKey] = disk
+            return@withContext disk
+        }
 
         val res = TmdbRepository.executeTmdbGet("/$type/popular", "page=$page")
         val items = parseList(res, type)
-        if (items.isNotEmpty()) cache[cacheKey] = items
+        if (items.isNotEmpty()) {
+            cache[cacheKey] = items
+            writeDiskRaw(cacheKey, res)
+        }
         items
     }
 
@@ -144,10 +175,17 @@ object MovieRepository {
         val cacheKey = "top_rated:$type:$page"
         @Suppress("UNCHECKED_CAST")
         (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+        readDiskList(cacheKey, type)?.let { disk ->
+            cache[cacheKey] = disk
+            return@withContext disk
+        }
 
         val res = TmdbRepository.executeTmdbGet("/$type/top_rated", "page=$page")
         val items = parseList(res, type)
-        if (items.isNotEmpty()) cache[cacheKey] = items
+        if (items.isNotEmpty()) {
+            cache[cacheKey] = items
+            writeDiskRaw(cacheKey, res)
+        }
         items
     }
 
@@ -155,10 +193,58 @@ object MovieRepository {
         val cacheKey = "now_playing:$type:$page"
         @Suppress("UNCHECKED_CAST")
         (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+        readDiskList(cacheKey, type)?.let { disk ->
+            cache[cacheKey] = disk
+            return@withContext disk
+        }
 
         val endpoint = if (type == "tv") "/tv/on_the_air" else "/movie/now_playing"
         val res = TmdbRepository.executeTmdbGet(endpoint, "page=$page")
         val items = parseList(res, type)
+        if (items.isNotEmpty()) {
+            cache[cacheKey] = items
+            writeDiskRaw(cacheKey, res)
+        }
+        items
+    }
+
+    suspend fun getUpcoming(type: String = "movie", page: Int = 1): List<MovieItem> = withContext(Dispatchers.IO) {
+        val cacheKey = "upcoming:$type:$page"
+        @Suppress("UNCHECKED_CAST")
+        (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+        if (type == "tv" || type == "movie") {
+            readDiskList(cacheKey, type)?.filter { it.isUnreleased() }?.takeIf { it.isNotEmpty() }?.let { disk ->
+                cache[cacheKey] = disk
+                return@withContext disk
+            }
+        }
+
+        val today = runCatching { java.time.LocalDate.now().toString() }.getOrDefault("2026-01-01")
+        val items = when (type) {
+            "tv" -> {
+                val res = TmdbRepository.executeTmdbGet(
+                    "/discover/tv",
+                    "first_air_date.gte=$today&sort_by=popularity.desc&page=$page&include_adult=false"
+                )
+                parseList(res, "tv").also { if (it.isNotEmpty()) writeDiskRaw(cacheKey, res) }
+            }
+            "all" -> {
+                val movRes = TmdbRepository.executeTmdbGet("/movie/upcoming", "page=$page")
+                val tvRes = TmdbRepository.executeTmdbGet(
+                    "/discover/tv",
+                    "first_air_date.gte=$today&sort_by=popularity.desc&page=$page&include_adult=false"
+                )
+                val mov = parseList(movRes, "movie").filter { it.isUnreleased() }
+                val tv = parseList(tvRes, "tv").filter { it.isUnreleased() }
+                (mov + tv).distinctBy { "${it.type}:${it.id}" }
+            }
+            else -> {
+                val res = TmdbRepository.executeTmdbGet("/movie/upcoming", "page=$page")
+                parseList(res, "movie").filter { it.isUnreleased() }.also {
+                    if (it.isNotEmpty()) writeDiskRaw(cacheKey, res)
+                }
+            }
+        }
         if (items.isNotEmpty()) cache[cacheKey] = items
         items
     }
@@ -190,12 +276,49 @@ object MovieRepository {
         parseList(res, type)
     }
 
+    suspend fun getPersonCredits(personId: Int): List<MovieItem> = withContext(Dispatchers.IO) {
+        val cacheKey = "person_credits:$personId"
+        @Suppress("UNCHECKED_CAST")
+        (cache[cacheKey] as? List<MovieItem>)?.let { return@withContext it }
+
+        val res = TmdbRepository.executeTmdbGet("/person/$personId/combined_credits", "")
+            ?: return@withContext emptyList()
+        try {
+            val root = JSONObject(res)
+            val combined = mutableListOf<Pair<Double, MovieItem>>()
+            val seen = HashSet<String>()
+            listOf("cast", "crew").forEach { key ->
+                val arr = root.optJSONArray(key) ?: return@forEach
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val item = parseMovieItem(obj, obj.optString("media_type", "movie")) ?: continue
+                    if (item.poster.isNullOrBlank()) continue
+                    val dedupKey = "${item.type}:${item.id}"
+                    if (seen.add(dedupKey)) {
+                        val pop = obj.optDouble("popularity", 0.0)
+                        combined.add(pop to item)
+                    }
+                }
+            }
+            val sorted = combined.sortedByDescending { it.first }.map { it.second }
+            if (sorted.isNotEmpty()) cache[cacheKey] = sorted
+            sorted
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun getDetails(id: Int, type: String): MovieDetails? = withContext(Dispatchers.IO) {
         val cacheKey = "details:$type:$id"
         (cache[cacheKey] as? MovieDetails)?.let { return@withContext it }
 
         val query = "append_to_response=credits,videos,similar,external_ids,images&include_image_language=en,null&include_video_language=en,ja,null"
-        val res = TmdbRepository.executeTmdbGet("/$type/$id", query) ?: return@withContext null
+        val diskRaw = com.nyyrox.aniverse.data.supabase.SupabaseLocalCache.getRawJson("mv_$cacheKey", DETAILS_DISK_TTL_MS)
+        val fromDisk = diskRaw != null
+        val res = diskRaw ?: TmdbRepository.executeTmdbGet("/$type/$id", query) ?: return@withContext null
+        if (!fromDisk) {
+            writeDiskRaw(cacheKey, res)
+        }
 
         try {
             val root = JSONObject(res)
@@ -266,7 +389,8 @@ object MovieRepository {
                     val sNum = sObj.optInt("season_number", 0)
                     val epCount = sObj.optInt("episode_count", 0)
                     if (sNum > 0 && epCount > 0) {
-                        seasons.add(MovieSeason(sNum, sObj.optString("name", "Season $sNum"), epCount))
+                        val sAirDate = sObj.optString("air_date", "").takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                        seasons.add(MovieSeason(sNum, sObj.optString("name", "Season $sNum"), epCount, sAirDate))
                     }
                 }
             }
@@ -522,6 +646,12 @@ object MovieRepository {
                                 audio = audio,
                                 animeEpisode = animeEpisode
                             )
+                        com.nyyrox.aniverse.data.config.ExtensionKind.ANIYOMI_EXT ->
+                            com.nyyrox.aniverse.data.config.AniyomiRuntime.resolveStreams(
+                                serverId = ext.serverId,
+                                title = title,
+                                episode = animeEpisode ?: episode
+                            )
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN,
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_MANGA_PLUGIN -> null
                     }
@@ -623,7 +753,11 @@ object MovieRepository {
                     )
                 )
             }
-            return dynamicServers + animeBuiltins
+            val combinedAnime = dynamicServers + animeBuiltins
+            val filteredAnime = combinedAnime.filter { opt ->
+                pluginMgr.isPluginEnabledForType(opt.id, "anime")
+            }
+            return filteredAnime.ifEmpty { combinedAnime.take(1) }
         }
 
         val all = buildList {
@@ -642,14 +776,6 @@ object MovieRepository {
                     id = "uhdmovies",
                     label = "UHDMovies",
                     tags = listOf("4K/2K", "HDR", "5.1 Audio"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "4khdhub",
-                    label = "4KHDHub",
-                    tags = listOf("4K HDR", "Atmos/5.1", "Dual Audio"),
                     isDirect = true
                 )
             )
@@ -888,7 +1014,7 @@ object MovieRepository {
         }
 
         val directProviders = setOf(
-            "uhdmovies", "4khdhub", "streamplay", "vaplayer",
+            "uhdmovies", "streamplay", "vaplayer",
             "hdhub4u", "moviesdrive", "moviesmod", "dudefilms",
             "bollyflix", "rogmovies", "showbox"
         )
@@ -947,7 +1073,7 @@ object MovieRepository {
         // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
         if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("moviebox")) {
             try {
-                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
                     MovieBoxResolver.resolveStream(
                         tmdbId = id,
                         type = type,
@@ -1140,10 +1266,9 @@ object MovieRepository {
         val clean = query.trim()
         if (clean.length < 2) return@withContext emptyList()
         val norm = serverId.trim().lowercase()
-        val cs3Ext = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
-            ?.takeIf { it.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN }
-        if (cs3Ext != null) {
-            val cs3Hits = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.searchMatches(cs3Ext, clean, type)
+        val extMatch = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm)
+        if (extMatch?.kind == com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN) {
+            val cs3Hits = com.nyyrox.aniverse.data.config.CloudStreamCs3Runtime.searchMatches(extMatch, clean, type)
             if (cs3Hits.isNotEmpty()) {
                 return@withContext cs3Hits.map { m ->
                     MovieManualCandidate(
@@ -1158,6 +1283,9 @@ object MovieRepository {
                 }
             }
             return@withContext emptyList()
+        }
+        if (extMatch?.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON) {
+            return@withContext ExtensionBrowseRepository.searchStrictExtensionMatches(norm, clean, type)
         }
         if (norm == "moviebox") {
             return@withContext MovieBoxResolver.searchManualCandidates(clean, type)
@@ -1218,6 +1346,29 @@ object MovieRepository {
                 season = season,
                 episode = episode,
                 onPartialResult = onPartialResult
+            )
+        }
+        if (ext != null && ext.kind == com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON && candidate.url.isNotBlank()) {
+            return@withContext StremioAddonAdapter.resolveStreams(
+                addon = ext,
+                tmdbId = candidate.tmdbId ?: fallbackTmdbId,
+                type = when (val rt = candidate.type.ifBlank { fallbackType }.lowercase()) {
+                    "series", "anime" -> "tv"
+                    else -> rt
+                },
+                season = season,
+                episode = episode,
+                title = candidate.title,
+                imdbId = candidate.imdbId ?: fallbackImdbId,
+                onPartialResult = onPartialResult,
+                preferredVideoId = candidate.url
+            ) ?: MovieStreamResult(
+                success = false,
+                server = ext.name,
+                title = candidate.title,
+                streamUrl = "",
+                quality = "Auto",
+                error = "${ext.name} found no playable links for \"${candidate.title}\"."
             )
         }
         if (norm == "moviebox" && candidate.id.isNotBlank() && candidate.tmdbId == null) {
