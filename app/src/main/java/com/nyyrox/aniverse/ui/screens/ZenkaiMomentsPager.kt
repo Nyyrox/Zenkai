@@ -105,11 +105,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.nyyrox.aniverse.R
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -294,30 +296,18 @@ private fun ZenkaiFloatingLoader(modifier: Modifier = Modifier) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Clean Zenkai Z with gentle oscillation, no circle around it
-                Canvas(
+                // Community Hub Zenkai Z logo with gentle oscillation, no circle around it
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_zenkai_notification),
+                    contentDescription = "Zenkai",
+                    tint = Color.White,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .graphicsLayer {
                             translationY = floatY
                             rotationZ = tiltDeg
                         }
-                ) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val half = 15.dp.toPx()
-                    val path = Path().apply {
-                        moveTo(cx - half, cy - half)
-                        lineTo(cx + half, cy - half)
-                        lineTo(cx - half, cy + half)
-                        lineTo(cx + half, cy + half)
-                    }
-                    drawPath(
-                        path = path,
-                        color = Color.White,
-                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                }
+                )
 
                 Text(
                     text = "Loading" + ".".repeat(dotCount),
