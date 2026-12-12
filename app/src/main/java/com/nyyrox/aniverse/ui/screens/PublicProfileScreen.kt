@@ -157,6 +157,7 @@ fun PublicProfileScreen(
     var publicWatchlist by remember { mutableStateOf<List<CloudWatchlistItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isWatchlistLoading by remember { mutableStateOf(true) }
+    var isActivityLoading by remember(userId) { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var userComments by remember(userId) { mutableStateOf<List<com.nyyrox.aniverse.data.community.D1Comment>>(emptyList()) }
     var userPosts by remember(userId) { mutableStateOf<List<HubPost>>(emptyList()) }
@@ -279,13 +280,20 @@ fun PublicProfileScreen(
     LaunchedEffect(cloudProfile?.id, cleanTarget) {
         val target = cloudProfile?.id?.takeIf { it.isNotBlank() } ?: cleanTarget
         if (target.isNotBlank()) {
-            userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
-            if (target != "local") {
-                val tok = vm.supabaseRepo.getAuthToken()
-                userPosts = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30).posts
-                authorStats = HubRepository.fetchAuthorStats(target)
-                followStatus = HubRepository.fetchFollowStatus(target, tok)
+            isActivityLoading = userPosts.isEmpty() && userComments.isEmpty()
+            try {
+                userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
+                if (target != "local") {
+                    val tok = vm.supabaseRepo.getAuthToken()
+                    userPosts = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30).posts
+                    authorStats = HubRepository.fetchAuthorStats(target)
+                    followStatus = HubRepository.fetchFollowStatus(target, tok)
+                }
+            } finally {
+                isActivityLoading = false
             }
+        } else {
+            isActivityLoading = false
         }
     }
 
@@ -1284,7 +1292,20 @@ fun PublicProfileScreen(
                                 color = textMuted
                             )
                         }
-                        if (userPosts.isEmpty()) {
+                        if (isActivityLoading && userPosts.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else if (userPosts.isEmpty()) {
                             Text(
                                 text = "No Hub posts yet.",
                                 fontSize = 12.5.sp,
@@ -1388,7 +1409,20 @@ fun PublicProfileScreen(
                                 color = textMuted
                             )
                         }
-                        if (userComments.isEmpty()) {
+                        if (isActivityLoading && userComments.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else if (userComments.isEmpty()) {
                             Text(
                                 text = "No comments yet.",
                                 fontSize = 12.5.sp,

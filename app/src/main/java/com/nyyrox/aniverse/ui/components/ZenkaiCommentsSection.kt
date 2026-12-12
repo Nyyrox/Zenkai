@@ -990,14 +990,16 @@ fun TopCommentsHomeRow(
                             }
                         }
                         Spacer(Modifier.height(4.dp))
-                        ZenkaiCommentBody(
-                            body = c.body,
-                            compact = true,
-                            maxLines = 2,
-                            fontSize = 12.sp,
-                            color = colors.textPrimary.copy(alpha = 0.85f)
-                        )
-                        Spacer(Modifier.height(4.dp))
+                        Box(modifier = Modifier.weight(1f, fill = false)) {
+                            ZenkaiCommentBody(
+                                body = c.body,
+                                compact = true,
+                                maxLines = 2,
+                                fontSize = 12.sp,
+                                color = colors.textPrimary.copy(alpha = 0.85f)
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1138,7 +1140,7 @@ internal fun ZenkaiCommentBody(
     val textOnly = remember(body, compact) {
         val gifReplacement = if (compact) " [GIF] " else ""
         body.replace(Regex("""\[GIF\|https?://[^|\]\s]+\|[^\]]*\]""", RegexOption.IGNORE_CASE), gifReplacement)
-            .replace(Regex("""https?://[^\s<>"']+\.(?:gif|webp|png|jpe?g)(?:\?[^\s<>"']*)?""", RegexOption.IGNORE_CASE), gifReplacement)
+            .replace(Regex("""(?<!\|)(https?://[^\s<>"']+\.(?:gif|webp|png|jpe?g)(?:\?[^\s<>"']*)?)""", RegexOption.IGNORE_CASE), gifReplacement)
             .replace(Regex("""\s+"""), " ")
             .trim()
     }

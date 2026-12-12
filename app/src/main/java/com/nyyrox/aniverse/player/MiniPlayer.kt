@@ -12,9 +12,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -153,15 +155,14 @@ fun MiniPlayerHost() {
         val screenH = constraints.maxHeight.toFloat()
 
         val scale = zoomScale.value
-        val currentW = BaseMiniWidth * scale
-        val currentH = currentW / ASPECT_RATIO
-        val wPx = with(density) { currentW.toPx() }
-        val hPx = with(density) { currentH.toPx() }
-
         val horizontalMargin = with(density) { 12.dp.toPx() }
         val topClearance = with(density) { 48.dp.toPx() }
         // Crucial clearance: NEVER overlap or go behind the bottom dock (OttBottomDock) or navbar
-        val bottomClearance = with(density) { 110.dp.toPx() }
+        val bottomClearance = with(density) { 124.dp.toPx() }
+
+        val maxWpx = (screenW - horizontalMargin * 2f).coerceAtLeast(with(density) { BaseMiniWidth.toPx() })
+        val wPx = (with(density) { BaseMiniWidth.toPx() } * scale).coerceAtMost(maxWpx)
+        val hPx = wPx / ASPECT_RATIO
 
         val minX = horizontalMargin
         val maxX = (screenW - wPx - horizontalMargin).coerceAtLeast(minX)
@@ -249,12 +250,24 @@ fun MiniPlayerHost() {
                 scope.launch {
                     val newScale = (zoomScale.value * zoomFactor).coerceIn(1.0f, 1.55f)
                     zoomScale.snapTo(newScale)
+                    val nextW = (with(density) { BaseMiniWidth.toPx() } * newScale).coerceAtMost(maxWpx)
+                    val nextH = nextW / ASPECT_RATIO
+                    val nextMaxX = (screenW - nextW - horizontalMargin).coerceAtLeast(minX)
+                    val nextMaxY = (screenH - nextH - bottomClearance).coerceAtLeast(minY)
+                    posX.snapTo(posX.value.coerceIn(minX, nextMaxX))
+                    posY.snapTo(posY.value.coerceIn(minY, nextMaxY))
                 }
             },
             onToggleZoomCap = {
                 scope.launch {
                     val targetScale = if (zoomScale.value > 1.25f) 1.0f else 1.55f
-                    zoomScale.animateTo(targetScale, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                    val nextW = (with(density) { BaseMiniWidth.toPx() } * targetScale).coerceAtMost(maxWpx)
+                    val nextH = nextW / ASPECT_RATIO
+                    val nextMaxX = (screenW - nextW - horizontalMargin).coerceAtLeast(minX)
+                    val nextMaxY = (screenH - nextH - bottomClearance).coerceAtLeast(minY)
+                    launch { zoomScale.animateTo(targetScale, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                    launch { posX.animateTo(posX.value.coerceIn(minX, nextMaxX), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) }
+                    launch { posY.animateTo(posY.value.coerceIn(minY, nextMaxY), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) }
                 }
             },
             onExpand = {
@@ -371,22 +384,26 @@ private fun MiniPlayerContent(
                 if (mini) {
                     Modifier
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                if (zoom != 1f) {
-                                    onPinchZoom(zoom)
-                                }
-                                if (pan != Offset.Zero) {
-                                    onDragDelta(pan)
-                                }
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragEnd = { onDragEnd() },
-                                onDragCancel = { onDragEnd() }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                onDragDelta(dragAmount)
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var hadDrag = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    if (zoom != 1f) {
+                                        hadDrag = true
+                                        onPinchZoom(zoom)
+                                    }
+                                    if (pan != Offset.Zero) {
+                                        hadDrag = true
+                                        onDragDelta(pan)
+                                    }
+                                    if (event.changes.any { it.pressed } && hadDrag) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                                if (hadDrag) onDragEnd()
                             }
                         }
                         .pointerInput(Unit) {
