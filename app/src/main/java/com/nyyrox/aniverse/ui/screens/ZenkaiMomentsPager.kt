@@ -5,18 +5,24 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -44,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -52,6 +59,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -59,7 +67,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,13 +92,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +113,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -118,7 +134,10 @@ import com.nyyrox.aniverse.util.UserPreferences
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.cos
+import kotlin.math.sin
 
 private data class ResolvedMomentMedia(
     val streamUrl: String? = null,
@@ -129,9 +148,17 @@ private data class ResolvedMomentMedia(
     val error: String? = null
 )
 
+private data class HlsAudioOption(
+    val label: String,
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val selected: Boolean
+)
+
 private enum class MomentAspectMode(val label: String) {
-    FILL("Fill"),
     FIT("Fit"),
+    SLIGHT_ZOOM("Zoom"),
+    FILL("Fill"),
     RATIO_16_9("16:9"),
     RATIO_4_3("4:3")
 }
@@ -162,6 +189,97 @@ private fun normalizeProviderId(serverId: String, audio: String): String {
     }
 }
 
+@Composable
+private fun ZenkaiFloatingLoader(modifier: Modifier = Modifier) {
+    val inf = rememberInfiniteTransition(label = "zkMomentLoader")
+    val floatY by inf.animateFloat(
+        initialValue = -6f,
+        targetValue = 6f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Reverse),
+        label = "floatY"
+    )
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283185f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "sprinklePhase"
+    )
+    var dotCount by remember { mutableIntStateOf(1) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(420L)
+            dotCount = (dotCount % 3) + 1
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xD9000000)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .graphicsLayer { translationY = floatY },
+                contentAlignment = Alignment.Center
+            ) {
+                // White sprinkle particles + minimal glow + Zenkai Z mark
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x30FFFFFF), Color.Transparent),
+                            center = Offset(cx, cy),
+                            radius = size.minDimension * 0.55f
+                        ),
+                        radius = size.minDimension * 0.55f,
+                        center = Offset(cx, cy)
+                    )
+                    for (i in 0 until 8) {
+                        val angle = phase + i * (6.283185f / 8f)
+                        val r = size.minDimension * (0.34f + 0.06f * sin(phase * 2f + i))
+                        val px = cx + cos(angle) * r
+                        val py = cy + sin(angle) * r
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.35f + 0.45f * ((sin(phase + i) + 1f) / 2f)),
+                            radius = if (i % 2 == 0) 2.2.dp.toPx() else 1.4.dp.toPx(),
+                            center = Offset(px, py)
+                        )
+                    }
+                    // Crisp Zenkai Z vector
+                    val zLeft = cx - 13.dp.toPx()
+                    val zRight = cx + 13.dp.toPx()
+                    val zTop = cy - 13.dp.toPx()
+                    val zBottom = cy + 13.dp.toPx()
+                    val path = Path().apply {
+                        moveTo(zLeft, zTop)
+                        lineTo(zRight, zTop)
+                        lineTo(zLeft, zBottom)
+                        lineTo(zRight, zBottom)
+                    }
+                    drawPath(
+                        path = path,
+                        color = Color.White,
+                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+            }
+            Text(
+                text = "Loading" + ".".repeat(dotCount),
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,17 +303,18 @@ fun ZenkaiMomentsPager(
     var muted by remember { mutableStateOf(false) }
     var ccEnabled by remember { mutableStateOf(true) }
     var autoplayLoop by remember { mutableStateOf(true) }
-    var aspectMode by remember { mutableStateOf(MomentAspectMode.FILL) }
+    var aspectMode by remember { mutableStateOf(MomentAspectMode.SLIGHT_ZOOM) }
     var showPlaybackSettings by remember { mutableStateOf(false) }
+    var audioMenuOpen by remember { mutableStateOf(false) }
 
     val audioOverrides = remember { mutableStateMapOf<Long, String>() }
     val resolvedCache = remember { ConcurrentHashMap<String, ResolvedMomentMedia>() }
+    val hlsAudioTracksMap = remember { mutableStateMapOf<Long, List<HlsAudioOption>>() }
     var resolveTick by remember { mutableIntStateOf(0) }
     val viewedIds = remember { mutableSetOf<Long>() }
     var reportMomentId by remember { mutableStateOf<Long?>(null) }
     var pendingDeleteMomentId by remember { mutableStateOf<Long?>(null) }
 
-    // Single comments trigger — ZenkaiCommentsSection renders its own ModalBottomSheet!
     var commentTargetMoment by remember { mutableStateOf<HubMoment?>(null) }
     var commentOpenTrigger by remember { mutableIntStateOf(0) }
 
@@ -330,12 +449,7 @@ fun ZenkaiMomentsPager(
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         if (isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(color = Color.White)
-                    Text("Loading Moments...", color = Color(0xFFA1A1AA), fontSize = 12.sp)
-                }
-            }
+            ZenkaiFloatingLoader()
         } else if (moments.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
@@ -441,6 +555,7 @@ fun ZenkaiMomentsPager(
                     var pinchZoomScale by remember(moment.id) { mutableFloatStateOf(1f) }
                     var seekPosMs by remember(moment.id) { mutableLongStateOf(0L) }
                     var playerBuffering by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf(true) }
+                    var userPaused by remember(moment.id) { mutableStateOf(false) }
                     var playerEnded by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf(false) }
                     var playerError by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf<String?>(null) }
                     var showHeartBurst by remember(moment.id) { mutableStateOf(false) }
@@ -453,6 +568,7 @@ fun ZenkaiMomentsPager(
                         else {
                             playerBuffering = true
                             playerEnded = false
+                            userPaused = false
                             playerError = null
                             (playerPool[moment.id] ?: ExoPlayer.Builder(context).build().also {
                                 playerPool[moment.id] = it
@@ -508,7 +624,7 @@ fun ZenkaiMomentsPager(
                         if (player == null) return@DisposableEffect onDispose {}
                         val listener = object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
-                                playerBuffering = !player.isPlaying && (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE)
+                                playerBuffering = !player.isPlaying && playbackState == Player.STATE_BUFFERING
                                 playerEnded = playbackState == Player.STATE_ENDED && !autoplayLoop
                             }
 
@@ -516,7 +632,30 @@ fun ZenkaiMomentsPager(
                                 if (isPlaying) {
                                     playerBuffering = false
                                     playerEnded = false
+                                    userPaused = false
                                 }
+                            }
+
+                            override fun onRenderedFirstFrame() {
+                                playerBuffering = false
+                            }
+
+                            override fun onTracksChanged(tracks: Tracks) {
+                                val list = buildList {
+                                    for (group in tracks.groups) {
+                                        if (group.type == C.TRACK_TYPE_AUDIO && group.isSupported) {
+                                            for (i in 0 until group.length) {
+                                                val fmt = group.getTrackFormat(i)
+                                                val lang = fmt.language?.let {
+                                                    Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH)
+                                                }?.takeIf { it.isNotBlank() }
+                                                val lbl = fmt.label?.takeIf { it.isNotBlank() } ?: lang ?: "Track ${size + 1}"
+                                                add(HlsAudioOption(lbl, group.mediaTrackGroup, i, group.isTrackSelected(i)))
+                                            }
+                                        }
+                                    }
+                                }
+                                hlsAudioTracksMap[moment.id] = list
                             }
 
                             override fun onPlayerError(error: PlaybackException) {
@@ -525,19 +664,28 @@ fun ZenkaiMomentsPager(
                             }
                         }
                         player.addListener(listener)
-                        playerBuffering = !player.isPlaying && (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE)
+                        playerBuffering = !player.isPlaying && player.playbackState != Player.STATE_READY
                         onDispose { player.removeListener(listener) }
                     }
 
                     LaunchedEffect(isCurrentPage, player) {
                         while (isCurrentPage && player != null) {
                             seekPosMs = player.currentPosition.coerceIn(0L, clipDurationMs)
+                            if (player.isPlaying || player.playbackState == Player.STATE_READY) {
+                                playerBuffering = false
+                            }
                             delay(150L)
                         }
                     }
 
+                    val targetBaseScale = when {
+                        playerEnded -> 0.85f
+                        pinchZoomScale != 1f -> pinchZoomScale
+                        aspectMode == MomentAspectMode.SLIGHT_ZOOM -> 1.22f
+                        else -> 1f
+                    }
                     val videoScaleAnim by animateFloatAsState(
-                        targetValue = if (playerEnded) 0.85f else pinchZoomScale,
+                        targetValue = targetBaseScale,
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "momentVideoScale"
                     )
@@ -553,12 +701,8 @@ fun ZenkaiMomentsPager(
                                         val event = awaitPointerEvent()
                                         if (event.changes.size >= 2) {
                                             val zoom = event.calculateZoom()
-                                            if (zoom < 0.94f) {
-                                                aspectMode = MomentAspectMode.FIT
-                                                pinchZoomScale = 1f
-                                            } else if (zoom > 1.06f) {
-                                                aspectMode = MomentAspectMode.FILL
-                                                pinchZoomScale = (pinchZoomScale * zoom).coerceIn(1f, 2f)
+                                            if (zoom != 1f) {
+                                                pinchZoomScale = (pinchZoomScale * zoom).coerceIn(0.85f, 2.5f)
                                             }
                                             event.changes.forEach { it.consume() }
                                         }
@@ -567,28 +711,9 @@ fun ZenkaiMomentsPager(
                                 }
                             }
                     ) {
-                        if (!moment.animeCover.isNullOrBlank() && (resolved == null || playerBuffering) && resolved?.missingExtension != true) {
-                            AsyncImage(
-                                model = moment.animeCover,
-                                contentDescription = moment.animeTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                                alpha = 0.25f
-                            )
-                        }
-
                         when {
                             resolved?.missingExtension == true -> {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    if (!moment.animeCover.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = moment.animeCover,
-                                            contentDescription = moment.animeTitle,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                            alpha = 0.25f
-                                        )
-                                    }
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
@@ -660,14 +785,16 @@ fun ZenkaiMomentsPager(
                                             scaleX = videoScaleAnim
                                             scaleY = videoScaleAnim
                                         }
-                                        // Tap, Double-Tap to Like, and Hold for 2x speed
+                                        // Tap (pause/play), Double-Tap (like), and Hold (2x speed)
                                         .pointerInput(moment.id, player) {
                                             detectTapGestures(
                                                 onTap = {
                                                     if (!controlsVisible) {
                                                         interactionTick++
                                                     } else {
-                                                        player.playWhenReady = !player.playWhenReady
+                                                        val nextPlay = !player.playWhenReady
+                                                        player.playWhenReady = nextPlay
+                                                        userPaused = !nextPlay
                                                         interactionTick++
                                                     }
                                                 },
@@ -698,13 +825,8 @@ fun ZenkaiMomentsPager(
                                         }
                                 )
 
-                                if (playerBuffering && !playerEnded) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            CircularProgressIndicator(color = Color.White)
-                                            Text("Buffering...", color = Color(0xFFE4E4E7), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
+                                if (playerBuffering && !playerEnded && !userPaused) {
+                                    ZenkaiFloatingLoader()
                                 }
                             }
                             resolved?.error != null || playerError != null -> {
@@ -722,12 +844,30 @@ fun ZenkaiMomentsPager(
                                 }
                             }
                             else -> {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CircularProgressIndicator(color = Color.White)
-                                        Text("Loading stream...", color = Color(0xFFE4E4E7), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                }
+                                ZenkaiFloatingLoader()
+                            }
+                        }
+
+                        // Paused indicator on center when user paused by tap
+                        AnimatedVisibility(
+                            visible = userPaused && !playerEnded && !playerBuffering,
+                            enter = scaleIn(initialScale = 0.7f) + fadeIn(),
+                            exit = scaleOut(targetScale = 0.7f) + fadeOut(),
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Pause,
+                                    contentDescription = "Paused",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
                             }
                         }
 
@@ -768,7 +908,7 @@ fun ZenkaiMomentsPager(
                             )
                         }
 
-                        // Center Zoom-In MediaCard when Autoplay is OFF & clip ends (~55% width)
+                        // Center Zoom-In MediaCard when Autoplay is OFF & clip ends (~56% width)
                         AnimatedVisibility(
                             visible = playerEnded && !autoplayLoop,
                             enter = scaleIn(
@@ -1002,10 +1142,9 @@ fun ZenkaiMomentsPager(
                                     }
                                 }
 
-                                // Slim Instagram Reels-style seek bar (3dp)
+                                // Slim Instagram Reels-style seek bar (2.5dp)
                                 if (player != null) {
                                     Spacer(Modifier.height(10.dp))
-                                    val density = LocalDensity.current
                                     val latestPlayer by rememberUpdatedState(player)
                                     val latestDur by rememberUpdatedState(clipDurationMs)
                                     BoxWithConstraints(
@@ -1058,7 +1197,7 @@ fun ZenkaiMomentsPager(
                 }
             }
 
-            // Transparent Top Overlay: Moments + Hot/Top/Latest/Following + Sub/Dub + Mute + Three-dots Playback Settings
+            // Transparent Top Overlay: Moments + Multi-Audio Dropdown / Sub-Dub + Mute + Three-dots Playback Settings
             if (controlsVisible) {
                 Column(
                     modifier = Modifier
@@ -1085,29 +1224,83 @@ fun ZenkaiMomentsPager(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             currentMoment?.let { cur ->
+                                val hlsTracks = hlsAudioTracksMap[cur.id].orEmpty()
                                 val activeAudio = audioOverrides[cur.id] ?: cur.audio
-                                Row(
-                                    modifier = Modifier
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
+                                if (hlsTracks.size > 2) {
+                                    val selectedLabel = hlsTracks.firstOrNull { it.selected }?.label ?: hlsTracks.first().label
+                                    Box {
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) {
+                                                    interactionTick++
+                                                    audioMenuOpen = true
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            val next = if (activeAudio == "sub") "dub" else "sub"
-                                            audioOverrides[cur.id] = next
-                                            interactionTick++
-                                            scope.launch { ensureResolved(cur, next) }
+                                            Text(
+                                                text = selectedLabel,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Audio language", tint = Color.White, modifier = Modifier.size(16.dp))
                                         }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Sub/Dub", tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Text(
-                                        text = activeAudio.uppercase(),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                        DropdownMenu(
+                                            expanded = audioMenuOpen,
+                                            onDismissRequest = { audioMenuOpen = false },
+                                            containerColor = Color(0xFF16161B)
+                                        ) {
+                                            hlsTracks.forEach { opt ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            opt.label,
+                                                            color = if (opt.selected) Color.White else Color(0xFFA1A1AA),
+                                                            fontWeight = if (opt.selected) FontWeight.Bold else FontWeight.Normal
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        audioMenuOpen = false
+                                                        playerPool[cur.id]?.let { p ->
+                                                            p.trackSelectionParameters = p.trackSelectionParameters
+                                                                .buildUpon()
+                                                                .setOverrideForType(TrackSelectionOverride(opt.group, opt.trackIndex))
+                                                                .build()
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                val next = if (activeAudio == "sub") "dub" else "sub"
+                                                audioOverrides[cur.id] = next
+                                                interactionTick++
+                                                scope.launch { ensureResolved(cur, next) }
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Sub/Dub", tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = activeAudio.uppercase(),
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                                 if (cur.isNsfw) {
                                     Text(
@@ -1200,7 +1393,6 @@ fun ZenkaiMomentsPager(
         }
     }
 
-    // Single Comments Sheet managed directly by ZenkaiCommentsSection
     commentTargetMoment?.let { target ->
         com.nyyrox.aniverse.ui.components.ZenkaiCommentsSection(
             targetId = "moment:${target.id}",
@@ -1215,7 +1407,6 @@ fun ZenkaiMomentsPager(
         )
     }
 
-    // Three-dots Playback Settings Dialog (CC Captions, Autoplay, Aspect Ratio)
     if (showPlaybackSettings) {
         AlertDialog(
             onDismissRequest = { showPlaybackSettings = false },
@@ -1249,7 +1440,10 @@ fun ZenkaiMomentsPager(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Aspect Ratio", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             MomentAspectMode.entries.forEach { mode ->
                                 val sel = aspectMode == mode
                                 Box(
