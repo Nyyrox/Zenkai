@@ -75,10 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -88,6 +88,7 @@ import com.nyyrox.aniverse.data.community.HubMoment
 import com.nyyrox.aniverse.data.community.HubRepository
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.extractor.DirectStreamResolver
+import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import com.nyyrox.aniverse.util.UserPreferences
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
@@ -97,6 +98,7 @@ import java.util.concurrent.ConcurrentHashMap
 private data class ResolvedMomentMedia(
     val streamUrl: String? = null,
     val headers: Map<String, String> = emptyMap(),
+    val isHls: Boolean = true,
     val missingExtension: Boolean = false,
     val error: String? = null
 )
@@ -231,7 +233,11 @@ fun ZenkaiMomentsPager(
         }.getOrNull()
 
         resolvedCache[key] = if (direct != null && direct.streamUrl.isNotBlank()) {
-            ResolvedMomentMedia(streamUrl = direct.streamUrl, headers = direct.headers)
+            ResolvedMomentMedia(
+                streamUrl = direct.streamUrl,
+                headers = direct.headers,
+                isHls = direct.isHls || direct.streamUrl.contains(".m3u8", ignoreCase = true)
+            )
         } else {
             ResolvedMomentMedia(error = "Stream unavailable")
         }
@@ -351,11 +357,17 @@ fun ZenkaiMomentsPager(
                     (playerPool[moment.id] ?: ExoPlayer.Builder(context).build().also {
                         playerPool[moment.id] = it
                     }).apply {
-                        val dsFactory = DefaultHttpDataSource.Factory().apply {
-                            if (resolved.headers.isNotEmpty()) setDefaultRequestProperties(resolved.headers)
-                        }
+                        val dsFactory = ZenkaiPlayerEngine.createDataSourceFactory(
+                            context = context,
+                            headers = resolved.headers,
+                            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                            useCache = false
+                        )
                         val mediaItem = MediaItem.Builder()
                             .setUri(url)
+                            .apply {
+                                if (resolved.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                            }
                             .setClippingConfiguration(
                                 MediaItem.ClippingConfiguration.Builder()
                                     .setStartPositionMs(moment.startMs)
