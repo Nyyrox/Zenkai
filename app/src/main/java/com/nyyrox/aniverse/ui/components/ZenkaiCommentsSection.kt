@@ -1033,11 +1033,9 @@ fun TopCommentsHomeRow(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (c.isVerified) {
-                                Icon(
-                                    imageVector = Icons.Default.Verified,
-                                    contentDescription = "Verified",
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(12.dp)
+                                VerifiedTickWithBubble(
+                                    size = 12.dp,
+                                    tint = Color(0xFF38BDF8)
                                 )
                             }
                         }
@@ -1132,7 +1130,7 @@ internal fun MentionSuggestBar(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(u.dname, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (u.isVerified) {
-                            Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(12.dp))
+                            VerifiedTickWithBubble(size = 12.dp, tint = Color(0xFF38BDF8))
                         }
                     }
                     Text("@$uname", color = Color(0xFF9CA3AF), fontSize = 11.sp)
@@ -1312,11 +1310,9 @@ private fun ZenkaiCommentRow(
                     color = Color.White
                 )
                 if (comment.isVerified) {
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = "Verified",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(13.dp)
+                    VerifiedTickWithBubble(
+                        size = 13.dp,
+                        tint = Color(0xFF38BDF8)
                     )
                 }
                 Text(

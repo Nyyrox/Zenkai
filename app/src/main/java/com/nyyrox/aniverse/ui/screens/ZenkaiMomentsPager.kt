@@ -2,9 +2,11 @@ package com.nyyrox.aniverse.ui.screens
 
 import android.graphics.Typeface
 import android.net.Uri
+import android.view.View
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -116,12 +118,15 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.community.HubMoment
 import com.nyyrox.aniverse.data.community.HubRepository
@@ -129,6 +134,8 @@ import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import com.nyyrox.aniverse.data.extractor.DirectStreamResolver
 import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
 import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
+import com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble
+import com.nyyrox.aniverse.ui.theme.OutfitFontFamily
 import com.nyyrox.aniverse.util.AppHaptics
 import com.nyyrox.aniverse.util.UserPreferences
 import com.nyyrox.aniverse.viewmodel.MainViewModel
@@ -195,21 +202,54 @@ private fun ZenkaiFloatingLoader(modifier: Modifier = Modifier) {
     val floatY by inf.animateFloat(
         initialValue = -6f,
         targetValue = 6f,
-        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOutSine), RepeatMode.Reverse),
         label = "floatY"
+    )
+    val tiltDeg by inf.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "tiltDeg"
+    )
+    val textOscillateY by inf.animateFloat(
+        initialValue = 2f,
+        targetValue = -2f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "textOscillateY"
     )
     val phase by inf.animateFloat(
         initialValue = 0f,
         targetValue = 6.283185f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
-        label = "sprinklePhase"
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "starPhase"
     )
     var dotCount by remember { mutableIntStateOf(1) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(420L)
+            delay(400L)
             dotCount = (dotCount % 3) + 1
         }
+    }
+
+    fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFourPointStar(
+        cx: Float,
+        cy: Float,
+        outerR: Float,
+        innerR: Float,
+        color: Color
+    ) {
+        val star = Path().apply {
+            moveTo(cx, cy - outerR)
+            lineTo(cx + innerR, cy - innerR)
+            lineTo(cx + outerR, cy)
+            lineTo(cx + innerR, cy + innerR)
+            lineTo(cx, cy + outerR)
+            lineTo(cx - innerR, cy + innerR)
+            lineTo(cx - outerR, cy)
+            lineTo(cx - innerR, cy - innerR)
+            close()
+        }
+        drawPath(path = star, color = color)
     }
 
     Box(
@@ -218,64 +258,77 @@ private fun ZenkaiFloatingLoader(modifier: Modifier = Modifier) {
             .background(Color(0xD9000000)),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Box(
+            modifier = Modifier
+                .width(190.dp)
+                .height(140.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .graphicsLayer { translationY = floatY },
-                contentAlignment = Alignment.Center
+            // Twinkling 4-point stars around the Z and Loading text (no circle)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val starSpecs = listOf(
+                    Triple(0.22f, 0.24f, 5.5f),
+                    Triple(0.78f, 0.22f, 4.5f),
+                    Triple(0.15f, 0.56f, 3.8f),
+                    Triple(0.84f, 0.52f, 5.2f),
+                    Triple(0.24f, 0.80f, 4.2f),
+                    Triple(0.76f, 0.81f, 4.8f),
+                    Triple(0.50f, 0.12f, 3.4f)
+                )
+                starSpecs.forEachIndexed { idx, (fx, fy, rDp) ->
+                    val twinkle = 0.28f + 0.72f * ((sin(phase + idx * 1.15f) + 1f) / 2f)
+                    val scale = 0.7f + 0.45f * twinkle
+                    val outer = rDp.dp.toPx() * scale
+                    val inner = outer * 0.30f
+                    drawFourPointStar(
+                        cx = size.width * fx,
+                        cy = size.height * fy,
+                        outerR = outer,
+                        innerR = inner,
+                        color = Color.White.copy(alpha = twinkle)
+                    )
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // White sprinkle particles + minimal glow + Zenkai Z mark
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                // Clean Zenkai Z with gentle oscillation, no circle around it
+                Canvas(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            translationY = floatY
+                            rotationZ = tiltDeg
+                        }
+                ) {
                     val cx = size.width / 2f
                     val cy = size.height / 2f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0x30FFFFFF), Color.Transparent),
-                            center = Offset(cx, cy),
-                            radius = size.minDimension * 0.55f
-                        ),
-                        radius = size.minDimension * 0.55f,
-                        center = Offset(cx, cy)
-                    )
-                    for (i in 0 until 8) {
-                        val angle = phase + i * (6.283185f / 8f)
-                        val r = size.minDimension * (0.34f + 0.06f * sin(phase * 2f + i))
-                        val px = cx + cos(angle) * r
-                        val py = cy + sin(angle) * r
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.35f + 0.45f * ((sin(phase + i) + 1f) / 2f)),
-                            radius = if (i % 2 == 0) 2.2.dp.toPx() else 1.4.dp.toPx(),
-                            center = Offset(px, py)
-                        )
-                    }
-                    // Crisp Zenkai Z vector
-                    val zLeft = cx - 13.dp.toPx()
-                    val zRight = cx + 13.dp.toPx()
-                    val zTop = cy - 13.dp.toPx()
-                    val zBottom = cy + 13.dp.toPx()
+                    val half = 15.dp.toPx()
                     val path = Path().apply {
-                        moveTo(zLeft, zTop)
-                        lineTo(zRight, zTop)
-                        lineTo(zLeft, zBottom)
-                        lineTo(zRight, zBottom)
+                        moveTo(cx - half, cy - half)
+                        lineTo(cx + half, cy - half)
+                        lineTo(cx - half, cy + half)
+                        lineTo(cx + half, cy + half)
                     }
                     drawPath(
                         path = path,
                         color = Color.White,
-                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
+
+                Text(
+                    text = "Loading" + ".".repeat(dotCount),
+                    color = Color.White,
+                    fontFamily = OutfitFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp,
+                    modifier = Modifier.graphicsLayer { translationY = textOscillateY }
+                )
             }
-            Text(
-                text = "Loading" + ".".repeat(dotCount),
-                color = Color.White.copy(alpha = 0.8f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
         }
     }
 }
@@ -560,6 +613,7 @@ fun ZenkaiMomentsPager(
                     var playerError by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf<String?>(null) }
                     var showHeartBurst by remember(moment.id) { mutableStateOf(false) }
                     var speed2x by remember(moment.id) { mutableStateOf(false) }
+                    var currentCues by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf<List<Cue>>(emptyList()) }
                     val clipDurationMs = (moment.endMs - moment.startMs).coerceAtLeast(1000L)
 
                     val player = remember(moment.id, activeAudio, resolved?.streamUrl) {
@@ -638,6 +692,10 @@ fun ZenkaiMomentsPager(
 
                             override fun onRenderedFirstFrame() {
                                 playerBuffering = false
+                            }
+
+                            override fun onCues(cueGroup: CueGroup) {
+                                currentCues = cueGroup.cues
                             }
 
                             override fun onTracksChanged(tracks: Tracks) {
@@ -759,17 +817,8 @@ fun ZenkaiMomentsPager(
                                             } else {
                                                 AspectRatioFrameLayout.RESIZE_MODE_FIT
                                             }
-                                            subtitleView?.setStyle(
-                                                CaptionStyleCompat(
-                                                    android.graphics.Color.WHITE,
-                                                    android.graphics.Color.TRANSPARENT,
-                                                    android.graphics.Color.TRANSPARENT,
-                                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                                    android.graphics.Color.BLACK,
-                                                    Typeface.DEFAULT_BOLD
-                                                )
-                                            )
-                                            subtitleView?.setFractionalTextSize(0.048f)
+                                            // Hide PlayerView's built-in subtitleView so video zoom/fill never scales or crops captions
+                                            subtitleView?.visibility = View.GONE
                                         }
                                     },
                                     update = { pv ->
@@ -846,6 +895,37 @@ fun ZenkaiMomentsPager(
                             else -> {
                                 ZenkaiFloatingLoader()
                             }
+                        }
+
+                        // Unscaled, screen-fitted captions positioned cleanly near the lower area
+                        if (ccEnabled && currentCues.isNotEmpty() && !playerEnded) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    SubtitleView(ctx).apply {
+                                        setApplyEmbeddedStyles(false)
+                                        setApplyEmbeddedFontSizes(false)
+                                        setStyle(
+                                            CaptionStyleCompat(
+                                                android.graphics.Color.WHITE,
+                                                android.graphics.Color.TRANSPARENT,
+                                                android.graphics.Color.TRANSPARENT,
+                                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                                android.graphics.Color.BLACK,
+                                                Typeface.DEFAULT_BOLD
+                                            )
+                                        )
+                                        setFractionalTextSize(0.032f)
+                                        setBottomPaddingFraction(0.02f)
+                                    }
+                                },
+                                update = { sv ->
+                                    sv.setCues(currentCues)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 148.dp)
+                            )
                         }
 
                         // Paused indicator on center when user paused by tap
@@ -1011,6 +1091,9 @@ fun ZenkaiMomentsPager(
                                                 )
                                             }
                                             Text(moment.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            if (moment.isVerified) {
+                                                VerifiedTickWithBubble(size = 14.dp, tint = Color(0xFF38BDF8))
+                                            }
                                         }
                                         if (moment.caption.isNotBlank()) {
                                             Spacer(Modifier.height(5.dp))

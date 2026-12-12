@@ -680,11 +680,9 @@ fun ZenkaiHubScreen(
                                                     )
                                                     if (u.isVerified == true) {
                                                         Spacer(Modifier.width(4.dp))
-                                                        Icon(
-                                                            imageVector = Icons.Default.Verified,
-                                                            contentDescription = "Verified",
-                                                            tint = MonoWhite,
-                                                            modifier = Modifier.size(13.dp)
+                                                        com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
+                                                            size = 13.dp,
+                                                            tint = MonoWhite
                                                         )
                                                     }
                                                 }
@@ -1101,11 +1099,9 @@ fun ZenkaiHubScreen(
                                             )
                                             if (liker.isVerified) {
                                                 Spacer(Modifier.width(4.dp))
-                                                Icon(
-                                                    imageVector = Icons.Default.Verified,
-                                                    contentDescription = "Verified",
-                                                    tint = Color(0xFF38BDF8),
-                                                    modifier = Modifier.size(13.dp)
+                                                com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
+                                                    size = 13.dp,
+                                                    tint = Color(0xFF38BDF8)
                                                 )
                                             }
                                             Spacer(Modifier.width(6.dp))
@@ -1412,11 +1408,9 @@ internal fun OledHubPostCard(
                         )
                         if (post.isVerified) {
                             Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "Verified",
-                                tint = MonoWhite,
-                                modifier = Modifier.size(14.dp)
+                            com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
+                                size = 14.dp,
+                                tint = MonoWhite
                             )
                         }
                         Spacer(Modifier.width(6.dp))
@@ -2647,11 +2641,9 @@ internal fun TopHubPostsHomeRow(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (p.isVerified) {
-                                    Icon(
-                                        imageVector = Icons.Default.Verified,
-                                        contentDescription = "Verified",
-                                        tint = Color(0xFF38BDF8),
-                                        modifier = Modifier.size(13.dp)
+                                    com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
+                                        size = 13.dp,
+                                        tint = Color(0xFF38BDF8)
                                     )
                                 }
                                 Text(
