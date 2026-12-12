@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.data.community
 
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,6 +121,7 @@ object CommentsRepository {
     private val feedCache = ConcurrentHashMap<String, Pair<Long, List<D1Comment>>>()
     private val repliesCache = ConcurrentHashMap<String, Pair<Long, List<D1CommentReply>>>()
     private const val REPLIES_TTL_MS = 24 * 60 * 60 * 1000L
+    private const val FEED_TTL_MS = 24 * 60 * 60 * 1000L
 
     private fun parseComment(o: JSONObject): D1Comment {
         val parentRaw = o.opt("parent_id")
@@ -209,14 +211,51 @@ object CommentsRepository {
         }
     }
 
+    fun peekTopFeedComments(
+        context: Context,
+        sort: String = "top",
+        limit: Int = 14
+    ): Pair<List<D1Comment>, Boolean> {
+        val key = "$sort:$limit"
+        val now = System.currentTimeMillis()
+        feedCache[key]?.let { (at, list) ->
+            return list to (now - at < FEED_TTL_MS)
+        }
+        return try {
+            val prefs = context.getSharedPreferences("zenkai_top_comments_cache", Context.MODE_PRIVATE)
+            val at = prefs.getLong("${key}_ts", 0L)
+            val raw = prefs.getString("${key}_json", null)
+            if (at > 0L && !raw.isNullOrBlank()) {
+                val arr = JSONObject(raw).optJSONArray("comments") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parseComment(it)) }
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    feedCache[key] = at to list
+                    return list to (now - at < FEED_TTL_MS)
+                }
+            }
+            emptyList<D1Comment>() to false
+        } catch (_: Exception) {
+            emptyList<D1Comment>() to false
+        }
+    }
+
     suspend fun fetchTopFeedComments(
         sort: String = "top",
         limit: Int = 14,
-        force: Boolean = false
+        force: Boolean = false,
+        context: Context? = null
     ): List<D1Comment> = withContext(Dispatchers.IO) {
         val key = "$sort:$limit"
+        if (!force && context != null) {
+            val (diskList, fresh) = peekTopFeedComments(context, sort, limit)
+            if (fresh && diskList.isNotEmpty()) return@withContext diskList
+        }
         val cached = feedCache[key]
-        if (!force && cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
+        if (!force && cached != null && System.currentTimeMillis() - cached.first < FEED_TTL_MS) {
             return@withContext cached.second
         }
         try {
@@ -234,7 +273,17 @@ object CommentsRepository {
                         arr.optJSONObject(i)?.let { add(parseComment(it)) }
                     }
                 }
-                feedCache[key] = System.currentTimeMillis() to list
+                val now = System.currentTimeMillis()
+                feedCache[key] = now to list
+                if (context != null && list.isNotEmpty()) {
+                    runCatching {
+                        context.getSharedPreferences("zenkai_top_comments_cache", Context.MODE_PRIVATE)
+                            .edit()
+                            .putLong("${key}_ts", now)
+                            .putString("${key}_json", raw)
+                            .apply()
+                    }
+                }
                 list
             }
         } catch (_: Exception) {

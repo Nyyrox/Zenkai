@@ -2205,15 +2205,32 @@ internal fun TopHubPostsHomeRow(
     onSeeAll: () -> Unit
 ) {
     val colors = com.nyyrox.aniverse.ui.theme.LocalAppColors.current
+    val context = LocalContext.current
     var sort by remember { mutableStateOf("hot") }
-    var posts by remember { mutableStateOf<List<HubPost>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var userSwitched by remember { mutableStateOf(false) }
+    val initialCached = remember(sort) { HubRepository.peekHomeFeedCache(context, sort = sort, limit = 12) }
+    var posts by remember { mutableStateOf(initialCached.first) }
+    var loading by remember { mutableStateOf(initialCached.first.isEmpty()) }
 
     LaunchedEffect(sort) {
-        loading = posts.isEmpty()
-        val res = HubRepository.fetchFeed(sort = sort, limit = 12, token = vm.supabaseRepo.getAuthToken())
-        posts = res.posts
-        loading = false
+        val (cachedList, isFresh) = HubRepository.peekHomeFeedCache(context, sort = sort, limit = 12)
+        if (cachedList.isNotEmpty()) {
+            posts = cachedList
+            loading = false
+        }
+        if (userSwitched || !isFresh || cachedList.isEmpty()) {
+            loading = posts.isEmpty()
+            val fresh = HubRepository.fetchHomeFeedCached(
+                context = context,
+                sort = sort,
+                limit = 12,
+                force = userSwitched,
+                token = vm.supabaseRepo.getAuthToken()
+            )
+            if (fresh.isNotEmpty()) posts = fresh
+            loading = false
+            userSwitched = false
+        }
     }
 
     if (!loading && posts.isEmpty()) return
@@ -2221,7 +2238,7 @@ internal fun TopHubPostsHomeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -2268,7 +2285,12 @@ internal fun TopHubPostsHomeRow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
-                            .clickable { sort = key }
+                            .clickable {
+                                if (sort != key) {
+                                    userSwitched = true
+                                    sort = key
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -2341,6 +2363,7 @@ internal fun TopHubPostsHomeRow(
                         Column(
                             modifier = Modifier
                                 .width(284.dp)
+                                .height(150.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color.White.copy(alpha = 0.05f))
                                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))

@@ -421,6 +421,55 @@ fun MoviePlayerScreen(
     }
     val useDirectEngine = currentServer.isDirect || (isHybridEmbedServer && !hybridSnifferFallback)
 
+    fun buildOfflineStreamResult(downloadedEp: com.nyyrox.aniverse.data.download.DownloadedMovieEpisode): MovieStreamResult {
+        val isContent = downloadedEp.filePath.startsWith("content://", ignoreCase = true)
+        val epDir = if (!isContent) java.io.File(downloadedEp.filePath).parentFile else null
+        val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
+        val offlinePlayPath = if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0L) {
+            playlistFile.absolutePath
+        } else {
+            downloadedEp.filePath
+        }
+        val mimeType = if (isContent) {
+            runCatching { context.contentResolver.getType(android.net.Uri.parse(offlinePlayPath)).orEmpty() }.getOrDefault("")
+        } else ""
+        val fmt = when {
+            offlinePlayPath.contains(".mkv", ignoreCase = true) || mimeType.contains("matroska", ignoreCase = true) -> "mkv"
+            offlinePlayPath.contains(".webm", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "webm"
+            offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
+            else -> "mp4"
+        }
+        return MovieStreamResult(
+            success = true,
+            server = "Offline Download",
+            title = downloadedEp.movieTitle,
+            streamUrl = offlinePlayPath,
+            downloadUrl = downloadedEp.filePath,
+            quality = downloadedEp.quality,
+            format = fmt,
+            dubs = emptyList(),
+            streams = listOf(
+                MovieStream(
+                    quality = downloadedEp.quality,
+                    resolutionNum = 1080,
+                    format = fmt,
+                    size = downloadedEp.sizeBytes,
+                    streamUrl = offlinePlayPath,
+                    downloadUrl = downloadedEp.filePath,
+                    downloadFileName = "video.$fmt"
+                )
+            ),
+            subtitles = downloadedEp.subtitles.map { st ->
+                com.nyyrox.aniverse.data.movie.MovieSubtitle(
+                    id = st.id,
+                    label = st.label,
+                    language = st.language,
+                    url = st.url
+                )
+            }
+        )
+    }
+
     fun switchToServer(serverId: String, lockManual: Boolean = true) {
         if (extLockedServer != null) {
             val lockedS = extLockedServer
@@ -440,6 +489,19 @@ fun MoviePlayerScreen(
             isLoadingStream = true
             selectedServerId = lockedS.id
             return
+        }
+        if (serverId == "downloaded_offline") {
+            val offlineEp = downloadManager.getDownloadedMovieEpisode(id, currentSeason, currentEpisode)
+            if (offlineEp != null && com.nyyrox.aniverse.data.download.DownloadExporter.isUriAccessible(context, offlineEp.filePath)) {
+                activeStreamJob?.cancel()
+                activeRequestSeq++
+                streamResult = buildOfflineStreamResult(offlineEp)
+                isLoadingStream = false
+                streamError = null
+                selectedServerId = "downloaded_offline"
+                userLockedServer = true
+                return
+            }
         }
         val serverPool = visibleServers
         val isAutoSelection = serverId.equals("auto", ignoreCase = true)
@@ -674,55 +736,6 @@ fun MoviePlayerScreen(
         val net = cm?.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    fun buildOfflineStreamResult(downloadedEp: com.nyyrox.aniverse.data.download.DownloadedMovieEpisode): MovieStreamResult {
-        val isContent = downloadedEp.filePath.startsWith("content://", ignoreCase = true)
-        val epDir = if (!isContent) java.io.File(downloadedEp.filePath).parentFile else null
-        val playlistFile = if (epDir != null) java.io.File(epDir, "playlist.m3u8") else null
-        val offlinePlayPath = if (playlistFile != null && playlistFile.exists() && playlistFile.length() > 0L) {
-            playlistFile.absolutePath
-        } else {
-            downloadedEp.filePath
-        }
-        val mimeType = if (isContent) {
-            runCatching { context.contentResolver.getType(android.net.Uri.parse(offlinePlayPath)).orEmpty() }.getOrDefault("")
-        } else ""
-        val fmt = when {
-            offlinePlayPath.contains(".mkv", ignoreCase = true) || mimeType.contains("matroska", ignoreCase = true) -> "mkv"
-            offlinePlayPath.contains(".webm", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "webm"
-            offlinePlayPath.contains(".m3u8", ignoreCase = true) -> "hls"
-            else -> "mp4"
-        }
-        return MovieStreamResult(
-            success = true,
-            server = "Offline Download",
-            title = downloadedEp.movieTitle,
-            streamUrl = offlinePlayPath,
-            downloadUrl = downloadedEp.filePath,
-            quality = downloadedEp.quality,
-            format = fmt,
-            dubs = emptyList(),
-            streams = listOf(
-                MovieStream(
-                    quality = downloadedEp.quality,
-                    resolutionNum = 1080,
-                    format = fmt,
-                    size = downloadedEp.sizeBytes,
-                    streamUrl = offlinePlayPath,
-                    downloadUrl = downloadedEp.filePath,
-                    downloadFileName = "video.$fmt"
-                )
-            ),
-            subtitles = downloadedEp.subtitles.map { st ->
-                com.nyyrox.aniverse.data.movie.MovieSubtitle(
-                    id = st.id,
-                    label = st.label,
-                    language = st.language,
-                    url = st.url
-                )
-            }
-        )
     }
 
     fun loadDirectStream(targetServerId: String = selectedServerId, forceFreshLive: Boolean = false) {
@@ -1245,8 +1258,11 @@ fun MoviePlayerScreen(
         }
     }
 
-    val playerServerOptions = remember(visibleServers, selectedServerId, currentStreamUrl, isDirectDecryptFirst) {
-        visibleServers.map { srv ->
+    val playerServerOptions = remember(visibleServers, selectedServerId, currentStreamUrl, isDirectDecryptFirst, downloadedMovies, id, currentSeason, currentEpisode) {
+        val offlineEp = if (downloadManager.isMovieEpisodeDownloaded(id, currentSeason, currentEpisode)) {
+            downloadManager.getDownloadedMovieEpisode(id, currentSeason, currentEpisode)
+        } else null
+        val onlineList = visibleServers.map { srv ->
             val supportsNative = srv.isDirect || (srv.id in hybridDecryptServerIds && isDirectDecryptFirst)
             StreamServerOption(
                 serverId = srv.id,
@@ -1259,6 +1275,15 @@ fun MoviePlayerScreen(
                 isHls = supportsNative
             )
         }
+        if (offlineEp != null) {
+            val offlineOpt = StreamServerOption(
+                serverId = "downloaded_offline",
+                serverName = "Downloaded (Offline)",
+                streamUrl = offlineEp.filePath,
+                isHls = false
+            )
+            listOf(offlineOpt) + onlineList
+        } else onlineList
     }
 
     val currentEpObj = if (isTv) episodes.find { it.episodeNumber == currentEpisode } else null
@@ -1397,10 +1422,14 @@ fun MoviePlayerScreen(
 
         val belowDragModifier = Modifier.graphicsLayer {
             if (progress > 0f) {
-                alpha = (1f - progress * 2.5f).coerceIn(0f, 1f)
-                translationY = progress * with(density) { 50.dp.toPx() }
-                scaleX = 1f - progress * 0.08f
-                scaleY = 1f - progress * 0.08f
+                val s = lerp(1f, targetScale, progress)
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0f)
+                translationY = lerp(0f, targetMiniY * 0.45f, progress)
+                alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)
+                shape = RoundedCornerShape((progress * 18f).dp)
+                clip = progress > 0.02f
             }
         }
 
@@ -2553,6 +2582,23 @@ fun MoviePlayerScreen(
                                         }
                                     }
                                     if (serverTabPage == 0 || partyController != null || extLockedServer != null) {
+                                        if (isCurrentDownloaded) {
+                                            val isOfflineSel = streamResult?.server == "Offline Download" || selectedServerId == "downloaded_offline"
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Downloaded (Offline)",
+                                                        color = if (isOfflineSel) Color(0xFF4ADE80) else playerTextPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (isOfflineSel) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                },
+                                                onClick = {
+                                                    pageServerMenuOpen = false
+                                                    switchToServer("downloaded_offline")
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = {
                                                 Text(

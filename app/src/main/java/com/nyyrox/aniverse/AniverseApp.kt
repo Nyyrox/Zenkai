@@ -801,7 +801,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
                                         onNovelReadClick = { nSlug, chSlug -> push("novel_reader:$nSlug:$chSlug") },
-                                        onDownloadsClick = { push("downloads") }
+                                        onDownloadsClick = { push("downloads") },
+                                        onOpenHub = { switchTab("hub") }
                                     )
                                 }
 

@@ -1538,10 +1538,14 @@ fun PlayerScreen(
 
         val belowDragModifier = Modifier.graphicsLayer {
             if (progress > 0f) {
-                alpha = (1f - progress * 2.5f).coerceIn(0f, 1f)
-                translationY = progress * with(density) { 50.dp.toPx() }
-                scaleX = 1f - progress * 0.08f
-                scaleY = 1f - progress * 0.08f
+                val s = lerp(1f, targetScale, progress)
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0f)
+                translationY = lerp(0f, targetMiniY * 0.45f, progress)
+                alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)
+                shape = RoundedCornerShape((progress * 18f).dp)
+                clip = progress > 0.02f
             }
         }
 

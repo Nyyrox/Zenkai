@@ -810,17 +810,26 @@ fun TopCommentsHomeRow(
     onOpenUserProfile: ((String) -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
+    val context = LocalContext.current
     var sort by remember { mutableStateOf("top") }
-    var items by remember { mutableStateOf<List<D1Comment>>(emptyList()) }
+    var userSwitched by remember { mutableStateOf(false) }
+    val initialCached = remember(sort) { CommentsRepository.peekTopFeedComments(context, sort = sort, limit = 14) }
+    var items by remember { mutableStateOf(initialCached.first) }
 
     LaunchedEffect(sort) {
-        items = CommentsRepository.fetchTopFeedComments(sort = sort, limit = 14, force = false)
-    }
-
-    LaunchedEffect(sort) {
-        while (isActive) {
-            delay(60_000L)
-            items = CommentsRepository.fetchTopFeedComments(sort = sort, limit = 14, force = true)
+        val (cachedList, isFresh) = CommentsRepository.peekTopFeedComments(context, sort = sort, limit = 14)
+        if (cachedList.isNotEmpty()) {
+            items = cachedList
+        }
+        if (userSwitched || !isFresh || cachedList.isEmpty()) {
+            val fetched = CommentsRepository.fetchTopFeedComments(
+                sort = sort,
+                limit = 14,
+                force = userSwitched,
+                context = context
+            )
+            if (fetched.isNotEmpty()) items = fetched
+            userSwitched = false
         }
     }
 
@@ -829,7 +838,7 @@ fun TopCommentsHomeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -873,7 +882,12 @@ fun TopCommentsHomeRow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
-                            .clickable { sort = key }
+                            .clickable {
+                                if (sort != key) {
+                                    userSwitched = true
+                                    sort = key
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -904,6 +918,7 @@ fun TopCommentsHomeRow(
                 Row(
                     modifier = Modifier
                         .width(268.dp)
+                        .height(126.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.White.copy(alpha = 0.05f))
                         .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))

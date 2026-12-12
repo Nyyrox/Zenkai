@@ -2982,8 +2982,8 @@ class ExtractorAndServerUnitTest {
         val splitWidth = 1080f
         val slop = 28f
 
-        // Left side down lowers brightness instead of minimizing
-        val leftBrightDown = PlayerGesturePlugin.decideDragGesture(
+        // In portrait / non-fullscreen mode, swipe down collapses to mini-player across all zones
+        val leftCollapseDown = PlayerGesturePlugin.decideDragGesture(
             startX = splitWidth * 0.20f,
             deltaX = 4f,
             deltaYUp = -75f,
@@ -2996,13 +2996,13 @@ class ExtractorAndServerUnitTest {
             brightnessEnabled = true,
             swipeSeekEnabled = true
         )
-        assertEquals(PlayerDragMode.BRIGHTNESS, leftBrightDown.mode)
+        assertEquals(PlayerDragMode.COLLAPSE_TO_MINI, leftCollapseDown.mode)
 
-        // Right side down lowers volume instead of minimizing
-        val rightVolDown = PlayerGesturePlugin.decideDragGesture(
+        // Swipe up enters fullscreen in portrait mode
+        val rightExpandUp = PlayerGesturePlugin.decideDragGesture(
             startX = splitWidth * 0.80f,
             deltaX = -6f,
-            deltaYUp = -75f,
+            deltaYUp = 75f,
             containerWidthPx = splitWidth,
             touchSlopPx = slop,
             isFullscreen = false,
@@ -3012,7 +3012,7 @@ class ExtractorAndServerUnitTest {
             brightnessEnabled = true,
             swipeSeekEnabled = true
         )
-        assertEquals(PlayerDragMode.VOLUME, rightVolDown.mode)
+        assertEquals(PlayerDragMode.EXPAND_TO_FULLSCREEN, rightExpandUp.mode)
 
         // Center downward swipe collapses cleanly to mini-player
         val centerCollapse = PlayerGesturePlugin.decideDragGesture(
@@ -3030,7 +3030,7 @@ class ExtractorAndServerUnitTest {
         )
         assertEquals(PlayerDragMode.COLLAPSE_TO_MINI, centerCollapse.mode)
 
-        // Horizontal swipe on side zones still triggers Swipe-to-Seek even in split mode
+        // Horizontal swipe in portrait mode is disabled (NONE)
         val sideSeek = PlayerGesturePlugin.decideDragGesture(
             startX = splitWidth * 0.85f,
             deltaX = -85f,
@@ -3044,7 +3044,7 @@ class ExtractorAndServerUnitTest {
             brightnessEnabled = true,
             swipeSeekEnabled = true
         )
-        assertEquals(PlayerDragMode.HORIZONTAL_SEEK, sideSeek.mode)
+        assertEquals(PlayerDragMode.NONE, sideSeek.mode)
 
         // Turning off swipeSeekEnabled stops horizontal drags from mutating volume/brightness accidentally
         val disabledSeek = PlayerGesturePlugin.decideDragGesture(

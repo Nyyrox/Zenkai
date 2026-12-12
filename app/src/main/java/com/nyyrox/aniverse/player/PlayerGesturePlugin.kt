@@ -13,6 +13,7 @@ enum class PlayerDragMode {
     VOLUME,
     BRIGHTNESS,
     COLLAPSE_TO_MINI,
+    EXPAND_TO_FULLSCREEN,
     PINCH_OR_MULTI
 }
 
@@ -52,6 +53,24 @@ object PlayerGesturePlugin {
         val deltaYDown = -deltaYUp
         if (absX <= touchSlopPx && absY <= touchSlopPx) {
             return PlayerDragDecision(locked = false, mode = PlayerDragMode.NONE)
+        }
+
+        if (!isFullscreen) {
+            // Portrait / inline mode: disable horizontal seek, volume, and brightness gestures.
+            // Only vertical swipe down (collapse to mini-player) and swipe up (enter fullscreen) are active.
+            val isVerticalDominant = absY > touchSlopPx && absY >= absX * 1.1f
+            if (!isVerticalDominant) {
+                if (absX > touchSlopPx * 1.4f) {
+                    return PlayerDragDecision(locked = true, mode = PlayerDragMode.NONE)
+                }
+                return PlayerDragDecision(locked = false, mode = PlayerDragMode.NONE)
+            }
+            val mode = when {
+                deltaYDown > touchSlopPx && canCollapseToMiniPlayer -> PlayerDragMode.COLLAPSE_TO_MINI
+                deltaYUp > touchSlopPx -> PlayerDragMode.EXPAND_TO_FULLSCREEN
+                else -> PlayerDragMode.NONE
+            }
+            return PlayerDragDecision(locked = true, mode = mode)
         }
 
         // Prioritize horizontal swipe-to-seek across the entire player width when horizontal movement dominates.

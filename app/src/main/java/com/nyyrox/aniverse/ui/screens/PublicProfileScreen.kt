@@ -167,6 +167,7 @@ fun PublicProfileScreen(
     var followUsers by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubPostLiker>>(emptyList()) }
     var userLikesList by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubUserLikeEntry>>(emptyList()) }
     var openedHubPost by remember { mutableStateOf<HubPost?>(null) }
+    var showInsightsDialog by remember { mutableStateOf(false) }
     var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
@@ -618,30 +619,6 @@ fun PublicProfileScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("Customize", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black)
                                     }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            val resolved = profile ?: cloudProfile
-                                            if (resolved != null) {
-                                                vm.activeDmPartnerProfile = resolved
-                                                vm.cacheProfile(resolved)
-                                            }
-                                            val partnerId = resolved?.id ?: cleanTarget
-                                            onDirectChatClick?.invoke(partnerId)
-                                        },
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = null,
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Message", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-                                    }
                                 }
                             }
                         }
@@ -666,15 +643,34 @@ fun PublicProfileScreen(
                             }
                         }
 
-                        // Handle (@username)
-                        Text(
-                            text = "@$username",
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium,
-                            color = textMuted,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
+                        // Handle (@username) + inline Followers / Following
+                        Row(
+                            modifier = Modifier.padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "@$username",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                                color = textMuted
+                            )
+                            Text(
+                                text = "${followStatus.followersCount} Followers",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                modifier = Modifier.clickable { openSocialList("followers") }
+                            )
+                            Text(
+                                text = "${followStatus.followingCount} Following",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                modifier = Modifier.clickable { openSocialList("following") }
+                            )
+                        }
 
                         // Bio text (clean, no container box)
                         if (!bio.isNullOrBlank()) {
@@ -808,103 +804,33 @@ fun PublicProfileScreen(
                             .padding(horizontal = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Compact Hub Insights & Follow row (Followers, Posts, Likes, Views + Follow button)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF0D0D10))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                        // Single-row profile actions below level grid (View Insights for self, Follow + Message for others)
+                        if (isSelf) {
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { openSocialList("followers") }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF141418))
+                                    .clickable { showInsightsDialog = true }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "${followStatus.followersCount}",
-                                    fontSize = 15.sp,
+                                    text = "View Insights",
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
-                                Text(
-                                    text = "Followers",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
-                                )
                             }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { openSocialList("following") }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                        } else if (profile?.id?.isNotBlank() == true && profile.id != "local") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "${followStatus.followingCount}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Following",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "${authorStats.postsCount}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Posts",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
-                                )
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { openSocialList("likes") }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "${authorStats.totalLikes}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Likes",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "${authorStats.totalViews}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Views",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
-                                )
-                            }
-                            if (!isSelf && profile?.id?.isNotBlank() == true && profile.id != "local") {
                                 Box(
                                     modifier = Modifier
-                                        .clip(CircleShape)
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (followStatus.following) Color(0xFF1E1E24) else Color.White)
                                         .clickable {
                                             val targetUid = profile.id
@@ -925,13 +851,38 @@ fun PublicProfileScreen(
                                                 }
                                             }
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = if (followStatus.following) "Following" else "Follow",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (followStatus.following) Color(0xFFA1A1AA) else Color.Black
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141418))
+                                        .clickable {
+                                            val resolved = profile ?: cloudProfile
+                                            if (resolved != null) {
+                                                vm.activeDmPartnerProfile = resolved
+                                                vm.cacheProfile(resolved)
+                                            }
+                                            val partnerId = resolved?.id ?: cleanTarget
+                                            onDirectChatClick?.invoke(partnerId)
+                                        }
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Message",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -1342,61 +1293,78 @@ fun PublicProfileScreen(
                             )
                         } else {
                             userPosts.forEach { p ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF0D0D10))
-                                        .clickable { openedHubPost = p }
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (p.mediaUrls.isNotEmpty()) {
-                                        AsyncImage(
-                                            model = p.mediaUrls.first(),
-                                            contentDescription = p.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFF15151A))
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = p.title,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = "${p.score} likes · ${p.views} views",
-                                                fontSize = 10.5.sp,
-                                                color = textMuted
-                                            )
+                                var postVote by remember(p.id) { mutableIntStateOf(0) }
+                                var postSaved by remember(p.id) { mutableStateOf(false) }
+                                var postScore by remember(p.id) { mutableIntStateOf(p.score) }
+                                var postPinned by remember(p.id) { mutableStateOf(p.isPinned) }
+                                OledHubPostCard(
+                                    post = p.copy(score = postScore, isPinned = postPinned),
+                                    myVote = postVote,
+                                    isSaved = postSaved,
+                                    isOwner = !myUserId.isNullOrBlank() && myUserId == p.uid,
+                                    isFollowing = followStatus.following,
+                                    currentUserId = myUserId,
+                                    tokenProvider = { vm.supabaseRepo.getAuthToken() },
+                                    onOpenProfile = {},
+                                    onFollow = {
+                                        val targetUid = p.uid
+                                        refreshScope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            val res = HubRepository.toggleFollow(tok, targetUid)
+                                            if (res != null) followStatus = followStatus.copy(following = res.first, followersCount = res.second)
                                         }
-                                        if (p.body.isNotBlank()) {
-                                            Spacer(Modifier.height(3.dp))
-                                            Text(
-                                                text = p.body,
-                                                fontSize = 12.sp,
-                                                color = textSecondary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    },
+                                    onVote = { dir ->
+                                        refreshScope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            val targetDir = if (postVote == dir) 0 else dir
+                                            val delta = targetDir - postVote
+                                            postVote = targetDir
+                                            postScore = (postScore + delta).coerceAtLeast(0)
+                                            val res = HubRepository.votePost(tok, p.id, targetDir)
+                                            if (res != null) {
+                                                postScore = res.first
+                                                postVote = res.second
+                                            }
                                         }
-                                    }
-                                }
+                                    },
+                                    onBookmark = {
+                                        refreshScope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            postSaved = !postSaved
+                                            val res = HubRepository.toggleBookmark(tok, p.id)
+                                            if (res != null) postSaved = res
+                                        }
+                                    },
+                                    onDelete = {
+                                        refreshScope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            if (HubRepository.deletePost(tok, p.id)) {
+                                                userPosts = userPosts.filterNot { it.id == p.id }
+                                            }
+                                        }
+                                    },
+                                    canPin = vm.cloudProfile?.isVerified == true,
+                                    onPin = {
+                                        refreshScope.launch {
+                                            val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                            val pinned = HubRepository.togglePinPost(tok, p.id)
+                                            if (pinned != null) postPinned = pinned
+                                        }
+                                    },
+                                    onShare = {
+                                        val shareUrl = "https://zenkai.cfd/hub?post=${p.id}"
+                                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_SUBJECT, p.title)
+                                            putExtra(android.content.Intent.EXTRA_TEXT, "${p.title}\n$shareUrl")
+                                        }
+                                        context.startActivity(android.content.Intent.createChooser(send, "Share Hub Post"))
+                                    },
+                                    onImageClick = { openedHubPost = p },
+                                    onOpenUserProfile = { uid -> if (uid != cloudProfile?.id) vm.openPublicProfile(uid) },
+                                    onShowLikes = { openedHubPost = p }
+                                )
                             }
                         }
 
@@ -1432,9 +1400,7 @@ fun PublicProfileScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.04f))
-                                        .border(1.dp, borderColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             val numId = c.targetId.split(":").lastOrNull()?.toIntOrNull() ?: return@clickable
                                             if (c.targetType == "movie" || c.targetType == "tv") {
@@ -1443,7 +1409,7 @@ fun PublicProfileScreen(
                                                 onAnimeClick?.invoke(numId)
                                             }
                                         }
-                                        .padding(10.dp),
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
@@ -1607,6 +1573,51 @@ fun PublicProfileScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if (showInsightsDialog && isSelf) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showInsightsDialog = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF0E0E12))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Your Hub Insights",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${authorStats.postsCount}", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White)
+                            Text("Posts", fontSize = 11.sp, color = textMuted)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showInsightsDialog = false
+                                    openSocialList("likes")
+                                }
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text("${authorStats.totalLikes}", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White)
+                            Text("Likes (Tap)", fontSize = 11.sp, color = accent)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${authorStats.totalViews}", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White)
+                            Text("Views", fontSize = 11.sp, color = textMuted)
                         }
                     }
                 }

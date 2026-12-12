@@ -257,11 +257,13 @@ fun PluginsSheet(
         }
     }
 
+    val mainSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = mainSheetState,
         containerColor = MonoObsidian,
         contentColor = MonoTextPrimary,
+        contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0) },
         dragHandle = null
     ) {
         Crossfade(

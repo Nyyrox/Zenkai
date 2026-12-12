@@ -132,6 +132,87 @@ object HubRepository {
         isPinned = o.optInt("is_pinned", 0) == 1 || o.optBoolean("is_pinned", false)
     )
 
+    private const val HOME_FEED_TTL_MS = 24 * 60 * 60 * 1000L
+    private val homeFeedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<HubPost>>>()
+
+    fun peekHomeFeedCache(
+        context: Context,
+        sort: String = "hot",
+        limit: Int = 12
+    ): Pair<List<HubPost>, Boolean> {
+        val key = "$sort:$limit"
+        val now = System.currentTimeMillis()
+        homeFeedCache[key]?.let { (at, list) ->
+            return list to (now - at < HOME_FEED_TTL_MS)
+        }
+        return try {
+            val prefs = context.getSharedPreferences("zenkai_hub_home_cache", Context.MODE_PRIVATE)
+            val at = prefs.getLong("${key}_ts", 0L)
+            val raw = prefs.getString("${key}_json", null)
+            if (at > 0L && !raw.isNullOrBlank()) {
+                val arr = JSONObject(raw).optJSONArray("posts") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parsePost(it)) }
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    homeFeedCache[key] = at to list
+                    return list to (now - at < HOME_FEED_TTL_MS)
+                }
+            }
+            emptyList<HubPost>() to false
+        } catch (_: Throwable) {
+            emptyList<HubPost>() to false
+        }
+    }
+
+    suspend fun fetchHomeFeedCached(
+        context: Context,
+        sort: String = "hot",
+        limit: Int = 12,
+        force: Boolean = false,
+        token: String? = null
+    ): List<HubPost> = withContext(Dispatchers.IO) {
+        val key = "$sort:$limit"
+        if (!force) {
+            val (cached, fresh) = peekHomeFeedCache(context, sort, limit)
+            if (fresh && cached.isNotEmpty()) return@withContext cached
+        }
+        try {
+            val params = "sort=${URLEncoder.encode(sort, "UTF-8")}&limit=$limit"
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/feed?$params")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext homeFeedCache[key]?.second ?: emptyList()
+                val raw = resp.body?.string() ?: "{}"
+                val arr = JSONObject(raw).optJSONArray("posts") ?: JSONArray()
+                val posts = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parsePost(it)) }
+                    }
+                }
+                val now = System.currentTimeMillis()
+                homeFeedCache[key] = now to posts
+                if (posts.isNotEmpty()) {
+                    runCatching {
+                        context.getSharedPreferences("zenkai_hub_home_cache", Context.MODE_PRIVATE)
+                            .edit()
+                            .putLong("${key}_ts", now)
+                            .putString("${key}_json", raw)
+                            .apply()
+                    }
+                }
+                posts
+            }
+        } catch (_: Throwable) {
+            homeFeedCache[key]?.second ?: emptyList()
+        }
+    }
+
     suspend fun fetchFeed(
         sort: String = "hot",
         tag: String? = null,

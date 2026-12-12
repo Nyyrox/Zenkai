@@ -63,6 +63,25 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+private data class MovieHomeSnapshot(
+    val hero: List<MovieItem>,
+    val popM: List<MovieItem>,
+    val popT: List<MovieItem>,
+    val nowP: List<MovieItem>,
+    val topR: List<MovieItem>,
+    val comingSoon: List<MovieItem>,
+    val idTypes: Map<Int, String>,
+    val ts: Long
+)
+
+private object MovieHomeCache {
+    private const val TTL_MS = 6 * 60 * 60 * 1000L
+    private val map = java.util.concurrent.ConcurrentHashMap<String, MovieHomeSnapshot>()
+    fun get(mediaType: String): MovieHomeSnapshot? = map[mediaType]
+    fun isFresh(snap: MovieHomeSnapshot?): Boolean = snap != null && (System.currentTimeMillis() - snap.ts) < TTL_MS
+    fun put(mediaType: String, snap: MovieHomeSnapshot) { map[mediaType] = snap }
+}
+
 @Composable
 fun MovieHomeScreen(
     vm: MainViewModel,
@@ -85,18 +104,22 @@ fun MovieHomeScreen(
     var pendingRemoveMovie by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem?>(null) }
     var pendingRemoveAnime by remember { mutableStateOf<com.nyyrox.aniverse.data.WatchHistoryItem?>(null) }
 
+    val initialSnap = remember(mediaType) { MovieHomeCache.get(mediaType) }
+
     // Shelves raw items & mapped to Anime
-    var heroItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
-    var popularMovies by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
-    var popularTv by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
-    var nowPlayingItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
-    var topRatedItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
-    var comingSoonItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
+    var heroItems by remember(mediaType) { mutableStateOf(initialSnap?.hero.orEmpty()) }
+    var popularMovies by remember(mediaType) { mutableStateOf(initialSnap?.popM.orEmpty()) }
+    var popularTv by remember(mediaType) { mutableStateOf(initialSnap?.popT.orEmpty()) }
+    var nowPlayingItems by remember(mediaType) { mutableStateOf(initialSnap?.nowP.orEmpty()) }
+    var topRatedItems by remember(mediaType) { mutableStateOf(initialSnap?.topR.orEmpty()) }
+    var comingSoonItems by remember(mediaType) { mutableStateOf(initialSnap?.comingSoon.orEmpty()) }
     var genreDiscoverItems by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
 
-    val idTypeMap = remember { mutableMapOf<Int, String>() }
+    val idTypeMap = remember(mediaType) {
+        mutableMapOf<Int, String>().apply { initialSnap?.idTypes?.let { putAll(it) } }
+    }
 
-    var isLoadingHome by remember { mutableStateOf(true) }
+    var isLoadingHome by remember(mediaType) { mutableStateOf(initialSnap == null) }
     var isLoadingGenre by remember { mutableStateOf(false) }
     var hasError by remember { mutableStateOf(false) }
 
@@ -106,10 +129,26 @@ fun MovieHomeScreen(
 
     var loadJob by remember { mutableStateOf<Job?>(null) }
 
-    fun loadData() {
+    fun loadData(force: Boolean = false) {
+        val cached = MovieHomeCache.get(mediaType)
+        if (!force && MovieHomeCache.isFresh(cached)) {
+            if (cached != null) {
+                heroItems = cached.hero
+                popularMovies = cached.popM
+                popularTv = cached.popT
+                nowPlayingItems = cached.nowP
+                topRatedItems = cached.topR
+                comingSoonItems = cached.comingSoon
+                idTypeMap.putAll(cached.idTypes)
+                isLoadingHome = false
+            }
+            return
+        }
         loadJob?.cancel()
         loadJob = scope.launch {
-            isLoadingHome = true
+            if (heroItems.isEmpty() && popularMovies.isEmpty() && popularTv.isEmpty()) {
+                isLoadingHome = true
+            }
             hasError = false
             try {
                 val tType = if (mediaType == "all") "all" else mediaType
@@ -164,6 +203,22 @@ fun MovieHomeScreen(
                         vm.loadMovieArtwork(item.id, item.type)
                     }
 
+                    if (heroItems.isNotEmpty() || popM.isNotEmpty() || popT.isNotEmpty() || nowP.isNotEmpty() || topR.isNotEmpty()) {
+                        MovieHomeCache.put(
+                            mediaType,
+                            MovieHomeSnapshot(
+                                hero = heroItems,
+                                popM = popM,
+                                popT = popT,
+                                nowP = nowP,
+                                topR = topR,
+                                comingSoon = comingSoon,
+                                idTypes = idTypeMap.toMap(),
+                                ts = System.currentTimeMillis()
+                            )
+                        )
+                    }
+
                     if (trending.isEmpty() && popM.isEmpty() && popT.isEmpty() && nowP.isEmpty() && topR.isEmpty() && comingSoon.isEmpty()) {
                         if (mediaType != "all" || vm.trending.isEmpty()) {
                             hasError = true
@@ -183,19 +238,31 @@ fun MovieHomeScreen(
     }
 
     LaunchedEffect(mediaType) {
-        // New category: drop stale data and reload
-        isLoadingHome = true
         hasError = false
         selectedGenre = null
         genreDiscoverItems = emptyList()
-        heroItems = emptyList()
-        popularMovies = emptyList()
-        popularTv = emptyList()
-        nowPlayingItems = emptyList()
-        topRatedItems = emptyList()
-        comingSoonItems = emptyList()
+        val snap = MovieHomeCache.get(mediaType)
+        if (snap != null) {
+            heroItems = snap.hero
+            popularMovies = snap.popM
+            popularTv = snap.popT
+            nowPlayingItems = snap.nowP
+            topRatedItems = snap.topR
+            comingSoonItems = snap.comingSoon
+            idTypeMap.clear()
+            idTypeMap.putAll(snap.idTypes)
+            isLoadingHome = false
+        } else {
+            isLoadingHome = true
+            heroItems = emptyList()
+            popularMovies = emptyList()
+            popularTv = emptyList()
+            nowPlayingItems = emptyList()
+            topRatedItems = emptyList()
+            comingSoonItems = emptyList()
+        }
         runCatching { listState.scrollToItem(0) }
-        loadData()
+        loadData(force = false)
     }
 
     fun selectGenre(genre: MovieGenre?) {

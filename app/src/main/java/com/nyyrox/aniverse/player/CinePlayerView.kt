@@ -3690,6 +3690,13 @@ fun CinePlayerView(
                                         return@awaitEachGesture
                                     }
 
+                                    if (dragMode == PlayerDragMode.EXPAND_TO_FULLSCREEN) {
+                                        if (!currentIsFullscreen && -lastDragYDown > 48.dp.toPx()) {
+                                            onToggleFullscreen()
+                                        }
+                                        return@awaitEachGesture
+                                    }
+
                                     isInteractingVolume = false
                                     isInteractingBrightness = false
                                     hold2xJob.cancel()

@@ -120,6 +120,7 @@ fun DownloadSettingsSheet(
         sheetState = sheetState,
         containerColor = SheetBg,
         dragHandle = null,
+        contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0) },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Box(Modifier.fillMaxWidth()) {

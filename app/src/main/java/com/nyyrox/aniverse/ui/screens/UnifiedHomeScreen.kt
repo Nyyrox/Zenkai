@@ -95,7 +95,8 @@ fun HomeScreen(
     onMangaReadClick: (mangaId: String, chapterId: String) -> Unit = { _, _ -> },
     onNovelClick: (String, String?, String?) -> Unit = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
     onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
-    onDownloadsClick: () -> Unit = {}
+    onDownloadsClick: () -> Unit = {},
+    onOpenHub: () -> Unit = {}
 ) {
     val p = rememberHomePalette()
     val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
@@ -184,7 +185,7 @@ fun HomeScreen(
                     vm = vm,
                     onOpenPost = { post -> openedHubPost = post },
                     onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
-                    onSeeAll = { vm.openPublicProfile(vm.cloudProfile?.id ?: "me") }
+                    onSeeAll = onOpenHub
                 )
             }
         }
@@ -233,7 +234,8 @@ fun HomeScreen(
                         onMangaReadClick = onMangaReadClick,
                         onNovelClick = onNovelClick,
                         onNovelReadClick = onNovelReadClick,
-                        onDownloadsClick = onDownloadsClick
+                        onDownloadsClick = onDownloadsClick,
+                        onOpenHub = onOpenHub
                     )
 
                     HomeCategory.MANGA -> MangaHomeScreen(

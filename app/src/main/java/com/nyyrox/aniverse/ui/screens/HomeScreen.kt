@@ -1365,7 +1365,8 @@ fun AnimeHomeContent(
     onMangaReadClick: (mangaId: String, chapterId: String) -> Unit = { _, _ -> },
     onNovelClick: (String, String?, String?) -> Unit = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
     onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
-    onDownloadsClick: () -> Unit = {}
+    onDownloadsClick: () -> Unit = {},
+    onOpenHub: () -> Unit = {}
 ) {
     val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
 
@@ -1414,20 +1415,20 @@ fun AnimeHomeContent(
             if (withPng.isNotEmpty()) withPng else candidates.filter { vm.tmdbArtworks[it.id]?.logoUrl?.isNotBlank() == true }.ifEmpty { candidates.take(8) }
         }
 
-        if (p.glassOn) {
+            if (p.glassOn) {
             GlassBackdropHost(
                 background = { HomeBackdrop(p) }
             ) {
                 HomeFeed(
                     vm, p, heroShows, lazyListState,
-                    onAnimeClick, onPlayClick
+                    onAnimeClick, onPlayClick, onOpenHub
                 )
             }
         } else {
             HomeBackdrop(p)
             HomeFeed(
                 vm, p, heroShows, lazyListState,
-                onAnimeClick, onPlayClick
+                onAnimeClick, onPlayClick, onOpenHub
             )
         }
     }
@@ -1440,7 +1441,8 @@ private fun HomeFeed(
     heroShows: List<Anime>,
     lazyListState: LazyListState,
     onAnimeClick: (Int) -> Unit,
-    onPlayClick: (animeId: Int, episode: Int) -> Unit
+    onPlayClick: (animeId: Int, episode: Int) -> Unit,
+    onOpenHub: () -> Unit = {}
 ) {
     val exploreList = vm.homeExplore.ifEmpty { vm.popular }
     val trendingTopEpisodes = remember(vm.trending, vm.popular) { (vm.trending.ifEmpty { vm.popular }).take(2) }
@@ -1576,7 +1578,7 @@ private fun HomeFeed(
                 vm = vm,
                 onOpenPost = { post -> openedHubPost = post },
                 onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
-                onSeeAll = { vm.openPublicProfile(vm.cloudProfile?.id ?: "me") }
+                onSeeAll = onOpenHub
             )
         }
 

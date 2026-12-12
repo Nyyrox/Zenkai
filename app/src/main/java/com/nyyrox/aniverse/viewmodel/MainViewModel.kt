@@ -1120,7 +1120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadHome() = viewModelScope.launch {
 
-        homeLoading = true
+        if (trending.isEmpty()) homeLoading = true
 
         homeError = null
 
