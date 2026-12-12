@@ -10,6 +10,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import com.nyyrox.aniverse.ui.theme.LocalIsDark
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
@@ -385,6 +388,70 @@ fun ProfileScreen(
     var showPluginsSheet by remember { mutableStateOf(false) }
     var showWifiProxySheet by remember { mutableStateOf(false) }
     var showChangelogsOverlay by remember { mutableStateOf(false) }
+    var birthYearPromptOpen by remember { mutableStateOf(false) }
+    var birthYearInput by remember { mutableStateOf("") }
+    var isAdult by remember { mutableStateOf(com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context)) }
+    var nsfwEnabled by remember { mutableStateOf(com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)) }
+
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn && com.nyyrox.aniverse.util.UserPreferences.getBirthYearCached(context) == null) {
+            val metaYear = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.nyyrox.aniverse.data.supabase.SupabaseRepository().getBirthYearFromMetadata()
+            }
+            if (metaYear != null) {
+                com.nyyrox.aniverse.util.UserPreferences.saveBirthYearSync(context, metaYear)
+                isAdult = com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context)
+                nsfwEnabled = com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)
+            } else {
+                birthYearPromptOpen = true
+            }
+        }
+    }
+
+    if (birthYearPromptOpen) {
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = Color(0xFF141418),
+            title = { Text("Confirm your birth year", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Zenkai uses your birth year to keep 18+ content and NSFW extensions locked for younger users.",
+                        color = Color(0xFF9CA3AF),
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = birthYearInput,
+                        onValueChange = { s -> birthYearInput = s.filter { it.isDigit() }.take(4) },
+                        label = { Text("Birth Year (e.g. 2004)") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val y = birthYearInput.toIntOrNull()
+                        if (y == null || y < 1920 || y > nowYear - 5) {
+                            Toast.makeText(context, "Enter a valid birth year", Toast.LENGTH_SHORT).show()
+                        } else {
+                            com.nyyrox.aniverse.util.UserPreferences.saveBirthYearSync(context, y)
+                            isAdult = com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context)
+                            nsfwEnabled = com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)
+                            birthYearPromptOpen = false
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                com.nyyrox.aniverse.data.supabase.SupabaseRepository().updateBirthYear(y)
+                            }
+                            Toast.makeText(context, "Age preference saved", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Continue", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
     var betaUpdatesEnabled by remember {
         mutableStateOf(com.nyyrox.aniverse.data.StorageManager(context).isBetaUpdatesEnabled())
     }
@@ -1625,6 +1692,57 @@ fun ProfileScreen(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (selected) pageBg else textMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = borderColor, thickness = 1.dp)
+
+                        // NSFW Content (18+)
+                        SettingRow(
+                            title = "NSFW content (18+)",
+                            hint = if (!isLoggedIn) {
+                                "Sign in and confirm you are 18+ to manage mature content"
+                            } else if (!isAdult) {
+                                "Locked — you must be 18 or older to view NSFW posts or extensions"
+                            } else if (nsfwEnabled) {
+                                "Enabled — 18+ Hub posts, moments & extensions are visible"
+                            } else {
+                                "Hidden — 18+ Hub posts, moments & extensions are filtered out"
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E8F0))
+                                    .border(1.dp, borderColor, CircleShape)
+                                    .padding(3.dp)
+                            ) {
+                                listOf("Off" to false, "On" to true).forEach { (label, enable) ->
+                                    val selected = nsfwEnabled == enable
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (selected) textPrimary else Color.Transparent)
+                                            .clickable(enabled = isAdult) {
+                                                if (!isAdult) return@clickable
+                                                com.nyyrox.aniverse.util.UserPreferences.saveNsfwEnabledSync(context, enable)
+                                                nsfwEnabled = com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (enable) "18+ NSFW enabled" else "18+ NSFW hidden",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) pageBg else if (isAdult) textMuted else textMuted.copy(alpha = 0.4f)
                                         )
                                     }
                                 }

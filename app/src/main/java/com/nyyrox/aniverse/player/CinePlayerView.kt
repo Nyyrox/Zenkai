@@ -145,6 +145,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.HighQuality
@@ -892,6 +893,7 @@ data class CinePlayerProps(
     val watchPartyPeersCount: Int = 0,
     val onWatchTogetherClick: (() -> Unit)? = null,
     val watchPartyController: com.nyyrox.aniverse.party.WatchPartyController? = null,
+    val onExoPlayerAvailable: ((androidx.media3.exoplayer.ExoPlayer) -> Unit)? = null,
     val isTrailerMode: Boolean = false,
     val isMovie: Boolean = false,
     val isSeries: Boolean = false,
@@ -1066,6 +1068,7 @@ fun CinePlayerView(
     var isUpNextCanceled by remember(episode, streamUrl) { mutableStateOf(false) }
     var showPlayerSettingsModal by remember { mutableStateOf(false) }
     var activeSettingsTab by remember { mutableStateOf(PlayerSettingsTab.MAIN) }
+    var showEpisodesOverlay by remember { mutableStateOf(false) }
     var showCcAudioSheet by remember { mutableStateOf(false) }
     val deviceProfile = LocalZenkaiDeviceProfile.current
     var videoFilters by remember { mutableStateOf(storageManager.getVideoFilters()) }
@@ -1181,6 +1184,7 @@ fun CinePlayerView(
 
     LaunchedEffect(exoPlayer, props.watchPartyController) {
         props.watchPartyController?.bindPlayer(exoPlayer)
+        exoPlayer?.let { props.onExoPlayerAvailable?.invoke(it) }
     }
 
     // Playback States
@@ -4993,23 +4997,18 @@ fun CinePlayerView(
                                     }
                                 }
 
-                                if (isFullscreen && !isTrailerMode && (props.onSearchSource != null || props.onSearchMatchClick != null)) {
+                                if (!isTrailerMode && onSelectEpisode != null && maxEpisode > 1) {
                                     CxIconButton(
                                         onClick = {
                                             controlsTimeoutKey++
-                                            if (props.onSearchSource != null) {
-                                                activeSettingsTab = PlayerSettingsTab.SEARCH_MATCH
-                                                showPlayerSettingsModal = true
-                                            } else {
-                                                props.onSearchMatchClick?.invoke()
-                                            }
+                                            showEpisodesOverlay = !showEpisodesOverlay
                                         },
                                         size = topBtnSize
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Search,
-                                            contentDescription = "Search Source",
-                                            tint = Color.White,
+                                            imageVector = Icons.Default.GridView,
+                                            contentDescription = "Episodes",
+                                            tint = if (showEpisodesOverlay) Color.White else Color.White.copy(alpha = 0.9f),
                                             modifier = Modifier.size(topIconSize)
                                         )
                                     }
@@ -5528,20 +5527,44 @@ fun CinePlayerView(
                                             )
                                         }
                                     } else {
-                                        Text(
-                                            text = if (showTimeRemaining && durationMs > 0L) {
-                                                val rem = (durationMs - (if (isScrubbing) scrubPositionMs else currentPositionMs)).coerceAtLeast(0L)
-                                                "-${formatTime(rem, durationMs >= 3600_000L)}"
-                                            } else {
-                                                formatTime(durationMs, durationMs >= 3600_000L)
-                                            },
-                                            fontSize = 11.5.sp,
-                                            color = Color.White.copy(alpha = 0.92f),
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier
-                                                .graphicsLayer { alpha = timeTextAlpha }
-                                                .clickable { showTimeRemaining = !showTimeRemaining }
-                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0x55FFFFFF))
+                                                    .clickable {
+                                                        exoPlayer?.let { p ->
+                                                            val target = (p.currentPosition + 85_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                                            p.seekTo(target)
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "+85s",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                            Text(
+                                                text = if (showTimeRemaining && durationMs > 0L) {
+                                                    val rem = (durationMs - (if (isScrubbing) scrubPositionMs else currentPositionMs)).coerceAtLeast(0L)
+                                                    "-${formatTime(rem, durationMs >= 3600_000L)}"
+                                                } else {
+                                                    formatTime(durationMs, durationMs >= 3600_000L)
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .graphicsLayer { alpha = timeTextAlpha }
+                                                    .clickable { showTimeRemaining = !showTimeRemaining }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -5730,6 +5753,88 @@ fun CinePlayerView(
                                 .fillMaxHeight()
                                 .padding(top = 6.dp, bottom = 6.dp, end = 6.dp)
                         )
+                    }
+
+                    // Animated Episodes Drawer near Settings
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showEpisodesOverlay && onSelectEpisode != null && maxEpisode > 1,
+                        enter = androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.85f,
+                                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                            )
+                        ) { it } + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.slideOutHorizontally { it } + androidx.compose.animation.fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(if (isFullscreen) 280.dp else 220.dp)
+                            .padding(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xEB0E0E12))
+                                .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(18.dp))
+                                .padding(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Episodes ($maxEpisode)",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close episodes",
+                                    tint = Color(0xFFA1A1AA),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { showEpisodesOverlay = false }
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(minSize = 54.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(maxEpisode) { idx ->
+                                    val epNum = idx + 1
+                                    val isCur = epNum == props.episode
+                                    Box(
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isCur) Color.White else Color(0xFF1A1A22))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isCur) Color.White else Color(0x18FFFFFF),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                showEpisodesOverlay = false
+                                                onSelectEpisode?.invoke(epNum)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "$epNum",
+                                            color = if (isCur) Color.Black else Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isCur) FontWeight.ExtraBold else FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

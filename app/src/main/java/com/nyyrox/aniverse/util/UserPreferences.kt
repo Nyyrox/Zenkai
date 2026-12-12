@@ -236,4 +236,44 @@ object UserPreferences {
 
     fun getActiveMangaSource(context: Context): Flow<String> =
         context.userPrefsDataStore.data.map { prefs -> prefs[ACTIVE_MANGA_SOURCE] ?: "weebcentral" }
+
+    // --- Age Gate & NSFW (18+) ---
+    private const val AGE_PREFS = "zk_age_prefs"
+    private const val KEY_BIRTH_YEAR = "birth_year"
+    private const val KEY_NSFW = "nsfw_enabled"
+
+    fun saveBirthYearSync(context: Context, year: Int) {
+        context.getSharedPreferences(AGE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_BIRTH_YEAR, year)
+            .apply()
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        if (nowYear - year < 18) {
+            saveNsfwEnabledSync(context, false)
+        }
+    }
+
+    fun getBirthYearCached(context: Context): Int? {
+        val y = context.getSharedPreferences(AGE_PREFS, Context.MODE_PRIVATE).getInt(KEY_BIRTH_YEAR, 0)
+        return if (y >= 1900) y else null
+    }
+
+    fun isAdultCached(context: Context): Boolean {
+        val y = getBirthYearCached(context) ?: return false
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        return (nowYear - y) >= 18
+    }
+
+    fun saveNsfwEnabledSync(context: Context, enabled: Boolean) {
+        val allow = enabled && isAdultCached(context)
+        context.getSharedPreferences(AGE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NSFW, allow)
+            .apply()
+    }
+
+    fun canViewNsfwCached(context: Context): Boolean {
+        if (!isAdultCached(context)) return false
+        return context.getSharedPreferences(AGE_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_NSFW, false)
+    }
 }

@@ -43,9 +43,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -118,12 +120,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.nyyrox.aniverse.data.community.HubPost
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.nyyrox.aniverse.data.community.HubPostLiker
 import com.nyyrox.aniverse.data.community.HubRepository
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.data.supabase.CloudProfile
 import com.nyyrox.aniverse.ui.components.ZenkaiCommentsSection
+import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -195,6 +206,8 @@ fun ZenkaiHubScreen(
     var showComposer by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var pendingDeletePost by remember { mutableStateOf<HubPost?>(null) }
+    var pendingEditPost by remember { mutableStateOf<HubPost?>(null) }
+    var pendingReportPost by remember { mutableStateOf<HubPost?>(null) }
     var likesModalPostId by remember { mutableStateOf<Long?>(null) }
     var postLikers by remember { mutableStateOf<List<HubPostLiker>>(emptyList()) }
     var likesLoading by remember { mutableStateOf(false) }
@@ -220,7 +233,8 @@ fun ZenkaiHubScreen(
             HubRepository.fetchFeed(
                 sort = sort,
                 query = searchQuery.takeIf { it.isNotBlank() },
-                token = token
+                token = token,
+                nsfw = com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)
             )
         }
         var list = res.posts
@@ -268,7 +282,15 @@ fun ZenkaiHubScreen(
             .fillMaxSize()
             .background(OledBlack)
     ) {
-        if (hubTab == 2) {
+        if (hubTab == 3) {
+            ZenkaiMomentsPager(
+                vm = vm,
+                currentUserId = currentUserId,
+                onAnimeClick = onAnimeClick,
+                onOpenUserProfile = onOpenUserProfile,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (hubTab == 2) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -772,7 +794,9 @@ fun ZenkaiHubScreen(
                                 },
                                 onImageClick = { url -> previewImageUrl = url },
                                 onOpenUserProfile = onOpenUserProfile,
-                                onShowLikes = { openLikesList(post.id) }
+                                onShowLikes = { openLikesList(post.id) },
+                                onEdit = { pendingEditPost = post },
+                                onReport = { pendingReportPost = post }
                             )
                         }
                     }
@@ -782,14 +806,14 @@ fun ZenkaiHubScreen(
         }
         }
 
-        // Hub Bottom Bar: Feed | Saved | [ + ] | Profile
+        // Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(OledCard)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -798,7 +822,7 @@ fun ZenkaiHubScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { hubTab = 0 }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
@@ -811,31 +835,31 @@ fun ZenkaiHubScreen(
                 Text(
                     text = "Feed",
                     color = if (hubTab == 0) MonoWhite else MonoMuted,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (hubTab == 0) FontWeight.Bold else FontWeight.Medium
                 )
             }
 
-            // Saved Posts
+            // Moments
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { hubTab = 1 }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .clickable { hubTab = 3 }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    contentDescription = "Saved",
-                    tint = if (hubTab == 1) MonoWhite else MonoMuted,
+                    imageVector = Icons.Default.Movie,
+                    contentDescription = "Moments",
+                    tint = if (hubTab == 3) MonoWhite else MonoMuted,
                     modifier = Modifier.size(21.dp)
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Saved",
-                    color = if (hubTab == 1) MonoWhite else MonoMuted,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (hubTab == 1) FontWeight.Bold else FontWeight.Medium
+                    text = "Moments",
+                    color = if (hubTab == 3) MonoWhite else MonoMuted,
+                    fontSize = 10.sp,
+                    fontWeight = if (hubTab == 3) FontWeight.Bold else FontWeight.Medium
                 )
             }
 
@@ -862,12 +886,35 @@ fun ZenkaiHubScreen(
                 )
             }
 
+            // Saved Posts
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { hubTab = 1 }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                    contentDescription = "Saved",
+                    tint = if (hubTab == 1) MonoWhite else MonoMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Saved",
+                    color = if (hubTab == 1) MonoWhite else MonoMuted,
+                    fontSize = 10.sp,
+                    fontWeight = if (hubTab == 1) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+
             // Profile (Clean profile + Customize)
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { hubTab = 2 }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
@@ -880,7 +927,7 @@ fun ZenkaiHubScreen(
                 Text(
                     text = "Profile",
                     color = if (hubTab == 2) MonoWhite else MonoMuted,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (hubTab == 2) FontWeight.Bold else FontWeight.Medium
                 )
             }
@@ -892,7 +939,7 @@ fun ZenkaiHubScreen(
         HubComposerSheet(
             sheetState = sheetState,
             onDismiss = { showComposer = false },
-            onPublish = { tag, title, body, animeTitle, uris, done ->
+            onPublish = { tag, title, body, animeTitle, animeEpisode, isNsfw, uris, done ->
                 scope.launch {
                     val tok = vm.supabaseRepo.getValidAuthToken()
                     if (tok.isNullOrBlank()) {
@@ -910,7 +957,8 @@ fun ZenkaiHubScreen(
                         }
                         up.getOrNull()?.let { uploaded.add(it) }
                     }
-                    val created = HubRepository.createPost(tok, tag, title, body, uploaded, animeTitle)
+                    val createdRes = HubRepository.createPostWithResult(tok, tag, title, body, uploaded, animeTitle, animeEpisode, isNsfw)
+                    val created = createdRes.getOrNull()
                     if (created != null) {
                         vm.addExp(15L, "Zenkai Hub post")
                         posts = listOf(created) + posts
@@ -918,7 +966,7 @@ fun ZenkaiHubScreen(
                         done(true)
                         Toast.makeText(context, "Published (+15 XP)", Toast.LENGTH_SHORT).show()
                     } else {
-                        Toast.makeText(context, "Could not publish post", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, createdRes.exceptionOrNull()?.message ?: "Could not publish post", Toast.LENGTH_SHORT).show()
                         done(false)
                     }
                 }
@@ -1085,6 +1133,108 @@ fun ZenkaiHubScreen(
         }
     }
 
+    if (pendingEditPost != null) {
+        val target = pendingEditPost!!
+        var editTitle by remember(target.id) { mutableStateOf(target.title) }
+        var editBody by remember(target.id) { mutableStateOf(target.body) }
+        var editBusy by remember(target.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!editBusy) pendingEditPost = null },
+            containerColor = Color(0xFF141418),
+            title = { Text("Edit post", color = MonoWhite, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OledField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it.take(140) },
+                        placeholder = "Post title...",
+                        singleLine = true
+                    )
+                    OledField(
+                        value = editBody,
+                        onValueChange = { editBody = it.take(2000) },
+                        placeholder = "Write caption...",
+                        singleLine = false,
+                        minHeight = 90
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editTitle.isNotBlank() && !editBusy,
+                    onClick = {
+                        editBusy = true
+                        scope.launch {
+                            val tok = vm.supabaseRepo.getValidAuthToken() ?: ""
+                            val updated = if (tok.isNotBlank()) HubRepository.updatePost(tok, target.id, editTitle.trim(), editBody.trim()) else null
+                            editBusy = false
+                            if (updated != null) {
+                                posts = posts.map { if (it.id == target.id) it.copy(title = updated.title, body = updated.body) else it }
+                                pendingEditPost = null
+                                Toast.makeText(context, "Post updated", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to update post", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (editBusy) "Saving..." else "Save", color = MonoWhite, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!editBusy) pendingEditPost = null }) {
+                    Text("Cancel", color = MonoSecondary)
+                }
+            }
+        )
+    }
+
+    if (pendingReportPost != null) {
+        val target = pendingReportPost!!
+        AlertDialog(
+            onDismissRequest = { pendingReportPost = null },
+            containerColor = Color(0xFF141418),
+            title = { Text("Report post", color = MonoWhite, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Unmarked NSFW", "Spam", "Broken Stream").forEach { reason ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OledSurface)
+                                .clickable {
+                                    pendingReportPost = null
+                                    scope.launch {
+                                        val tok = vm.supabaseRepo.getValidAuthToken()
+                                        if (tok.isNullOrBlank()) {
+                                            Toast.makeText(context, "Sign in to report", Toast.LENGTH_SHORT).show()
+                                            return@launch
+                                        }
+                                        if (HubRepository.reportTarget(tok, "post", target.id, reason)) {
+                                            posts = posts.filterNot { it.id == target.id }
+                                            Toast.makeText(context, "Report submitted", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(reason, color = MonoWhite, fontSize = 14.sp)
+                            Icon(Icons.Default.Flag, contentDescription = null, tint = MonoMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingReportPost = null }) {
+                    Text("Cancel", color = MonoSecondary)
+                }
+            }
+        )
+    }
+
     if (pendingDeletePost != null) {
         val target = pendingDeletePost!!
         Dialog(onDismissRequest = { pendingDeletePost = null }) {
@@ -1164,7 +1314,9 @@ internal fun OledHubPostCard(
     onOpenUserProfile: ((String) -> Unit)?,
     onShowLikes: () -> Unit,
     canPin: Boolean = false,
-    onPin: (() -> Unit)? = null
+    onPin: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1207,26 +1359,41 @@ internal fun OledHubPostCard(
                     .clickable(onClick = onOpenProfile),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val resolvedFrameUrl = remember(post.frame) { getResolvedFrameUrl(post.frame) }
                 Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(OledPill),
+                    modifier = Modifier.size(44.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!post.avatar.isNullOrBlank()) {
-                        AsyncImage(
-                            model = post.avatar,
-                            contentDescription = post.authorName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = post.authorName.take(1).uppercase(),
-                            color = MonoWhite,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(OledPill),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!post.avatar.isNullOrBlank()) {
+                            AsyncImage(
+                                model = post.avatar,
+                                contentDescription = post.authorName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = post.authorName.take(1).uppercase(),
+                                color = MonoWhite,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (resolvedFrameUrl != null) {
+                        ApngDecorationImage(
+                            url = resolvedFrameUrl,
+                            contentDescription = "Avatar Frame",
+                            modifier = Modifier
+                                .wrapContentSize(align = Alignment.Center, unbounded = true)
+                                .requiredSize(48.dp)
                         )
                     }
                 }
@@ -1312,6 +1479,17 @@ internal fun OledHubPostCard(
             }
 
             if (isOwner) {
+                if (onEdit != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit post",
+                        tint = MonoMuted,
+                        modifier = Modifier
+                            .size(17.dp)
+                            .clickable(onClick = onEdit)
+                    )
+                }
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,
@@ -1321,31 +1499,60 @@ internal fun OledHubPostCard(
                         .size(19.dp)
                         .clickable(onClick = onDelete)
                 )
+            } else if (onReport != null) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.Flag,
+                    contentDescription = "Report post",
+                    tint = MonoMuted,
+                    modifier = Modifier
+                        .size(17.dp)
+                        .clickable(onClick = onReport)
+                )
             }
         }
 
-        if (post.isPinned) {
+        if (post.isPinned || post.isNsfw) {
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(OledPill)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PushPin,
-                    contentDescription = null,
-                    tint = MonoWhite,
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = "Pinned",
-                    color = MonoWhite,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (post.isPinned) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(OledPill)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = MonoWhite,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Pinned",
+                            color = MonoWhite,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (post.isNsfw) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x33F43F5E))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "18+ NSFW",
+                            color = Color(0xFFF87171),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
@@ -1736,12 +1943,16 @@ private fun HubPostBodyText(text: String) {
 private fun HubComposerSheet(
     sheetState: androidx.compose.material3.SheetState,
     onDismiss: () -> Unit,
-    onPublish: (tag: String, title: String, body: String, animeTitle: String?, uris: List<Uri>, done: (Boolean) -> Unit) -> Unit
+    onPublish: (tag: String, title: String, body: String, animeTitle: String?, animeEpisode: Int?, isNsfw: Boolean, uris: List<Uri>, done: (Boolean) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
+    val isAdult = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
     var tag by remember { mutableStateOf("#Art") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var animeTitle by remember { mutableStateOf("") }
+    var animeEpisode by remember { mutableStateOf("") }
+    var isNsfw by remember { mutableStateOf(false) }
     val selectedUris = remember { mutableStateListOf<Uri>() }
     var submitting by remember { mutableStateOf(false) }
 
@@ -1801,12 +2012,43 @@ private fun HubComposerSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            OledField(
-                value = animeTitle,
-                onValueChange = { animeTitle = it.take(140) },
-                placeholder = "Tag Anime / Movie (optional)...",
-                singleLine = true
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    OledField(
+                        value = animeTitle,
+                        onValueChange = { animeTitle = it.take(140) },
+                        placeholder = "Tag Anime / Movie (optional)...",
+                        singleLine = true
+                    )
+                }
+                Box(modifier = Modifier.width(84.dp)) {
+                    OledField(
+                        value = animeEpisode,
+                        onValueChange = { s -> animeEpisode = s.filter { it.isDigit() }.take(4) },
+                        placeholder = "Ep #",
+                        singleLine = true
+                    )
+                }
+            }
+            if (isAdult) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isNsfw) Color(0x33F43F5E) else OledSurface)
+                        .clickable { isNsfw = !isNsfw }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (isNsfw) "18+ NSFW: ON" else "18+ NSFW: OFF",
+                        color = if (isNsfw) Color(0xFFF87171) else MonoSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
 
             if (selectedUris.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -1857,7 +2099,15 @@ private fun HubComposerSheet(
                         .background(if (canSend) MonoWhite else OledPill)
                         .clickable(enabled = canSend) {
                             submitting = true
-                            onPublish(tag, title.trim(), body.trim(), animeTitle.trim().ifBlank { null }, selectedUris.toList()) {
+                            onPublish(
+                                tag,
+                                title.trim(),
+                                body.trim(),
+                                animeTitle.trim().ifBlank { null },
+                                animeEpisode.toIntOrNull(),
+                                isAdult && isNsfw,
+                                selectedUris.toList()
+                            ) {
                                 submitting = false
                             }
                         }

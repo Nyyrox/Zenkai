@@ -3,6 +3,7 @@ package com.nyyrox.aniverse.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import com.nyyrox.aniverse.util.UserPreferences
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -1160,6 +1161,17 @@ private fun RepositoryPluginsBrowser(
     onToggleBuiltin: (String) -> Unit,
     onOpenDetails: (ExternalRepoPluginEntry) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val allowNsfwExt = UserPreferences.canViewNsfwCached(context)
+    val safeEntries = remember(entries, allowNsfwExt) {
+        if (allowNsfwExt) entries
+        else entries.filterNot { ext ->
+            ext.tvTypes.any { it.contains("nsfw", true) || it.contains("18+", true) } ||
+                ext.name.contains("nsfw", true) ||
+                ext.name.contains("hentai", true) ||
+                ext.description.contains("nsfw", true)
+        }
+    }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategories by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1182,9 +1194,9 @@ private fun RepositoryPluginsBrowser(
             .map { it.key to it.value }
     }
 
-    val filteredEntries = remember(entries, searchQuery, selectedCategories, selectedLanguage) {
+    val filteredEntries = remember(safeEntries, searchQuery, selectedCategories, selectedLanguage) {
         val q = searchQuery.trim().lowercase()
-        entries.filter { ext ->
+        safeEntries.filter { ext ->
             val matchesQ = q.isBlank() ||
                 ext.name.lowercase().contains(q) ||
                 ext.description.lowercase().contains(q) ||

@@ -72,7 +72,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Cast
@@ -358,6 +363,10 @@ fun PlayerScreen(
     var partyController by remember { mutableStateOf<com.nyyrox.aniverse.party.WatchPartyController?>(null) }
     var isPartyBusy by remember { mutableStateOf(false) }
     var showPartySheet by remember { mutableStateOf(false) }
+    var showShareMomentDialog by remember { mutableStateOf(false) }
+    var activeExoPlayer by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
+    var latestPlayerPosMs by remember(anime.id) { mutableStateOf(0L) }
+    var latestPlayerDurMs by remember(anime.id) { mutableStateOf(1440_000L) }
     var partyPinnedServerKey by remember(anime.id) { mutableStateOf<String?>(null) }
     val initialIsDub = remember(anime.id) {
         val prefs = context.getSharedPreferences("playback_settings", android.content.Context.MODE_PRIVATE)
@@ -1984,6 +1993,8 @@ fun PlayerScreen(
                         onProgressUpdate = { pos, dur ->
                             val epStill = tmdbEpisodes[playingEpisode]?.stillUrl
                                 ?: vm.tmdbEpisodeStills["${anime.id}_$playingEpisode"]
+                            latestPlayerPosMs = pos
+                            if (dur > 0L) latestPlayerDurMs = dur
                             vm.recordHistory(anime, playingEpisode, pos, dur, episodeStill = epStill)
                             if (!isScreenExiting) {
                                 val coverUrl = anime.cover.takeIf { it.isNotBlank() } ?: anime.banner
@@ -2205,6 +2216,7 @@ fun PlayerScreen(
                         tmdbId = animeTmdbTarget?.tmdbId ?: tmdbIdState ?: 0,
                         imdbId = animeTmdbTarget?.imdbId,
                         watchPartyController = partyController,
+                        onExoPlayerAvailable = { activeExoPlayer = it },
                         onWatchTogetherClick = { showPartySheet = true },
                         onSearchSource = if (canSearchCurrentAnimeSource) { q -> searchCurrentAnimeSource(q) } else null,
                         onPickSearchMatch = if (canSearchCurrentAnimeSource) { cand -> pickAnimeManualCandidate(cand) } else null
@@ -2348,6 +2360,33 @@ fun PlayerScreen(
                             busy = isPartyBusy,
                             onClick = { showPartySheet = true }
                         )
+
+                        if (currentProvider.isDirectStream) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(playerSurface)
+                                    .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
+                                    .zenkaiFocus(RoundedCornerShape(20.dp))
+                                    .clickable { showShareMomentDialog = !showShareMomentDialog }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Movie,
+                                    contentDescription = "Share Moment",
+                                    tint = playerTextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Share Moment",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = playerTextPrimary
+                                )
+                            }
+                        }
 
                         // Server Switcher Chip (includes Downloaded (Offline) when episode is downloaded)
                         var pageServerMenuOpen by remember { mutableStateOf(false) }
@@ -2728,6 +2767,257 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.Default.Cast, contentDescription = "Cast", tint = playerTextPrimary, modifier = Modifier.size(14.dp))
                             Text("Cast", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = playerTextPrimary)
+                        }
+                    }
+
+                    if (showShareMomentDialog) {
+                        val maxSec = (latestPlayerDurMs / 1000f).coerceAtLeast(60f)
+                        val curSec = (latestPlayerPosMs / 1000f).coerceIn(0f, maxSec)
+                        val initStart = (curSec - 10f).coerceAtLeast(0f)
+                        val initEnd = (initStart + 15f).coerceAtMost(maxSec)
+                        var startSec by remember(showShareMomentDialog) { mutableStateOf(initStart) }
+                        var endSec by remember(showShareMomentDialog) { mutableStateOf(initEnd) }
+                        var previewingClip by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        var momentCaption by remember(showShareMomentDialog) { mutableStateOf("") }
+                        var momentNsfw by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        var momentBusy by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        val isAdultUser = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
+
+                        fun fmtSec(s: Float): String {
+                            val total = s.toInt().coerceAtLeast(0)
+                            return "%d:%02d".format(total / 60, total % 60)
+                        }
+
+                        LaunchedEffect(previewingClip, startSec, endSec, activeExoPlayer) {
+                            val p = activeExoPlayer ?: return@LaunchedEffect
+                            while (previewingClip) {
+                                val pos = p.currentPosition
+                                val sMs = (startSec * 1000).toLong()
+                                val eMs = (endSec * 1000).toLong()
+                                if (pos >= eMs || pos < sMs - 500L) {
+                                    p.seekTo(sMs)
+                                    p.playWhenReady = true
+                                }
+                                kotlinx.coroutines.delay(150L)
+                            }
+                        }
+
+                        val clipLen = (endSec - startSec).toInt()
+                        val validRange = clipLen in 5..60
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF141418))
+                                .border(1.dp, playerBorder, RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Clip Moment · ${fmtSec(startSec)} – ${fmtSec(endSec)} (${clipLen}s)",
+                                    color = if (validRange) Color.White else Color(0xFFF87171),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF23232A))
+                                            .clickable {
+                                                val p = activeExoPlayer
+                                                if (previewingClip) {
+                                                    previewingClip = false
+                                                    p?.playWhenReady = false
+                                                } else if (p != null) {
+                                                    p.seekTo((startSec * 1000).toLong())
+                                                    p.playWhenReady = true
+                                                    previewingClip = true
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (previewingClip) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            if (previewingClip) "Stop" else "Preview",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close trimmer",
+                                        tint = Color(0xFF9CA3AF),
+                                        modifier = Modifier.size(18.dp).clickable {
+                                            previewingClip = false
+                                            showShareMomentDialog = false
+                                        }
+                                    )
+                                }
+                            }
+
+                            // Draggable CinePlayer Timeline Trimmer (swipe left/right handles)
+                            androidx.compose.foundation.layout.BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0A0A0D))
+                                    .border(1.dp, Color(0xFF27272E), RoundedCornerShape(10.dp))
+                            ) {
+                                val trackWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                val startFrac = (startSec / maxSec).coerceIn(0f, 1f)
+                                val endFrac = (endSec / maxSec).coerceIn(startFrac, 1f)
+                                val playFrac = ((latestPlayerPosMs / 1000f) / maxSec).coerceIn(0f, 1f)
+                                val startDp = maxWidth * startFrac
+                                val widthDp = (maxWidth * (endFrac - startFrac)).coerceAtLeast(18.dp)
+
+                                // Highlighted clip range
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = startDp)
+                                        .width(widthDp)
+                                        .height(40.dp)
+                                        .background(Color(0x44EF4444))
+                                        .border(1.5.dp, Color(0xFFEF4444), RoundedCornerShape(6.dp))
+                                )
+                                // Playhead
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = (maxWidth * playFrac).coerceIn(0.dp, (maxWidth - 2.dp).coerceAtLeast(0.dp)))
+                                        .width(2.dp)
+                                        .height(40.dp)
+                                        .background(Color.White)
+                                )
+                                // Start Handle
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = (startDp - 8.dp).coerceAtLeast(0.dp))
+                                        .width(20.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFEF4444))
+                                        .pointerInput(maxSec, trackWidthPx) {
+                                            detectHorizontalDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                previewingClip = false
+                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                val nextS = (startSec + deltaSec).coerceIn(0f, (maxSec - 5f).coerceAtLeast(0f))
+                                                startSec = nextS
+                                                if (endSec < nextS + 5f) endSec = (nextS + 5f).coerceAtMost(maxSec)
+                                                else if (endSec > nextS + 60f) endSec = nextS + 60f
+                                                activeExoPlayer?.seekTo((nextS * 1000).toLong())
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(Modifier.width(2.dp).height(16.dp).background(Color.White, CircleShape))
+                                }
+                                // End Handle
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = (startDp + widthDp - 12.dp).coerceIn(0.dp, (maxWidth - 20.dp).coerceAtLeast(0.dp)))
+                                        .width(20.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFEF4444))
+                                        .pointerInput(maxSec, trackWidthPx) {
+                                            detectHorizontalDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                previewingClip = false
+                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                val nextE = (endSec + deltaSec).coerceIn((startSec + 5f).coerceAtMost(maxSec), (startSec + 60f).coerceAtMost(maxSec))
+                                                endSec = nextE
+                                                activeExoPlayer?.seekTo((nextE * 1000).toLong())
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(Modifier.width(2.dp).height(16.dp).background(Color.White, CircleShape))
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = momentCaption,
+                                    onValueChange = { if (it.length <= 300) momentCaption = it },
+                                    placeholder = { Text("Add a caption...", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isAdultUser) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (momentNsfw) Color(0x33F43F5E) else Color(0xFF1E1E24))
+                                            .clickable { momentNsfw = !momentNsfw }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            "18+",
+                                            color = if (momentNsfw) Color(0xFFF87171) else Color(0xFF9CA3AF),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Button(
+                                    enabled = validRange && !momentBusy,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                                            if (token.isNullOrBlank()) {
+                                                android.widget.Toast.makeText(context, "Sign in to share moments", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@launch
+                                            }
+                                            momentBusy = true
+                                            val res = com.nyyrox.aniverse.data.community.HubRepository.createMoment(
+                                                token = token,
+                                                animeId = anime.id.toString(),
+                                                animeTitle = anime.title,
+                                                animeCover = anime.cover.takeIf { it.isNotBlank() },
+                                                episode = currentEpisode,
+                                                serverId = currentProvider.id,
+                                                audio = if (isDubSelected) "dub" else "sub",
+                                                startMs = (startSec * 1000).toLong(),
+                                                endMs = (endSec * 1000).toLong(),
+                                                caption = momentCaption.trim(),
+                                                isNsfw = isAdultUser && momentNsfw
+                                            )
+                                            momentBusy = false
+                                            res.onSuccess {
+                                                previewingClip = false
+                                                android.widget.Toast.makeText(context, "Moment shared to Zenkai Hub!", android.widget.Toast.LENGTH_SHORT).show()
+                                                showShareMomentDialog = false
+                                            }.onFailure { err ->
+                                                android.widget.Toast.makeText(context, err.message ?: "Failed to share moment", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White)
+                                ) {
+                                    Text(if (momentBusy) "..." else "Share", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
 

@@ -452,4 +452,24 @@ object CommentsRepository {
             false
         }
     }
+
+    suspend fun editComment(token: String, commentId: Long, body: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("body", body)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/comments/$commentId")
+                .patch(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .header("Authorization", "Bearer $token")
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    targetCache.clear()
+                    feedCache.clear()
+                }
+                resp.isSuccessful
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

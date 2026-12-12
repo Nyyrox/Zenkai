@@ -625,7 +625,7 @@ class SupabaseRepository {
 
     private val client = SupabaseManager.client
 
-    suspend fun signUpWithEmail(email: String, password: String, displayName: String = ""): Result<String> {
+    suspend fun signUpWithEmail(email: String, password: String, displayName: String = "", birthYear: Int? = null): Result<String> {
 
         return try {
 
@@ -635,11 +635,12 @@ class SupabaseRepository {
 
                 this.password = password
 
-                if (displayName.isNotBlank()) {
+                if (displayName.isNotBlank() || birthYear != null) {
 
                     this.data = buildJsonObject {
 
-                        put("display_name", displayName)
+                        if (displayName.isNotBlank()) put("display_name", displayName)
+                        if (birthYear != null) put("birth_year", birthYear)
 
                     }
 
@@ -671,6 +672,28 @@ class SupabaseRepository {
 
         }
 
+    }
+
+    fun getBirthYearFromMetadata(): Int? {
+        return try {
+            val raw = client.auth.currentUserOrNull()?.userMetadata?.get("birth_year")?.toString()
+            raw?.replace("\"", "")?.toIntOrNull()?.takeIf { it >= 1900 }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun updateBirthYear(year: Int): Result<Unit> {
+        return try {
+            client.auth.updateUser {
+                data = buildJsonObject {
+                    put("birth_year", year)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun signInWithEmail(email: String, password: String): Result<String> {

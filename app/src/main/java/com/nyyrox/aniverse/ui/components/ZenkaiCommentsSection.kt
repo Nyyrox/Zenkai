@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -131,6 +132,7 @@ fun ZenkaiCommentsSection(
     var gifUrlText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<D1Comment?>(null) }
     var pendingDeleteCommentId by remember { mutableStateOf<Long?>(null) }
+    var pendingEditComment by remember { mutableStateOf<D1Comment?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val expandedReplies = remember { mutableStateMapOf<Long, Boolean>() }
 
@@ -227,6 +229,9 @@ fun ZenkaiCommentsSection(
                 onReply = { replyTarget = comment },
                 onDelete = {
                     pendingDeleteCommentId = comment.id
+                },
+                onEdit = {
+                    pendingEditComment = comment
                 }
             )
 
@@ -280,6 +285,9 @@ fun ZenkaiCommentsSection(
                                 onReply = {},
                                 onDelete = {
                                     pendingDeleteCommentId = reply.id
+                                },
+                                onEdit = {
+                                    pendingEditComment = reply
                                 }
                             )
                         }
@@ -742,6 +750,50 @@ fun ZenkaiCommentsSection(
                 }
             }
         }
+    }
+
+    if (pendingEditComment != null) {
+        val target = pendingEditComment!!
+        var editBody by remember(target.id) { mutableStateOf(target.body) }
+        var editBusy by remember(target.id) { mutableStateOf(false) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!editBusy) pendingEditComment = null },
+            containerColor = Color(0xFF141418),
+            title = { Text("Edit comment", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = editBody,
+                    onValueChange = { if (it.length <= 2000) editBody = it },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = editBody.isNotBlank() && !editBusy,
+                    onClick = {
+                        val next = editBody.trim()
+                        val tok = tokenProvider() ?: return@TextButton
+                        editBusy = true
+                        scope.launch {
+                            val ok = CommentsRepository.editComment(tok, target.id, next)
+                            editBusy = false
+                            if (ok) {
+                                comments = comments.map { if (it.id == target.id) it.copy(body = next) else it }
+                                pendingEditComment = null
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (editBusy) "Saving..." else "Save", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { if (!editBusy) pendingEditComment = null }) {
+                    Text("Cancel", color = Color(0xFF9CA3AF))
+                }
+            }
+        )
     }
 
     if (pendingDeleteCommentId != null) {
@@ -1229,7 +1281,8 @@ private fun ZenkaiCommentRow(
     onLike: () -> Unit,
     onReact: (String) -> Unit = {},
     onReply: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onEdit: (() -> Unit)? = null
 ) {
     var showReactPicker by remember { mutableStateOf(false) }
     Row(
@@ -1363,6 +1416,16 @@ private fun ZenkaiCommentRow(
                     }
                 }
                 if (isMine) {
+                    if (onEdit != null) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit",
+                            tint = Color(0xFF9CA3AF),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable(onClick = onEdit)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete",

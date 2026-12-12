@@ -1,7 +1,10 @@
 package com.nyyrox.aniverse.data.community
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -10,6 +13,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -31,7 +35,9 @@ data class HubPost(
     val views: Int,
     val commentsCount: Int,
     val ts: Long,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val animeEpisode: Int? = null,
+    val isNsfw: Boolean = false
 ) {
     val authorName: String
         get() = dname?.takeIf { it.isNotBlank() && it != "null" }
@@ -79,6 +85,40 @@ data class HubUserLikeEntry(
     val postId: Long,
     val postTitle: String,
     val ts: Long
+)
+
+data class HubMoment(
+    val id: Long,
+    val uid: String,
+    val uname: String?,
+    val dname: String?,
+    val avatar: String?,
+    val frame: String?,
+    val level: Int,
+    val isVerified: Boolean,
+    val animeId: String,
+    val animeTitle: String,
+    val animeCover: String?,
+    val episode: Int,
+    val serverId: String,
+    val audio: String,
+    val startMs: Long,
+    val endMs: Long,
+    val caption: String,
+    val isNsfw: Boolean,
+    val score: Int,
+    val views: Int,
+    val ts: Long
+) {
+    val authorName: String
+        get() = dname?.takeIf { it.isNotBlank() && it != "null" }
+            ?: uname?.takeIf { it.isNotBlank() && it != "null" }
+            ?: "Otaku"
+}
+
+data class HubMomentsResult(
+    val moments: List<HubMoment>,
+    val myVotes: Map<Long, Int>
 )
 
 object HubRepository {
@@ -130,7 +170,33 @@ object HubRepository {
         views = o.optInt("views", 0),
         commentsCount = o.optInt("comments_count", 0),
         ts = o.optLong("ts", System.currentTimeMillis()),
-        isPinned = o.optInt("is_pinned", 0) == 1 || o.optBoolean("is_pinned", false)
+        isPinned = o.optInt("is_pinned", 0) == 1 || o.optBoolean("is_pinned", false),
+        animeEpisode = o.optInt("anime_episode", 0).takeIf { it > 0 },
+        isNsfw = o.optInt("is_nsfw", 0) == 1 || o.optBoolean("is_nsfw", false)
+    )
+
+    private fun parseMoment(o: JSONObject): HubMoment = HubMoment(
+        id = o.optLong("id", 0L),
+        uid = o.optString("uid"),
+        uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+        dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" },
+        avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+        frame = o.optString("frame").takeIf { it.isNotBlank() && it != "null" },
+        level = o.optInt("lvl", 1).coerceAtLeast(1),
+        isVerified = o.optInt("verified", 0) == 1 || o.optBoolean("verified", false),
+        animeId = o.optString("anime_id"),
+        animeTitle = o.optString("anime_title"),
+        animeCover = o.optString("anime_cover").takeIf { it.isNotBlank() && it != "null" },
+        episode = o.optInt("episode", 1).coerceAtLeast(1),
+        serverId = o.optString("server_id"),
+        audio = o.optString("audio", "sub").lowercase().let { if (it == "dub") "dub" else "sub" },
+        startMs = o.optLong("start_ms", 0L).coerceAtLeast(0L),
+        endMs = o.optLong("end_ms", 15000L),
+        caption = o.optString("caption"),
+        isNsfw = o.optInt("is_nsfw", 0) == 1 || o.optBoolean("is_nsfw", false),
+        score = o.optInt("score", 0),
+        views = o.optInt("views", 0),
+        ts = o.optLong("ts", System.currentTimeMillis())
     )
 
     private const val HOME_FEED_TTL_MS = 24 * 60 * 60 * 1000L
@@ -221,7 +287,8 @@ object HubRepository {
         uid: String? = null,
         token: String? = null,
         offset: Int = 0,
-        limit: Int = 25
+        limit: Int = 25,
+        nsfw: Boolean = false
     ): HubFeedResult = withContext(Dispatchers.IO) {
         try {
             val params = buildList {
@@ -237,6 +304,7 @@ object HubRepository {
                 }
                 if (offset > 0) add("offset=$offset")
                 add("limit=$limit")
+                if (nsfw) add("nsfw=1")
             }.joinToString("&")
 
             val req = Request.Builder()
@@ -336,11 +404,50 @@ object HubRepository {
 
     suspend fun uploadMedia(context: Context, uri: Uri, token: String): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val rawMime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return@withContext Result.failure(IllegalStateException("Could not read image"))
-            if (bytes.size > 5 * 1024 * 1024) {
-                return@withContext Result.failure(IllegalStateException("Image exceeds 5 MB limit"))
+
+            val (bytes, mime) = if (rawMime.equals("image/gif", true)) {
+                if (rawBytes.size > 2.4 * 1024 * 1024) {
+                    return@withContext Result.failure(IllegalStateException("GIF exceeds 2.4 MB limit"))
+                }
+                rawBytes to "image/gif"
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                var sample = 1
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxSide / sample > 1600) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+                if (bmp != null) {
+                    val scale = 1600f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+                    val scaled = if (scale < 1f) {
+                        Bitmap.createScaledBitmap(
+                            bmp,
+                            (bmp.width * scale).toInt().coerceAtLeast(1),
+                            (bmp.height * scale).toInt().coerceAtLeast(1),
+                            true
+                        ).also { if (it !== bmp) bmp.recycle() }
+                    } else bmp
+                    val out = ByteArrayOutputStream()
+                    @Suppress("DEPRECATION")
+                    val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    scaled.compress(fmt, 82, out)
+                    scaled.recycle()
+                    out.toByteArray() to "image/webp"
+                } else {
+                    rawBytes to rawMime
+                }
+            }
+
+            if (bytes.size > 2.5 * 1024 * 1024) {
+                return@withContext Result.failure(IllegalStateException("Image must be under 2.5 MB"))
             }
             val req = Request.Builder()
                 .url("$BASE_URL/api/hub/upload")
@@ -369,8 +476,21 @@ object HubRepository {
         title: String,
         body: String,
         mediaUrls: List<String> = emptyList(),
-        animeTitle: String? = null
-    ): HubPost? = withContext(Dispatchers.IO) {
+        animeTitle: String? = null,
+        animeEpisode: Int? = null,
+        isNsfw: Boolean = false
+    ): HubPost? = createPostWithResult(token, tag, title, body, mediaUrls, animeTitle, animeEpisode, isNsfw).getOrNull()
+
+    suspend fun createPostWithResult(
+        token: String,
+        tag: String,
+        title: String,
+        body: String,
+        mediaUrls: List<String> = emptyList(),
+        animeTitle: String? = null,
+        animeEpisode: Int? = null,
+        isNsfw: Boolean = false
+    ): Result<HubPost> = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject().apply {
                 put("tag", tag)
@@ -378,6 +498,8 @@ object HubRepository {
                 put("body", body)
                 put("media", JSONArray(mediaUrls))
                 if (!animeTitle.isNullOrBlank()) put("anime_title", animeTitle)
+                if (animeEpisode != null && animeEpisode > 0) put("anime_episode", animeEpisode)
+                if (isNsfw) put("is_nsfw", true)
             }
             val req = Request.Builder()
                 .url("$BASE_URL/api/hub/posts")
@@ -385,12 +507,17 @@ object HubRepository {
                 .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
                 .build()
             http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val postObj = JSONObject(resp.body?.string() ?: "{}").optJSONObject("post") ?: return@withContext null
-                parsePost(postObj)
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(err ?: "Could not publish (${resp.code})"))
+                }
+                val postObj = JSONObject(raw).optJSONObject("post")
+                    ?: return@withContext Result.failure(IllegalStateException("Invalid response"))
+                Result.success(parsePost(postObj))
             }
-        } catch (_: Throwable) {
-            null
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -705,6 +832,178 @@ object HubRepository {
             }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    suspend fun fetchMoments(
+        sort: String = "hot",
+        limit: Int = 20,
+        offset: Int = 0,
+        nsfw: Boolean = false,
+        token: String? = null
+    ): HubMomentsResult = withContext(Dispatchers.IO) {
+        try {
+            val qs = buildList {
+                add("sort=${URLEncoder.encode(sort, "UTF-8")}")
+                add("limit=$limit")
+                if (offset > 0) add("offset=$offset")
+                if (nsfw) add("nsfw=1")
+            }.joinToString("&")
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments?$qs")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext HubMomentsResult(emptyList(), emptyMap())
+                val root = JSONObject(resp.body?.string() ?: "{}")
+                val arr = root.optJSONArray("moments") ?: JSONArray()
+                val moments = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parseMoment(it)) }
+                    }
+                }
+                val votes = mutableMapOf<Long, Int>()
+                root.optJSONObject("my_votes")?.let { vo ->
+                    val keys = vo.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        k.toLongOrNull()?.let { mid -> votes[mid] = vo.optInt(k, 0) }
+                    }
+                }
+                HubMomentsResult(moments, votes)
+            }
+        } catch (_: Throwable) {
+            HubMomentsResult(emptyList(), emptyMap())
+        }
+    }
+
+    suspend fun createMoment(
+        token: String,
+        animeId: String,
+        animeTitle: String,
+        animeCover: String?,
+        episode: Int,
+        serverId: String,
+        audio: String,
+        startMs: Long,
+        endMs: Long,
+        caption: String,
+        isNsfw: Boolean
+    ): Result<HubMoment> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("anime_id", animeId)
+                put("anime_title", animeTitle)
+                if (!animeCover.isNullOrBlank()) put("anime_cover", animeCover)
+                put("episode", episode)
+                put("server_id", serverId)
+                put("audio", audio)
+                put("start_ms", startMs)
+                put("end_ms", endMs)
+                put("caption", caption)
+                if (isNsfw) put("is_nsfw", true)
+            }
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(err ?: "Could not share moment (${resp.code})"))
+                }
+                val obj = JSONObject(raw).optJSONObject("moment")
+                    ?: return@withContext Result.failure(IllegalStateException("Invalid response"))
+                Result.success(parseMoment(obj))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun voteMoment(token: String, momentId: Long, dir: Int): Int? = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("val", dir)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments/$momentId/vote")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                JSONObject(resp.body?.string() ?: "{}").optInt("score", 0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun recordMomentViews(ids: List<Long>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        try {
+            val payload = JSONObject().put("ids", JSONArray(ids))
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments/views")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun deleteMoment(token: String, momentId: Long): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments/$momentId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun updatePost(token: String, postId: Long, title: String, body: String): HubPost? = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("title", title).put("body", body)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId")
+                .header("Authorization", "Bearer $token")
+                .patch(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val obj = JSONObject(resp.body?.string() ?: "{}").optJSONObject("post") ?: return@withContext null
+                parsePost(obj)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun reportTarget(
+        token: String,
+        targetType: String,
+        targetId: Long,
+        reason: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject()
+                .put("target_type", targetType)
+                .put("target_id", targetId)
+                .put("reason", reason)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/report")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Throwable) {
+            false
         }
     }
 }
