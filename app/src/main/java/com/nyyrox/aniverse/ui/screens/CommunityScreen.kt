@@ -2285,6 +2285,14 @@ fun CommunityScreen(
                         label = "cmSendScale"
                     )
 
+                    com.nyyrox.aniverse.ui.components.MentionSuggestBar(
+                        inputText = inputText,
+                        onApply = { updated ->
+                            inputText = updated.take(MAX_MSG_LEN)
+                            if (inputText.isNotBlank()) roomSocket.onTyping() else roomSocket.stopTyping()
+                        }
+                    )
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

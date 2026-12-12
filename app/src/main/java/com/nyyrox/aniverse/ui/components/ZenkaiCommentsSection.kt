@@ -367,6 +367,11 @@ fun ZenkaiCommentsSection(
                 )
             }
 
+            MentionSuggestBar(
+                inputText = inputText,
+                onApply = { updated -> inputText = updated.take(1000) }
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -965,6 +970,76 @@ fun TopCommentsHomeRow(
                             Text("${c.likes}", fontSize = 11.sp, color = colors.textSecondary)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private val COMMENT_MENTION_QUERY_RE = Regex("""(?:^|\s)@([A-Za-z0-9_]{3,})$""")
+
+@Composable
+internal fun MentionSuggestBar(
+    inputText: String,
+    onApply: (String) -> Unit
+) {
+    val query = remember(inputText) {
+        COMMENT_MENTION_QUERY_RE.find(inputText)?.groupValues?.getOrNull(1).orEmpty()
+    }
+    var suggestions by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubPostLiker>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        if (query.length < 3) {
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(180)
+        suggestions = com.nyyrox.aniverse.data.community.HubRepository.searchMentionUsers(query)
+    }
+
+    if (query.length < 3 || suggestions.isEmpty()) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF14161D))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .padding(vertical = 4.dp)
+    ) {
+        suggestions.forEach { u ->
+            val uname = u.uname ?: return@forEach
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val token = "@$query"
+                        val idx = inputText.lastIndexOf(token)
+                        val next = if (idx >= 0) "${inputText.substring(0, idx)}@$uname " else "$inputText @$uname "
+                        suggestions = emptyList()
+                        onApply(next)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AsyncImage(
+                    model = u.avatar ?: "https://s4.anilist.co/file/anilistcdn/user/avatar/large/default.png",
+                    contentDescription = u.dname,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(u.dname, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (u.isVerified) {
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(12.dp))
+                        }
+                    }
+                    Text("@$uname", color = Color(0xFF9CA3AF), fontSize = 11.sp)
                 }
             }
         }

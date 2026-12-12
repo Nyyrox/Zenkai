@@ -67,6 +67,18 @@ data class HubPostLiker(
     val ts: Long
 )
 
+data class HubUserLikeEntry(
+    val uid: String,
+    val uname: String?,
+    val dname: String,
+    val avatar: String?,
+    val level: Int,
+    val isVerified: Boolean,
+    val postId: Long,
+    val postTitle: String,
+    val ts: Long
+)
+
 object HubRepository {
     private const val BASE_URL = "https://zenkai-chat-worker.alammahfooz9276.workers.dev"
 
@@ -341,6 +353,116 @@ object HubRepository {
                                 level = o.optInt("lvl", 1).coerceAtLeast(1),
                                 isVerified = o.optBoolean("verified", false),
                                 ts = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchFollowList(uid: String, type: String): List<HubPostLiker> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/follow/${URLEncoder.encode(uid, "UTF-8")}/list?type=${URLEncoder.encode(type, "UTF-8")}")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("users") ?: return@withContext emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("uid")
+                        if (id.isBlank()) continue
+                        add(
+                            HubPostLiker(
+                                uid = id,
+                                uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+                                dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" } ?: "Otaku",
+                                avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                                level = o.optInt("lvl", 1).coerceAtLeast(1),
+                                isVerified = o.optBoolean("verified", false),
+                                ts = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchUserLikes(uid: String): List<HubUserLikeEntry> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/user/${URLEncoder.encode(uid, "UTF-8")}/likes")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("likes") ?: return@withContext emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("uid")
+                        if (id.isBlank()) continue
+                        add(
+                            HubUserLikeEntry(
+                                uid = id,
+                                uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+                                dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" } ?: "Otaku",
+                                avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                                level = o.optInt("lvl", 1).coerceAtLeast(1),
+                                isVerified = o.optBoolean("verified", false),
+                                postId = o.optLong("post_id", 0L),
+                                postTitle = o.optString("post_title", ""),
+                                ts = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun searchMentionUsers(query: String): List<HubPostLiker> = withContext(Dispatchers.IO) {
+        val clean = query.trim().removePrefix("@").replace(Regex("""[^A-Za-z0-9_]"""), "")
+        if (clean.length < 3) return@withContext emptyList()
+        try {
+            val url = "${com.nyyrox.aniverse.data.supabase.SupabaseManager.SUPABASE_URL}/rest/v1/profiles" +
+                "?select=id,username,display_name,avatar_url,level,verified" +
+                "&username=not.is.null" +
+                "&or=(username.ilike.*$clean*,display_name.ilike.*$clean*)" +
+                "&limit=6"
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", com.nyyrox.aniverse.data.supabase.SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${com.nyyrox.aniverse.data.supabase.SupabaseManager.ANON_KEY}")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONArray(resp.body?.string() ?: "[]")
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id")
+                        val uname = o.optString("username").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                        add(
+                            HubPostLiker(
+                                uid = id,
+                                uname = uname,
+                                dname = o.optString("display_name").takeIf { it.isNotBlank() && it != "null" } ?: uname,
+                                avatar = o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                                level = o.optInt("level", 1).coerceAtLeast(1),
+                                isVerified = o.optBoolean("verified", false),
+                                ts = 0L
                             )
                         )
                     }

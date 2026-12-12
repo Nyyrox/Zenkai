@@ -162,9 +162,30 @@ fun PublicProfileScreen(
     var userPosts by remember(userId) { mutableStateOf<List<HubPost>>(emptyList()) }
     var authorStats by remember(userId) { mutableStateOf(HubAuthorStats()) }
     var followStatus by remember(userId) { mutableStateOf(HubFollowStatus()) }
+    var socialModalKind by remember { mutableStateOf<String?>(null) }
+    var socialLoading by remember { mutableStateOf(false) }
+    var followUsers by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubPostLiker>>(emptyList()) }
+    var userLikesList by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubUserLikeEntry>>(emptyList()) }
     var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
+
+    fun openSocialList(kind: String) {
+        val target = cloudProfile?.id ?: cleanTarget
+        if (target.isBlank()) return
+        socialModalKind = kind
+        socialLoading = true
+        followUsers = emptyList()
+        userLikesList = emptyList()
+        refreshScope.launch {
+            if (kind == "likes") {
+                userLikesList = HubRepository.fetchUserLikes(target)
+            } else {
+                followUsers = HubRepository.fetchFollowList(target, kind)
+            }
+            socialLoading = false
+        }
+    }
 
     fun loadAll(force: Boolean) {
         if (isSelf) {
@@ -861,7 +882,13 @@ fun PublicProfileScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { openSocialList("followers") }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(
                                     text = "${followStatus.followersCount}",
                                     fontSize = 15.sp,
@@ -870,6 +897,25 @@ fun PublicProfileScreen(
                                 )
                                 Text(
                                     text = "Followers",
+                                    fontSize = 10.5.sp,
+                                    color = textMuted
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { openSocialList("following") }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${followStatus.followingCount}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Following",
                                     fontSize = 10.5.sp,
                                     color = textMuted
                                 )
@@ -887,7 +933,13 @@ fun PublicProfileScreen(
                                     color = textMuted
                                 )
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { openSocialList("likes") }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(
                                     text = "${authorStats.totalLikes}",
                                     fontSize = 15.sp,
@@ -1438,6 +1490,124 @@ fun PublicProfileScreen(
                 }
                 }
             }
+            }
+        }
+
+        if (socialModalKind != null) {
+            val modalTitle = when (socialModalKind) {
+                "followers" -> "Followers"
+                "following" -> "Following"
+                else -> "Likes received"
+            }
+            androidx.compose.ui.window.Dialog(onDismissRequest = { socialModalKind = null }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF0D0E13))
+                        .padding(18.dp)
+                ) {
+                    Text(modalTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    when {
+                        socialLoading -> {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                        socialModalKind == "likes" -> {
+                            if (userLikesList.isEmpty()) {
+                                Text("No likes yet.", color = textMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 18.dp))
+                            } else {
+                                androidx.compose.foundation.lazy.LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(userLikesList) { item ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    socialModalKind = null
+                                                    vm.openPublicProfile(item.uname?.takeIf { it.isNotBlank() } ?: item.uid)
+                                                }
+                                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            SubcomposeAsyncImage(
+                                                model = item.avatar ?: ANILIST_TMDB_AVATARS[0],
+                                                contentDescription = item.dname,
+                                                modifier = Modifier.size(32.dp).clip(CircleShape),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.dname, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("liked \"${item.postTitle}\"", color = textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (item.postId > 0L && onOpenHubPost != null) {
+                                                Text(
+                                                    text = "View",
+                                                    color = accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clickable {
+                                                            socialModalKind = null
+                                                            onOpenHubPost(item.postId)
+                                                        }
+                                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            if (followUsers.isEmpty()) {
+                                Text("Nobody here yet.", color = textMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 18.dp))
+                            } else {
+                                androidx.compose.foundation.lazy.LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(followUsers) { u ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    socialModalKind = null
+                                                    vm.openPublicProfile(u.uname?.takeIf { it.isNotBlank() } ?: u.uid)
+                                                }
+                                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            SubcomposeAsyncImage(
+                                                model = u.avatar ?: ANILIST_TMDB_AVATARS[0],
+                                                contentDescription = u.dname,
+                                                modifier = Modifier.size(32.dp).clip(CircleShape),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(u.dname, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (!u.uname.isNullOrBlank()) {
+                                                    Text("@${u.uname} · Lv ${u.level}", color = textMuted, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
