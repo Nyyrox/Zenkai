@@ -1,9 +1,16 @@
 ﻿package com.nyyrox.aniverse.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -851,10 +859,20 @@ fun TopCommentsHomeRow(
                 listOf("top" to "Top", "latest" to "Latest").forEach { (key, label) ->
                     val active = sort == key
                     val activeTextColor = if (colors.accent.luminance() > 0.55f) Color.Black else Color.White
+                    val pillBg by animateColorAsState(
+                        targetValue = if (active) colors.accent else Color.White.copy(alpha = 0.08f),
+                        animationSpec = tween(220),
+                        label = "buzzPillBg"
+                    )
+                    val pillFg by animateColorAsState(
+                        targetValue = if (active) activeTextColor else colors.textSecondary,
+                        animationSpec = tween(220),
+                        label = "buzzPillFg"
+                    )
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (active) colors.accent else Color.White.copy(alpha = 0.08f))
+                            .background(pillBg)
                             .clickable { sort = key }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
@@ -862,18 +880,27 @@ fun TopCommentsHomeRow(
                             text = label,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (active) activeTextColor else colors.textSecondary
+                            color = pillFg
                         )
                     }
                 }
             }
         }
 
+        val rowState = rememberLazyListState()
+        val snapFling = rememberSnapFlingBehavior(lazyListState = rowState)
+        AnimatedContent(
+            targetState = items,
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+            label = "buzzItems"
+        ) { currentItems ->
         LazyRow(
+            state = rowState,
+            flingBehavior = snapFling,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(items, key = { it.id }) { c ->
+            items(currentItems, key = { it.id }) { c ->
                 Row(
                     modifier = Modifier
                         .width(268.dp)
@@ -948,13 +975,12 @@ fun TopCommentsHomeRow(
                             }
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = c.body,
-                            fontSize = 12.sp,
-                            color = colors.textPrimary.copy(alpha = 0.85f),
+                        ZenkaiCommentBody(
+                            body = c.body,
+                            compact = true,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 16.sp
+                            fontSize = 12.sp,
+                            color = colors.textPrimary.copy(alpha = 0.85f)
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(
@@ -972,6 +998,7 @@ fun TopCommentsHomeRow(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1078,22 +1105,32 @@ private fun formatCommentPreview(raw: String): String =
         .trim()
 
 @Composable
-private fun ZenkaiCommentBody(body: String) {
-    val gifs = remember(body) {
-        buildList {
+internal fun ZenkaiCommentBody(
+    body: String,
+    compact: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+    color: Color = Color.White.copy(alpha = 0.92f)
+) {
+    val gifs = remember(body, compact) {
+        if (compact) emptyList() else buildList {
             for (m in COMMENT_MEDIA_REGEX.findAll(body)) {
                 val g = m.groupValues[3].ifBlank { m.groupValues[7] }
                 if (g.isNotBlank()) add(g)
             }
         }
     }
-    val textOnly = remember(body) {
-        body.replace(Regex("""\[GIF\|https?://[^|\]\s]+\|[^\]]*\]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""https?://[^\s<>"']+\.(?:gif|webp|png|jpe?g)(?:\?[^\s<>"']*)?""", RegexOption.IGNORE_CASE), "")
+    val textOnly = remember(body, compact) {
+        val gifReplacement = if (compact) " [GIF] " else ""
+        body.replace(Regex("""\[GIF\|https?://[^|\]\s]+\|[^\]]*\]""", RegexOption.IGNORE_CASE), gifReplacement)
+            .replace(Regex("""https?://[^\s<>"']+\.(?:gif|webp|png|jpe?g)(?:\?[^\s<>"']*)?""", RegexOption.IGNORE_CASE), gifReplacement)
+            .replace(Regex("""\s+"""), " ")
             .trim()
     }
     if (textOnly.isNotEmpty()) {
-        val inlineContent = remember(textOnly) {
+        val iconSizeSp = if (compact) 16.sp else 20.sp
+        val iconSizeDp = if (compact) 16.dp else 20.dp
+        val inlineContent = remember(textOnly, compact) {
             val map = mutableMapOf<String, InlineTextContent>()
             var idx = 0
             for (m in COMMENT_MEDIA_REGEX.findAll(textOnly)) {
@@ -1106,12 +1143,12 @@ private fun ZenkaiCommentBody(body: String) {
                 if (emojiUrl.isNotBlank()) {
                     val key = "em_${idx++}"
                     map[key] = InlineTextContent(
-                        Placeholder(width = 20.sp, height = 20.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.Center)
+                        Placeholder(width = iconSizeSp, height = iconSizeSp, placeholderVerticalAlign = PlaceholderVerticalAlign.Center)
                     ) {
                         AsyncImage(
                             model = emojiUrl,
                             contentDescription = "emoji",
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(iconSizeDp),
                             contentScale = ContentScale.Fit
                         )
                     }
@@ -1142,9 +1179,11 @@ private fun ZenkaiCommentBody(body: String) {
         Text(
             text = annotated,
             inlineContent = inlineContent,
-            fontSize = 13.sp,
-            color = Color.White.copy(alpha = 0.92f),
-            lineHeight = 18.sp
+            fontSize = fontSize,
+            color = color,
+            lineHeight = if (compact) 16.sp else 18.sp,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis
         )
     }
     gifs.forEach { url ->

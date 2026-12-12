@@ -166,6 +166,7 @@ fun PublicProfileScreen(
     var socialLoading by remember { mutableStateOf(false) }
     var followUsers by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubPostLiker>>(emptyList()) }
     var userLikesList by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubUserLikeEntry>>(emptyList()) }
+    var openedHubPost by remember { mutableStateOf<HubPost?>(null) }
     var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
@@ -795,71 +796,7 @@ fun PublicProfileScreen(
                             }
                         }
 
-                        // ── 3. THREE LARGE STAT COUNTERS (Completed, Watching, Planning) ──
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 22.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = if (isWatchlistPrivate) "—" else "$completedCount",
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = textPrimary
-                                )
-                                Text(
-                                    text = "COMPLETED",
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textMuted,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = if (isWatchlistPrivate) "—" else "$watchingCount",
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = textPrimary
-                                )
-                                Text(
-                                    text = "WATCHING",
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textMuted,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = if (isWatchlistPrivate) "—" else "$planningCount",
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = textPrimary
-                                )
-                                Text(
-                                    text = "PLANNING",
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textMuted,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(top = 10.dp),
-                            color = borderColor.copy(alpha = 0.5f),
-                            thickness = 0.8.dp
-                        )
+                        Spacer(Modifier.height(14.dp))
                     }
                 }
 
@@ -868,8 +805,7 @@ fun PublicProfileScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .offset(y = (-36).dp),
+                            .padding(horizontal = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         // Compact Hub Insights & Follow row (Followers, Posts, Likes, Views + Follow button)
@@ -1085,9 +1021,67 @@ fun PublicProfileScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .offset(y = (-36).dp)
+                            .padding(horizontal = 18.dp, vertical = 8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0D0D10))
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$completedCount",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "COMPLETED",
+                                    fontSize = 9.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$watchingCount",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "WATCHING",
+                                    fontSize = 9.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (isWatchlistPrivate) "—" else "$planningCount",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "PLANNING",
+                                    fontSize = 9.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1318,8 +1312,7 @@ fun PublicProfileScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .offset(y = (-24).dp),
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -1354,7 +1347,7 @@ fun PublicProfileScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0xFF0D0D10))
-                                        .clickable { onOpenHubPost?.invoke(p.id) }
+                                        .clickable { openedHubPost = p }
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1475,12 +1468,12 @@ fun PublicProfileScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            text = c.body,
-                                            fontSize = 13.sp,
-                                            color = textPrimary,
+                                        com.nyyrox.aniverse.ui.components.ZenkaiCommentBody(
+                                            body = c.body,
+                                            compact = true,
                                             maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
+                                            fontSize = 13.sp,
+                                            color = textPrimary
                                         )
                                     }
                                 }
@@ -1549,7 +1542,7 @@ fun PublicProfileScreen(
                                                 Text(item.dname, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text("liked \"${item.postTitle}\"", color = textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
-                                            if (item.postId > 0L && onOpenHubPost != null) {
+                                            if (item.postId > 0L) {
                                                 Text(
                                                     text = "View",
                                                     color = accent,
@@ -1558,7 +1551,16 @@ fun PublicProfileScreen(
                                                     modifier = Modifier
                                                         .clickable {
                                                             socialModalKind = null
-                                                            onOpenHubPost(item.postId)
+                                                            val local = userPosts.firstOrNull { it.id == item.postId }
+                                                            if (local != null) {
+                                                                openedHubPost = local
+                                                            } else {
+                                                                refreshScope.launch {
+                                                                    HubRepository.fetchPostById(item.postId, vm.supabaseRepo.getAuthToken())?.let {
+                                                                        openedHubPost = it
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                                 )
@@ -1609,6 +1611,22 @@ fun PublicProfileScreen(
                     }
                 }
             }
+        }
+        openedHubPost?.let { post ->
+            HubPostFullscreenDialog(
+                initialPost = post,
+                vm = vm,
+                onDismiss = { openedHubPost = null },
+                onOpenUserProfile = { uid ->
+                    openedHubPost = null
+                    if (uid != cloudProfile?.id) {
+                        vm.openPublicProfile(uid)
+                    }
+                },
+                onDeleted = { deletedId ->
+                    userPosts = userPosts.filterNot { it.id == deletedId }
+                }
+            )
         }
     }
 }

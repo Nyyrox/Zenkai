@@ -269,7 +269,10 @@ internal fun Modifier.pressable(onClick: () -> Unit): Modifier {
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(
         targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "press"
     )
     return this
@@ -1441,6 +1444,7 @@ private fun HomeFeed(
 ) {
     val exploreList = vm.homeExplore.ifEmpty { vm.popular }
     val trendingTopEpisodes = remember(vm.trending, vm.popular) { (vm.trending.ifEmpty { vm.popular }).take(2) }
+    var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
 
     val genreShelves = remember(
         vm.actionAnime, vm.fantasyAnime, vm.topRated, vm.scifiAnime,
@@ -1550,11 +1554,29 @@ private fun HomeFeed(
             }
         }
 
+        if (vm.trending.isNotEmpty()) {
+            item(key = "home_top_10") {
+                Column {
+                    SectionTitle("Top 10 Today", p)
+                    Top10Row(vm.trending, p, onAnimeClick)
+                }
+            }
+        }
+
         item(key = "home_community_buzz") {
             com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
                 onOpenAnime = onAnimeClick,
                 onOpenMovie = { id, type -> vm.openMovieDetail(id, type) },
                 onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) }
+            )
+        }
+
+        item(key = "home_top_hub_posts") {
+            TopHubPostsHomeRow(
+                vm = vm,
+                onOpenPost = { post -> openedHubPost = post },
+                onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
+                onSeeAll = { vm.openPublicProfile(vm.cloudProfile?.id ?: "me") }
             )
         }
 
@@ -1571,15 +1593,6 @@ private fun HomeFeed(
                     onLoadArtwork = { vm.loadTmdbArtwork(anime) },
                     onAnimeClick = onAnimeClick, onPlayClick = onPlayClick
                 )
-            }
-        }
-
-        if (vm.trending.isNotEmpty()) {
-            item(key = "home_top_10") {
-                Column {
-                    SectionTitle("Top 10 Today", p)
-                    Top10Row(vm.trending, p, onAnimeClick)
-                }
             }
         }
 
@@ -1699,6 +1712,18 @@ private fun HomeFeed(
                 }
             }
         }
+    }
+
+    openedHubPost?.let { post ->
+        HubPostFullscreenDialog(
+            initialPost = post,
+            vm = vm,
+            onDismiss = { openedHubPost = null },
+            onOpenUserProfile = { uid ->
+                openedHubPost = null
+                vm.openPublicProfile(uid)
+            }
+        )
     }
 }
 
