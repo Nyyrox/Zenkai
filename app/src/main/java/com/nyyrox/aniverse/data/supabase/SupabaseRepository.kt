@@ -135,6 +135,8 @@ data class CloudProfile(
 
     @SerialName("is_watchlist_private") val isWatchlistPrivate: Boolean? = false,
 
+    @SerialName("watchlist_private") val watchlistPrivate: Boolean? = null,
+
     @SerialName("is_history_private") val isHistoryPrivate: Boolean? = false,
 
     @SerialName("is_manga_private") val isMangaPrivate: Boolean? = false,

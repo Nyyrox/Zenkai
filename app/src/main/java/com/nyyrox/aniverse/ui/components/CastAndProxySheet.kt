@@ -726,28 +726,27 @@ private fun TelemetryChip(
     dotColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(CastMonoRecessed)
             .border(0.6.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(dotColor)
             )
-            Text(label, color = CastMonoMuted, fontSize = 11.sp)
+            Text(label, color = CastMonoMuted, fontSize = 10.5.sp, maxLines = 1, softWrap = false)
         }
-        Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 

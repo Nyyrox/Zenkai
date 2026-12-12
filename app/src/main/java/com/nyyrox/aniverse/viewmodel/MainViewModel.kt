@@ -4540,7 +4540,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                         bannerEffectId = existingCloudProfile.bannerEffect ?: userProfile.bannerEffectId,
 
-                        isWatchlistPrivate = existingCloudProfile.isWatchlistPrivate ?: userProfile.isWatchlistPrivate,
+                        isWatchlistPrivate = (existingCloudProfile.watchlistPrivate ?: existingCloudProfile.isWatchlistPrivate) ?: userProfile.isWatchlistPrivate,
 
                         isWatchHistoryPrivate = existingCloudProfile.isHistoryPrivate ?: userProfile.isWatchHistoryPrivate,
 
@@ -4962,7 +4962,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     equippedTitle = profile.equippedTitle ?: if (isSameUser) userProfile.equippedTitle else null,
 
-                    isWatchlistPrivate = profile.isWatchlistPrivate ?: if (isSameUser) userProfile.isWatchlistPrivate else false,
+                    isWatchlistPrivate = (profile.watchlistPrivate ?: profile.isWatchlistPrivate) ?: if (isSameUser) userProfile.isWatchlistPrivate else false,
 
                     totalXp = finalExp
 
@@ -6422,9 +6422,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     createdAt = "2026-12-11T17:00:00Z"
                 )
 
+                val followerNotifs = if (!currentUserId.isNullOrBlank()) try {
+                    com.nyyrox.aniverse.data.community.HubRepository.fetchFollowerNotifications(currentUserId).map { f ->
+                        val handle = f.uname?.takeIf { it.isNotBlank() } ?: f.uid
+                        AppNotification(
+                            id = "follow_${f.uid}_${f.ts}",
+                            userId = currentUserId,
+                            title = "${f.dname} started following you",
+                            message = "Got a new follower · Tap to view profile",
+                            type = "follow",
+                            senderId = f.uid,
+                            senderName = f.dname,
+                            senderAvatar = f.avatar,
+                            actionLabel = "View Profile",
+                            actionUrl = "zenkai://u/$handle",
+                            createdAt = java.time.Instant.ofEpochMilli(f.ts).toString()
+                        )
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                } else emptyList()
+
                 val localDeleted = storage.getDeletedNotificationIds()
                 val localRead = storage.getReadNotificationIds()
-                val fetched = (replyNotifs + listOf(betaAnnouncement) + fetchedRaw)
+                val fetched = (replyNotifs + followerNotifs + listOf(betaAnnouncement) + fetchedRaw)
                     .distinctBy { it.id }
                     .filterNot { it.id in localDeleted }
                     .map { if (it.id in localRead) it.copy(isRead = true) else it }

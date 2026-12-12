@@ -161,6 +161,8 @@ fun PublicProfileScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var userComments by remember(userId) { mutableStateOf<List<com.nyyrox.aniverse.data.community.D1Comment>>(emptyList()) }
     var userPosts by remember(userId) { mutableStateOf<List<HubPost>>(emptyList()) }
+    var userPostVotes by remember(userId) { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    var userPostBookmarks by remember(userId) { mutableStateOf<Set<Long>>(emptySet()) }
     var authorStats by remember(userId) { mutableStateOf(HubAuthorStats()) }
     var followStatus by remember(userId) { mutableStateOf(HubFollowStatus()) }
     var socialModalKind by remember { mutableStateOf<String?>(null) }
@@ -285,7 +287,10 @@ fun PublicProfileScreen(
                 userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
                 if (target != "local") {
                     val tok = vm.supabaseRepo.getAuthToken()
-                    userPosts = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30).posts
+                    val feedRes = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30)
+                    userPosts = feedRes.posts
+                    userPostVotes = feedRes.myVotes
+                    userPostBookmarks = feedRes.myBookmarks
                     authorStats = HubRepository.fetchAuthorStats(target)
                     followStatus = HubRepository.fetchFollowStatus(target, tok)
                 }
@@ -863,7 +868,11 @@ fun PublicProfileScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (followStatus.following) "Following" else "Follow",
+                                        text = when {
+                                            followStatus.following -> "Following"
+                                            followStatus.followsMe -> "Follow Back"
+                                            else -> "Follow"
+                                        },
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (followStatus.following) Color(0xFFA1A1AA) else Color.Black
@@ -1314,10 +1323,10 @@ fun PublicProfileScreen(
                             )
                         } else {
                             userPosts.forEach { p ->
-                                var postVote by remember(p.id) { mutableIntStateOf(0) }
-                                var postSaved by remember(p.id) { mutableStateOf(false) }
-                                var postScore by remember(p.id) { mutableIntStateOf(p.score) }
-                                var postPinned by remember(p.id) { mutableStateOf(p.isPinned) }
+                                var postVote by remember(p.id, userPostVotes) { mutableIntStateOf(userPostVotes[p.id] ?: 0) }
+                                var postSaved by remember(p.id, userPostBookmarks) { mutableStateOf(userPostBookmarks.contains(p.id)) }
+                                var postScore by remember(p.id, p.score) { mutableIntStateOf(p.score) }
+                                var postPinned by remember(p.id, p.isPinned) { mutableStateOf(p.isPinned) }
                                 OledHubPostCard(
                                     post = p.copy(score = postScore, isPinned = postPinned),
                                     myVote = postVote,
@@ -1459,8 +1468,16 @@ fun PublicProfileScreen(
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
+                                        val wherePrefix = when {
+                                            c.targetId.startsWith("hub:") || c.targetType == "hub" -> "Hub Post"
+                                            c.targetType == "movie" -> "Movie"
+                                            c.targetType == "tv" -> "Series"
+                                            else -> "Anime"
+                                        }
+                                        val cleanTitle = c.targetTitle?.takeIf { it.isNotBlank() && it != "null" }
+                                        val whereLabel = if (cleanTitle != null) "$wherePrefix · $cleanTitle" else wherePrefix
                                         Text(
-                                            text = c.targetTitle ?: c.targetId,
+                                            text = whereLabel,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = colors.accent,

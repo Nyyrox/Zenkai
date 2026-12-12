@@ -49,7 +49,8 @@ data class HubFeedResult(
 data class HubFollowStatus(
     val followersCount: Int = 0,
     val followingCount: Int = 0,
-    val following: Boolean = false
+    val following: Boolean = false,
+    val followsMe: Boolean = false
 )
 
 data class HubAuthorStats(
@@ -648,11 +649,45 @@ object HubRepository {
                 HubFollowStatus(
                     followersCount = o.optInt("followers_count", 0),
                     followingCount = o.optInt("following_count", 0),
-                    following = o.optBoolean("following", false)
+                    following = o.optBoolean("following", false),
+                    followsMe = o.optBoolean("follows_me", false)
                 )
             }
         } catch (_: Throwable) {
             HubFollowStatus()
+        }
+    }
+
+    suspend fun fetchFollowerNotifications(uid: String): List<HubPostLiker> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/follow/notifications?uid=${URLEncoder.encode(uid, "UTF-8")}")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("followers") ?: return@withContext emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("uid")
+                        if (id.isBlank()) continue
+                        add(
+                            HubPostLiker(
+                                uid = id,
+                                uname = o.optString("uname").takeIf { it.isNotBlank() && it != "null" },
+                                dname = o.optString("dname").takeIf { it.isNotBlank() && it != "null" } ?: "Otaku",
+                                avatar = o.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+                                level = o.optInt("lvl", 1).coerceAtLeast(1),
+                                isVerified = o.optBoolean("verified", false),
+                                ts = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 

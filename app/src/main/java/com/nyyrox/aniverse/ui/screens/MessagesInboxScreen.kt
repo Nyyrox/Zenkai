@@ -66,7 +66,7 @@ fun MessagesInboxScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(pageBg)
+            .background(if (isDark) Color.Black else pageBg)
     ) {
         // ── Top Bar ──
         Row(
@@ -110,13 +110,15 @@ fun MessagesInboxScreen(
                     Icon(Icons.Default.Search, null, tint = textMuted, modifier = Modifier.size(20.dp))
                 },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent,
-                    unfocusedBorderColor = borderColor,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = if (isDark) Color(0xFF0E0E12) else cardSurface,
+                    unfocusedContainerColor = if (isDark) Color(0xFF0E0E12) else cardSurface,
                     cursorColor = accent,
                     focusedTextColor = textPrimary,
                     unfocusedTextColor = textPrimary
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(999.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -191,6 +193,11 @@ fun MessagesInboxScreen(
                                 onOpenChat(partner.id)
                             },
                             onLongClick = { onOpenUserProfile(partner.username ?: partner.id) }
+                        )
+                        androidx.compose.material3.HorizontalDivider(
+                            color = if (isDark) Color(0x14FFFFFF) else borderColor.copy(alpha = 0.35f),
+                            thickness = 0.6.dp,
+                            modifier = Modifier.padding(start = 76.dp, end = 16.dp)
                         )
                     }
                 }

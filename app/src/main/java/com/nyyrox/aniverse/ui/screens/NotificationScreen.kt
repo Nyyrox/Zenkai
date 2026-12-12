@@ -121,6 +121,7 @@ fun handleNotificationUrl(
             "novel" -> if (path.isNotBlank()) onNavigate("novel_detail:$path")
             "notifications" -> onNavigate("notifications")
             "profile" -> onNavigate("profile")
+            "u" -> if (path.isNotBlank()) onNavigate("public_profile:$path")
             else -> onNavigate("profile")
         }
         return
@@ -208,7 +209,7 @@ fun NotificationScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OttBg)
+            .background(Color.Black)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top Header Bar ──────────────────────────────────────────
@@ -333,8 +334,7 @@ fun NotificationScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 80.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 80.dp)
                     ) {
                         items(allNotifs, key = { it.id }) { notif ->
                             NotificationCard(
@@ -355,6 +355,11 @@ fun NotificationScreen(
                                         onClaimReward = { vm.claimNotificationReward(notif) }
                                     )
                                 }
+                            )
+                            androidx.compose.material3.HorizontalDivider(
+                                color = Color(0x14FFFFFF),
+                                thickness = 0.6.dp,
+                                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                             )
                         }
                     }
@@ -434,25 +439,17 @@ fun NotificationCard(
     }
 
     val cardBg = if (isRead) {
-        Color(0xFF11141D)
+        Color.Transparent
     } else {
-        Color(0xFF161B28)
-    }
-
-    val cardBorder = if (isRead) {
-        Color(0x18FFFFFF)
-    } else {
-        typeBadgeColor.copy(alpha = 0.5f)
+        Color(0x0BFFFFFF)
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
-            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onCardClick)
-            .padding(12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

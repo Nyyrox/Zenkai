@@ -3450,8 +3450,8 @@ fun MoviePlayerScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .background(playerBg)
-                                        .then(belowDragModifier),
+                                        .then(belowDragModifier)
+                                        .background(playerBg),
                                     contentPadding = PaddingValues(bottom = 28.dp)
                                 ) {
                                     renderHeaderSection()
@@ -3468,8 +3468,8 @@ fun MoviePlayerScreen(
                                 modifier = Modifier
                                     .weight(0.46f)
                                     .fillMaxHeight()
-                                    .background(playerBg)
-                                    .then(belowDragModifier),
+                                    .then(belowDragModifier)
+                                    .background(playerBg),
                                 contentPadding = PaddingValues(bottom = 32.dp)
                             ) {
                                 renderEpisodesOrMovieSection()
@@ -3482,8 +3482,8 @@ fun MoviePlayerScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .background(playerBg)
                                     .then(belowDragModifier)
+                                    .background(playerBg)
                             ) {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
