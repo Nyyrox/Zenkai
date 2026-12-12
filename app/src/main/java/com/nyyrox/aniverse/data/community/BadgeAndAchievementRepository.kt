@@ -305,7 +305,7 @@ object BadgeAndAchievementRepository {
             }
         }.getOrNull()
 
-        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404 && workerAttempt.first < 500) {
+        val (code, txt) = if (workerAttempt != null && workerAttempt.first in 200..299) {
             workerAttempt
         } else {
             val sbPayload = JSONObject().put("p_badge_id", badgeId).put("p_equip", equip).toString().toRequestBody(JSON_MEDIA)
@@ -335,6 +335,24 @@ object BadgeAndAchievementRepository {
         }
     }
 
+    suspend fun fetchBadgeStats(badgeId: String): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        if (badgeId.isBlank()) return@withContext null
+        runCatching {
+            val sbPayload = JSONObject().put("p_badge_id", badgeId).toString().toRequestBody(JSON_MEDIA)
+            val req = Request.Builder()
+                .url("${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/get_badge_stats")
+                .post(sbPayload)
+                .header("apikey", SupabaseManager.ANON_KEY)
+                .header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val o = JSONObject(resp.body?.string().orEmpty())
+                o.optInt("holders_count", 0) to o.optInt("equipped_count", 0)
+            }
+        }.getOrNull()
+    }
+
     suspend fun claimAchievement(
         context: Context,
         token: String,
@@ -355,7 +373,7 @@ object BadgeAndAchievementRepository {
             }
         }.getOrNull()
 
-        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404 && workerAttempt.first < 500) {
+        val (code, txt) = if (workerAttempt != null && workerAttempt.first in 200..299) {
             workerAttempt
         } else {
             val sbPayload = JSONObject().put("p_achievement_id", achievementId).toString().toRequestBody(JSON_MEDIA)

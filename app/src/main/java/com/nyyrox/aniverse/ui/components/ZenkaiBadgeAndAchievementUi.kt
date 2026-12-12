@@ -305,6 +305,11 @@ fun BadgeInfoDialog(
     badge: ZenkaiBadge,
     onDismiss: () -> Unit
 ) {
+    var holdersCount by remember(badge.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(badge.id) {
+        holdersCount = BadgeAndAchievementRepository.fetchBadgeStats(badge.id)?.first
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -312,7 +317,7 @@ fun BadgeInfoDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 22.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(SheetBg)
                 .border(0.75.dp, SubtleBorder, RoundedCornerShape(22.dp))
@@ -325,7 +330,7 @@ fun BadgeInfoDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Badge Info", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                AnimatedRarityLabel(rarity = badge.rarity, fontSize = 12.sp)
+                AnimatedRarityLabel(rarity = badge.rarity, fontSize = 12.5.sp)
             }
 
             Spacer(Modifier.height(20.dp))
@@ -333,10 +338,10 @@ fun BadgeInfoDialog(
                 iconKey = badge.iconKey,
                 colorHex = badge.colorHex,
                 rarity = badge.rarity,
-                size = 38.dp
+                size = 42.dp
             )
             Spacer(Modifier.height(14.dp))
-            Text(badge.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text(badge.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(4.dp))
             Text(
                 text = badge.category.replace('_', ' ').replaceFirstChar { it.uppercase() },
@@ -349,14 +354,50 @@ fun BadgeInfoDialog(
                 color = Color(0xFFE4E4E7),
                 fontSize = 13.5.sp
             )
-            if (!badge.unlockedAt.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Unlocked: ${badge.unlockedAt.take(10)}",
-                    color = Color(0xFF71717A),
-                    fontSize = 11.5.sp
-                )
+
+            Spacer(Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CardBg)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Rarity", color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                    AnimatedRarityLabel(rarity = badge.rarity, fontSize = 12.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Holders", color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                    val holderLabel = when (val c = holdersCount) {
+                        null -> "..."
+                        0 -> "No holders yet"
+                        1 -> "1 user (Exclusive)"
+                        else -> "$c users"
+                    }
+                    Text(holderLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!badge.unlockedAt.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Unlocked", color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                        Text(badge.unlockedAt.take(10), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
+
             Spacer(Modifier.height(18.dp))
             Button(
                 onClick = onDismiss,
@@ -762,7 +803,7 @@ fun MyCollectionDialog(
                                             }
                                             busyBadgeId = badge.id
                                             scope.launch {
-                                                val tok = vm.supabaseRepo.getValidAuthToken() ?: ""
+                                                val tok = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken() ?: ""
                                                 val res = BadgeAndAchievementRepository.equipBadge(context, tok, userId, badge.id, nextEquip)
                                                 res.onSuccess { pub ->
                                                     onPublicBadgesChanged(pub)
@@ -914,7 +955,7 @@ fun MyCollectionDialog(
             onClaim = {
                 isClaiming = true
                 scope.launch {
-                    val tok = vm.supabaseRepo.getValidAuthToken() ?: ""
+                    val tok = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken() ?: ""
                     val res = BadgeAndAchievementRepository.claimAchievement(context, tok, userId, ach.id)
                     res.onSuccess {
                         Toast.makeText(context, "${ach.title} badge unlocked!", Toast.LENGTH_SHORT).show()
