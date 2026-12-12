@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
@@ -750,6 +751,18 @@ fun ZenkaiHubScreen(
                                 onDelete = {
                                     pendingDeletePost = post
                                 },
+                                canPin = vm.cloudProfile?.isVerified == true,
+                                onPin = {
+                                    scope.launch {
+                                        val tok = vm.supabaseRepo.getValidAuthToken() ?: return@launch
+                                        val pinned = HubRepository.togglePinPost(tok, post.id)
+                                        if (pinned != null) {
+                                            posts = posts.map { if (it.id == post.id) it.copy(isPinned = pinned) else it }
+                                            Toast.makeText(context, if (pinned) "Post pinned" else "Post unpinned", Toast.LENGTH_SHORT).show()
+                                            loadFeed()
+                                        }
+                                    }
+                                },
                                 onShare = {
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
@@ -1149,7 +1162,9 @@ internal fun OledHubPostCard(
     onShare: () -> Unit,
     onImageClick: (String) -> Unit,
     onOpenUserProfile: ((String) -> Unit)?,
-    onShowLikes: () -> Unit
+    onShowLikes: () -> Unit,
+    canPin: Boolean = false,
+    onPin: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1284,6 +1299,18 @@ internal fun OledHubPostCard(
                 }
             }
 
+            if (canPin && onPin != null) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.PushPin,
+                    contentDescription = if (post.isPinned) "Unpin post" else "Pin post",
+                    tint = if (post.isPinned) MonoWhite else MonoMuted,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(onClick = onPin)
+                )
+            }
+
             if (isOwner) {
                 Spacer(Modifier.width(6.dp))
                 Icon(
@@ -1293,6 +1320,31 @@ internal fun OledHubPostCard(
                     modifier = Modifier
                         .size(19.dp)
                         .clickable(onClick = onDelete)
+                )
+            }
+        }
+
+        if (post.isPinned) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(OledPill)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PushPin,
+                    contentDescription = null,
+                    tint = MonoWhite,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = "Pinned",
+                    color = MonoWhite,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -1983,6 +2035,17 @@ internal fun HubPostFullscreenDialog(
                             }
                         },
                         onDelete = { showDeleteConfirm = true },
+                        canPin = vm.cloudProfile?.isVerified == true,
+                        onPin = {
+                            val t = vm.supabaseRepo.getAuthToken() ?: return@OledHubPostCard
+                            scope.launch {
+                                val pinned = HubRepository.togglePinPost(t, post.id)
+                                if (pinned != null) {
+                                    post = post.copy(isPinned = pinned)
+                                    Toast.makeText(context, if (pinned) "Post pinned" else "Post unpinned", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                         onShare = {
                             val shareUrl = "https://zenkai.cfd/hub?post=${post.id}"
                             val intent = Intent(Intent.ACTION_SEND).apply {

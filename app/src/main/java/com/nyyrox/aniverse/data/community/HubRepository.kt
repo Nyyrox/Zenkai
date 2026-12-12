@@ -30,7 +30,8 @@ data class HubPost(
     val score: Int,
     val views: Int,
     val commentsCount: Int,
-    val ts: Long
+    val ts: Long,
+    val isPinned: Boolean = false
 ) {
     val authorName: String
         get() = dname?.takeIf { it.isNotBlank() && it != "null" }
@@ -127,7 +128,8 @@ object HubRepository {
         score = o.optInt("score", 0),
         views = o.optInt("views", 0),
         commentsCount = o.optInt("comments_count", 0),
-        ts = o.optLong("ts", System.currentTimeMillis())
+        ts = o.optLong("ts", System.currentTimeMillis()),
+        isPinned = o.optInt("is_pinned", 0) == 1 || o.optBoolean("is_pinned", false)
     )
 
     suspend fun fetchFeed(
@@ -500,6 +502,22 @@ object HubRepository {
             http.newCall(req).execute().use { it.isSuccessful }
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    suspend fun togglePinPost(token: String, postId: Long): Boolean? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/posts/$postId/pin")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                JSONObject(resp.body?.string() ?: "{}").optBoolean("is_pinned", false)
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

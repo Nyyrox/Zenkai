@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -169,6 +170,24 @@ fun HomeScreen(
             animeShelf("all_anime_top_rated", "Top Rated Anime", "Critically acclaimed", vm.topRated, p, onAnimeClick)
             animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, onAnimeClick)
         }
+        var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
+        val allCommunityAndHub: LazyListScope.() -> Unit = {
+            item(key = "all_community_buzz") {
+                com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
+                    onOpenAnime = onAnimeClick,
+                    onOpenMovie = { id, type -> vm.openMovieDetail(id, type) },
+                    onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) }
+                )
+            }
+            item(key = "all_top_hub_posts") {
+                TopHubPostsHomeRow(
+                    vm = vm,
+                    onOpenPost = { post -> openedHubPost = post },
+                    onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
+                    onSeeAll = { vm.openPublicProfile(vm.cloudProfile?.id ?: "me") }
+                )
+            }
+        }
 
         val chrome = LocalChromeScrollState.current
         LaunchedEffect(effectiveCategory) { chrome?.reset() }
@@ -201,7 +220,7 @@ fun HomeScreen(
                             HomeCategory.SERIES -> "tv"
                             else -> "all"
                         },
-                        extraAfterContinue = null,
+                        extraAfterContinue = if (effectiveCategory == HomeCategory.ALL) allCommunityAndHub else null,
                         extraAfterPopular = if (effectiveCategory == HomeCategory.ALL) allAnimeShelves else null,
                         onPlayAnime = if (effectiveCategory == HomeCategory.ALL) onPlayClick else null
                     )
@@ -232,6 +251,17 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+        openedHubPost?.let { post ->
+            HubPostFullscreenDialog(
+                initialPost = post,
+                vm = vm,
+                onDismiss = { openedHubPost = null },
+                onOpenUserProfile = { uid ->
+                    openedHubPost = null
+                    vm.openPublicProfile(uid)
+                }
+            )
         }
     }
 }
