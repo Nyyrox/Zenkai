@@ -4,7 +4,9 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -104,6 +106,18 @@ private fun isExtensionServerId(serverId: String): Boolean {
         serverId.startsWith("js_") ||
         serverId.startsWith("cs3_") ||
         serverId.startsWith("aniyomi_")
+}
+
+private fun normalizeProviderId(serverId: String, audio: String): String {
+    val norm = serverId.lowercase().trim()
+    val a = if (audio == "dub") "dub" else "sub"
+    return when {
+        norm == "megaplay" || norm == "hd-2" -> "megaplay-$a"
+        norm == "vidstream" || norm == "hd-3" -> "vidstream-$a"
+        norm == "flixcloud" || norm == "hd-1" -> "flixcloud-$a"
+        norm == "acdn" -> "animesalt-direct-$a"
+        else -> serverId
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -145,7 +159,6 @@ fun ZenkaiMomentsPager(
         controlsVisible = false
     }
 
-    // 3-player buffer pool keyed by moment id
     val playerPool = remember { mutableMapOf<Long, ExoPlayer>() }
 
     DisposableEffect(Unit) {
@@ -189,14 +202,25 @@ fun ZenkaiMomentsPager(
             resolveTick++
             return
         }
+        val normId = normalizeProviderId(m.serverId, audio)
         val direct = runCatching {
             DirectStreamResolver.resolveDirectStream(
                 anilistId = aid,
                 episode = m.episode,
-                providerId = m.serverId,
+                providerId = normId,
                 isDub = audio == "dub",
                 animeTitle = m.animeTitle
             )
+        }.getOrNull() ?: runCatching {
+            if (normId != m.serverId) {
+                DirectStreamResolver.resolveDirectStream(
+                    anilistId = aid,
+                    episode = m.episode,
+                    providerId = m.serverId,
+                    isDub = audio == "dub",
+                    animeTitle = m.animeTitle
+                )
+            } else null
         }.getOrNull() ?: runCatching {
             DirectStreamResolver.resolvePriorityStream(
                 anilistId = aid,
@@ -216,7 +240,10 @@ fun ZenkaiMomentsPager(
 
     if (isLoading) {
         Box(modifier = modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color.White)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(color = Color.White)
+                Text("Loading Moments...", color = Color(0xFFA1A1AA), fontSize = 12.sp)
+            }
         }
         return
     }
@@ -229,7 +256,7 @@ fun ZenkaiMomentsPager(
                 Text("No anime moments yet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Share 5s–60s anime clips directly from the player!",
+                    "Share anime clips directly from the player!",
                     color = Color(0xFFA1A1AA),
                     fontSize = 13.sp
                 )
@@ -249,7 +276,6 @@ fun ZenkaiMomentsPager(
 
     val pagerState = rememberPagerState(pageCount = { moments.size })
 
-    // Pre-resolve current + next moment and manage 2-3 ExoPlayer buffer pool
     LaunchedEffect(pagerState.currentPage, moments, resolveTick) {
         val idx = pagerState.currentPage
         val cur = moments.getOrNull(idx) ?: return@LaunchedEffect
@@ -263,7 +289,6 @@ fun ZenkaiMomentsPager(
             scope.launch { ensureResolved(nxt, nxtAudio) }
         }
 
-        // Evict players far from currentPage (keep prev, current, next)
         val keepIds = setOfNotNull(
             moments.getOrNull(idx - 1)?.id,
             cur.id,
@@ -274,7 +299,6 @@ fun ZenkaiMomentsPager(
             runCatching { playerPool.remove(k)?.release() }
         }
 
-        // Pause non-current, play current
         playerPool.forEach { (id, p) ->
             if (id == cur.id) {
                 p.volume = if (muted) 0f else 1f
@@ -292,9 +316,11 @@ fun ZenkaiMomentsPager(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
-            if (pagerState.currentPage == 0) {
+            if (pagerState.currentPage == 0 && !isRefreshing) {
                 isRefreshing = true
                 scope.launch { loadMoments(silent = true) }
+            } else {
+                isRefreshing = false
             }
         },
         modifier = modifier.fillMaxSize().background(Color.Black)
@@ -311,13 +337,20 @@ fun ZenkaiMomentsPager(
             var fitMode by remember(moment.id) { mutableStateOf(false) }
             var zoomScale by remember(moment.id) { mutableFloatStateOf(1.06f) }
             var seekPosMs by remember(moment.id) { mutableLongStateOf(0L) }
+            var playerBuffering by remember(moment.id, resolved?.streamUrl) { mutableStateOf(true) }
+            var playerError by remember(moment.id, resolved?.streamUrl) { mutableStateOf<String?>(null) }
             val clipDurationMs = (moment.endMs - moment.startMs).coerceAtLeast(1000L)
+            val tapInteraction = remember { MutableInteractionSource() }
 
             val player = remember(moment.id, resolved?.streamUrl) {
                 val url = resolved?.streamUrl
                 if (url.isNullOrBlank()) null
                 else {
-                    playerPool[moment.id]?.apply {
+                    playerBuffering = true
+                    playerError = null
+                    (playerPool[moment.id] ?: ExoPlayer.Builder(context).build().also {
+                        playerPool[moment.id] = it
+                    }).apply {
                         val dsFactory = DefaultHttpDataSource.Factory().apply {
                             if (resolved.headers.isNotEmpty()) setDefaultRequestProperties(resolved.headers)
                         }
@@ -335,27 +368,25 @@ fun ZenkaiMomentsPager(
                         volume = if (muted) 0f else 1f
                         prepare()
                         playWhenReady = isCurrentPage
-                    } ?: ExoPlayer.Builder(context).build().apply {
-                        val dsFactory = DefaultHttpDataSource.Factory().apply {
-                            if (resolved.headers.isNotEmpty()) setDefaultRequestProperties(resolved.headers)
-                        }
-                        val mediaItem = MediaItem.Builder()
-                            .setUri(url)
-                            .setClippingConfiguration(
-                                MediaItem.ClippingConfiguration.Builder()
-                                    .setStartPositionMs(moment.startMs)
-                                    .setEndPositionMs(moment.endMs)
-                                    .build()
-                            )
-                            .build()
-                        setMediaSource(DefaultMediaSourceFactory(dsFactory).createMediaSource(mediaItem))
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        volume = if (muted) 0f else 1f
-                        prepare()
-                        playWhenReady = isCurrentPage
-                        playerPool[moment.id] = this
                     }
                 }
+            }
+
+            DisposableEffect(player) {
+                if (player == null) return@DisposableEffect onDispose {}
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        playerBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        playerBuffering = false
+                        playerError = error.localizedMessage ?: "Playback failed"
+                    }
+                }
+                player.addListener(listener)
+                playerBuffering = player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE
+                onDispose { player.removeListener(listener) }
             }
 
             LaunchedEffect(isCurrentPage, player) {
@@ -369,18 +400,38 @@ fun ZenkaiMomentsPager(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    // Only intercept 2-finger pinch zoom; leave 1-finger vertical swipes to VerticalPager
                     .pointerInput(moment.id) {
-                        detectTransformGestures { _, _, zoom, _ ->
-                            if (zoom < 0.92f) {
-                                fitMode = true
-                                zoomScale = 1f
-                            } else if (zoom > 1.08f) {
-                                fitMode = false
-                                zoomScale = (zoomScale * zoom).coerceIn(1f, 2f)
+                        awaitEachGesture {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    if (zoom < 0.92f) {
+                                        fitMode = true
+                                        zoomScale = 1f
+                                    } else if (zoom > 1.08f) {
+                                        fitMode = false
+                                        zoomScale = (zoomScale * zoom).coerceIn(1f, 2f)
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                                if (event.changes.all { !it.pressed }) break
                             }
                         }
                     }
             ) {
+                // Blurred cover while resolving or buffering
+                if (!moment.animeCover.isNullOrBlank() && (resolved == null || playerBuffering) && resolved?.missingExtension != true) {
+                    AsyncImage(
+                        model = moment.animeCover,
+                        contentDescription = moment.animeTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        alpha = 0.28f
+                    )
+                }
+
                 when {
                     resolved?.missingExtension == true -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -422,7 +473,7 @@ fun ZenkaiMomentsPager(
                             }
                         }
                     }
-                    player != null -> {
+                    player != null && playerError == null -> {
                         AndroidView(
                             factory = { ctx ->
                                 PlayerView(ctx).apply {
@@ -441,7 +492,10 @@ fun ZenkaiMomentsPager(
                                     scaleX = if (fitMode) 1f else zoomScale
                                     scaleY = if (fitMode) 1f else zoomScale
                                 }
-                                .clickable {
+                                .clickable(
+                                    interactionSource = tapInteraction,
+                                    indication = null
+                                ) {
                                     if (!controlsVisible) {
                                         interactionTick++
                                     } else {
@@ -450,11 +504,19 @@ fun ZenkaiMomentsPager(
                                     }
                                 }
                         )
+                        if (playerBuffering) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(color = Color.White)
+                                    Text("Buffering...", color = Color(0xFFE4E4E7), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
                     }
-                    resolved?.error != null -> {
+                    resolved?.error != null || playerError != null -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(resolved.error, color = Color(0xFFA1A1AA), fontSize = 14.sp)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                                Text(playerError ?: resolved?.error ?: "Stream unavailable", color = Color(0xFFA1A1AA), fontSize = 14.sp)
                                 Spacer(Modifier.height(10.dp))
                                 Button(
                                     onClick = { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } },
@@ -467,243 +529,252 @@ fun ZenkaiMomentsPager(
                     }
                     else -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(color = Color.White)
+                                Text("Loading stream...", color = Color(0xFFE4E4E7), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
 
-                // Top bar: Sub/Dub audio switcher + NSFW badge + Mute toggle (auto-hide 3s)
+                // Top bar: "Moments" + Sub/Dub switcher + NSFW badge + Mute toggle (auto-hide 3s)
                 if (controlsVisible) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                                .clickable {
-                                    val next = if (activeAudio == "sub") "dub" else "sub"
-                                    audioOverrides[moment.id] = next
-                                    interactionTick++
-                                    scope.launch { ensureResolved(moment, next) }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = activeAudio.uppercase(),
+                                text = "Moments",
                                 color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold
                             )
-                        }
-                        if (moment.isNsfw) {
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Color(0xCCF43F5E))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .background(Color(0x99000000))
+                                    .clickable {
+                                        val next = if (activeAudio == "sub") "dub" else "sub"
+                                        audioOverrides[moment.id] = next
+                                        interactionTick++
+                                        scope.launch { ensureResolved(moment, next) }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("18+ NSFW", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = activeAudio.uppercase(),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (moment.isNsfw) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xCCF43F5E))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("18+ NSFW", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                muted = !muted
+                                interactionTick++
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                        ) {
+                            Icon(
+                                imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (muted) "Unmute" else "Mute",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            muted = !muted
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x99000000))
-                    ) {
-                        Icon(
-                            imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = if (muted) "Unmute" else "Mute",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
                 }
 
                 // Bottom overlay: author, caption, MediaCard, right-side actions, and seek bar above navbar (auto-hide 3s)
                 if (controlsVisible) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xF2000000))))
-                        .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 84.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xF2000000))))
+                            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 84.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.clickable {
-                                    onOpenUserProfile?.invoke(moment.uname ?: moment.uid)
-                                }
-                            ) {
-                                if (!moment.avatar.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = moment.avatar,
-                                        contentDescription = moment.authorName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(30.dp).clip(CircleShape)
-                                    )
-                                }
-                                Text(moment.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                            if (moment.caption.isNotBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    moment.caption,
-                                    color = Color(0xFFE4E4E7),
-                                    fontSize = 13.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            // MediaCard
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xAA121216))
-                                    .clickable { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (!moment.animeCover.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = moment.animeCover,
-                                        contentDescription = moment.animeTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(width = 34.dp, height = 46.dp).clip(RoundedCornerShape(8.dp))
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        moment.animeTitle,
-                                        color = Color.White,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "Episode ${moment.episode} · ${activeAudio.uppercase()} · ${moment.serverId}",
-                                        color = Color(0xFFA1A1AA),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val liked = (myVotes[moment.id] ?: 0) == 1
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable {
-                                    interactionTick++
-                                    scope.launch {
-                                        val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
-                                        if (token.isNullOrBlank()) {
-                                            Toast.makeText(context, "Sign in to like moments", Toast.LENGTH_SHORT).show()
-                                            return@launch
-                                        }
-                                        val nextVal = if (liked) 0 else 1
-                                        myVotes[moment.id] = nextVal
-                                        val score = HubRepository.voteMoment(token, moment.id, nextVal)
-                                        if (score != null) {
-                                            moments = moments.map { if (it.id == moment.id) it.copy(score = score) else it }
-                                        }
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.clickable {
+                                        onOpenUserProfile?.invoke(moment.uname ?: moment.uid)
+                                    }
+                                ) {
+                                    if (!moment.avatar.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = moment.avatar,
+                                            contentDescription = moment.authorName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(30.dp).clip(CircleShape)
+                                        )
+                                    }
+                                    Text(moment.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                                if (moment.caption.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        moment.caption,
+                                        color = Color(0xFFE4E4E7),
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                // MediaCard
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xAA121216))
+                                        .clickable { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
+                                        .padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (!moment.animeCover.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = moment.animeCover,
+                                            contentDescription = moment.animeTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(width = 34.dp, height = 46.dp).clip(RoundedCornerShape(8.dp))
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            moment.animeTitle,
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "Episode ${moment.episode} · ${activeAudio.uppercase()} · ${moment.serverId}",
+                                            color = Color(0xFFA1A1AA),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = "Like",
-                                    tint = if (liked) Color(0xFFF43F5E) else Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Text("${moment.score}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable {
-                                    interactionTick++
-                                    commentsMoment = moment
-                                }
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(24.dp))
-                                Text("Chat", color = Color(0xFFD4D4D8), fontSize = 11.sp)
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, tint = Color(0xFFD4D4D8), modifier = Modifier.size(22.dp))
-                                Text("${moment.views}", color = Color(0xFFD4D4D8), fontSize = 11.sp)
-                            }
-
-                            if (currentUserId == moment.uid) {
-                                IconButton(onClick = { pendingDeleteMomentId = moment.id }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFF87171))
+                                val liked = (myVotes[moment.id] ?: 0) == 1
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.clickable {
+                                        interactionTick++
+                                        scope.launch {
+                                            val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                                            if (token.isNullOrBlank()) {
+                                                Toast.makeText(context, "Sign in to like moments", Toast.LENGTH_SHORT).show()
+                                                return@launch
+                                            }
+                                            val nextVal = if (liked) 0 else 1
+                                            myVotes[moment.id] = nextVal
+                                            val score = HubRepository.voteMoment(token, moment.id, nextVal)
+                                            if (score != null) {
+                                                moments = moments.map { if (it.id == moment.id) it.copy(score = score) else it }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "Like",
+                                        tint = if (liked) Color(0xFFF43F5E) else Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text("${moment.score}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                            } else {
-                                IconButton(onClick = { reportMomentId = moment.id }) {
-                                    Icon(Icons.Default.Flag, contentDescription = "Report", tint = Color(0xFFD4D4D8))
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.clickable {
+                                        interactionTick++
+                                        commentsMoment = moment
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Text("Chat", color = Color(0xFFD4D4D8), fontSize = 11.sp)
+                                }
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Default.Visibility, contentDescription = null, tint = Color(0xFFD4D4D8), modifier = Modifier.size(22.dp))
+                                    Text("${moment.views}", color = Color(0xFFD4D4D8), fontSize = 11.sp)
+                                }
+
+                                if (currentUserId == moment.uid) {
+                                    IconButton(onClick = { pendingDeleteMomentId = moment.id }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFF87171))
+                                    }
+                                } else {
+                                    IconButton(onClick = { reportMomentId = moment.id }) {
+                                        Icon(Icons.Default.Flag, contentDescription = "Report", tint = Color(0xFFD4D4D8))
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (player != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Slider(
-                            value = (seekPosMs.toFloat() / clipDurationMs.toFloat()).coerceIn(0f, 1f),
-                            onValueChange = { frac ->
-                                interactionTick++
-                                val target = (frac * clipDurationMs).toLong()
-                                seekPosMs = target
-                                player.seekTo(target)
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color(0x55FFFFFF)
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(20.dp)
-                        )
+                        if (player != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Slider(
+                                value = (seekPosMs.toFloat() / clipDurationMs.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { frac ->
+                                    interactionTick++
+                                    val target = (frac * clipDurationMs).toLong()
+                                    seekPosMs = target
+                                    player.seekTo(target)
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color(0x55FFFFFF)
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(20.dp)
+                            )
+                        }
                     }
-                }
                 }
             }
         }

@@ -839,6 +839,7 @@ object HubRepository {
         sort: String = "hot",
         limit: Int = 20,
         offset: Int = 0,
+        uid: String? = null,
         nsfw: Boolean = false,
         token: String? = null
     ): HubMomentsResult = withContext(Dispatchers.IO) {
@@ -847,6 +848,7 @@ object HubRepository {
                 add("sort=${URLEncoder.encode(sort, "UTF-8")}")
                 add("limit=$limit")
                 if (offset > 0) add("offset=$offset")
+                if (!uid.isNullOrBlank()) add("uid=${URLEncoder.encode(uid, "UTF-8")}")
                 if (nsfw) add("nsfw=1")
             }.joinToString("&")
             val req = Request.Builder()

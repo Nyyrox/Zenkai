@@ -161,6 +161,8 @@ fun PublicProfileScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var userComments by remember(userId) { mutableStateOf<List<com.nyyrox.aniverse.data.community.D1Comment>>(emptyList()) }
     var userPosts by remember(userId) { mutableStateOf<List<HubPost>>(emptyList()) }
+    var userMoments by remember(userId) { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubMoment>>(emptyList()) }
+    var hubSubTab by remember(userId) { mutableIntStateOf(0) } // 0: Threads, 1: Moments
     var userPostVotes by remember(userId) { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var userPostBookmarks by remember(userId) { mutableStateOf<Set<Long>>(emptySet()) }
     var authorStats by remember(userId) { mutableStateOf(HubAuthorStats()) }
@@ -279,25 +281,27 @@ fun PublicProfileScreen(
         loadAll(force = false)
     }
 
-    LaunchedEffect(cloudProfile?.id, cleanTarget) {
-        val target = cloudProfile?.id?.takeIf { it.isNotBlank() } ?: cleanTarget
-        if (target.isNotBlank()) {
-            isActivityLoading = userPosts.isEmpty() && userComments.isEmpty()
-            try {
-                userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
-                if (target != "local") {
-                    val tok = vm.supabaseRepo.getAuthToken()
-                    val feedRes = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30)
-                    userPosts = feedRes.posts
-                    userPostVotes = feedRes.myVotes
-                    userPostBookmarks = feedRes.myBookmarks
-                    authorStats = HubRepository.fetchAuthorStats(target)
-                    followStatus = HubRepository.fetchFollowStatus(target, tok)
-                }
-            } finally {
-                isActivityLoading = false
+    LaunchedEffect(cloudProfile?.id, cleanTarget, isLoading) {
+        val target = cloudProfile?.id?.takeIf { it.isNotBlank() }
+        if (target == null) {
+            if (!isLoading && cleanTarget.isBlank()) isActivityLoading = false
+            return@LaunchedEffect
+        }
+        isActivityLoading = userPosts.isEmpty() && userMoments.isEmpty() && userComments.isEmpty()
+        try {
+            userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
+            if (target != "local") {
+                val tok = vm.supabaseRepo.getAuthToken()
+                val feedRes = HubRepository.fetchFeed(uid = target, sort = "latest", token = tok, limit = 30)
+                val momRes = HubRepository.fetchMoments(uid = target, sort = "latest", limit = 30, token = tok)
+                userPosts = feedRes.posts
+                userMoments = momRes.moments
+                userPostVotes = feedRes.myVotes
+                userPostBookmarks = feedRes.myBookmarks
+                authorStats = HubRepository.fetchAuthorStats(target)
+                followStatus = HubRepository.fetchFollowStatus(target, tok)
             }
-        } else {
+        } finally {
             isActivityLoading = false
         }
     }
@@ -1289,19 +1293,35 @@ fun PublicProfileScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Hub Posts",
+                                text = "Hub",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary
                             )
-                            Text(
-                                text = "${userPosts.size}",
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = textMuted
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("Threads (${userPosts.size})" to 0, "Moments (${userMoments.size})" to 1).forEach { (label, idx) ->
+                                    val sel = hubSubTab == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (sel) accent else Color(0xFF141418))
+                                            .clickable { hubSubTab = idx }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (sel) Color.Black else textMuted
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        if (isActivityLoading && userPosts.isEmpty()) {
+                        if (isActivityLoading && userPosts.isEmpty() && userMoments.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1313,6 +1333,45 @@ fun PublicProfileScreen(
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(22.dp)
                                 )
+                            }
+                        } else if (hubSubTab == 1) {
+                            if (userMoments.isEmpty()) {
+                                Text(
+                                    text = "No Moments shared yet.",
+                                    fontSize = 12.5.sp,
+                                    color = textMuted,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            } else {
+                                userMoments.forEach { m ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 5.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF141418))
+                                            .clickable { m.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (!m.animeCover.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = m.animeCover,
+                                                contentDescription = m.animeTitle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(width = 40.dp, height = 54.dp).clip(RoundedCornerShape(8.dp))
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(m.animeTitle, color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (m.caption.isNotBlank()) {
+                                                Text(m.caption, color = textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("Ep ${m.episode} · ${m.audio.uppercase()} · ${m.score} likes · ${m.views} views", color = textMuted, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
                             }
                         } else if (userPosts.isEmpty()) {
                             Text(

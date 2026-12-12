@@ -73,8 +73,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
@@ -2773,10 +2777,13 @@ fun PlayerScreen(
                     if (showShareMomentDialog) {
                         val maxSec = (latestPlayerDurMs / 1000f).coerceAtLeast(60f)
                         val curSec = (latestPlayerPosMs / 1000f).coerceIn(0f, maxSec)
-                        val initStart = (curSec - 10f).coerceAtLeast(0f)
-                        val initEnd = (initStart + 15f).coerceAtMost(maxSec)
+                        val anchorSec = if (curSec < 20f) maxSec * 0.45f else curSec
+                        val initStart = (anchorSec - 15f).coerceIn(0f, (maxSec - 20f).coerceAtLeast(0f))
+                        val initEnd = (initStart + 30f).coerceAtMost(maxSec)
                         var startSec by remember(showShareMomentDialog) { mutableStateOf(initStart) }
                         var endSec by remember(showShareMomentDialog) { mutableStateOf(initEnd) }
+                        val latestStartSec by rememberUpdatedState(startSec)
+                        val latestEndSec by rememberUpdatedState(endSec)
                         var previewingClip by remember(showShareMomentDialog) { mutableStateOf(false) }
                         var momentCaption by remember(showShareMomentDialog) { mutableStateOf("") }
                         var momentNsfw by remember(showShareMomentDialog) { mutableStateOf(false) }
@@ -2871,83 +2878,114 @@ fun PlayerScreen(
                                 }
                             }
 
-                            // Draggable CinePlayer Timeline Trimmer (swipe left/right handles)
+                            // Draggable CinePlayer Timeline Trimmer (swipe left/right handles or slide window)
                             androidx.compose.foundation.layout.BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF0A0A0D))
-                                    .border(1.dp, Color(0xFF27272E), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFF27272E), RoundedCornerShape(12.dp))
                             ) {
-                                val trackWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                val density = androidx.compose.ui.platform.LocalDensity.current
+                                val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                val handleW = 28.dp
+                                val handleWPx = with(density) { handleW.toPx() }
                                 val startFrac = (startSec / maxSec).coerceIn(0f, 1f)
                                 val endFrac = (endSec / maxSec).coerceIn(startFrac, 1f)
                                 val playFrac = ((latestPlayerPosMs / 1000f) / maxSec).coerceIn(0f, 1f)
-                                val startDp = maxWidth * startFrac
-                                val widthDp = (maxWidth * (endFrac - startFrac)).coerceAtLeast(18.dp)
+                                val startPx = startFrac * trackWidthPx
+                                val endPx = endFrac * trackWidthPx
+                                val rangeWidthDp = with(density) { (endPx - startPx).coerceAtLeast(handleWPx).toDp() }
+                                val startDp = with(density) { startPx.toDp() }
 
-                                // Highlighted clip range
+                                // Highlighted clip range (drag middle to slide window)
                                 Box(
                                     modifier = Modifier
-                                        .padding(start = startDp)
-                                        .width(widthDp)
-                                        .height(40.dp)
+                                        .offset { androidx.compose.ui.unit.IntOffset(startPx.toInt(), 0) }
+                                        .width(rangeWidthDp)
+                                        .height(48.dp)
                                         .background(Color(0x44EF4444))
-                                        .border(1.5.dp, Color(0xFFEF4444), RoundedCornerShape(6.dp))
+                                        .border(1.5.dp, Color(0xFFEF4444), RoundedCornerShape(8.dp))
+                                        .pointerInput(maxSec, trackWidthPx) {
+                                            detectHorizontalDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                previewingClip = false
+                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                val len = (latestEndSec - latestStartSec).coerceAtLeast(5f)
+                                                val nextS = (latestStartSec + deltaSec).coerceIn(0f, (maxSec - len).coerceAtLeast(0f))
+                                                startSec = nextS
+                                                endSec = (nextS + len).coerceAtMost(maxSec)
+                                                activeExoPlayer?.seekTo((nextS * 1000).toLong())
+                                            }
+                                        }
                                 )
                                 // Playhead
                                 Box(
                                     modifier = Modifier
-                                        .padding(start = (maxWidth * playFrac).coerceIn(0.dp, (maxWidth - 2.dp).coerceAtLeast(0.dp)))
+                                        .offset {
+                                            val x = (playFrac * trackWidthPx).toInt().coerceIn(0, (trackWidthPx - 4f).toInt().coerceAtLeast(0))
+                                            androidx.compose.ui.unit.IntOffset(x, 0)
+                                        }
                                         .width(2.dp)
-                                        .height(40.dp)
+                                        .height(48.dp)
                                         .background(Color.White)
                                 )
-                                // Start Handle
+                                // Start Handle (<)
+                                val startHandleX = (startPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
                                 Box(
                                     modifier = Modifier
-                                        .padding(start = (startDp - 8.dp).coerceAtLeast(0.dp))
-                                        .width(20.dp)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .offset { androidx.compose.ui.unit.IntOffset(startHandleX.toInt(), 0) }
+                                        .width(handleW)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0xFFEF4444))
                                         .pointerInput(maxSec, trackWidthPx) {
                                             detectHorizontalDragGestures { change, dragAmount ->
                                                 change.consume()
                                                 previewingClip = false
                                                 val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val nextS = (startSec + deltaSec).coerceIn(0f, (maxSec - 5f).coerceAtLeast(0f))
+                                                val nextS = (latestStartSec + deltaSec).coerceIn(0f, (latestEndSec - 5f).coerceAtLeast(0f))
                                                 startSec = nextS
-                                                if (endSec < nextS + 5f) endSec = (nextS + 5f).coerceAtMost(maxSec)
                                                 activeExoPlayer?.seekTo((nextS * 1000).toLong())
                                             }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Box(Modifier.width(2.dp).height(16.dp).background(Color.White, CircleShape))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Drag start",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                // End Handle
+                                // End Handle (>)
+                                val endHandleX = (endPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
                                 Box(
                                     modifier = Modifier
-                                        .padding(start = (startDp + widthDp - 12.dp).coerceIn(0.dp, (maxWidth - 20.dp).coerceAtLeast(0.dp)))
-                                        .width(20.dp)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .offset { androidx.compose.ui.unit.IntOffset(endHandleX.toInt(), 0) }
+                                        .width(handleW)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0xFFEF4444))
                                         .pointerInput(maxSec, trackWidthPx) {
                                             detectHorizontalDragGestures { change, dragAmount ->
                                                 change.consume()
                                                 previewingClip = false
                                                 val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val nextE = (endSec + deltaSec).coerceIn((startSec + 5f).coerceAtMost(maxSec), maxSec)
+                                                val nextE = (latestEndSec + deltaSec).coerceIn((latestStartSec + 5f).coerceAtMost(maxSec), maxSec)
                                                 endSec = nextE
                                                 activeExoPlayer?.seekTo((nextE * 1000).toLong())
                                             }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Box(Modifier.width(2.dp).height(16.dp).background(Color.White, CircleShape))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Drag end",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
 
