@@ -1106,26 +1106,134 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    private fun animeToJson(a: Anime): org.json.JSONObject = org.json.JSONObject().apply {
+        put("id", a.id)
+        if (a.idMal != null) put("idMal", a.idMal)
+        put("title", a.title)
+        if (a.romajiTitle != null) put("romajiTitle", a.romajiTitle)
+        put("cover", a.cover)
+        if (a.banner != null) put("banner", a.banner)
+        if (a.episodes != null) put("episodes", a.episodes)
+        put("status", a.status)
+        if (a.score != null) put("score", a.score)
+        put("description", a.description.take(280))
+        if (a.nextEpisode != null) put("nextEpisode", a.nextEpisode)
+        if (a.nextAt != null) put("nextAt", a.nextAt)
+        if (a.seasonYear != null) put("seasonYear", a.seasonYear)
+        if (a.format != null) put("format", a.format)
+        put("genres", org.json.JSONArray(a.genres))
+    }
+
+    private fun animeFromJson(o: org.json.JSONObject): Anime {
+        val gArr = o.optJSONArray("genres")
+        val genresList = if (gArr != null) {
+            List(gArr.length()) { i -> gArr.optString(i) }.filter { it.isNotBlank() }
+        } else emptyList()
+        return Anime(
+            id = o.optInt("id"),
+            idMal = if (o.has("idMal")) o.optInt("idMal") else null,
+            title = o.optString("title"),
+            romajiTitle = o.optString("romajiTitle").takeIf { it.isNotBlank() && it != "null" },
+            cover = o.optString("cover"),
+            banner = o.optString("banner").takeIf { it.isNotBlank() && it != "null" },
+            episodes = if (o.has("episodes")) o.optInt("episodes") else null,
+            status = o.optString("status", "UNKNOWN"),
+            score = if (o.has("score")) o.optInt("score") else null,
+            description = o.optString("description", ""),
+            nextEpisode = if (o.has("nextEpisode")) o.optInt("nextEpisode") else null,
+            nextAt = if (o.has("nextAt")) o.optLong("nextAt") else null,
+            genres = genresList,
+            seasonYear = if (o.has("seasonYear")) o.optInt("seasonYear") else null,
+            format = o.optString("format").takeIf { it.isNotBlank() && it != "null" }
+        )
+    }
+
+    private fun encodeAnimeList(list: List<Anime>): org.json.JSONArray =
+        org.json.JSONArray().apply { list.forEach { put(animeToJson(it)) } }
+
+    private fun decodeAnimeList(arr: org.json.JSONArray?): List<Anime> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(animeFromJson(it)) }
+            }
+        }
+    }
+
+    private fun isHomeCacheFresh(): Boolean {
+        val ts = getApplication<Application>()
+            .getSharedPreferences("zk_home_cache", Context.MODE_PRIVATE)
+            .getLong("ts", 0L)
+        return ts > 0L && (System.currentTimeMillis() - ts) < 6 * 60 * 60 * 1000L
+    }
+
+    private fun restoreHomeDiskCache(): Boolean {
+        return try {
+            val raw = getApplication<Application>()
+                .getSharedPreferences("zk_home_cache", Context.MODE_PRIVATE)
+                .getString("payload", null) ?: return false
+            val root = org.json.JSONObject(raw)
+            val t = decodeAnimeList(root.optJSONArray("trending"))
+            if (t.isEmpty()) return false
+            trending = t
+            popular = decodeAnimeList(root.optJSONArray("popular"))
+            topRated = decodeAnimeList(root.optJSONArray("topRated"))
+            actionAnime = decodeAnimeList(root.optJSONArray("actionAnime"))
+            fantasyAnime = decodeAnimeList(root.optJSONArray("fantasyAnime"))
+            newReleases = decodeAnimeList(root.optJSONArray("newReleases"))
+            upcomingAnime = decodeAnimeList(root.optJSONArray("upcomingAnime"))
+            scifiAnime = decodeAnimeList(root.optJSONArray("scifiAnime"))
+            romanceAnime = decodeAnimeList(root.optJSONArray("romanceAnime"))
+            homeLoading = false
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun saveHomeDiskCache() {
+        if (trending.isEmpty()) return
+        try {
+            val root = org.json.JSONObject().apply {
+                put("trending", encodeAnimeList(trending))
+                put("popular", encodeAnimeList(popular))
+                put("topRated", encodeAnimeList(topRated))
+                put("actionAnime", encodeAnimeList(actionAnime))
+                put("fantasyAnime", encodeAnimeList(fantasyAnime))
+                put("newReleases", encodeAnimeList(newReleases))
+                put("upcomingAnime", encodeAnimeList(upcomingAnime))
+                put("scifiAnime", encodeAnimeList(scifiAnime))
+                put("romanceAnime", encodeAnimeList(romanceAnime))
+            }
+            getApplication<Application>()
+                .getSharedPreferences("zk_home_cache", Context.MODE_PRIVATE)
+                .edit()
+                .putString("payload", root.toString())
+                .putLong("ts", System.currentTimeMillis())
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
     fun loadInitial() {
 
         if (isInitialLoaded) return
 
         isInitialLoaded = true
 
-        loadHome()
+        restoreHomeDiskCache()
+
+        loadHome(forceRefresh = false)
 
         loadAiring()
 
     }
 
-    fun loadHome() = viewModelScope.launch {
+    fun loadHome(forceRefresh: Boolean = true) = viewModelScope.launch {
 
         if (trending.isEmpty()) homeLoading = true
 
         homeError = null
-
-        var usedTmdbFallback = false
-        var usedKitsuFallback = false
 
         val currentUid = (authState as? AuthState.LoggedIn)?.userId
 
@@ -1136,6 +1244,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pullFromCloud()
 
         }
+
+        if (!forceRefresh && trending.isNotEmpty() && isHomeCacheFresh()) {
+            homeLoading = false
+            return@launch
+        }
+
+        var usedTmdbFallback = false
+        var usedKitsuFallback = false
 
         try {
 
@@ -1287,6 +1403,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             trending.take(6).forEach { loadTmdbArtwork(it) }
+            saveHomeDiskCache()
 
             if (mangaHome.trending.isEmpty() && mangaHome.latest.isEmpty()) {
 
