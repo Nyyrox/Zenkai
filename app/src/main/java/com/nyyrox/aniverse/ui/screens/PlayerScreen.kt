@@ -2803,7 +2803,7 @@ fun PlayerScreen(
                         }
 
                         val clipLen = (endSec - startSec).toInt()
-                        val validRange = clipLen in 5..60
+                        val validRange = clipLen >= 5
 
                         Column(
                             modifier = Modifier
@@ -2920,7 +2920,6 @@ fun PlayerScreen(
                                                 val nextS = (startSec + deltaSec).coerceIn(0f, (maxSec - 5f).coerceAtLeast(0f))
                                                 startSec = nextS
                                                 if (endSec < nextS + 5f) endSec = (nextS + 5f).coerceAtMost(maxSec)
-                                                else if (endSec > nextS + 60f) endSec = nextS + 60f
                                                 activeExoPlayer?.seekTo((nextS * 1000).toLong())
                                             }
                                         },
@@ -2941,7 +2940,7 @@ fun PlayerScreen(
                                                 change.consume()
                                                 previewingClip = false
                                                 val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val nextE = (endSec + deltaSec).coerceIn((startSec + 5f).coerceAtMost(maxSec), (startSec + 60f).coerceAtMost(maxSec))
+                                                val nextE = (endSec + deltaSec).coerceIn((startSec + 5f).coerceAtMost(maxSec), maxSec)
                                                 endSec = nextE
                                                 activeExoPlayer?.seekTo((nextE * 1000).toLong())
                                             }
