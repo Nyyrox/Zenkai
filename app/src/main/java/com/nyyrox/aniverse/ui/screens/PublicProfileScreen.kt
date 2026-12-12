@@ -173,6 +173,9 @@ fun PublicProfileScreen(
     var userLikesList by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubUserLikeEntry>>(emptyList()) }
     var openedHubPost by remember { mutableStateOf<HubPost?>(null) }
     var showInsightsDialog by remember { mutableStateOf(false) }
+    var publicBadges by remember { mutableStateOf(com.nyyrox.aniverse.data.community.PublicProfileBadges()) }
+    var selectedBadgeInfo by remember { mutableStateOf<com.nyyrox.aniverse.data.community.ZenkaiBadge?>(null) }
+    var showCollectionDialog by remember { mutableStateOf(false) }
     var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
@@ -288,7 +291,11 @@ fun PublicProfileScreen(
             return@LaunchedEffect
         }
         isActivityLoading = userPosts.isEmpty() && userMoments.isEmpty() && userComments.isEmpty()
+        com.nyyrox.aniverse.data.community.BadgeAndAchievementRepository.getCachedPublicBadges(context, target)?.let {
+            publicBadges = it
+        }
         try {
+            publicBadges = com.nyyrox.aniverse.data.community.BadgeAndAchievementRepository.fetchPublicBadges(context, target)
             userComments = com.nyyrox.aniverse.data.community.CommentsRepository.fetchUserComments(target)
             if (target != "local") {
                 val tok = vm.supabaseRepo.getAuthToken()
@@ -642,7 +649,7 @@ fun PublicProfileScreen(
 
                         Spacer(Modifier.height(18.dp))
 
-                        // User Display Name with Shader Effect & Font Style + Verified Badge
+                        // User Display Name with Shader Effect & Font Style + Verified Badge + Official/Equipped Badge Icons
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -658,6 +665,10 @@ fun PublicProfileScreen(
                             if (profile?.isVerified == true || (isSelf && vm.cloudProfile?.isVerified == true)) {
                                 com.nyyrox.aniverse.ui.components.AnimatedVerifiedBadge(size = 20.dp)
                             }
+                            com.nyyrox.aniverse.ui.components.ProfileBadgesInlineRow(
+                                publicBadges = publicBadges,
+                                onBadgeClick = { selectedBadgeInfo = it }
+                            )
                         }
 
                         // Handle (@username) + inline Followers / Following
@@ -821,23 +832,44 @@ fun PublicProfileScreen(
                             .padding(horizontal = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Single-row profile actions below level grid (View Insights for self, Follow + Message for others)
+                        // Single-row profile actions below level grid (View Insights + My Badges for self, Follow + Message for others)
                         if (isSelf) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF141418))
-                                    .clickable { showInsightsDialog = true }
-                                    .padding(vertical = 11.dp),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "View Insights",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141418))
+                                        .clickable { showInsightsDialog = true }
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "View Insights",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141418))
+                                        .clickable { showCollectionDialog = true }
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "My Badges",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         } else if (profile?.id?.isNotBlank() == true && profile.id != "local") {
                             Row(
@@ -1748,6 +1780,25 @@ fun PublicProfileScreen(
                     userPosts = userPosts.filterNot { it.id == deletedId }
                 }
             )
+        }
+
+        selectedBadgeInfo?.let { badge ->
+            com.nyyrox.aniverse.ui.components.BadgeInfoDialog(
+                badge = badge,
+                onDismiss = { selectedBadgeInfo = null }
+            )
+        }
+
+        if (showCollectionDialog && isSelf) {
+            val uid = myUserId ?: cloudProfile?.id.orEmpty()
+            if (uid.isNotBlank() && uid != "local") {
+                com.nyyrox.aniverse.ui.components.MyCollectionDialog(
+                    vm = vm,
+                    userId = uid,
+                    onDismiss = { showCollectionDialog = false },
+                    onPublicBadgesChanged = { updated -> publicBadges = updated }
+                )
+            }
         }
     }
 }

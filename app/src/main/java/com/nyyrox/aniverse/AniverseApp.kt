@@ -153,6 +153,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                 Lifecycle.Event.ON_RESUME,
                 Lifecycle.Event.ON_START -> {
                     vm.setAppForeground(true)
+                    vm.checkDailyStreakOnResume()
                 }
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {

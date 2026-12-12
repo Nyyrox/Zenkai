@@ -812,12 +812,6 @@ fun ZenkaiHubScreen(
         }
 
         // Floating Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
-        // Uses Prismal liquid glassmorphism on Android 12+ (API 31+) when enabled; sleek floating dark pill on lower Android versions
-        val useGlassNav = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-            com.nyyrox.aniverse.ui.theme.LocalThemeSettings.current.isGlassmorphismEnabled &&
-            com.styropyr0.prismal.PrismalGlass.supportsRefraction
-        val navAmbientBackdrop = com.styropyr0.prismal.LocalPrismalBackdrop.current
-            ?: com.styropyr0.prismal.sources.emptyGlassSource()
         val activePillIndex = when (hubTab) {
             0 -> 0
             3 -> 1
@@ -848,123 +842,57 @@ fun ZenkaiHubScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            if (useGlassNav) {
-                val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
-                val darkConfig = remember(baseConfig) {
-                    android.content.res.Configuration(baseConfig).apply {
-                        uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                            android.content.res.Configuration.UI_MODE_NIGHT_YES
-                    }
-                }
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.ui.platform.LocalConfiguration provides darkConfig
-                ) {
-                    PrismalGlassBottomTabs(
-                        selectedTabIndex = { activePillIndex },
-                        onTabSelected = onSelectHubPill,
-                        backdrop = navAmbientBackdrop,
-                        tabsCount = 5,
-                        specular = { PrismalSpecular.Default },
-                        tintDropletContent = false,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val highlighted = LocalPrismalBottomTabHighlightedIndex.current
-                        val tabItems = listOf(
-                            Triple(0, Icons.Default.Whatshot, "Feed"),
-                            Triple(1, Icons.Default.Movie, "Moments"),
-                            Triple(2, Icons.Default.Add, "Post"),
-                            Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
-                            Triple(4, Icons.Default.Person, "Profile")
-                        )
-                        tabItems.forEach { (idx, icon, label) ->
-                            PrismalGlassBottomTab(onClick = { onSelectHubPill(idx) }) {
-                                if (idx == 2) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MonoWhite),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(20.dp))
-                                    }
-                                } else {
-                                    val selected = highlighted() == idx
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            tint = if (selected) MonoWhite else MonoMuted,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = label,
-                                            color = if (selected) MonoWhite else MonoMuted,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(Color(0xEB101014))
+                    .border(0.75.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val tabItems = listOf(
+                    Triple(0, Icons.Default.Whatshot, "Feed"),
+                    Triple(1, Icons.Default.Movie, "Moments"),
+                    Triple(2, Icons.Default.Add, "Post"),
+                    Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
+                    Triple(4, Icons.Default.Person, "Profile")
+                )
+                tabItems.forEach { (idx, icon, label) ->
+                    if (idx == 2) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MonoWhite)
+                                .clickable { onSelectHubPill(2) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(22.dp))
                         }
-                    }
-                }
-            } else {
-                // Floating dark pill fallback for Android < 12 or glassmorphism off
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(Color(0xEB101014))
-                        .border(0.75.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val tabItems = listOf(
-                        Triple(0, Icons.Default.Whatshot, "Feed"),
-                        Triple(1, Icons.Default.Movie, "Moments"),
-                        Triple(2, Icons.Default.Add, "Post"),
-                        Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
-                        Triple(4, Icons.Default.Person, "Profile")
-                    )
-                    tabItems.forEach { (idx, icon, label) ->
-                        if (idx == 2) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MonoWhite)
-                                    .clickable { onSelectHubPill(2) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(22.dp))
-                            }
-                        } else {
-                            val selected = activePillIndex == idx
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectHubPill(idx) }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (selected) MonoWhite else MonoMuted,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = label,
-                                    color = if (selected) MonoWhite else MonoMuted,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
+                    } else {
+                        val selected = activePillIndex == idx
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectHubPill(idx) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) MonoWhite else MonoMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = label,
+                                color = if (selected) MonoWhite else MonoMuted,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
                         }
                     }
                 }

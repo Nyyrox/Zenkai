@@ -1106,6 +1106,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
+    /** Re-evaluates daily login streak on app resume in case the app stayed in memory across midnight. */
+    fun checkDailyStreakOnResume() {
+        val uid = supabaseRepo.getCurrentUserId() ?: return
+        if (userProfile.id.isNullOrBlank() || userProfile.id == "guest" || userProfile.id == "null") return
+        val todayStr = com.nyyrox.aniverse.data.TimeSpentRecord.getTodayDateString()
+        if (userProfile.lastActiveDate?.take(10) == todayStr) return
+
+        val eval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
+            lastActiveDateStr = userProfile.lastActiveDate,
+            currentStreak = userProfile.streakCount,
+            longestStreak = userProfile.longestStreak
+        )
+        if (eval.isNewDay) {
+            val newExp = userProfile.exp + eval.earnedExp
+            val newLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(newExp)
+            val updated = userProfile.copy(
+                exp = newExp,
+                totalXp = newExp,
+                level = newLevel,
+                streakCount = eval.newStreak,
+                longestStreak = eval.newLongest,
+                lastActiveDate = eval.todayStr
+            )
+            userProfile = updated
+            storage.saveUserProfile(updated)
+            cloudProfile = cloudProfile?.copy(streakCount = eval.newStreak, lastActiveDate = eval.todayStr)
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    supabaseRepo.updateProfile(
+                        userId = uid,
+                        totalXp = newExp,
+                        exp = newExp,
+                        level = newLevel,
+                        streakCount = eval.newStreak,
+                        longestStreak = eval.newLongest,
+                        lastActiveDate = eval.todayStr
+                    )
+                }
+            }
+        }
+    }
+
     private fun animeToJson(a: Anime): org.json.JSONObject = org.json.JSONObject().apply {
         put("id", a.id)
         if (a.idMal != null) put("idMal", a.idMal)
