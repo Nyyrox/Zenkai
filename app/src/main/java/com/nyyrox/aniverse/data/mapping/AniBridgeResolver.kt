@@ -93,7 +93,8 @@ object AniBridgeResolver {
 
     private val anilistIndex = ConcurrentHashMap<Int, AniBridgeEntry>()
     private val tmdbToAnilistIndex = ConcurrentHashMap<String, Int>()
-    private val resolvedSeriesCache = ConcurrentHashMap<Int, AniBridgeResult?>()
+    private val resolvedSeriesCache = ConcurrentHashMap<Int, AniBridgeResult>()
+    private val unresolvedSeriesIds = ConcurrentHashMap.newKeySet<Int>()
     private val resolvedEpisodeCache = ConcurrentHashMap<String, ResolvedEpisodeMapping>()
     private val _mappingVersion = MutableStateFlow(0)
     val mappingVersion: StateFlow<Int> = _mappingVersion.asStateFlow()
@@ -365,6 +366,7 @@ object AniBridgeResolver {
                                     anilistIndex.clear()
                                     anilistIndex.putAll(parsed)
                                     resolvedSeriesCache.clear()
+                                    unresolvedSeriesIds.clear()
                                     resolvedEpisodeCache.clear()
                                     currentSource = "anibridge_remote"
                                     isLoaded = true
@@ -392,7 +394,8 @@ object AniBridgeResolver {
      */
     suspend fun resolve(anilistId: Int): AniBridgeResult? = withContext(Dispatchers.IO) {
         if (anilistId <= 0) return@withContext null
-        if (resolvedSeriesCache.containsKey(anilistId)) return@withContext resolvedSeriesCache[anilistId]
+        if (unresolvedSeriesIds.contains(anilistId)) return@withContext null
+        resolvedSeriesCache[anilistId]?.let { return@withContext it }
 
         ensureLoaded()
 
@@ -429,12 +432,13 @@ object AniBridgeResolver {
                 source = currentSource,
                 tmdbShowTargets = entry.tmdbShowTargets
             )
+            unresolvedSeriesIds.remove(anilistId)
             resolvedSeriesCache[anilistId] = res
             logSeries(res)
             return@withContext res
         }
 
-        resolvedSeriesCache[anilistId] = null
+        unresolvedSeriesIds.add(anilistId)
         return@withContext null
     }
 
