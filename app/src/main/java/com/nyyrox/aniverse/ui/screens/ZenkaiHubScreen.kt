@@ -136,6 +136,13 @@ import com.nyyrox.aniverse.data.supabase.CloudProfile
 import com.nyyrox.aniverse.ui.components.ZenkaiCommentsSection
 import com.nyyrox.aniverse.ui.components.decorations.ApngDecorationImage
 import com.nyyrox.aniverse.viewmodel.MainViewModel
+import com.styropyr0.prismal.LocalPrismalBackdrop
+import com.styropyr0.prismal.PrismalGlass
+import com.styropyr0.prismal.components.LocalPrismalBottomTabHighlightedIndex
+import com.styropyr0.prismal.components.PrismalGlassBottomTab
+import com.styropyr0.prismal.components.PrismalGlassBottomTabs
+import com.styropyr0.prismal.sources.emptyGlassSource
+import com.styropyr0.prismal.specular.PrismalSpecular
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -804,130 +811,163 @@ fun ZenkaiHubScreen(
         }
         }
 
-        // Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
-        Row(
+        // Floating Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
+        // Uses Prismal liquid glassmorphism on Android 12+ (API 31+) when enabled; sleek floating dark pill on lower Android versions
+        val useGlassNav = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            com.nyyrox.aniverse.ui.theme.LocalThemeSettings.current.isGlassmorphismEnabled &&
+            com.styropyr0.prismal.PrismalGlass.supportsRefraction
+        val navAmbientBackdrop = com.styropyr0.prismal.LocalPrismalBackdrop.current
+            ?: com.styropyr0.prismal.sources.emptyGlassSource()
+        val activePillIndex = when (hubTab) {
+            0 -> 0
+            3 -> 1
+            1 -> 3
+            2 -> 4
+            else -> 0
+        }
+        val onSelectHubPill: (Int) -> Unit = { idx ->
+            when (idx) {
+                0 -> hubTab = 0
+                1 -> hubTab = 3
+                2 -> {
+                    if (currentUserId.isNullOrBlank()) {
+                        Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
+                    } else {
+                        showComposer = true
+                    }
+                }
+                3 -> hubTab = 1
+                4 -> hubTab = 2
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(OledCard)
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            // Feed
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { hubTab = 0 }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Whatshot,
-                    contentDescription = "Feed",
-                    tint = if (hubTab == 0) MonoWhite else MonoMuted,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Feed",
-                    color = if (hubTab == 0) MonoWhite else MonoMuted,
-                    fontSize = 10.sp,
-                    fontWeight = if (hubTab == 0) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-
-            // Moments
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { hubTab = 3 }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Movie,
-                    contentDescription = "Moments",
-                    tint = if (hubTab == 3) MonoWhite else MonoMuted,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Moments",
-                    color = if (hubTab == 3) MonoWhite else MonoMuted,
-                    fontSize = 10.sp,
-                    fontWeight = if (hubTab == 3) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-
-            // Center + Button
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(MonoWhite)
-                    .clickable {
-                        if (currentUserId.isNullOrBlank()) {
-                            Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showComposer = true
+            if (useGlassNav) {
+                val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
+                val darkConfig = remember(baseConfig) {
+                    android.content.res.Configuration(baseConfig).apply {
+                        uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalConfiguration provides darkConfig
+                ) {
+                    PrismalGlassBottomTabs(
+                        selectedTabIndex = { activePillIndex },
+                        onTabSelected = onSelectHubPill,
+                        backdrop = navAmbientBackdrop,
+                        tabsCount = 5,
+                        specular = { PrismalSpecular.Default },
+                        tintDropletContent = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val highlighted = LocalPrismalBottomTabHighlightedIndex.current
+                        val tabItems = listOf(
+                            Triple(0, Icons.Default.Whatshot, "Feed"),
+                            Triple(1, Icons.Default.Movie, "Moments"),
+                            Triple(2, Icons.Default.Add, "Post"),
+                            Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
+                            Triple(4, Icons.Default.Person, "Profile")
+                        )
+                        tabItems.forEach { (idx, icon, label) ->
+                            PrismalGlassBottomTab(onClick = { onSelectHubPill(idx) }) {
+                                if (idx == 2) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MonoWhite),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(20.dp))
+                                    }
+                                } else {
+                                    val selected = highlighted() == idx
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) MonoWhite else MonoMuted,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = label,
+                                            color = if (selected) MonoWhite else MonoMuted,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Create post",
-                    tint = OledBlack,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // Saved Posts
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { hubTab = 1 }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    contentDescription = "Saved",
-                    tint = if (hubTab == 1) MonoWhite else MonoMuted,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Saved",
-                    color = if (hubTab == 1) MonoWhite else MonoMuted,
-                    fontSize = 10.sp,
-                    fontWeight = if (hubTab == 1) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-
-            // Profile (Clean profile + Customize)
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { hubTab = 2 }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = "Profile",
-                    tint = if (hubTab == 2) MonoWhite else MonoMuted,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Profile",
-                    color = if (hubTab == 2) MonoWhite else MonoMuted,
-                    fontSize = 10.sp,
-                    fontWeight = if (hubTab == 2) FontWeight.Bold else FontWeight.Medium
-                )
+                    }
+                }
+            } else {
+                // Floating dark pill fallback for Android < 12 or glassmorphism off
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Color(0xEB101014))
+                        .border(0.75.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val tabItems = listOf(
+                        Triple(0, Icons.Default.Whatshot, "Feed"),
+                        Triple(1, Icons.Default.Movie, "Moments"),
+                        Triple(2, Icons.Default.Add, "Post"),
+                        Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
+                        Triple(4, Icons.Default.Person, "Profile")
+                    )
+                    tabItems.forEach { (idx, icon, label) ->
+                        if (idx == 2) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MonoWhite)
+                                    .clickable { onSelectHubPill(2) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(22.dp))
+                            }
+                        } else {
+                            val selected = activePillIndex == idx
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectHubPill(idx) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) MonoWhite else MonoMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = label,
+                                    color = if (selected) MonoWhite else MonoMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

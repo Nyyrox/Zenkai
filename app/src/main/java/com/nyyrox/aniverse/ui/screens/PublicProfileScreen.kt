@@ -809,7 +809,7 @@ fun PublicProfileScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(2.dp))
                     }
                 }
 
@@ -819,7 +819,7 @@ fun PublicProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Single-row profile actions below level grid (View Insights for self, Follow + Message for others)
                         if (isSelf) {

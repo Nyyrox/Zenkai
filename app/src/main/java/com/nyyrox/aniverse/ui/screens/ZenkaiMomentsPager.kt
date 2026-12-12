@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -123,8 +124,10 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -156,6 +159,11 @@ private data class ResolvedMomentMedia(
     val missingExtension: Boolean = false,
     val error: String? = null
 )
+
+/** Persistent in-memory cache for resolved Moment streams so switching tabs or revisiting never reloads. */
+private object MomentMediaCache {
+    val resolved = ConcurrentHashMap<String, ResolvedMomentMedia>()
+}
 
 private data class HlsAudioOption(
     val label: String,
@@ -202,122 +210,60 @@ private fun normalizeProviderId(serverId: String, audio: String): String {
 private fun ZenkaiFloatingLoader(modifier: Modifier = Modifier) {
     val inf = rememberInfiniteTransition(label = "zkMomentLoader")
     val floatY by inf.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "floatY"
-    )
-    val tiltDeg by inf.animateFloat(
         initialValue = -4f,
         targetValue = 4f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "tiltDeg"
+        animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "floatY"
     )
-    val textOscillateY by inf.animateFloat(
-        initialValue = 2f,
-        targetValue = -2f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "textOscillateY"
-    )
-    val phase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283185f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "starPhase"
-    )
-    var dotCount by remember { mutableIntStateOf(1) }
+    var activeDot by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(400L)
-            dotCount = (dotCount % 3) + 1
+            delay(360L)
+            activeDot = (activeDot + 1) % 3
         }
-    }
-
-    fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFourPointStar(
-        cx: Float,
-        cy: Float,
-        outerR: Float,
-        innerR: Float,
-        color: Color
-    ) {
-        val star = Path().apply {
-            moveTo(cx, cy - outerR)
-            lineTo(cx + innerR, cy - innerR)
-            lineTo(cx + outerR, cy)
-            lineTo(cx + innerR, cy + innerR)
-            lineTo(cx, cy + outerR)
-            lineTo(cx - innerR, cy + innerR)
-            lineTo(cx - outerR, cy)
-            lineTo(cx - innerR, cy - innerR)
-            close()
-        }
-        drawPath(path = star, color = color)
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xD9000000)),
+            .background(Color(0xEB000000)),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(190.dp)
-                .height(140.dp),
-            contentAlignment = Alignment.Center
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Twinkling 4-point stars around the Z and Loading text (no circle)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val starSpecs = listOf(
-                    Triple(0.22f, 0.24f, 5.5f),
-                    Triple(0.78f, 0.22f, 4.5f),
-                    Triple(0.15f, 0.56f, 3.8f),
-                    Triple(0.84f, 0.52f, 5.2f),
-                    Triple(0.24f, 0.80f, 4.2f),
-                    Triple(0.76f, 0.81f, 4.8f),
-                    Triple(0.50f, 0.12f, 3.4f)
-                )
-                starSpecs.forEachIndexed { idx, (fx, fy, rDp) ->
-                    val twinkle = 0.28f + 0.72f * ((sin(phase + idx * 1.15f) + 1f) / 2f)
-                    val scale = 0.7f + 0.45f * twinkle
-                    val outer = rDp.dp.toPx() * scale
-                    val inner = outer * 0.30f
-                    drawFourPointStar(
-                        cx = size.width * fx,
-                        cy = size.height * fy,
-                        outerR = outer,
-                        innerR = inner,
-                        color = Color.White.copy(alpha = twinkle)
+            Icon(
+                painter = painterResource(id = R.drawable.ic_zenkai_notification),
+                contentDescription = "Zenkai",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(56.dp)
+                    .graphicsLayer { translationY = floatY }
+            )
+
+            Text(
+                text = "Loading...",
+                color = Color(0xFFE4E4E7),
+                fontFamily = OutfitFontFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (i in 0 until 3) {
+                    val isActive = i == activeDot
+                    Box(
+                        modifier = Modifier
+                            .size(if (isActive) 6.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (isActive) Color.White else Color(0xFF52525B))
                     )
                 }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Community Hub Zenkai Z logo with gentle oscillation, no circle around it
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_zenkai_notification),
-                    contentDescription = "Zenkai",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .graphicsLayer {
-                            translationY = floatY
-                            rotationZ = tiltDeg
-                        }
-                )
-
-                Text(
-                    text = "Loading" + ".".repeat(dotCount),
-                    color = Color.White,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    modifier = Modifier.graphicsLayer { translationY = textOscillateY }
-                )
             }
         }
     }
@@ -351,7 +297,7 @@ fun ZenkaiMomentsPager(
     var audioMenuOpen by remember { mutableStateOf(false) }
 
     val audioOverrides = remember { mutableStateMapOf<Long, String>() }
-    val resolvedCache = remember { ConcurrentHashMap<String, ResolvedMomentMedia>() }
+    val resolvedCache = MomentMediaCache.resolved
     val hlsAudioTracksMap = remember { mutableStateMapOf<Long, List<HlsAudioOption>>() }
     var resolveTick by remember { mutableIntStateOf(0) }
     val viewedIds = remember { mutableSetOf<Long>() }
@@ -614,14 +560,28 @@ fun ZenkaiMomentsPager(
                             playerEnded = false
                             userPaused = false
                             playerError = null
-                            (playerPool[moment.id] ?: ExoPlayer.Builder(context).build().also {
-                                playerPool[moment.id] = it
-                            }).apply {
+                            (playerPool[moment.id] ?: ExoPlayer.Builder(context)
+                                .setLoadControl(
+                                    DefaultLoadControl.Builder()
+                                        .setBufferDurationsMs(15_000, 45_000, 1_200, 2_500)
+                                        .setPrioritizeTimeOverSizeThresholds(true)
+                                        .setBackBuffer(15_000, true)
+                                        .build()
+                                )
+                                .setBandwidthMeter(
+                                    DefaultBandwidthMeter.Builder(context)
+                                        .setInitialBitrateEstimate(8_000_000L)
+                                        .build()
+                                )
+                                .build()
+                                .also {
+                                    playerPool[moment.id] = it
+                                }).apply {
                                 val dsFactory = ZenkaiPlayerEngine.createDataSourceFactory(
                                     context = context,
                                     headers = resolved.headers,
                                     userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                                    useCache = false
+                                    useCache = true
                                 )
                                 val subConfigs = resolved.subtitles.mapNotNull { sub ->
                                     if (sub.url.isBlank()) null
@@ -1054,6 +1014,7 @@ fun ZenkaiMomentsPager(
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000), Color(0xE6000000))))
+                                    .navigationBarsPadding()
                                     .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 78.dp)
                             ) {
                                 Row(
@@ -1062,41 +1023,7 @@ fun ZenkaiMomentsPager(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) {
-                                                onOpenUserProfile?.invoke(moment.uname ?: moment.uid)
-                                            }
-                                        ) {
-                                            if (!moment.avatar.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = moment.avatar,
-                                                    contentDescription = moment.authorName,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.size(28.dp).clip(CircleShape)
-                                                )
-                                            }
-                                            Text(moment.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                            if (moment.isVerified) {
-                                                VerifiedTickWithBubble(size = 14.dp, tint = Color(0xFF38BDF8))
-                                            }
-                                        }
-                                        if (moment.caption.isNotBlank()) {
-                                            Spacer(Modifier.height(5.dp))
-                                            Text(
-                                                moment.caption,
-                                                color = Color(0xFFE4E4E7),
-                                                fontSize = 13.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Spacer(Modifier.height(8.dp))
-                                        // Clean transparent-glass MediaCard
+                                        // 1. MediaCard on top
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1138,6 +1065,42 @@ fun ZenkaiMomentsPager(
                                                 contentDescription = "Watch Now",
                                                 tint = Color.White,
                                                 modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        // 2. Author Avatar + Name above Caption
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                onOpenUserProfile?.invoke(moment.uname ?: moment.uid)
+                                            }
+                                        ) {
+                                            if (!moment.avatar.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = moment.avatar,
+                                                    contentDescription = moment.authorName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(26.dp).clip(CircleShape)
+                                                )
+                                            }
+                                            Text(moment.authorName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            if (moment.isVerified) {
+                                                VerifiedTickWithBubble(size = 14.dp, tint = Color(0xFF38BDF8))
+                                            }
+                                        }
+                                        // 3. Caption at the bottom
+                                        if (moment.caption.isNotBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                moment.caption,
+                                                color = Color(0xFFE4E4E7),
+                                                fontSize = 13.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }

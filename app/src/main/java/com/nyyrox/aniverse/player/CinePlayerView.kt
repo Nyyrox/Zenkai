@@ -2194,10 +2194,10 @@ fun CinePlayerView(
             // CloudStream-tuned LoadControl + live-edge low-latency buffer thresholds when playing live streams
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 15_000,
-                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 50_000,
-                    /* bufferForPlaybackMs = */ 500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 20_000,
+                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 60_000,
+                    /* bufferForPlaybackMs = */ if (props.isLiveStream) 750 else 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ if (props.isLiveStream) 1_500 else 3_000
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(if (props.isLiveStream) 5_000 else 30_000, !props.isLiveStream)

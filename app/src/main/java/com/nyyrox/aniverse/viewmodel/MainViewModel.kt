@@ -5086,6 +5086,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 storage.saveUserProfile(userProfile)
+                cloudProfile = profile.copy(
+                    streakCount = effectiveStreak,
+                    lastActiveDate = streakEval.todayStr
+                )
 
                 if (streakEval.isNewDay || profile.lastActiveDate != streakEval.todayStr || (profile.streakCount ?: 0) < effectiveStreak) {
                     viewModelScope.launch(Dispatchers.IO) {

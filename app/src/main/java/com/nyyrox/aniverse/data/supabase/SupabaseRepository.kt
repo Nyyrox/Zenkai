@@ -1231,7 +1231,7 @@ class SupabaseRepository {
 
             // Skip empty PATCHes where only updated_at was added (prevents no-op write loops!)
             if (mapOfChanges.size > 1) {
-                val token = client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
+                val token = getValidAuthToken() ?: client.auth.currentSessionOrNull()?.accessToken ?: SupabaseManager.ANON_KEY
 
                 // 1. Primary: Direct OkHttp PATCH to Supabase REST endpoint with User Bearer JWT
                 try {
@@ -1241,12 +1241,12 @@ class SupabaseRepository {
                         .patch(mapOfChanges.toString().toRequestBody(mediaType))
                         .header("apikey", SupabaseManager.ANON_KEY)
                         .header("Prefer", "return=minimal")
-                    if (token.isNotBlank()) {
-                        reqBuilder.header("Authorization", "Bearer $token")
-                    } else {
-                        reqBuilder.header("Authorization", "Bearer ${SupabaseManager.ANON_KEY}")
+                        .header("Authorization", "Bearer $token")
+                    sharedHttp.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            throw java.io.IOException("PATCH profiles failed: ${resp.code}")
+                        }
                     }
-                    sharedHttp.newCall(reqBuilder.build()).execute().use { /* closed cleanly */ }
                 } catch (e: Exception) {
                     // Fallback to client.postgrest
                     try {
