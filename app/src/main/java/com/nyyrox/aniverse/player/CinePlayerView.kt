@@ -3429,10 +3429,29 @@ fun CinePlayerView(
                             .padding(end = animatedSplitWidth)
                     ) {
                 var exoSurfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                var swipeUpZoomProgress by remember { mutableFloatStateOf(0f) }
+                val animatedSwipeUpZoom by animateFloatAsState(
+                    targetValue = swipeUpZoomProgress,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "swipeUpZoom"
+                )
+                LaunchedEffect(isFullscreen) {
+                    swipeUpZoomProgress = 0f
+                }
                 // ExoPlayer Surface Container (splits cleanly beside YouTube-style Live Chat when open)
                 Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer {
+                                if (animatedSwipeUpZoom > 0.001f) {
+                                    val s = 1f + animatedSwipeUpZoom * 0.10f
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                            }
                             .onGloballyPositioned { exoSurfaceCoordinates = it }
                         .pointerInput(isScreenLocked, isInPip) {
                             var lastTapTime = 0L
@@ -3617,6 +3636,10 @@ fun CinePlayerView(
                                                 val currentDragY = (currentRootY - rootStartY).coerceAtLeast(0f)
                                                 lastDragYDown = currentDragY
                                                 currentOnDragDownDelta?.invoke(currentDragY)
+                                            } else if (dragMode == PlayerDragMode.EXPAND_TO_FULLSCREEN && !currentIsFullscreen) {
+                                                try { change.consume() } catch (_: Exception) {}
+                                                val dragUp = (-deltaYDown).coerceAtLeast(0f)
+                                                swipeUpZoomProgress = (dragUp / 180f).coerceIn(0f, 1f)
                                             } else if (dragMode != PlayerDragMode.NONE) {
                                                 try { change.consume() } catch (_: Exception) {}
                                                 when (dragMode) {
@@ -3692,7 +3715,10 @@ fun CinePlayerView(
 
                                     if (dragMode == PlayerDragMode.EXPAND_TO_FULLSCREEN) {
                                         if (!currentIsFullscreen && -lastDragYDown > 48.dp.toPx()) {
+                                            swipeUpZoomProgress = 1f
                                             onToggleFullscreen()
+                                        } else {
+                                            swipeUpZoomProgress = 0f
                                         }
                                         return@awaitEachGesture
                                     }

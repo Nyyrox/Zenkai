@@ -766,8 +766,25 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             .prismalGlassLayer(appBackdropLayer)
                             .then(if (appHazeState != null) Modifier.hazeSource(appHazeState) else Modifier)
                     ) {
+                        val baseRoute = if (
+                            currentRoute.startsWith("player:") ||
+                            currentRoute.startsWith("movie_player:") ||
+                            currentRoute.startsWith("movie_player_ext:") ||
+                            currentRoute.startsWith("manga_reader:") ||
+                            currentRoute.startsWith("novel_reader:")
+                        ) {
+                            navStack.lastOrNull { r ->
+                                !r.startsWith("player:") &&
+                                    !r.startsWith("movie_player:") &&
+                                    !r.startsWith("movie_player_ext:") &&
+                                    !r.startsWith("manga_reader:") &&
+                                    !r.startsWith("novel_reader:")
+                            } ?: "home"
+                        } else {
+                            currentRoute
+                        }
                         AnimatedContent(
-                            targetState = currentRoute,
+                            targetState = baseRoute,
                             transitionSpec = {
                                 (fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
                                     (fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)))

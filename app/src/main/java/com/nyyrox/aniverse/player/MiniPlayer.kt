@@ -237,9 +237,9 @@ fun MiniPlayerHost() {
                         // Spring back dismiss offset
                         dismissOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
 
-                        // Corner magnetic snap: snap to closest corner (left or right)
+                        // Corner magnetic snap: snap to closest corner (top/bottom + left/right)
                         val targetX = if (posX.value + wPx / 2f < screenW / 2f) minX else maxX
-                        val targetY = posY.value.coerceIn(minY, maxY)
+                        val targetY = if (posY.value + hPx / 2f < screenH / 2f) minY else maxY
                         launch { posX.animateTo(targetX, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) }
                         launch { posY.animateTo(targetY, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) }
                     }
