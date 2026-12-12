@@ -113,6 +113,7 @@ fun PublicProfileScreen(
     onOpenHubPost: ((Long) -> Unit)? = null,
     showBackButton: Boolean = true,
     onCustomizeClick: (() -> Unit)? = null,
+    onOpenMoments: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1382,7 +1383,10 @@ fun PublicProfileScreen(
                                             .padding(vertical = 5.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF141418))
-                                            .clickable { m.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
+                                            .clickable {
+                                                if (onOpenMoments != null) onOpenMoments()
+                                                else m.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) }
+                                            }
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1536,11 +1540,38 @@ fun PublicProfileScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            val numId = c.targetId.split(":").lastOrNull()?.toIntOrNull() ?: return@clickable
-                                            if (c.targetType == "movie" || c.targetType == "tv") {
-                                                vm.openMovieDetail(numId, c.targetType)
-                                            } else {
-                                                onAnimeClick?.invoke(numId)
+                                            val rawPart = c.targetId.split(":").lastOrNull()?.trim() ?: return@clickable
+                                            val numId = rawPart.toIntOrNull()
+                                            when {
+                                                c.targetId.startsWith("hub:") || c.targetType.equals("hub", true) -> {
+                                                    val pid = rawPart.toLongOrNull() ?: return@clickable
+                                                    val local = userPosts.firstOrNull { it.id == pid }
+                                                    if (local != null) {
+                                                        openedHubPost = local
+                                                    } else {
+                                                        refreshScope.launch {
+                                                            HubRepository.fetchPostById(pid, vm.supabaseRepo.getAuthToken())?.let {
+                                                                openedHubPost = it
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                c.targetId.startsWith("movie:") || c.targetType.contains("movie", true) -> {
+                                                    if (numId != null) vm.openMovieDetail(numId, "movie")
+                                                }
+                                                c.targetId.startsWith("tv:") || c.targetId.startsWith("series:") ||
+                                                    c.targetType.equals("tv", true) || c.targetType.contains("series", true) -> {
+                                                    if (numId != null) vm.openMovieDetail(numId, "tv")
+                                                }
+                                                c.targetId.startsWith("manga:") || c.targetType.equals("manga", true) -> {
+                                                    onMangaClick?.invoke(rawPart)
+                                                }
+                                                c.targetId.startsWith("novel:") || c.targetType.equals("novel", true) -> {
+                                                    onNovelClick?.invoke(rawPart)
+                                                }
+                                                else -> {
+                                                    if (numId != null) onAnimeClick?.invoke(numId)
+                                                }
                                             }
                                         }
                                         .padding(vertical = 8.dp, horizontal = 4.dp),

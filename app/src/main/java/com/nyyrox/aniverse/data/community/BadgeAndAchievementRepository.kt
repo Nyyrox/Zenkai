@@ -305,7 +305,7 @@ object BadgeAndAchievementRepository {
             }
         }.getOrNull()
 
-        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404) {
+        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404 && workerAttempt.first < 500) {
             workerAttempt
         } else {
             val sbPayload = JSONObject().put("p_badge_id", badgeId).put("p_equip", equip).toString().toRequestBody(JSON_MEDIA)
@@ -329,8 +329,8 @@ object BadgeAndAchievementRepository {
         } else {
             val msg = runCatching {
                 val o = JSONObject(txt)
-                o.optString("message").ifBlank { o.optString("error", "Failed to update badge") }
-            }.getOrElse { "Failed to update badge" }
+                o.optString("message").ifBlank { o.optString("error", "Failed to update badge ($code)") }
+            }.getOrElse { "Failed to update badge ($code)" }
             Result.failure(IllegalStateException(msg))
         }
     }
@@ -355,7 +355,7 @@ object BadgeAndAchievementRepository {
             }
         }.getOrNull()
 
-        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404) {
+        val (code, txt) = if (workerAttempt != null && workerAttempt.first != 404 && workerAttempt.first < 500) {
             workerAttempt
         } else {
             val sbPayload = JSONObject().put("p_achievement_id", achievementId).toString().toRequestBody(JSON_MEDIA)
@@ -377,8 +377,8 @@ object BadgeAndAchievementRepository {
         } else {
             val msg = runCatching {
                 val o = JSONObject(txt)
-                o.optString("message").ifBlank { o.optString("error", "Cannot claim achievement") }
-            }.getOrElse { "Cannot claim achievement" }
+                o.optString("message").ifBlank { o.optString("error", "Cannot claim achievement ($code)") }
+            }.getOrElse { "Cannot claim achievement ($code)" }
             Result.failure(IllegalStateException(msg))
         }
     }

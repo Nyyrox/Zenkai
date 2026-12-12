@@ -172,6 +172,7 @@ private fun hubAgo(ts: Long): String {
 fun ZenkaiHubScreen(
     vm: MainViewModel,
     initialTab: Int = 0,
+    initialHubTab: Int = 0,
     focusPostId: Long? = null,
     onBack: () -> Unit,
     onAnimeClick: ((Int) -> Unit)? = null,
@@ -197,7 +198,7 @@ fun ZenkaiHubScreen(
     }
 
     val currentUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
-    var hubTab by remember { mutableIntStateOf(0) } // 0 = Feed, 1 = Saved, 2 = Profile
+    var hubTab by remember { mutableIntStateOf(initialHubTab) } // 0 = Feed, 1 = Saved, 2 = Profile, 3 = Moments
     var sort by remember { mutableStateOf("hot") }
     var filterMenuOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }

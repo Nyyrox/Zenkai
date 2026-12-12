@@ -1023,39 +1023,40 @@ fun ZenkaiMomentsPager(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                        // 1. MediaCard on top
+                                        // 1. Clean borderless MediaCard on top (bigger poster, title above, server & episode below)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0x55000000))
-                                                .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .clickable { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
-                                                .padding(8.dp),
+                                                .padding(vertical = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(11.dp)
                                         ) {
                                             if (!moment.animeCover.isNullOrBlank()) {
                                                 AsyncImage(
                                                     model = moment.animeCover,
                                                     contentDescription = moment.animeTitle,
                                                     contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.size(width = 32.dp, height = 44.dp).clip(RoundedCornerShape(7.dp))
+                                                    modifier = Modifier.size(width = 46.dp, height = 64.dp).clip(RoundedCornerShape(9.dp))
                                                 )
                                             }
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
                                                 Text(
                                                     moment.animeTitle,
                                                     color = Color.White,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
                                                     "Ep ${moment.episode} · ${activeAudio.uppercase()} · ${moment.serverId}",
                                                     color = Color(0xFFD4D4D8),
-                                                    fontSize = 10.5.sp,
+                                                    fontSize = 11.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1064,7 +1065,7 @@ fun ZenkaiMomentsPager(
                                                 imageVector = Icons.Default.PlayArrow,
                                                 contentDescription = "Watch Now",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
                                         Spacer(Modifier.height(8.dp))

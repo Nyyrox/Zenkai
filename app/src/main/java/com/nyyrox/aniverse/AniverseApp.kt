@@ -820,7 +820,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
                                         onNovelReadClick = { nSlug, chSlug -> push("novel_reader:$nSlug:$chSlug") },
                                         onDownloadsClick = { push("downloads") },
-                                        onOpenHub = { switchTab("hub") }
+                                        onOpenHub = { switchTab("hub") },
+                                        onOpenMoments = { push("hub:moments") },
+                                        onOpenHubPost = { pid -> push("hub:$pid") }
                                     )
                                 }
 
@@ -973,6 +975,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     ZenkaiHubScreen(
                                         vm = vm,
                                         initialTab = 0,
+                                        initialHubTab = if (screen == "hub:moments") 3 else 0,
                                         focusPostId = screen.removePrefix("hub:").toLongOrNull(),
                                         onBack = { switchTab("home") },
                                         onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
@@ -1130,7 +1133,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onMangaClick = { vm.openMangaDetail(it) },
                                         onNovelClick = { vm.openNovelDetail(it) },
                                         onDirectChatClick = { push("direct_chat:$it") },
-                                        onOpenHubPost = { pid -> push("hub:$pid") }
+                                        onOpenHubPost = { pid -> push("hub:$pid") },
+                                        onOpenMoments = { push("hub:moments") }
                                     )
                                 }
 

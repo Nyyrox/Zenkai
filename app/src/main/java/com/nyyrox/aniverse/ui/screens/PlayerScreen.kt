@@ -2989,6 +2989,30 @@ fun PlayerScreen(
                                 }
                             }
 
+                            // Quick emoji picker bar for moment caption
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("🔥", "💀", "😭", "❤️", "⚡", "👀", "🤯", "👑", "🎬", "✨").forEach { emoji ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF18181F))
+                                            .clickable {
+                                                if (momentCaption.length + emoji.length <= 300) {
+                                                    momentCaption += emoji
+                                                }
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(emoji, fontSize = 15.sp)
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2997,8 +3021,9 @@ fun PlayerScreen(
                                 OutlinedTextField(
                                     value = momentCaption,
                                     onValueChange = { if (it.length <= 300) momentCaption = it },
-                                    placeholder = { Text("Add a caption...", fontSize = 12.sp) },
-                                    singleLine = true,
+                                    placeholder = { Text("Add a caption...", fontSize = 12.sp, color = Color(0xFF71717A)) },
+                                    maxLines = 2,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (isAdultUser) {

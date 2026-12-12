@@ -96,7 +96,9 @@ fun HomeScreen(
     onNovelClick: (String, String?, String?) -> Unit = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
     onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
     onDownloadsClick: () -> Unit = {},
-    onOpenHub: () -> Unit = {}
+    onOpenHub: () -> Unit = {},
+    onOpenMoments: () -> Unit = {},
+    onOpenHubPost: (Long) -> Unit = {}
 ) {
     val p = rememberHomePalette()
     val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
@@ -177,7 +179,8 @@ fun HomeScreen(
                 com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
                     onOpenAnime = onAnimeClick,
                     onOpenMovie = { id, type -> vm.openMovieDetail(id, type) },
-                    onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) }
+                    onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
+                    onOpenHubPost = onOpenHubPost
                 )
             }
             item(key = "all_top_hub_posts") {
@@ -187,6 +190,9 @@ fun HomeScreen(
                     onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
                     onSeeAll = onOpenHub
                 )
+            }
+            item(key = "all_moments_promo") {
+                ZenkaiMomentsHomeCard(p = p, onExploreMoments = onOpenMoments)
             }
         }
 
@@ -235,7 +241,9 @@ fun HomeScreen(
                         onNovelClick = onNovelClick,
                         onNovelReadClick = onNovelReadClick,
                         onDownloadsClick = onDownloadsClick,
-                        onOpenHub = onOpenHub
+                        onOpenHub = onOpenHub,
+                        onOpenMoments = onOpenMoments,
+                        onOpenHubPost = onOpenHubPost
                     )
 
                     HomeCategory.MANGA -> MangaHomeScreen(

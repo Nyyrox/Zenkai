@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +20,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -44,10 +45,8 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Psychology
@@ -55,6 +54,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SentimentVerySatisfied
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
@@ -74,11 +74,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,9 +96,9 @@ import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
 private val CrimsonAccent = Color(0xFFF43F5E)
-private val SheetBg = Color(0xFF0B0B0E)
-private val CardBg = Color(0xFF141418)
-private val SubtleBorder = Color(0xFF23232A)
+private val SheetBg = Color(0xFF09090C)
+private val CardBg = Color(0xFF121216)
+private val SubtleBorder = Color(0xFF1F1F26)
 
 fun parseBadgeColor(hex: String, fallback: Color = Color.White): Color {
     return runCatching {
@@ -104,14 +106,25 @@ fun parseBadgeColor(hex: String, fallback: Color = Color.White): Color {
     }.getOrDefault(fallback)
 }
 
+fun rarityColor(rarity: String): Color = when (rarity.lowercase()) {
+    "transcendent", "max" -> Color(0xFFF43F5E)
+    "mythic" -> Color(0xFFF472B6)
+    "legendary" -> Color(0xFFEAB308)
+    "epic" -> Color(0xFFA855F7)
+    "rare" -> Color(0xFF3B82F6)
+    "uncommon" -> Color(0xFF22C55E)
+    else -> Color(0xFF9CA3AF)
+}
+
 fun badgeIconForKey(key: String): ImageVector = when (key.lowercase()) {
     "architect" -> Icons.Default.WorkspacePremium
     "shield" -> Icons.Default.Shield
+    "verified_trusted" -> Icons.Default.VerifiedUser
     "crown" -> Icons.Default.WorkspacePremium
     "clock" -> Icons.Default.Schedule
     "flame" -> Icons.Default.LocalFireDepartment
     "clapperboard" -> Icons.Default.MovieCreation
-    "book" -> Icons.Default.MenuBook
+    "book" -> Icons.AutoMirrored.Filled.MenuBook
     "heart" -> Icons.Default.Favorite
     "gem" -> Icons.Default.Diamond
     "sparkles" -> Icons.Default.AutoAwesome
@@ -132,137 +145,111 @@ fun badgeIconForKey(key: String): ImageVector = when (key.lowercase()) {
     else -> Icons.Default.AutoAwesome
 }
 
+/**
+ * Animated colourful icon with NO background box or border.
+ */
 @Composable
 fun AnimatedBadgeIcon(
     iconKey: String,
     colorHex: String,
     rarity: String,
-    size: Dp = 18.dp,
-    showContainer: Boolean = false,
-    containerSize: Dp = 32.dp
+    size: Dp = 18.dp
 ) {
     val tint = parseBadgeColor(colorHex, Color.White)
     val inf = rememberInfiniteTransition(label = "badge_anim_$iconKey")
-    val isMax = rarity.equals("Max", ignoreCase = true)
-    val isOfficial = rarity.equals("Official", ignoreCase = true)
-    val isHighTier = isMax || isOfficial || rarity.equals("Epic", ignoreCase = true) || rarity.equals("Rare", ignoreCase = true)
+    val tier = rarity.lowercase()
+    val isTranscendent = tier == "transcendent" || tier == "max"
+    val isHigh = isTranscendent || tier == "mythic" || tier == "legendary" || tier == "epic"
 
     val pulse by inf.animateFloat(
-        initialValue = if (isMax) 0.94f else 0.96f,
-        targetValue = if (isMax) 1.09f else 1.04f,
+        initialValue = if (isTranscendent) 0.90f else if (isHigh) 0.93f else 0.95f,
+        targetValue = if (isTranscendent) 1.15f else if (isHigh) 1.10f else 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isMax) 1600 else 2400, easing = EaseInOutSine),
+            animation = tween(durationMillis = if (isTranscendent) 1300 else 1900, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
-    val glowAlpha by inf.animateFloat(
-        initialValue = if (isMax) 0.25f else 0.12f,
-        targetValue = if (isMax) 0.55f else 0.28f,
+    val tilt by inf.animateFloat(
+        initialValue = if (isTranscendent) -7f else if (isHigh) -4f else 0f,
+        targetValue = if (isTranscendent) 7f else if (isHigh) 4f else 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2000, easing = EaseInOutSine),
+            animation = tween(durationMillis = 1700, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "glow"
+        label = "tilt"
     )
 
-    val iconMod = Modifier
-        .size(size)
-        .graphicsLayer {
-            if (isHighTier) {
+    Icon(
+        imageVector = badgeIconForKey(iconKey),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer {
                 scaleX = pulse
                 scaleY = pulse
+                rotationZ = tilt
             }
-        }
-
-    if (showContainer) {
-        Box(
-            modifier = Modifier
-                .size(containerSize)
-                .clip(RoundedCornerShape(10.dp))
-                .background(tint.copy(alpha = if (isMax) 0.20f else 0.14f))
-                .border(
-                    width = if (isMax) 1.dp else 0.6.dp,
-                    brush = Brush.linearGradient(
-                        listOf(tint.copy(alpha = glowAlpha), Color.White.copy(alpha = 0.15f))
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = badgeIconForKey(iconKey),
-                contentDescription = null,
-                tint = tint,
-                modifier = iconMod
-            )
-        }
-    } else {
-        Icon(
-            imageVector = badgeIconForKey(iconKey),
-            contentDescription = null,
-            tint = tint,
-            modifier = iconMod
-        )
-    }
+    )
 }
 
 /**
- * Compact official Owner / Staff pill rendered independently when assigned.
+ * Minimal animated rarity label (gradient sweep on Transcendent / Mythic / Legendary, gentle pulse on Epic/Rare).
  */
 @Composable
-fun OfficialBadgePill(
-    badge: ZenkaiBadge,
-    onClick: () -> Unit
+fun AnimatedRarityLabel(
+    rarity: String,
+    fontSize: androidx.compose.ui.unit.TextUnit = 11.sp
 ) {
-    val isOwner = badge.id == "owner" || badge.rarity.equals("Max", ignoreCase = true)
-    val accent = parseBadgeColor(badge.colorHex, CrimsonAccent)
-    val inf = rememberInfiniteTransition(label = "official_pill_${badge.id}")
-    val borderPhase by inf.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Reverse),
-        label = "borderPhase"
-    )
+    val base = rarityColor(rarity)
+    val tier = rarity.lowercase()
+    val isAnimatedGradient = tier == "transcendent" || tier == "max" || tier == "mythic" || tier == "legendary"
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                if (isOwner) Brush.horizontalGradient(listOf(Color(0xFF1F0A10), Color(0xFF141418)))
-                else Brush.horizontalGradient(listOf(Color(0xFF0C1824), Color(0xFF141418)))
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = borderPhase), Color.White.copy(alpha = 0.22f))
+    if (isAnimatedGradient) {
+        val inf = rememberInfiniteTransition(label = "rarity_$rarity")
+        val shift by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 220f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+            label = "shift"
+        )
+        val colors = when (tier) {
+            "transcendent", "max" -> listOf(Color(0xFFF43F5E), Color(0xFFFDE047), Color(0xFFEC4899), Color(0xFFF43F5E))
+            "mythic" -> listOf(Color(0xFFF472B6), Color(0xFFA855F7), Color(0xFFF472B6))
+            else -> listOf(Color(0xFFEAB308), Color(0xFFFEF08A), Color(0xFFEAB308))
+        }
+        Text(
+            text = rarity,
+            style = TextStyle(
+                brush = Brush.linearGradient(
+                    colors = colors,
+                    start = Offset(shift - 110f, 0f),
+                    end = Offset(shift + 60f, 0f)
                 ),
-                shape = RoundedCornerShape(999.dp)
+                fontSize = fontSize,
+                fontWeight = FontWeight.ExtraBold
             )
-            .clickable { onClick() }
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        AnimatedBadgeIcon(
-            iconKey = badge.iconKey,
-            colorHex = badge.colorHex,
-            rarity = badge.rarity,
-            size = 12.dp
+        )
+    } else {
+        val inf = rememberInfiniteTransition(label = "rarity_alpha_$rarity")
+        val alpha by inf.animateFloat(
+            initialValue = 0.72f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = EaseInOutSine), RepeatMode.Reverse),
+            label = "alpha"
         )
         Text(
-            text = badge.name.uppercase(),
-            color = Color.White,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.8.sp
+            text = rarity,
+            color = base.copy(alpha = if (tier == "epic" || tier == "rare") alpha else 0.95f),
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold
         )
     }
 }
 
 /**
- * Renders only official badges (Owner/Staff) + up to 5 compact tappable equipped badge icons beside username.
- * Never renders badge names below username or locked achievements.
+ * Renders ONLY tappable colourful animated icons beside the username (no background boxes, no borders, no full names).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -276,29 +263,37 @@ fun ProfileBadgesInlineRow(
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         publicBadges.officialBadges.forEach { official ->
-            OfficialBadgePill(badge = official, onClick = { onBadgeClick(official) })
+            Box(
+                modifier = Modifier
+                    .clickable { onBadgeClick(official) }
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedBadgeIcon(
+                    iconKey = official.iconKey,
+                    colorHex = official.colorHex,
+                    rarity = official.rarity,
+                    size = 19.dp
+                )
+            }
         }
         publicBadges.equippedBadges
             .take(BadgeAndAchievementRepository.MAX_EQUIPPED_BADGES)
             .forEach { badge ->
-                val tint = parseBadgeColor(badge.colorHex, Color.White)
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(tint.copy(alpha = 0.14f))
-                        .border(0.75.dp, tint.copy(alpha = 0.35f), CircleShape)
-                        .clickable { onBadgeClick(badge) },
+                        .clickable { onBadgeClick(badge) }
+                        .padding(2.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedBadgeIcon(
                         iconKey = badge.iconKey,
                         colorHex = badge.colorHex,
                         rarity = badge.rarity,
-                        size = 14.dp
+                        size = 17.dp
                     )
                 }
             }
@@ -310,7 +305,6 @@ fun BadgeInfoDialog(
     badge: ZenkaiBadge,
     onDismiss: () -> Unit
 ) {
-    val tint = parseBadgeColor(badge.colorHex, CrimsonAccent)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -318,11 +312,11 @@ fun BadgeInfoDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp)
+                .padding(horizontal = 24.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(SheetBg)
-                .border(1.dp, SubtleBorder, RoundedCornerShape(22.dp))
-                .padding(20.dp),
+                .border(0.75.dp, SubtleBorder, RoundedCornerShape(22.dp))
+                .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -331,31 +325,17 @@ fun BadgeInfoDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Badge Info", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(tint.copy(alpha = 0.16f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = badge.rarity,
-                        color = tint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                AnimatedRarityLabel(rarity = badge.rarity, fontSize = 12.sp)
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
             AnimatedBadgeIcon(
                 iconKey = badge.iconKey,
                 colorHex = badge.colorHex,
                 rarity = badge.rarity,
-                size = 28.dp,
-                showContainer = true,
-                containerSize = 58.dp
+                size = 38.dp
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text(badge.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -411,7 +391,7 @@ fun AchievementDetailsDialog(
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(SheetBg)
-                .border(1.dp, SubtleBorder, RoundedCornerShape(22.dp))
+                .border(0.75.dp, SubtleBorder, RoundedCornerShape(22.dp))
                 .padding(20.dp)
         ) {
             Row(
@@ -420,22 +400,15 @@ fun AchievementDetailsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Achievement Details", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                val (pillText, pillBg, pillFg) = when (state) {
-                    "claimable" -> Triple("Completed", Color(0xFF064E3B), Color(0xFF34D399))
-                    "claimed" -> Triple("Claimed", Color(0xFF064E3B), Color(0xFF34D399))
-                    else -> Triple("Locked", Color(0xFF1E1E24), Color(0xFFA1A1AA))
+                val (pillText, pillFg) = when (state) {
+                    "claimable" -> "Completed" to Color(0xFF34D399)
+                    "claimed" -> "Claimed" to Color(0xFF34D399)
+                    else -> "Locked" to Color(0xFFA1A1AA)
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pillBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(pillText, color = pillFg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
+                Text(pillText, color = pillFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -444,18 +417,19 @@ fun AchievementDetailsDialog(
                     iconKey = achievement.iconKey,
                     colorHex = achievement.colorHex,
                     rarity = achievement.rarity,
-                    size = 28.dp,
-                    showContainer = true,
-                    containerSize = 56.dp
+                    size = 36.dp
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(achievement.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "${achievement.category} · ${achievement.rarity}",
-                    color = Color(0xFF9CA3AF),
-                    fontSize = 12.sp
-                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(achievement.category, color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                    Text("·", color = Color(0xFF52525B), fontSize = 12.sp)
+                    AnimatedRarityLabel(rarity = achievement.rarity, fontSize = 12.sp)
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -492,7 +466,7 @@ fun AchievementDetailsDialog(
                             .fillMaxWidth()
                             .height(7.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFF23232A))
+                            .background(Color(0xFF1F1F26))
                     ) {
                         Box(
                             modifier = Modifier
@@ -531,7 +505,6 @@ fun AchievementDetailsDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF052E24))
-                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                             .padding(12.dp),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -551,12 +524,11 @@ fun AchievementDetailsDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardBg)
-                            .border(1.dp, SubtleBorder, RoundedCornerShape(12.dp))
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AnimatedBadgeIcon(iconKey = achievement.iconKey, colorHex = achievement.colorHex, rarity = achievement.rarity, size = 20.dp)
+                        AnimatedBadgeIcon(iconKey = achievement.iconKey, colorHex = achievement.colorHex, rarity = achievement.rarity, size = 22.dp)
                         Column {
                             Text("${achievement.title} badge", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                             Text("Permanent collectible profile badge", color = Color(0xFF9CA3AF), fontSize = 11.5.sp)
@@ -584,7 +556,6 @@ fun AchievementDetailsDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardBg)
-                            .border(1.dp, SubtleBorder, RoundedCornerShape(12.dp))
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -614,6 +585,9 @@ fun AchievementDetailsDialog(
     }
 }
 
+/**
+ * Full-screen OLED My Collection (Badges & Achievements).
+ */
 @Composable
 fun MyCollectionDialog(
     vm: MainViewModel,
@@ -653,30 +627,28 @@ fun MyCollectionDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 420.dp, max = 680.dp)
-                .padding(horizontal = 14.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(SheetBg)
-                .border(1.dp, SubtleBorder, RoundedCornerShape(24.dp))
-                .padding(16.dp)
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("My Collection", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Text("My Collection", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFFA1A1AA))
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Segmented Tabs: Badges | Achievements
             Row(
@@ -694,53 +666,52 @@ fun MyCollectionDialog(
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) Color.White else Color.Transparent)
                             .clickable { activeTab = idx }
-                            .padding(vertical = 9.dp),
+                            .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
                             color = if (selected) Color.Black else Color(0xFFA1A1AA),
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "Badges are your collection. Achievements are the challenges you complete to earn them.",
                 color = Color(0xFF9CA3AF),
                 fontSize = 12.sp
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
             if (isLoading) {
-                Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = CrimsonAccent, strokeWidth = 2.5.dp)
                 }
             } else if (activeTab == 0) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Equipped slots", color = Color(0xFFA1A1AA), fontSize = 12.sp)
+                    Text("Equipped slots", color = Color(0xFFA1A1AA), fontSize = 12.5.sp)
                     Text(
                         "$equippedCount / ${BadgeAndAchievementRepository.MAX_EQUIPPED_BADGES}",
                         color = if (equippedCount >= BadgeAndAchievementRepository.MAX_EQUIPPED_BADGES) CrimsonAccent else Color.White,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     items(badges, key = { it.id }) { badge ->
-                        val tint = parseBadgeColor(badge.colorHex, Color.White)
                         val lockedOg = badge.firstMonthOnly && !badge.eligible
                         val canInteract = badge.owned && !badge.isStaffOnly && !lockedOg
 
@@ -749,39 +720,33 @@ fun MyCollectionDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(CardBg)
-                                .border(
-                                    width = if (badge.isEquipped) 1.dp else 0.75.dp,
-                                    color = if (badge.isEquipped) tint.copy(alpha = 0.55f) else SubtleBorder,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
                                 .clickable { selectedBadgeInfo = badge }
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             AnimatedBadgeIcon(
                                 iconKey = badge.iconKey,
                                 colorHex = badge.colorHex,
                                 rarity = badge.rarity,
-                                size = 18.dp,
-                                showContainer = true,
-                                containerSize = 38.dp
+                                size = 22.dp
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(badge.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text(badge.rarity, color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(badge.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                    AnimatedRarityLabel(rarity = badge.rarity, fontSize = 11.sp)
                                 }
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = badge.description,
                                     color = Color(0xFF9CA3AF),
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (badge.isStaffOnly) {
-                                Text("Official", color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Official", color = CrimsonAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             } else if (lockedOg || !badge.owned) {
                                 Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFF71717A), modifier = Modifier.size(18.dp))
                             } else {
@@ -808,7 +773,7 @@ fun MyCollectionDialog(
                                                 busyBadgeId = null
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
                                     if (busyBadgeId == badge.id) {
                                         CircularProgressIndicator(modifier = Modifier.size(14.dp), color = CrimsonAccent, strokeWidth = 2.dp)
@@ -816,7 +781,7 @@ fun MyCollectionDialog(
                                         Text(
                                             text = if (badge.isEquipped) "Equipped" else "Equip",
                                             color = if (badge.isEquipped) Color.Black else Color.White,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -833,23 +798,20 @@ fun MyCollectionDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(CardBg)
-                        .border(0.75.dp, SubtleBorder, RoundedCornerShape(14.dp))
-                        .padding(12.dp)
+                        .padding(14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Achievements", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFF064E3B))
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text("$completedCount / ${achievements.size} completed", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text("Achievements", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "$completedCount / ${achievements.size} completed",
+                            color = Color(0xFF34D399),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
                     Box(
@@ -857,7 +819,7 @@ fun MyCollectionDialog(
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFF23232A))
+                            .background(Color(0xFF1F1F26))
                     ) {
                         Box(
                             modifier = Modifier
@@ -873,8 +835,8 @@ fun MyCollectionDialog(
 
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     items(achievements, key = { it.id }) { ach ->
                         val accent = parseBadgeColor(ach.colorHex, CrimsonAccent)
@@ -883,56 +845,48 @@ fun MyCollectionDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(CardBg)
-                                .border(0.75.dp, SubtleBorder, RoundedCornerShape(14.dp))
                                 .clickable { selectedAchievement = ach }
-                                .padding(12.dp)
+                                .padding(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 AnimatedBadgeIcon(
                                     iconKey = ach.iconKey,
                                     colorHex = ach.colorHex,
                                     rarity = ach.rarity,
-                                    size = 18.dp,
-                                    showContainer = true,
-                                    containerSize = 36.dp
+                                    size = 21.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(ach.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text(ach.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                        AnimatedRarityLabel(rarity = ach.rarity, fontSize = 10.5.sp)
                                         if (ach.status == "claimable") {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(Color(0xFF064E3B))
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Claim", color = Color(0xFF34D399), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                            Text("· Ready to claim", color = Color(0xFF34D399), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                    Text(ach.description, color = Color(0xFF9CA3AF), fontSize = 11.5.sp)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(ach.description, color = Color(0xFF9CA3AF), fontSize = 12.sp)
                                 }
-                                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF71717A), modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF71717A), modifier = Modifier.size(18.dp))
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(9.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("${ach.progressValue} / ${ach.targetValue} ${ach.unitLabel}", color = Color(0xFFA1A1AA), fontSize = 11.sp)
-                                Text("${ach.progressPercent}%", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("${ach.progressValue} / ${ach.targetValue} ${ach.unitLabel}", color = Color(0xFFA1A1AA), fontSize = 11.5.sp)
+                                Text("${ach.progressPercent}%", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(5.dp))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFF23232A))
+                                    .background(Color(0xFF1F1F26))
                             ) {
                                 Box(
                                     modifier = Modifier

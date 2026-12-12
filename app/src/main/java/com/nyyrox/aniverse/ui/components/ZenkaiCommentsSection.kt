@@ -859,7 +859,8 @@ fun ZenkaiCommentsSection(
 fun TopCommentsHomeRow(
     onOpenAnime: (Int) -> Unit,
     onOpenMovie: (Int, String) -> Unit,
-    onOpenUserProfile: ((String) -> Unit)? = null
+    onOpenUserProfile: ((String) -> Unit)? = null,
+    onOpenHubPost: ((Long) -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val context = LocalContext.current
@@ -977,10 +978,18 @@ fun TopCommentsHomeRow(
                         .clickable {
                             val parts = c.targetId.split(":")
                             val numId = parts.lastOrNull()?.toIntOrNull() ?: return@clickable
-                            if (c.targetType == "movie" || c.targetType == "tv") {
-                                onOpenMovie(numId, c.targetType)
-                            } else {
-                                onOpenAnime(numId)
+                            when {
+                                c.targetId.startsWith("hub:") || c.targetType.equals("hub", true) -> {
+                                    onOpenHubPost?.invoke(numId.toLong())
+                                }
+                                c.targetId.startsWith("movie:") || c.targetType.contains("movie", true) -> {
+                                    onOpenMovie(numId, "movie")
+                                }
+                                c.targetId.startsWith("tv:") || c.targetId.startsWith("series:") ||
+                                    c.targetType.equals("tv", true) || c.targetType.contains("series", true) -> {
+                                    onOpenMovie(numId, "tv")
+                                }
+                                else -> onOpenAnime(numId)
                             }
                         }
                         .padding(10.dp),

@@ -1366,7 +1366,9 @@ fun AnimeHomeContent(
     onNovelClick: (String, String?, String?) -> Unit = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
     onNovelReadClick: (novelSlug: String, chapterSlug: String) -> Unit = { _, _ -> },
     onDownloadsClick: () -> Unit = {},
-    onOpenHub: () -> Unit = {}
+    onOpenHub: () -> Unit = {},
+    onOpenMoments: () -> Unit = {},
+    onOpenHubPost: (Long) -> Unit = {}
 ) {
     val isOnline = com.nyyrox.aniverse.util.rememberIsNetworkConnected()
 
@@ -1421,14 +1423,14 @@ fun AnimeHomeContent(
             ) {
                 HomeFeed(
                     vm, p, heroShows, lazyListState,
-                    onAnimeClick, onPlayClick, onOpenHub
+                    onAnimeClick, onPlayClick, onOpenHub, onOpenMoments, onOpenHubPost
                 )
             }
         } else {
             HomeBackdrop(p)
             HomeFeed(
                 vm, p, heroShows, lazyListState,
-                onAnimeClick, onPlayClick, onOpenHub
+                onAnimeClick, onPlayClick, onOpenHub, onOpenMoments, onOpenHubPost
             )
         }
     }
@@ -1442,7 +1444,9 @@ private fun HomeFeed(
     lazyListState: LazyListState,
     onAnimeClick: (Int) -> Unit,
     onPlayClick: (animeId: Int, episode: Int) -> Unit,
-    onOpenHub: () -> Unit = {}
+    onOpenHub: () -> Unit = {},
+    onOpenMoments: () -> Unit = {},
+    onOpenHubPost: (Long) -> Unit = {}
 ) {
     val exploreList = vm.homeExplore.ifEmpty { vm.popular }
     val trendingTopEpisodes = remember(vm.trending, vm.popular) { (vm.trending.ifEmpty { vm.popular }).take(2) }
@@ -1569,7 +1573,8 @@ private fun HomeFeed(
             com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
                 onOpenAnime = onAnimeClick,
                 onOpenMovie = { id, type -> vm.openMovieDetail(id, type) },
-                onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) }
+                onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
+                onOpenHubPost = onOpenHubPost
             )
         }
 
@@ -1580,6 +1585,10 @@ private fun HomeFeed(
                 onOpenUserProfile = { uidOrHandle -> vm.openPublicProfile(uidOrHandle) },
                 onSeeAll = onOpenHub
             )
+        }
+
+        item(key = "home_moments_promo") {
+            ZenkaiMomentsHomeCard(p = p, onExploreMoments = onOpenMoments)
         }
 
         if (trendingTopEpisodes.isNotEmpty()) {
@@ -2004,5 +2013,58 @@ private fun OfflineTile(
             listOfNotNull(countBadge, if (sizeBytes > 0L) formatBytes(sizeBytes) else null).joinToString(" · "),
             color = p.textMuted, fontSize = 11.5.sp, maxLines = 1
         )
+    }
+}
+
+@Composable
+internal fun ZenkaiMomentsHomeCard(
+    p: HomePalette,
+    onExploreMoments: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .clickable(onClick = onExploreMoments)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Movie,
+            contentDescription = "Moments",
+            tint = Color(0xFFF43F5E),
+            modifier = Modifier.size(28.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Zenkai Moments",
+                color = p.text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Share your favorite anime clips & explore community moments",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = "Explore",
+                color = Color.Black,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
