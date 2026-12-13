@@ -282,7 +282,13 @@ fun ZenkaiCommentsSection(
                                     }
                                 },
                                 onReact = { em -> toggleReaction(reply.id, em) },
-                                onReply = {},
+                                onReply = {
+                                    replyTarget = reply
+                                    val mention = reply.uname?.takeIf { it.isNotBlank() }?.let { "@$it " }
+                                    if (mention != null && !inputText.startsWith(mention)) {
+                                        inputText = mention + inputText
+                                    }
+                                },
                                 onDelete = {
                                     pendingDeleteCommentId = reply.id
                                 },
@@ -459,7 +465,7 @@ fun ZenkaiCommentsSection(
                                 return@clickable
                             }
                             val body = inputText.trim()
-                            val parent = replyTarget?.id
+                            val parent = replyTarget?.let { it.parentId ?: it.id }
                             submitting = true
                             scope.launch {
                                 val created = CommentsRepository.postComment(
@@ -1405,20 +1411,18 @@ private fun ZenkaiCommentRow(
                         .size(14.dp)
                         .clickable { showReactPicker = !showReactPicker }
                 )
-                if (!isReply) {
-                    Row(
-                        modifier = Modifier.clickable(onClick = onReply),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Reply,
-                            contentDescription = "Reply",
-                            tint = Color(0xFF9CA3AF),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text("Reply", fontSize = 11.5.sp, color = Color(0xFF9CA3AF))
-                    }
+                Row(
+                    modifier = Modifier.clickable(onClick = onReply),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                        contentDescription = "Reply",
+                        tint = Color(0xFF9CA3AF),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text("Reply", fontSize = 11.5.sp, color = Color(0xFF9CA3AF))
                 }
                 if (isMine) {
                     if (onEdit != null) {
