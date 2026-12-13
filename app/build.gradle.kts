@@ -152,8 +152,11 @@ dependencies {
     implementation("io.github.jan-tennert.supabase:auth-kt")
     implementation("io.github.jan-tennert.supabase:postgrest-kt")
 
-    // Unity Ads SDK (Rewarded Ads for Zenkai Coins)
-    implementation("com.unity3d.ads:unity-ads:4.12.5")
+    // Unity LevelPlay Mediation SDK + UnityAds Adapter (Rewarded Ads for Zenkai Coins)
+    implementation("com.unity3d.ads-mediation:mediation-sdk:9.8.0")
+    implementation("com.unity3d.ads-mediation:unityads-adapter:5.16.0")
+    implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
+    implementation("com.google.android.gms:play-services-appset:16.1.0")
 
     // Ktor engine (required by Supabase SDK)
     implementation("io.ktor:ktor-client-okhttp:3.1.3")
