@@ -1300,6 +1300,7 @@ internal fun OledHubPostCard(
         decorationId = post.decorationId,
         baseBackground = OledCard,
         shape = RoundedCornerShape(20.dp),
+        showImageLayers = post.mediaUrls.isEmpty(),
         modifier = Modifier
             .fillMaxWidth()
             .pointerInput(post.id, myVote) {

@@ -1437,12 +1437,6 @@ fun ProfileScreen(
                             "customize_threads"
                         ),
                         ProfileFeatureEntry(
-                            "Cosmetic Inventory",
-                            "Frames, avatar rings, backgrounds & nameplates",
-                            Icons.Default.Palette,
-                            "customize_inventory"
-                        ),
-                        ProfileFeatureEntry(
                             "App Appearance",
                             "Theme mode, accent presets & monochrome OLED look",
                             Icons.Default.Palette,
@@ -1466,8 +1460,7 @@ fun ProfileScreen(
                                             "plugins" -> showPluginsSheet = true
                                             "zenka_setup" -> vm.openOnboardingSetup()
                                             "customize_threads" -> onOpenCustomize?.invoke(5)
-                                            "customize_inventory" -> onOpenCustomize?.invoke(6)
-                                            "customize_appearance" -> onOpenCustomize?.invoke(7)
+                                            "customize_appearance" -> onOpenCustomize?.invoke(6)
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }

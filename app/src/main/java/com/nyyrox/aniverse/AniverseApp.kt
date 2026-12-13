@@ -1044,7 +1044,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     com.nyyrox.aniverse.ui.screens.WalletScreen(
                                         vm = vm,
                                         onBack = { pop() },
-                                        onOpenMarketplace = { push("customize_profile:6") }
+                                        onOpenMarketplace = { push("customize_profile:5") }
                                     )
                                 }
 

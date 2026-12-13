@@ -2,6 +2,7 @@ package com.nyyrox.aniverse.data.economy
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
 import com.unity3d.ads.IUnityAdsInitializationListener
 import com.unity3d.ads.IUnityAdsLoadListener
 import com.unity3d.ads.IUnityAdsShowListener
@@ -11,6 +12,7 @@ import com.unity3d.ads.metadata.PlayerMetaData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -31,33 +33,37 @@ class UnityRewardedAdProvider private constructor(
     override val loadState: StateFlow<RewardedAdLoadState> = _loadState
 
     @Volatile
-    private var isInitialized = false
+    private var isInitializing = false
 
     @Volatile
-    private var isInitializing = false
+    private var initStartedAtMs = 0L
 
     override fun preload(userId: String) {
         if (userId.isBlank()) return
         if (UnityAds.isInitialized) {
-            isInitialized = true
+            isInitializing = false
             loadPlacement()
             return
         }
-        if (isInitializing) return
+        val now = System.currentTimeMillis()
+        if (isInitializing && now - initStartedAtMs < 12_000L) return
         isInitializing = true
+        initStartedAtMs = now
         _loadState.value = RewardedAdLoadState.Loading
+        Log.d(TAG, "Initializing UnityAds gameId=$gameId")
         UnityAds.initialize(
             appContext,
             gameId,
             false,
             object : IUnityAdsInitializationListener {
                 override fun onInitializationComplete() {
-                    isInitialized = true
+                    Log.d(TAG, "UnityAds init complete")
                     isInitializing = false
                     loadPlacement()
                 }
 
                 override fun onInitializationFailed(error: UnityAds.UnityAdsInitializationError?, message: String?) {
+                    Log.e(TAG, "UnityAds init failed: $error $message")
                     isInitializing = false
                     _loadState.value = RewardedAdLoadState.Unavailable(
                         message?.takeIf { it.isNotBlank() } ?: "Ad SDK init failed (${error?.name ?: "UNKNOWN"})"
@@ -67,12 +73,81 @@ class UnityRewardedAdProvider private constructor(
         )
     }
 
+    private suspend fun ensureInitializedAndLoaded(): Boolean {
+        if (!UnityAds.isInitialized) {
+            val initOk = withTimeoutOrNull(10_000L) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    isInitializing = true
+                    initStartedAtMs = System.currentTimeMillis()
+                    _loadState.value = RewardedAdLoadState.Loading
+                    UnityAds.initialize(
+                        appContext,
+                        gameId,
+                        false,
+                        object : IUnityAdsInitializationListener {
+                            override fun onInitializationComplete() {
+                                isInitializing = false
+                                if (cont.isActive) cont.resume(true)
+                            }
+
+                            override fun onInitializationFailed(error: UnityAds.UnityAdsInitializationError?, message: String?) {
+                                isInitializing = false
+                                _loadState.value = RewardedAdLoadState.Unavailable(
+                                    message?.takeIf { it.isNotBlank() } ?: "Ad SDK init failed (${error?.name ?: "UNKNOWN"})"
+                                )
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        }
+                    )
+                }
+            } ?: false
+            if (!initOk) {
+                isInitializing = false
+                if (_loadState.value is RewardedAdLoadState.Loading) {
+                    _loadState.value = RewardedAdLoadState.Unavailable("Ad network initialization timed out")
+                }
+                return false
+            }
+        }
+
+        if (_loadState.value is RewardedAdLoadState.Ready) return true
+
+        return withTimeoutOrNull(10_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                _loadState.value = RewardedAdLoadState.Loading
+                UnityAds.load(
+                    placementId,
+                    object : IUnityAdsLoadListener {
+                        override fun onUnityAdsAdLoaded(pid: String?) {
+                            Log.d(TAG, "UnityAds loaded placement=$pid")
+                            _loadState.value = RewardedAdLoadState.Ready
+                            if (cont.isActive) cont.resume(true)
+                        }
+
+                        override fun onUnityAdsFailedToLoad(
+                            pid: String?,
+                            error: UnityAds.UnityAdsLoadError?,
+                            message: String?
+                        ) {
+                            Log.e(TAG, "UnityAds load failed: $error $message")
+                            _loadState.value = RewardedAdLoadState.Unavailable(
+                                message?.takeIf { it.isNotBlank() } ?: "No ad available (${error?.name ?: "NO_FILL"})"
+                            )
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+                )
+            }
+        } ?: false
+    }
+
     private fun loadPlacement() {
         _loadState.value = RewardedAdLoadState.Loading
         UnityAds.load(
             placementId,
             object : IUnityAdsLoadListener {
                 override fun onUnityAdsAdLoaded(pid: String?) {
+                    Log.d(TAG, "UnityAds preloaded placement=$pid")
                     _loadState.value = RewardedAdLoadState.Ready
                 }
 
@@ -81,6 +156,7 @@ class UnityRewardedAdProvider private constructor(
                     error: UnityAds.UnityAdsLoadError?,
                     message: String?
                 ) {
+                    Log.e(TAG, "UnityAds preload failed: $error $message")
                     _loadState.value = RewardedAdLoadState.Unavailable(
                         message?.takeIf { it.isNotBlank() } ?: "No ad available (${error?.name ?: "LOAD_ERR"})"
                     )
@@ -96,9 +172,12 @@ class UnityRewardedAdProvider private constructor(
         if (userId.isBlank()) {
             return RewardedAdShowResult.Failed("Sign in to watch rewarded advertisements.")
         }
-        if (!UnityAds.isInitialized) {
-            preload(userId)
-            return RewardedAdShowResult.Failed("Advertisement is still initializing. Please try again in a moment.")
+
+        val ready = ensureInitializedAndLoaded()
+        if (!ready) {
+            val reason = (_loadState.value as? RewardedAdLoadState.Unavailable)?.reason
+                ?: "Advertisement unavailable right now. Please try again."
+            return RewardedAdShowResult.Failed(reason)
         }
 
         val rewardId = UUID.randomUUID().toString()
@@ -123,6 +202,7 @@ class UnityRewardedAdProvider private constructor(
                         error: UnityAds.UnityAdsShowError?,
                         message: String?
                     ) {
+                        Log.e(TAG, "UnityAds show failed: $error $message")
                         loadPlacement()
                         if (cont.isActive) {
                             cont.resume(
@@ -157,6 +237,7 @@ class UnityRewardedAdProvider private constructor(
     }
 
     companion object {
+        private const val TAG = "ZenkaiUnityAds"
         const val UNITY_GAME_ID = "800527608"
         const val UNITY_PLACEMENT_ID = "BP_Rewarded_Android"
 

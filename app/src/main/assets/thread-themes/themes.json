@@ -1,0 +1,38 @@
+[
+  {
+    "id": "blood-moon",
+    "name": "Blood Moon",
+    "background": "blood-moon-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "legendary",
+    "loop": true
+  },
+  {
+    "id": "winter-frost",
+    "name": "Winter Frost",
+    "background": "winter-frost-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "rare",
+    "loop": true
+  },
+  {
+    "id": "crimson-christmas",
+    "name": "Crimson Christmas",
+    "background": "crimson-christmas-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "rare",
+    "loop": true
+  },
+  {
+    "id": "sakura-moon",
+    "name": "Sakura Moon",
+    "background": "sakura-moon-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "epic",
+    "loop": true
+  }
+]

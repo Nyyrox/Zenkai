@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -544,8 +546,8 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Customizer Tab Row (Profile Appearance + Thread Decorations + Inventory + App Appearance)
-                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension", "Threads", "Inventory", "Appearance")
+                    // Customizer Tab Row (Profile Appearance + Thread Frames + App Appearance)
+                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension", "Threads", "Appearance")
                     ScrollableTabRow(
                         selectedTabIndex = editTab,
                         containerColor = Color.Transparent,
@@ -1467,29 +1469,33 @@ fun ProfileCustomizeScreen(
                             }
                         }
 
-                        // 5: Thread Decorations
+                        // 5: Thread Frames & Marketplace (scrollable)
                         5 -> {
-                            com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
-                                vm = vm,
-                                initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.THREAD_FRAME,
-                                lockCategory = true,
-                                onOpenWallet = { onNavigate?.invoke("wallet") }
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
+                                    vm = vm,
+                                    initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.THREAD_FRAME,
+                                    lockCategory = true,
+                                    onOpenWallet = { onNavigate?.invoke("wallet") }
+                                )
+                                Spacer(Modifier.height(24.dp))
+                            }
                         }
 
-                        // 6: Full Cosmetic Inventory & Marketplace
+                        // 6: App Appearance (Theme Mode & Colors, scrollable)
                         6 -> {
-                            com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
-                                vm = vm,
-                                initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.PROFILE_FRAME,
-                                lockCategory = false,
-                                onOpenWallet = { onNavigate?.invoke("wallet") }
-                            )
-                        }
-
-                        // 7: App Appearance (Theme Mode & Colors)
-                        7 -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
                                 Text("Theme Mode", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
