@@ -2785,14 +2785,24 @@ fun PlayerScreen(
                         val latestStartSec by rememberUpdatedState(startSec)
                         val latestEndSec by rememberUpdatedState(endSec)
                         var previewingClip by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        var momentStep by remember(showShareMomentDialog) { mutableIntStateOf(0) } // 0 = Select Moment, 1 = Moment Studio Draft
+                        var showEmojiStrip by remember(showShareMomentDialog) { mutableStateOf(true) }
                         var momentCaption by remember(showShareMomentDialog) { mutableStateOf("") }
                         var momentNsfw by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        var momentSpoiler by remember(showShareMomentDialog) { mutableStateOf(false) }
                         var momentBusy by remember(showShareMomentDialog) { mutableStateOf(false) }
                         val isAdultUser = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
 
                         fun fmtSec(s: Float): String {
                             val total = s.toInt().coerceAtLeast(0)
-                            return "%d:%02d".format(total / 60, total % 60)
+                            return "%02d:%02d".format(total / 60, total % 60)
+                        }
+
+                        fun fmtSecDec(s: Float): String {
+                            val clamped = s.coerceAtLeast(0f)
+                            val mins = (clamped / 60f).toInt()
+                            val secs = clamped - mins * 60f
+                            return "%02d:%04.1f".format(java.util.Locale.US, mins, secs)
                         }
 
                         LaunchedEffect(previewingClip, startSec, endSec, activeExoPlayer) {
@@ -2816,28 +2826,196 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF141418))
-                                .border(1.dp, playerBorder, RoundedCornerShape(16.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF0E0E12))
+                                .border(1.dp, playerBorder, RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Clip Moment · ${fmtSec(startSec)} – ${fmtSec(endSec)} (${clipLen}s)",
-                                    color = if (validRange) Color.White else Color(0xFFF87171),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (momentStep == 0) {
+                                // ── STEP 1: SELECT MOMENT ──
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Close trimmer",
+                                            tint = Color(0xFF9CA3AF),
+                                            modifier = Modifier.size(18.dp).clickable {
+                                                previewingClip = false
+                                                showShareMomentDialog = false
+                                            }
+                                        )
+                                        Text("Select Moment", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFF064E3B))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("${clipLen} sec", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                // Start & End Position Readout
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(fmtSecDec(startSec), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text("START POSITION", color = Color(0xFF71717A), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Text(fmtSecDec(endSec), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+
+                                // Draggable CinePlayer Timeline Trimmer
+                                androidx.compose.foundation.layout.BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF070709))
+                                        .border(1.dp, Color(0xFF27272E), RoundedCornerShape(12.dp))
+                                ) {
+                                    val density = androidx.compose.ui.platform.LocalDensity.current
+                                    val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                    val handleW = 28.dp
+                                    val handleWPx = with(density) { handleW.toPx() }
+                                    val startFrac = (startSec / maxSec).coerceIn(0f, 1f)
+                                    val endFrac = (endSec / maxSec).coerceIn(startFrac, 1f)
+                                    val playFrac = ((latestPlayerPosMs / 1000f) / maxSec).coerceIn(0f, 1f)
+                                    val startPx = startFrac * trackWidthPx
+                                    val endPx = endFrac * trackWidthPx
+                                    val rangeWidthDp = with(density) { (endPx - startPx).coerceAtLeast(handleWPx).toDp() }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { androidx.compose.ui.unit.IntOffset(startPx.toInt(), 0) }
+                                            .width(rangeWidthDp)
+                                            .height(50.dp)
+                                            .background(Color(0x3DF43F5E))
+                                            .border(1.5.dp, Color(0xFFF43F5E), RoundedCornerShape(8.dp))
+                                            .pointerInput(maxSec, trackWidthPx) {
+                                                detectHorizontalDragGestures { change, dragAmount ->
+                                                    change.consume()
+                                                    previewingClip = false
+                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val len = (latestEndSec - latestStartSec).coerceAtLeast(5f)
+                                                    val nextS = (latestStartSec + deltaSec).coerceIn(0f, (maxSec - len).coerceAtLeast(0f))
+                                                    startSec = nextS
+                                                    endSec = (nextS + len).coerceAtMost(maxSec)
+                                                    activeExoPlayer?.seekTo((nextS * 1000).toLong())
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "${"%.1f".format(java.util.Locale.US, (endSec - startSec).coerceAtLeast(0f))} SEC SELECTED",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .offset {
+                                                val x = (playFrac * trackWidthPx).toInt().coerceIn(0, (trackWidthPx - 4f).toInt().coerceAtLeast(0))
+                                                androidx.compose.ui.unit.IntOffset(x, 0)
+                                            }
+                                            .width(2.dp)
+                                            .height(50.dp)
+                                            .background(Color.White)
+                                    )
+                                    val startHandleX = (startPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { androidx.compose.ui.unit.IntOffset(startHandleX.toInt(), 0) }
+                                            .width(handleW)
+                                            .height(50.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFF43F5E))
+                                            .pointerInput(maxSec, trackWidthPx) {
+                                                detectHorizontalDragGestures { change, dragAmount ->
+                                                    change.consume()
+                                                    previewingClip = false
+                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val nextS = (latestStartSec + deltaSec).coerceIn(0f, (latestEndSec - 5f).coerceAtLeast(0f))
+                                                    startSec = nextS
+                                                    activeExoPlayer?.seekTo((nextS * 1000).toLong())
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Drag start", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                    val endHandleX = (endPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { androidx.compose.ui.unit.IntOffset(endHandleX.toInt(), 0) }
+                                            .width(handleW)
+                                            .height(50.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFF43F5E))
+                                            .pointerInput(maxSec, trackWidthPx) {
+                                                detectHorizontalDragGestures { change, dragAmount ->
+                                                    change.consume()
+                                                    previewingClip = false
+                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val nextE = (latestEndSec + deltaSec).coerceIn((latestStartSec + 5f).coerceAtMost(maxSec), maxSec)
+                                                    endSec = nextE
+                                                    activeExoPlayer?.seekTo((nextE * 1000).toLong())
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Drag end", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+
+                                // Clip Duration Presets
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(15, 30, 45, 60).forEach { preset ->
+                                        val selected = kotlin.math.abs(clipLen - preset) <= 1
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (selected) Color(0xFFF43F5E) else Color(0xFF18181F))
+                                                .clickable {
+                                                    previewingClip = false
+                                                    endSec = (startSec + preset).coerceAtMost(maxSec)
+                                                }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "${preset} sec",
+                                                color = Color.White,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Preview + Continue Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Row(
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF23232A))
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF18181F))
                                             .clickable {
                                                 val p = activeExoPlayer
                                                 if (previewingClip) {
@@ -2849,199 +3027,174 @@ fun PlayerScreen(
                                                     previewingClip = true
                                                 }
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            .padding(horizontal = 12.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
+                                        Column {
+                                            Text("Preview selection", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text(if (previewingClip) "Playing selected clip" else "Watch your selected clip", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                                        }
                                         Icon(
                                             imageVector = if (previewingClip) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = null,
+                                            contentDescription = "Preview",
                                             tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            if (previewingClip) "Stop" else "Preview",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Close trimmer",
-                                        tint = Color(0xFF9CA3AF),
-                                        modifier = Modifier.size(18.dp).clickable {
-                                            previewingClip = false
-                                            showShareMomentDialog = false
-                                        }
-                                    )
+                                    Button(
+                                        enabled = validRange,
+                                        onClick = { momentStep = 1 },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.height(44.dp)
+                                    ) {
+                                        Text("Continue ->", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
-                            }
-
-                            // Draggable CinePlayer Timeline Trimmer (swipe left/right handles or slide window)
-                            androidx.compose.foundation.layout.BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF0A0A0D))
-                                    .border(1.dp, Color(0xFF27272E), RoundedCornerShape(12.dp))
-                            ) {
-                                val density = androidx.compose.ui.platform.LocalDensity.current
-                                val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                                val handleW = 28.dp
-                                val handleWPx = with(density) { handleW.toPx() }
-                                val startFrac = (startSec / maxSec).coerceIn(0f, 1f)
-                                val endFrac = (endSec / maxSec).coerceIn(startFrac, 1f)
-                                val playFrac = ((latestPlayerPosMs / 1000f) / maxSec).coerceIn(0f, 1f)
-                                val startPx = startFrac * trackWidthPx
-                                val endPx = endFrac * trackWidthPx
-                                val rangeWidthDp = with(density) { (endPx - startPx).coerceAtLeast(handleWPx).toDp() }
-                                val startDp = with(density) { startPx.toDp() }
-
-                                // Highlighted clip range (drag middle to slide window)
-                                Box(
-                                    modifier = Modifier
-                                        .offset { androidx.compose.ui.unit.IntOffset(startPx.toInt(), 0) }
-                                        .width(rangeWidthDp)
-                                        .height(48.dp)
-                                        .background(Color(0x44EF4444))
-                                        .border(1.5.dp, Color(0xFFEF4444), RoundedCornerShape(8.dp))
-                                        .pointerInput(maxSec, trackWidthPx) {
-                                            detectHorizontalDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                previewingClip = false
-                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val len = (latestEndSec - latestStartSec).coerceAtLeast(5f)
-                                                val nextS = (latestStartSec + deltaSec).coerceIn(0f, (maxSec - len).coerceAtLeast(0f))
-                                                startSec = nextS
-                                                endSec = (nextS + len).coerceAtMost(maxSec)
-                                                activeExoPlayer?.seekTo((nextS * 1000).toLong())
-                                            }
-                                        }
-                                )
-                                // Playhead
-                                Box(
-                                    modifier = Modifier
-                                        .offset {
-                                            val x = (playFrac * trackWidthPx).toInt().coerceIn(0, (trackWidthPx - 4f).toInt().coerceAtLeast(0))
-                                            androidx.compose.ui.unit.IntOffset(x, 0)
-                                        }
-                                        .width(2.dp)
-                                        .height(48.dp)
-                                        .background(Color.White)
-                                )
-                                // Start Handle (<)
-                                val startHandleX = (startPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
-                                Box(
-                                    modifier = Modifier
-                                        .offset { androidx.compose.ui.unit.IntOffset(startHandleX.toInt(), 0) }
-                                        .width(handleW)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFFEF4444))
-                                        .pointerInput(maxSec, trackWidthPx) {
-                                            detectHorizontalDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                previewingClip = false
-                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val nextS = (latestStartSec + deltaSec).coerceIn(0f, (latestEndSec - 5f).coerceAtLeast(0f))
-                                                startSec = nextS
-                                                activeExoPlayer?.seekTo((nextS * 1000).toLong())
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
+                            } else {
+                                // ── STEP 2: MOMENT STUDIO (DRAFT + CAPTION + EMOJIS + PUBLISH) ──
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = "Drag start",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                // End Handle (>)
-                                val endHandleX = (endPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
-                                Box(
-                                    modifier = Modifier
-                                        .offset { androidx.compose.ui.unit.IntOffset(endHandleX.toInt(), 0) }
-                                        .width(handleW)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFFEF4444))
-                                        .pointerInput(maxSec, trackWidthPx) {
-                                            detectHorizontalDragGestures { change, dragAmount ->
-                                                change.consume()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.clickable { momentStep = 0 }
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+                                        Text("Moment Studio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFF064E3B))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                        ) {
+                                            Text("Draft", color = Color(0xFF34D399), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Close",
+                                            tint = Color(0xFF9CA3AF),
+                                            modifier = Modifier.size(18.dp).clickable {
                                                 previewingClip = false
-                                                val deltaSec = (dragAmount / trackWidthPx) * maxSec
-                                                val nextE = (latestEndSec + deltaSec).coerceIn((latestStartSec + 5f).coerceAtMost(maxSec), maxSec)
-                                                endSec = nextE
-                                                activeExoPlayer?.seekTo((nextE * 1000).toLong())
+                                                showShareMomentDialog = false
                                             }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Drag end",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                        )
+                                    }
                                 }
-                            }
 
-                            // Quick emoji picker bar for moment caption
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("🔥", "💀", "😭", "❤️", "⚡", "👀", "🤯", "👑", "🎬", "✨").forEach { emoji ->
-                                    Box(
+                                // Clip summary + show title
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(anime.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${fmtSec(startSec)} – ${fmtSec(endSec)} · $clipLen seconds selected", color = Color(0xFF9CA3AF), fontSize = 11.sp)
+                                    }
+                                    Text("EP ${"%02d".format(currentEpisode)}", color = Color(0xFFA1A1AA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                // Make it yours (Reaction | Edit clip | Spoiler)
+                                Text("Make it yours", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF18181F))
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (showEmojiStrip) Color(0xFF23232A) else Color(0xFF16161C))
+                                            .clickable { showEmojiStrip = !showEmojiStrip }
+                                            .padding(10.dp)
+                                    ) {
+                                        Text("Reaction", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Choose a vibe", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF16161C))
+                                            .clickable { momentStep = 0 }
+                                            .padding(10.dp)
+                                    ) {
+                                        Text("Edit clip", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Trim your scene", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (momentSpoiler || momentNsfw) Color(0x33F43F5E) else Color(0xFF16161C))
                                             .clickable {
-                                                if (momentCaption.length + emoji.length <= 300) {
-                                                    momentCaption += emoji
-                                                }
+                                                momentSpoiler = !momentSpoiler
+                                                if (isAdultUser) momentNsfw = momentSpoiler
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            .padding(10.dp)
                                     ) {
-                                        Text(emoji, fontSize = 15.sp)
+                                        Text("Spoiler", color = if (momentSpoiler) Color(0xFFF87171) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Protect viewers", color = Color(0xFF9CA3AF), fontSize = 10.sp)
                                     }
                                 }
-                            }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = momentCaption,
-                                    onValueChange = { if (it.length <= 300) momentCaption = it },
-                                    placeholder = { Text("Add a caption...", fontSize = 12.sp, color = Color(0xFF71717A)) },
-                                    maxLines = 2,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isAdultUser) {
-                                    Box(
+                                if (showEmojiStrip) {
+                                    Row(
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (momentNsfw) Color(0x33F43F5E) else Color(0xFF1E1E24))
-                                            .clickable { momentNsfw = !momentNsfw }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            "18+",
-                                            color = if (momentNsfw) Color(0xFFF87171) else Color(0xFF9CA3AF),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        listOf("🔥", "💀", "😭", "❤️", "⚡", "👀", "🤯", "👑", "🎬", "✨").forEach { emoji ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFF18181F))
+                                                    .clickable {
+                                                        if (momentCaption.length + emoji.length <= 200) {
+                                                            momentCaption += emoji
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(emoji, fontSize = 15.sp)
+                                            }
+                                        }
                                     }
                                 }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF16161C))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = momentCaption,
+                                        onValueChange = { if (it.length <= 200) momentCaption = it },
+                                        placeholder = { Text("Write something...", fontSize = 12.sp, color = Color(0xFF71717A)) },
+                                        maxLines = 2,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Public post · Visible in Zenkai Hub", color = Color(0xFF9CA3AF), fontSize = 10.5.sp)
+                                        Text("${momentCaption.length}/200", color = Color(0xFF71717A), fontSize = 10.5.sp)
+                                    }
+                                }
+
                                 Button(
                                     enabled = validRange && !momentBusy,
                                     onClick = {
@@ -3052,6 +3205,8 @@ fun PlayerScreen(
                                                 return@launch
                                             }
                                             momentBusy = true
+                                            val rawCap = momentCaption.trim()
+                                            val finalCap = if (momentSpoiler && !rawCap.contains("||")) "||$rawCap||" else rawCap
                                             val res = com.nyyrox.aniverse.data.community.HubRepository.createMoment(
                                                 token = token,
                                                 animeId = anime.id.toString(),
@@ -3062,22 +3217,24 @@ fun PlayerScreen(
                                                 audio = if (isDubSelected) "dub" else "sub",
                                                 startMs = (startSec * 1000).toLong(),
                                                 endMs = (endSec * 1000).toLong(),
-                                                caption = momentCaption.trim(),
+                                                caption = finalCap,
                                                 isNsfw = isAdultUser && momentNsfw
                                             )
                                             momentBusy = false
                                             res.onSuccess {
                                                 previewingClip = false
-                                                android.widget.Toast.makeText(context, "Moment shared to Zenkai Hub!", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, "Moment published to Zenkai Hub!", android.widget.Toast.LENGTH_SHORT).show()
                                                 showShareMomentDialog = false
                                             }.onFailure { err ->
                                                 android.widget.Toast.makeText(context, err.message ?: "Failed to share moment", android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White)
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(44.dp)
                                 ) {
-                                    Text(if (momentBusy) "..." else "Share", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (momentBusy) "Publishing..." else "Publish Moment", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
