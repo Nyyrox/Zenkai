@@ -1120,12 +1120,6 @@ fun ZenkaiMomentsPager(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Watch Now",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp)
-                                            )
                                         }
                                         Spacer(Modifier.height(8.dp))
                                         // 2. Author Avatar + Name above Caption
