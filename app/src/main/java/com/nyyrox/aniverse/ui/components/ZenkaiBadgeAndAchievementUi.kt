@@ -74,9 +74,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -146,7 +150,9 @@ fun badgeIconForKey(key: String): ImageVector = when (key.lowercase()) {
 }
 
 /**
- * Animated colourful icon with NO background box or border.
+ * Animated colourful icon with NO background box or border:
+ * - Transcendent/Max: floating + shimmer sweep + soft glow + pulse/tilt
+ * - Down tiers (Mythic/Legendary/Epic/Rare/Uncommon/Common): tiered shimmer & soft glow
  */
 @Composable
 fun AnimatedBadgeIcon(
@@ -159,25 +165,66 @@ fun AnimatedBadgeIcon(
     val inf = rememberInfiniteTransition(label = "badge_anim_$iconKey")
     val tier = rarity.lowercase()
     val isTranscendent = tier == "transcendent" || tier == "max"
-    val isHigh = isTranscendent || tier == "mythic" || tier == "legendary" || tier == "epic"
+    val isMythicOrLeg = tier == "mythic" || tier == "legendary"
+    val isMid = tier == "epic" || tier == "rare"
 
     val pulse by inf.animateFloat(
-        initialValue = if (isTranscendent) 0.90f else if (isHigh) 0.93f else 0.95f,
-        targetValue = if (isTranscendent) 1.15f else if (isHigh) 1.10f else 1.06f,
+        initialValue = if (isTranscendent) 0.93f else if (isMythicOrLeg) 0.95f else 0.97f,
+        targetValue = if (isTranscendent) 1.14f else if (isMythicOrLeg) 1.09f else if (isMid) 1.06f else 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isTranscendent) 1300 else 1900, easing = EaseInOutSine),
+            animation = tween(durationMillis = if (isTranscendent) 1400 else 2000, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
     val tilt by inf.animateFloat(
-        initialValue = if (isTranscendent) -7f else if (isHigh) -4f else 0f,
-        targetValue = if (isTranscendent) 7f else if (isHigh) 4f else 0f,
+        initialValue = if (isTranscendent) -6f else if (isMythicOrLeg) -3.5f else 0f,
+        targetValue = if (isTranscendent) 6f else if (isMythicOrLeg) 3.5f else 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = EaseInOutSine),
+            animation = tween(durationMillis = 1800, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
         label = "tilt"
+    )
+    val floatY by inf.animateFloat(
+        initialValue = if (isTranscendent) -2.4f else 0f,
+        targetValue = if (isTranscendent) 2.4f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "floatY"
+    )
+    val glowAlpha by inf.animateFloat(
+        initialValue = when {
+            isTranscendent -> 0.18f
+            isMythicOrLeg -> 0.12f
+            isMid -> 0.08f
+            else -> 0.05f
+        },
+        targetValue = when {
+            isTranscendent -> 0.42f
+            isMythicOrLeg -> 0.28f
+            isMid -> 0.18f
+            else -> 0.12f
+        },
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isTranscendent) 1350 else 2100, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow"
+    )
+    val shimmerShift by inf.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 2.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isTranscendent) 1900 else if (isMythicOrLeg) 2600 else 3400,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer"
     )
 
     Icon(
@@ -187,9 +234,45 @@ fun AnimatedBadgeIcon(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
                 scaleX = pulse
                 scaleY = pulse
                 rotationZ = tilt
+                translationY = floatY * density
+            }
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tint.copy(alpha = glowAlpha), Color.Transparent),
+                        center = center,
+                        radius = this.size.maxDimension * 0.85f
+                    ),
+                    radius = this.size.maxDimension * 0.85f
+                )
+            }
+            .drawWithContent {
+                drawContent()
+                val w = this.size.width
+                val h = this.size.height
+                val startX = shimmerShift * w
+                val shimmerAlpha = when {
+                    isTranscendent -> 0.65f
+                    isMythicOrLeg -> 0.42f
+                    isMid -> 0.28f
+                    else -> 0.18f
+                }
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = shimmerAlpha),
+                            Color.Transparent
+                        ),
+                        start = Offset(startX - w * 0.45f, 0f),
+                        end = Offset(startX + w * 0.45f, h)
+                    ),
+                    blendMode = BlendMode.SrcAtop
+                )
             }
     )
 }
