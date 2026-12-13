@@ -80,8 +80,11 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -129,11 +132,40 @@ fun rarityPriority(rarity: String): Int = when (rarity.lowercase()) {
     else -> 0
 }
 
+private val CrownVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ZenkaiCrown",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.White),
+            pathFillType = PathFillType.NonZero
+        ) {
+            moveTo(3f, 18f)
+            lineTo(2f, 7f)
+            lineTo(7.5f, 11.5f)
+            lineTo(12f, 5f)
+            lineTo(16.5f, 11.5f)
+            lineTo(22f, 7f)
+            lineTo(21f, 18f)
+            close()
+            moveTo(4f, 20f)
+            horizontalLineTo(20f)
+            verticalLineTo(21.5f)
+            horizontalLineTo(4f)
+            close()
+        }
+    }.build()
+}
+
 fun badgeIconForKey(key: String): ImageVector = when (key.lowercase()) {
     "architect" -> Icons.Default.WorkspacePremium
     "shield" -> Icons.Default.Shield
     "verified_trusted" -> Icons.Default.VerifiedUser
-    "crown" -> Icons.Default.WorkspacePremium
+    "crown" -> CrownVector
     "clock" -> Icons.Default.Schedule
     "flame" -> Icons.Default.LocalFireDepartment
     "clapperboard" -> Icons.Default.MovieCreation
