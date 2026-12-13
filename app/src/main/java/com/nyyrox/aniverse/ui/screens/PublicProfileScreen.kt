@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,11 +43,14 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +107,7 @@ import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PublicProfileScreen(
     userId: String,
@@ -178,6 +185,9 @@ fun PublicProfileScreen(
     var selectedBadgeInfo by remember { mutableStateOf<com.nyyrox.aniverse.data.community.ZenkaiBadge?>(null) }
     var showCollectionDialog by remember { mutableStateOf(false) }
     var profileSectionTab by remember { mutableIntStateOf(0) } // 0: Posts & Comments, 1: Watchlist & Watching
+    var editingMoment by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubMoment?>(null) }
+    var isSavingMomentEdit by remember { mutableStateOf(false) }
+    var deletingMomentId by remember { mutableStateOf<Long?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
 
@@ -630,7 +640,7 @@ fun PublicProfileScreen(
                             ) {
                                 if (isSelf) {
                                     Button(
-                                        onClick = onBack,
+                                        onClick = { (onCustomizeClick ?: onBack).invoke() },
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = Color.White),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
@@ -651,8 +661,8 @@ fun PublicProfileScreen(
                         Spacer(Modifier.height(18.dp))
 
                         // User Display Name with Shader Effect & Font Style + Verified Badge + Official/Equipped Badge Icons
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             TextEffectRenderer(
@@ -664,12 +674,16 @@ fun PublicProfileScreen(
                                 fontWeight = FontWeight.Black
                             )
                             if (profile?.isVerified == true || (isSelf && vm.cloudProfile?.isVerified == true)) {
-                                com.nyyrox.aniverse.ui.components.AnimatedVerifiedBadge(size = 20.dp)
+                                Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                    com.nyyrox.aniverse.ui.components.AnimatedVerifiedBadge(size = 20.dp)
+                                }
                             }
-                            com.nyyrox.aniverse.ui.components.ProfileBadgesInlineRow(
-                                publicBadges = publicBadges,
-                                onBadgeClick = { selectedBadgeInfo = it }
-                            )
+                            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                com.nyyrox.aniverse.ui.components.ProfileBadgesInlineRow(
+                                    publicBadges = publicBadges,
+                                    onBadgeClick = { selectedBadgeInfo = it }
+                                )
+                            }
                         }
 
                         // Handle (@username) + inline Followers / Following
@@ -730,11 +744,11 @@ fun PublicProfileScreen(
                         }
 
                         // Metadata Badges: Joined, Streak, Rank & Title
-                        Row(
+                        FlowRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1406,6 +1420,35 @@ fun PublicProfileScreen(
                                             }
                                             Text("Ep ${m.episode} · ${m.audio.uppercase()} · ${m.score} likes · ${m.views} views", color = textMuted, fontSize = 11.sp)
                                         }
+                                        if (isSelf || (!myUserId.isNullOrBlank() && myUserId == m.uid)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                IconButton(
+                                                    onClick = { editingMoment = m },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Edit Moment",
+                                                        tint = textPrimary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { deletingMomentId = m.id },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = "Delete Moment",
+                                                        tint = Color(0xFFF87171),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1830,6 +1873,64 @@ fun PublicProfileScreen(
                     onPublicBadgesChanged = { updated -> publicBadges = updated }
                 )
             }
+        }
+
+        editingMoment?.let { target ->
+            com.nyyrox.aniverse.ui.components.MomentStudioEditDialog(
+                moment = target,
+                isSaving = isSavingMomentEdit,
+                onDismiss = { editingMoment = null },
+                onSave = { newCaption, newNsfw, newAudio ->
+                    isSavingMomentEdit = true
+                    refreshScope.launch {
+                        val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                        if (token.isNullOrBlank()) {
+                            isSavingMomentEdit = false
+                            Toast.makeText(context, "Sign in to edit moments", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val res = HubRepository.updateMoment(token, target.id, newCaption, newNsfw, audio = newAudio)
+                        isSavingMomentEdit = false
+                        res.onSuccess { updated ->
+                            userMoments = userMoments.map { if (it.id == updated.id) updated else it }
+                            editingMoment = null
+                            Toast.makeText(context, "Moment updated", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Failed to update moment", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        }
+
+        deletingMomentId?.let { delId ->
+            AlertDialog(
+                onDismissRequest = { deletingMomentId = null },
+                containerColor = Color(0xFF141418),
+                title = { Text("Delete moment?", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = { Text("This removes your anime moment from Zenkai Hub permanently.", color = Color(0xFFA1A1AA), fontSize = 13.sp) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            deletingMomentId = null
+                            refreshScope.launch {
+                                val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken() ?: return@launch
+                                if (HubRepository.deleteMoment(token, delId)) {
+                                    userMoments = userMoments.filterNot { it.id == delId }
+                                    Toast.makeText(context, "Moment deleted", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Delete", color = Color(0xFFF43F5E), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingMomentId = null }) {
+                        Text("Cancel", color = Color(0xFF9CA3AF))
+                    }
+                }
+            )
         }
     }
 }

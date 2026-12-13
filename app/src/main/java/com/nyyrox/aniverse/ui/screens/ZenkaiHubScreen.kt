@@ -3,6 +3,7 @@ package com.nyyrox.aniverse.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -199,6 +200,9 @@ fun ZenkaiHubScreen(
 
     val currentUserId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
     var hubTab by remember { mutableIntStateOf(initialHubTab) } // 0 = Feed, 1 = Saved, 2 = Profile, 3 = Moments
+    BackHandler(enabled = hubTab != 0 && hubTab != initialHubTab) {
+        hubTab = 0
+    }
     var sort by remember { mutableStateOf("hot") }
     var filterMenuOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -324,7 +328,8 @@ fun ZenkaiHubScreen(
                         onAnimeClick = { animeId -> onAnimeClick?.invoke(animeId) },
                         onOpenHubPost = { _ -> hubTab = 0 },
                         showBackButton = false,
-                        onCustomizeClick = onOpenCustomize
+                        onCustomizeClick = onOpenCustomize,
+                        onOpenMoments = { hubTab = 3 }
                     )
                 }
             }
@@ -344,7 +349,9 @@ fun ZenkaiHubScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = onBack,
+                onClick = {
+                    if (hubTab != 0 && hubTab != initialHubTab) hubTab = 0 else onBack()
+                },
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)

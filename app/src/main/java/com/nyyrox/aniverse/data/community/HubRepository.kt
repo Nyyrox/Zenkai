@@ -118,7 +118,8 @@ data class HubMoment(
 
 data class HubMomentsResult(
     val moments: List<HubMoment>,
-    val myVotes: Map<Long, Int>
+    val myVotes: Map<Long, Int>,
+    val error: String? = null
 )
 
 object HubRepository {
@@ -843,41 +844,49 @@ object HubRepository {
         nsfw: Boolean = false,
         token: String? = null
     ): HubMomentsResult = withContext(Dispatchers.IO) {
-        try {
-            val qs = buildList {
-                add("sort=${URLEncoder.encode(sort, "UTF-8")}")
-                add("limit=$limit")
-                if (offset > 0) add("offset=$offset")
-                if (!uid.isNullOrBlank()) add("uid=${URLEncoder.encode(uid, "UTF-8")}")
-                if (nsfw) add("nsfw=1")
-            }.joinToString("&")
-            val req = Request.Builder()
-                .url("$BASE_URL/api/hub/moments?$qs")
-                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
-                .get()
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext HubMomentsResult(emptyList(), emptyMap())
-                val root = JSONObject(resp.body?.string() ?: "{}")
-                val arr = root.optJSONArray("moments") ?: JSONArray()
-                val moments = buildList {
-                    for (i in 0 until arr.length()) {
-                        arr.optJSONObject(i)?.let { add(parseMoment(it)) }
+        var lastError: String? = null
+        repeat(2) { attempt ->
+            try {
+                val qs = buildList {
+                    add("sort=${URLEncoder.encode(sort, "UTF-8")}")
+                    add("limit=$limit")
+                    if (offset > 0) add("offset=$offset")
+                    if (!uid.isNullOrBlank()) add("uid=${URLEncoder.encode(uid, "UTF-8")}")
+                    if (nsfw) add("nsfw=1")
+                }.joinToString("&")
+                val req = Request.Builder()
+                    .url("$BASE_URL/api/hub/moments?$qs")
+                    .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                    .get()
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = "Server error (${resp.code})"
+                        if (attempt == 0 && resp.code >= 500) return@repeat
+                        return@withContext HubMomentsResult(emptyList(), emptyMap(), error = lastError)
                     }
-                }
-                val votes = mutableMapOf<Long, Int>()
-                root.optJSONObject("my_votes")?.let { vo ->
-                    val keys = vo.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        k.toLongOrNull()?.let { mid -> votes[mid] = vo.optInt(k, 0) }
+                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    val arr = root.optJSONArray("moments") ?: JSONArray()
+                    val moments = buildList {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(parseMoment(it)) }
+                        }
                     }
+                    val votes = mutableMapOf<Long, Int>()
+                    root.optJSONObject("my_votes")?.let { vo ->
+                        val keys = vo.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            k.toLongOrNull()?.let { mid -> votes[mid] = vo.optInt(k, 0) }
+                        }
+                    }
+                    return@withContext HubMomentsResult(moments, votes)
                 }
-                HubMomentsResult(moments, votes)
+            } catch (t: Throwable) {
+                lastError = t.localizedMessage ?: "Network error"
             }
-        } catch (_: Throwable) {
-            HubMomentsResult(emptyList(), emptyMap())
         }
+        HubMomentsResult(emptyList(), emptyMap(), error = lastError ?: "Failed to load moments")
     }
 
     suspend fun createMoment(
@@ -953,6 +962,43 @@ object HubRepository {
                 .build()
             http.newCall(req).execute().close()
         } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun updateMoment(
+        token: String,
+        momentId: Long,
+        caption: String,
+        isNsfw: Boolean,
+        audio: String? = null,
+        startMs: Long? = null,
+        endMs: Long? = null
+    ): Result<HubMoment> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("caption", caption)
+                put("is_nsfw", isNsfw)
+                if (!audio.isNullOrBlank()) put("audio", audio)
+                if (startMs != null) put("start_ms", startMs)
+                if (endMs != null) put("end_ms", endMs)
+            }
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/moments/$momentId")
+                .header("Authorization", "Bearer $token")
+                .patch(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(err ?: "Could not update moment (${resp.code})"))
+                }
+                val obj = JSONObject(raw).optJSONObject("moment")
+                    ?: return@withContext Result.failure(IllegalStateException("Invalid response"))
+                Result.success(parseMoment(obj))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 

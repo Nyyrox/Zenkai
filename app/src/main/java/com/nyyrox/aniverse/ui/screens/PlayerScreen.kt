@@ -2872,7 +2872,21 @@ fun PlayerScreen(
                                     Text(fmtSecDec(endSec), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                                 }
 
-                                // Draggable CinePlayer Timeline Trimmer
+                                // Draggable CinePlayer Timeline Trimmer (zoomed local window so short clips stay wide & two handles never overlap)
+                                val winSpanSec = maxOf(90f, (endSec - startSec) * 1.8f).coerceAtMost(maxSec).coerceAtLeast(1f)
+                                var winStartSec by remember(showShareMomentDialog) {
+                                    mutableStateOf((initStart - winSpanSec * 0.35f).coerceIn(0f, (maxSec - winSpanSec).coerceAtLeast(0f)))
+                                }
+                                val winEndSec = (winStartSec + winSpanSec).coerceAtMost(maxSec)
+                                LaunchedEffect(startSec, endSec, maxSec, winSpanSec) {
+                                    if (startSec < winStartSec) {
+                                        winStartSec = (startSec - 15f).coerceIn(0f, (maxSec - winSpanSec).coerceAtLeast(0f))
+                                    } else if (endSec > winStartSec + winSpanSec) {
+                                        winStartSec = (endSec - winSpanSec + 15f).coerceIn(0f, (maxSec - winSpanSec).coerceAtLeast(0f))
+                                    }
+                                }
+                                val latestWinStart by rememberUpdatedState(winStartSec)
+                                val latestWinSpan by rememberUpdatedState(winSpanSec)
                                 androidx.compose.foundation.layout.BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2883,14 +2897,16 @@ fun PlayerScreen(
                                 ) {
                                     val density = androidx.compose.ui.platform.LocalDensity.current
                                     val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                                    val handleW = 28.dp
+                                    val handleW = 24.dp
                                     val handleWPx = with(density) { handleW.toPx() }
-                                    val startFrac = (startSec / maxSec).coerceIn(0f, 1f)
-                                    val endFrac = (endSec / maxSec).coerceIn(startFrac, 1f)
-                                    val playFrac = ((latestPlayerPosMs / 1000f) / maxSec).coerceIn(0f, 1f)
-                                    val startPx = startFrac * trackWidthPx
-                                    val endPx = endFrac * trackWidthPx
-                                    val rangeWidthDp = with(density) { (endPx - startPx).coerceAtLeast(handleWPx).toDp() }
+                                    val usableWidthPx = (trackWidthPx - handleWPx * 2f).coerceAtLeast(1f)
+                                    val startFrac = ((startSec - winStartSec) / winSpanSec).coerceIn(0f, 1f)
+                                    val endFrac = ((endSec - winStartSec) / winSpanSec).coerceIn(startFrac, 1f)
+                                    val playFrac = (((latestPlayerPosMs / 1000f) - winStartSec) / winSpanSec).coerceIn(0f, 1f)
+                                    val startPx = handleWPx + startFrac * usableWidthPx
+                                    val endPx = handleWPx + endFrac * usableWidthPx
+                                    val rangeWidthPx = (endPx - startPx).coerceAtLeast(6f)
+                                    val rangeWidthDp = with(density) { rangeWidthPx.toDp() }
 
                                     Box(
                                         modifier = Modifier
@@ -2898,12 +2914,12 @@ fun PlayerScreen(
                                             .width(rangeWidthDp)
                                             .height(50.dp)
                                             .background(Color(0x3DF43F5E))
-                                            .border(1.5.dp, Color(0xFFF43F5E), RoundedCornerShape(8.dp))
-                                            .pointerInput(maxSec, trackWidthPx) {
+                                            .border(1.5.dp, Color(0xFFF43F5E), RoundedCornerShape(4.dp))
+                                            .pointerInput(maxSec, usableWidthPx) {
                                                 detectHorizontalDragGestures { change, dragAmount ->
                                                     change.consume()
                                                     previewingClip = false
-                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val deltaSec = (dragAmount / usableWidthPx) * latestWinSpan
                                                     val len = (latestEndSec - latestStartSec).coerceAtLeast(5f)
                                                     val nextS = (latestStartSec + deltaSec).coerceIn(0f, (maxSec - len).coerceAtLeast(0f))
                                                     startSec = nextS
@@ -2913,36 +2929,39 @@ fun PlayerScreen(
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            "${"%.1f".format(java.util.Locale.US, (endSec - startSec).coerceAtLeast(0f))} SEC SELECTED",
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (rangeWidthDp >= 58.dp) {
+                                            Text(
+                                                "${"%.1f".format(java.util.Locale.US, (endSec - startSec).coerceAtLeast(0f))}s",
+                                                color = Color.White,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                     Box(
                                         modifier = Modifier
                                             .offset {
-                                                val x = (playFrac * trackWidthPx).toInt().coerceIn(0, (trackWidthPx - 4f).toInt().coerceAtLeast(0))
+                                                val x = (handleWPx + playFrac * usableWidthPx).toInt().coerceIn(0, (trackWidthPx - 4f).toInt().coerceAtLeast(0))
                                                 androidx.compose.ui.unit.IntOffset(x, 0)
                                             }
                                             .width(2.dp)
                                             .height(50.dp)
                                             .background(Color.White)
                                     )
-                                    val startHandleX = (startPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
+                                    val startHandleX = (startPx - handleWPx).coerceIn(0f, (trackWidthPx - handleWPx * 2f).coerceAtLeast(0f))
                                     Box(
                                         modifier = Modifier
                                             .offset { androidx.compose.ui.unit.IntOffset(startHandleX.toInt(), 0) }
                                             .width(handleW)
                                             .height(50.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 4.dp, bottomEnd = 4.dp))
                                             .background(Color(0xFFF43F5E))
-                                            .pointerInput(maxSec, trackWidthPx) {
+                                            .pointerInput(maxSec, usableWidthPx) {
                                                 detectHorizontalDragGestures { change, dragAmount ->
                                                     change.consume()
                                                     previewingClip = false
-                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val deltaSec = (dragAmount / usableWidthPx) * latestWinSpan
                                                     val nextS = (latestStartSec + deltaSec).coerceIn(0f, (latestEndSec - 5f).coerceAtLeast(0f))
                                                     startSec = nextS
                                                     activeExoPlayer?.seekTo((nextS * 1000).toLong())
@@ -2952,19 +2971,19 @@ fun PlayerScreen(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Drag start", tint = Color.White, modifier = Modifier.size(18.dp))
                                     }
-                                    val endHandleX = (endPx - handleWPx * 0.5f).coerceIn(0f, (trackWidthPx - handleWPx).coerceAtLeast(0f))
+                                    val endHandleX = endPx.coerceIn(startHandleX + handleWPx, (trackWidthPx - handleWPx).coerceAtLeast(0f))
                                     Box(
                                         modifier = Modifier
                                             .offset { androidx.compose.ui.unit.IntOffset(endHandleX.toInt(), 0) }
                                             .width(handleW)
                                             .height(50.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp))
                                             .background(Color(0xFFF43F5E))
-                                            .pointerInput(maxSec, trackWidthPx) {
+                                            .pointerInput(maxSec, usableWidthPx) {
                                                 detectHorizontalDragGestures { change, dragAmount ->
                                                     change.consume()
                                                     previewingClip = false
-                                                    val deltaSec = (dragAmount / trackWidthPx) * maxSec
+                                                    val deltaSec = (dragAmount / usableWidthPx) * latestWinSpan
                                                     val nextE = (latestEndSec + deltaSec).coerceIn((latestStartSec + 5f).coerceAtMost(maxSec), maxSec)
                                                     endSec = nextE
                                                     activeExoPlayer?.seekTo((nextE * 1000).toLong())
@@ -2974,6 +2993,14 @@ fun PlayerScreen(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Drag end", tint = Color.White, modifier = Modifier.size(18.dp))
                                     }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(fmtSecDec(winStartSec), color = Color(0xFF71717A), fontSize = 10.sp)
+                                    Text("Drag handles to adjust (${"%.1f".format(java.util.Locale.US, (endSec - startSec).coerceAtLeast(0f))}s)", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                                    Text(fmtSecDec(winEndSec), color = Color(0xFF71717A), fontSize = 10.sp)
                                 }
 
                                 // Clip Duration Presets

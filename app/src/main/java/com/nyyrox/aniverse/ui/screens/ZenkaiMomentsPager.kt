@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
@@ -160,9 +161,11 @@ private data class ResolvedMomentMedia(
     val error: String? = null
 )
 
-/** Persistent in-memory cache for resolved Moment streams so switching tabs or revisiting never reloads. */
+/** Persistent in-memory cache for resolved Moment streams and feeds so switching tabs or revisiting never reloads. */
 private object MomentMediaCache {
     val resolved = ConcurrentHashMap<String, ResolvedMomentMedia>()
+    val momentsBySort = ConcurrentHashMap<String, List<HubMoment>>()
+    val votesBySort = ConcurrentHashMap<String, Map<Long, Int>>()
 }
 
 private data class HlsAudioOption(
@@ -196,13 +199,14 @@ private fun isExtensionServerId(serverId: String): Boolean {
 
 private fun normalizeProviderId(serverId: String, audio: String): String {
     val norm = serverId.lowercase().trim()
+    val base = norm.removeSuffix("-sub").removeSuffix("-dub")
     val a = if (audio == "dub") "dub" else "sub"
-    return when {
-        norm == "megaplay" || norm == "hd-2" -> "megaplay-$a"
-        norm == "vidstream" || norm == "hd-3" -> "vidstream-$a"
-        norm == "flixcloud" || norm == "hd-1" -> "flixcloud-$a"
-        norm == "acdn" -> "animesalt-direct-$a"
-        else -> serverId
+    return when (base) {
+        "megaplay", "hd-2" -> "megaplay-$a"
+        "vidstream", "hd-3" -> "vidstream-$a"
+        "flixcloud", "hd-1" -> "flixcloud-$a"
+        "acdn", "animesalt-direct", "animesalt" -> "animesalt-direct-$a"
+        else -> if (norm.endsWith("-sub") || norm.endsWith("-dub")) "$base-$a" else serverId
     }
 }
 
@@ -283,9 +287,14 @@ fun ZenkaiMomentsPager(
     val scope = rememberCoroutineScope()
 
     var sort by remember { mutableStateOf("hot") }
-    var moments by remember { mutableStateOf<List<HubMoment>>(emptyList()) }
-    val myVotes = remember { mutableStateMapOf<Long, Int>() }
-    var isLoading by remember { mutableStateOf(true) }
+    var moments by remember { mutableStateOf(MomentMediaCache.momentsBySort["hot"].orEmpty()) }
+    val myVotes = remember {
+        mutableStateMapOf<Long, Int>().apply {
+            MomentMediaCache.votesBySort["hot"]?.let { putAll(it) }
+        }
+    }
+    var isLoading by remember { mutableStateOf(moments.isEmpty()) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(true) }
@@ -303,6 +312,8 @@ fun ZenkaiMomentsPager(
     val viewedIds = remember { mutableSetOf<Long>() }
     var reportMomentId by remember { mutableStateOf<Long?>(null) }
     var pendingDeleteMomentId by remember { mutableStateOf<Long?>(null) }
+    var editingMoment by remember { mutableStateOf<HubMoment?>(null) }
+    var isSavingMomentEdit by remember { mutableStateOf(false) }
 
     var commentTargetMoment by remember { mutableStateOf<HubMoment?>(null) }
     var commentOpenTrigger by remember { mutableIntStateOf(0) }
@@ -331,8 +342,15 @@ fun ZenkaiMomentsPager(
     }
 
     suspend fun loadMoments(silent: Boolean = false, append: Boolean = false) {
-        if (!silent && !append) isLoading = true
+        val cached = if (!append) MomentMediaCache.momentsBySort[sort].orEmpty() else emptyList()
+        if (!append && cached.isNotEmpty() && moments.isEmpty()) {
+            moments = cached
+            MomentMediaCache.votesBySort[sort]?.let { myVotes.putAll(it) }
+            isLoading = false
+        }
+        if (!silent && !append && moments.isEmpty()) isLoading = true
         if (append) isLoadingMore = true
+        loadError = null
         val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
         cachedToken = token
         val offset = if (append) moments.size else 0
@@ -343,17 +361,23 @@ fun ZenkaiMomentsPager(
             nsfw = UserPreferences.canViewNsfwCached(context),
             token = token
         )
-        if (append) {
+        if (res.error != null) {
+            if (!append && moments.isEmpty()) loadError = res.error
+        } else if (append) {
             val existing = moments.map { it.id }.toSet()
             val fresh = res.moments.filterNot { it.id in existing }
             moments = moments + fresh
             myVotes.putAll(res.myVotes)
             hasMore = res.moments.size >= 15
+            MomentMediaCache.momentsBySort[sort] = moments
+            MomentMediaCache.votesBySort[sort] = myVotes.toMap()
         } else {
             moments = res.moments
             myVotes.clear()
             myVotes.putAll(res.myVotes)
             hasMore = res.moments.size >= 15
+            MomentMediaCache.momentsBySort[sort] = moments
+            MomentMediaCache.votesBySort[sort] = myVotes.toMap()
         }
         isLoading = false
         isRefreshing = false
@@ -361,7 +385,17 @@ fun ZenkaiMomentsPager(
     }
 
     LaunchedEffect(sort) {
-        loadMoments()
+        val cached = MomentMediaCache.momentsBySort[sort].orEmpty()
+        if (cached.isNotEmpty()) {
+            moments = cached
+            myVotes.clear()
+            MomentMediaCache.votesBySort[sort]?.let { myVotes.putAll(it) }
+            isLoading = false
+            loadMoments(silent = true)
+        } else {
+            moments = emptyList()
+            loadMoments()
+        }
     }
 
     suspend fun ensureResolved(m: HubMoment, audio: String) {
@@ -444,10 +478,15 @@ fun ZenkaiMomentsPager(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                     Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFF6B6B73), modifier = Modifier.size(48.dp))
                     Spacer(Modifier.height(12.dp))
-                    Text("No anime moments yet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        if (loadError != null) "Could not load moments" else "No anime moments yet",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (sort == "following") "Follow people to see their moments here." else "Share anime clips directly from the player!",
+                        loadError ?: if (sort == "following") "Follow people to see their moments here." else "Share anime clips directly from the player!",
                         color = Color(0xFFA1A1AA),
                         fontSize = 13.sp
                     )
@@ -539,7 +578,9 @@ fun ZenkaiMomentsPager(
                 ) { page ->
                     val moment = moments[page]
                     val activeAudio = audioOverrides[moment.id] ?: moment.audio
-                    val resolved = resolvedCache["${moment.id}:$activeAudio"]
+                    val resolved = remember(moment.id, activeAudio, resolveTick) {
+                        resolvedCache["${moment.id}:$activeAudio"]
+                    }
                     val isCurrentPage = pagerState.currentPage == page
                     var pinchZoomScale by remember(moment.id) { mutableFloatStateOf(1f) }
                     var seekPosMs by remember(moment.id) { mutableLongStateOf(0L) }
@@ -832,12 +873,27 @@ fun ZenkaiMomentsPager(
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                                         Text(playerError ?: resolved?.error ?: "Stream unavailable", color = Color(0xFFA1A1AA), fontSize = 14.sp)
-                                        Spacer(Modifier.height(10.dp))
-                                        Button(
-                                            onClick = { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                                        ) {
-                                            Text("Watch Now", fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(12.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    resolvedCache.remove("${moment.id}:$activeAudio")
+                                                    playerError = null
+                                                    resolveTick++
+                                                    scope.launch { ensureResolved(moment, activeAudio) }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F1F28), contentColor = Color.White)
+                                            ) {
+                                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.size(4.dp))
+                                                Text("Retry", fontWeight = FontWeight.Bold)
+                                            }
+                                            Button(
+                                                onClick = { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                                            ) {
+                                                Text("Watch Now", fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }
@@ -1153,6 +1209,20 @@ fun ZenkaiMomentsPager(
 
                                         if (currentUserId == moment.uid) {
                                             Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Edit",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(21.dp)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null
+                                                    ) {
+                                                        interactionTick++
+                                                        editingMoment = moment
+                                                    }
+                                            )
+                                            Icon(
                                                 imageVector = Icons.Default.Delete,
                                                 contentDescription = "Delete",
                                                 tint = Color(0xFFF87171),
@@ -1263,7 +1333,7 @@ fun ZenkaiMomentsPager(
                             currentMoment?.let { cur ->
                                 val hlsTracks = hlsAudioTracksMap[cur.id].orEmpty()
                                 val activeAudio = audioOverrides[cur.id] ?: cur.audio
-                                if (hlsTracks.size > 2) {
+                                if (hlsTracks.size >= 2) {
                                     val selectedLabel = hlsTracks.firstOrNull { it.selected }?.label ?: hlsTracks.first().label
                                     Box {
                                         Row(
@@ -1505,6 +1575,39 @@ fun ZenkaiMomentsPager(
             confirmButton = {
                 TextButton(onClick = { showPlaybackSettings = false }) {
                     Text("Done", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    editingMoment?.let { target ->
+        com.nyyrox.aniverse.ui.components.MomentStudioEditDialog(
+            moment = target,
+            isSaving = isSavingMomentEdit,
+            onDismiss = { editingMoment = null },
+            onSave = { newCaption, newNsfw, newAudio ->
+                isSavingMomentEdit = true
+                scope.launch {
+                    val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                    if (token.isNullOrBlank()) {
+                        isSavingMomentEdit = false
+                        Toast.makeText(context, "Sign in to edit moments", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val res = HubRepository.updateMoment(token, target.id, newCaption, newNsfw, audio = newAudio)
+                    isSavingMomentEdit = false
+                    res.onSuccess { updated ->
+                        moments = moments.map { if (it.id == updated.id) updated else it }
+                        MomentMediaCache.momentsBySort[sort] = moments
+                        if (newAudio != target.audio) {
+                            audioOverrides[target.id] = newAudio
+                            ensureResolved(updated, newAudio)
+                        }
+                        editingMoment = null
+                        Toast.makeText(context, "Moment updated", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Failed to update moment", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
