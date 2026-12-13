@@ -149,17 +149,17 @@ fun CosmeticInventoryPanel(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (sel) Color.White else Color(0xFF141418))
-                            .border(1.dp, if (sel) Color.White else Color(0xFF23232B), CircleShape)
+                            .background(if (sel) colors.textPrimary else Color.Transparent)
+                            .border(1.dp, if (sel) colors.textPrimary else colors.glass.border, CircleShape)
                             .clickable {
                                 selectedCategory = cat
                                 previewItemId = null
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 13.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = cat.label,
-                            color = if (sel) Color.Black else textMuted,
+                            color = if (sel) colors.bg else textMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -350,35 +350,37 @@ fun CosmeticInventoryPanel(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(Color.Transparent)
+                                .border(1.dp, colors.textPrimary.copy(alpha = 0.65f), CircleShape)
                                 .clickable {
                                     previewItemId = item.id
                                     confirmPurchaseItem = item
                                 }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 ZenkaiCoinIcon(size = 13.dp)
-                                Text("${item.price} ZC", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("${item.price} ZC", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     } else if (!owned) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF1B1B22))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFF71717A), modifier = Modifier.size(13.dp))
-                                Text("Locked", color = Color(0xFF71717A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
+                            Icon(Icons.Default.Lock, contentDescription = "Locked", tint = textMuted, modifier = Modifier.size(13.dp))
+                            Text("Locked", color = textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isEquipped) Color.White else colors.accent)
+                                .background(if (isEquipped) Color.Transparent else colors.accent)
+                                .then(
+                                    if (isEquipped) Modifier.border(1.dp, colors.textPrimary.copy(alpha = 0.5f), CircleShape)
+                                    else Modifier
+                                )
                                 .clickable(enabled = !isBusy) {
                                     busyItemId = item.id
                                     scope.launch {
@@ -406,11 +408,11 @@ fun CosmeticInventoryPanel(
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             } else if (isEquipped) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(13.dp))
-                                    Text("Equipped", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = textPrimary, modifier = Modifier.size(13.dp))
+                                    Text("Equipped", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             } else {
-                                Text("Equip", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Equip", color = colors.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

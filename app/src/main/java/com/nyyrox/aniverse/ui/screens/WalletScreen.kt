@@ -2,9 +2,9 @@ package com.nyyrox.aniverse.ui.screens
 
 import android.app.Activity
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +32,12 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,7 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.economy.RewardedAdLoadState
 import com.nyyrox.aniverse.data.economy.RewardedAdProvider
 import com.nyyrox.aniverse.data.economy.RewardedAdShowResult
-import com.nyyrox.aniverse.data.economy.UnconfiguredRewardedAdProvider
+import com.nyyrox.aniverse.data.economy.UnityRewardedAdProvider
 import com.nyyrox.aniverse.data.economy.WalletRepository
 import com.nyyrox.aniverse.data.economy.WalletSummary
 import com.nyyrox.aniverse.data.economy.WalletTransaction
@@ -73,12 +76,15 @@ fun WalletScreen(
     vm: MainViewModel,
     onBack: () -> Unit,
     onOpenMarketplace: () -> Unit,
-    adProvider: RewardedAdProvider = UnconfiguredRewardedAdProvider,
+    adProvider: RewardedAdProvider? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
+    val activeAdProvider = remember(adProvider, context) {
+        adProvider ?: UnityRewardedAdProvider.getInstance(context)
+    }
     val userId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId().orEmpty()
 
     var summary by remember { mutableStateOf<WalletSummary?>(null) }
@@ -89,7 +95,7 @@ fun WalletScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var txOffset by remember { mutableIntStateOf(0) }
     var isWatchingAd by remember { mutableStateOf(false) }
-    val adLoadState by adProvider.loadState.collectAsState()
+    val adLoadState by activeAdProvider.loadState.collectAsState()
 
     fun loadWallet(append: Boolean = false) {
         scope.launch {
@@ -130,7 +136,7 @@ fun WalletScreen(
 
     LaunchedEffect(userId) {
         loadWallet(append = false)
-        if (userId.isNotBlank()) adProvider.preload(userId)
+        if (userId.isNotBlank()) activeAdProvider.preload(userId)
     }
 
     val balanceFormatted = NumberFormat.getNumberInstance(Locale.US).format(summary?.balance ?: 0)
@@ -139,27 +145,27 @@ fun WalletScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(colors.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Header
+        // Clean transparent header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
                 }
                 Spacer(Modifier.width(4.dp))
-                Text("Zenkai Wallet", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Zenkai Wallet", color = colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             }
             IconButton(onClick = { loadWallet(append = false) }) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color(0xFFA1A1AA))
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = colors.textMuted)
             }
         }
 
@@ -169,12 +175,19 @@ fun WalletScreen(
             }
         } else if (errorMsg != null && summary == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                    Text(errorMsg ?: "Wallet unavailable", color = Color(0xFFA1A1AA), fontSize = 13.5.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Button(
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Text(errorMsg ?: "Wallet unavailable", color = colors.textMuted, fontSize = 13.5.sp)
+                    OutlinedButton(
                         onClick = { loadWallet(append = false) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        border = BorderStroke(1.dp, colors.glass.border),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = colors.textPrimary
+                        ),
                         shape = CircleShape
                     ) {
                         Text("Retry", fontWeight = FontWeight.Bold)
@@ -184,89 +197,98 @@ fun WalletScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // 1. Balance Section
+                // 1. Balance Section (minimal, clean surface + transparent outlined Marketplace action)
                 item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF0E0E13))
-                            .border(1.dp, Color(0xFF1E1E26), RoundedCornerShape(18.dp))
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text("AVAILABLE BALANCE", color = Color(0xFF71717A), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ZenkaiCoinIcon(size = 30.dp)
+                        Text(
+                            text = "AVAILABLE BALANCE",
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ZenkaiCoinIcon(size = 32.dp)
                             Text(
                                 text = "$balanceFormatted ZC",
-                                color = Color.White,
-                                fontSize = 28.sp,
+                                color = colors.textPrimary,
+                                fontSize = 30.sp,
                                 fontWeight = FontWeight.Black
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        OutlinedButton(
+                            onClick = onOpenMarketplace,
+                            border = BorderStroke(1.dp, colors.glass.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = colors.textPrimary
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Button(
-                                onClick = onOpenMarketplace,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Marketplace", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
+                            Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Browse Cosmetic Marketplace", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
 
-                // 2. Earn Section (Rewarded Ads)
+                // 2. Earn Section (Unity Rewarded Ads)
                 item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF0E0E13))
-                            .border(1.dp, Color(0xFF1E1E26), RoundedCornerShape(18.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Earn Zenkai Coins", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("Earn Zenkai Coins", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             if (cfg != null) {
                                 Text(
                                     text = "${cfg.todayAdClaims}/${cfg.dailyAdLimit} today",
-                                    color = Color(0xFFA1A1AA),
+                                    color = colors.textMuted,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
 
+                        HorizontalDivider(color = colors.glass.border)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF15151C))
-                                .padding(14.dp),
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Color(0xFFF43F5E), modifier = Modifier.size(30.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.PlayCircle, contentDescription = null, tint = colors.accent, modifier = Modifier.size(28.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Watch Rewarded Ad (+${cfg?.rewardedAdAmount ?: 20} ZC)",
-                                    color = Color.White,
+                                    color = colors.textPrimary,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -276,7 +298,13 @@ fun WalletScreen(
                                     RewardedAdLoadState.Ready -> "Ad ready · Verified server-side"
                                     RewardedAdLoadState.Idle -> "Server-verified reward"
                                 }
-                                Text(statusSub, color = Color(0xFF9CA3AF), fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = statusSub,
+                                    color = colors.textMuted,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = {
@@ -284,11 +312,11 @@ fun WalletScreen(
                                     isWatchingAd = true
                                     scope.launch {
                                         val act = context as? Activity
-                                        val result = adProvider.show(act, userId)
+                                        val result = activeAdProvider.show(act, userId)
                                         isWatchingAd = false
                                         when (result) {
                                             is RewardedAdShowResult.VerifiedCallbackPending -> {
-                                                Toast.makeText(context, "Ad completed — awaiting server verification...", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Ad completed — verifying reward...", Toast.LENGTH_SHORT).show()
                                                 loadWallet(append = false)
                                             }
                                             RewardedAdShowResult.DismissedBeforeReward -> {
@@ -301,9 +329,9 @@ fun WalletScreen(
                                     }
                                 },
                                 enabled = !isWatchingAd && (cfg?.rewardedAdsEnabled != false) && ((cfg?.todayAdClaims ?: 0) < (cfg?.dailyAdLimit ?: 10)),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                                 shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                             ) {
                                 Text(if (isWatchingAd) "..." else "Watch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
@@ -313,7 +341,7 @@ fun WalletScreen(
 
                 // 3. Transaction History Header
                 item {
-                    Text("Transaction History", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Transaction History", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
 
                 if (transactions.isEmpty()) {
@@ -321,94 +349,93 @@ fun WalletScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0E0E13))
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("No transactions yet", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text("Earned and spent Zenkai Coins will appear here.", color = Color(0xFF71717A), fontSize = 12.sp)
+                            Text("No transactions yet", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                            Text("Earned and spent Zenkai Coins will appear here.", color = colors.textMuted, fontSize = 12.sp)
                         }
                     }
                 } else {
                     items(transactions, key = { it.id }) { tx ->
                         val isEarn = tx.amount > 0
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0E0E13))
-                                .border(1.dp, Color(0xFF1A1A22), RoundedCornerShape(14.dp))
-                                .padding(13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ZenkaiCoinIcon(size = 20.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tx.description,
-                                    color = Color.White,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${tx.source.replace('_', ' ').replaceFirstChar { it.uppercase() }} · ${tx.createdAt.take(16).replace('T', ' ')}",
-                                    color = Color(0xFF71717A),
-                                    fontSize = 11.sp
-                                )
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ZenkaiCoinIcon(size = 20.dp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = tx.description,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${tx.source.replace('_', ' ').replaceFirstChar { it.uppercase() }} · ${tx.createdAt.take(16).replace('T', ' ')}",
+                                        color = colors.textMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (isEarn) "+${tx.amount} ZC" else "${tx.amount} ZC",
+                                        color = if (isEarn) Color(0xFF4ADE80) else colors.accent,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Bal: ${tx.balanceAfter} ZC",
+                                        color = colors.textMuted,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = if (isEarn) "+${tx.amount} ZC" else "${tx.amount} ZC",
-                                    color = if (isEarn) Color(0xFF4ADE80) else Color(0xFFF43F5E),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "Bal: ${tx.balanceAfter} ZC",
-                                    color = Color(0xFF71717A),
-                                    fontSize = 10.5.sp
-                                )
-                            }
+                            HorizontalDivider(color = colors.glass.border.copy(alpha = 0.5f))
                         }
                     }
 
                     if (hasMore) {
                         item {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Button(
+                                TextButton(
                                     onClick = { loadWallet(append = true) },
-                                    enabled = !isLoadingMore,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15151C), contentColor = Color.White),
-                                    shape = CircleShape
+                                    enabled = !isLoadingMore
                                 ) {
-                                    Text(if (isLoadingMore) "Loading..." else "Load Older Transactions", fontSize = 12.sp)
+                                    Text(
+                                        text = if (isLoadingMore) "Loading..." else "Load Older Transactions",
+                                        color = colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // 4. Information Card
+                // 4. Information Note (clean, borderless)
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF0E0E13))
-                            .padding(14.dp),
+                            .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF71717A), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Info, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(17.dp))
                         Text(
                             text = "Zenkai Coins (ZC) are an independent virtual in-app currency used to unlock cosmetic frames, backgrounds, and nameplates. XP and Levels remain completely separate.",
-                            color = Color(0xFF9CA3AF),
+                            color = colors.textMuted,
                             fontSize = 11.5.sp,
-                            lineHeight = 16.sp
+                            lineHeight = 16.5.sp
                         )
                     }
                     Spacer(Modifier.height(16.dp))

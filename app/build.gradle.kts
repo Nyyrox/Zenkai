@@ -152,6 +152,9 @@ dependencies {
     implementation("io.github.jan-tennert.supabase:auth-kt")
     implementation("io.github.jan-tennert.supabase:postgrest-kt")
 
+    // Unity Ads SDK (Rewarded Ads for Zenkai Coins)
+    implementation("com.unity3d.ads:unity-ads:4.12.5")
+
     // Ktor engine (required by Supabase SDK)
     implementation("io.ktor:ktor-client-okhttp:3.1.3")
 
