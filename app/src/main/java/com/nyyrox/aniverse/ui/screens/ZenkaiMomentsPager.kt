@@ -718,9 +718,12 @@ fun ZenkaiMomentsPager(
                     }
 
                     LaunchedEffect(isCurrentPage, player) {
+                        if (player != null && (player.isPlaying || player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED)) {
+                            playerBuffering = false
+                        }
                         while (isCurrentPage && player != null) {
                             seekPosMs = player.currentPosition.coerceIn(0L, clipDurationMs)
-                            if (player.isPlaying || player.playbackState == Player.STATE_READY) {
+                            if (player.isPlaying || player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) {
                                 playerBuffering = false
                             }
                             delay(150L)
@@ -865,7 +868,7 @@ fun ZenkaiMomentsPager(
                                         }
                                 )
 
-                                if (playerBuffering && !playerEnded && !userPaused) {
+                                if (playerBuffering && !playerEnded && !userPaused && !player.isPlaying && player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED) {
                                     ZenkaiFloatingLoader()
                                 }
                             }
