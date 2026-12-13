@@ -51,6 +51,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -281,23 +282,29 @@ fun ZenkaiMomentsPager(
     currentUserId: String?,
     onAnimeClick: ((Int) -> Unit)? = null,
     onOpenUserProfile: ((String) -> Unit)? = null,
+    initialMoments: List<HubMoment>? = null,
+    initialMomentId: Long? = null,
+    onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isProfileFeed = initialMoments != null
 
     var sort by remember { mutableStateOf("hot") }
-    var moments by remember { mutableStateOf(MomentMediaCache.momentsBySort["hot"].orEmpty()) }
+    var moments by remember(initialMoments) {
+        mutableStateOf(initialMoments ?: MomentMediaCache.momentsBySort["hot"].orEmpty())
+    }
     val myVotes = remember {
         mutableStateMapOf<Long, Int>().apply {
-            MomentMediaCache.votesBySort["hot"]?.let { putAll(it) }
+            if (!isProfileFeed) MomentMediaCache.votesBySort["hot"]?.let { putAll(it) }
         }
     }
     var isLoading by remember { mutableStateOf(moments.isEmpty()) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
-    var hasMore by remember { mutableStateOf(true) }
+    var hasMore by remember { mutableStateOf(!isProfileFeed) }
     var muted by remember { mutableStateOf(false) }
     var ccEnabled by remember { mutableStateOf(true) }
     var autoplayLoop by remember { mutableStateOf(true) }
@@ -384,7 +391,11 @@ fun ZenkaiMomentsPager(
         isLoadingMore = false
     }
 
-    LaunchedEffect(sort) {
+    LaunchedEffect(sort, isProfileFeed) {
+        if (isProfileFeed) {
+            isLoading = false
+            return@LaunchedEffect
+        }
         val cached = MomentMediaCache.momentsBySort[sort].orEmpty()
         if (cached.isNotEmpty()) {
             moments = cached
@@ -502,7 +513,11 @@ fun ZenkaiMomentsPager(
                 }
             }
         } else {
-            val pagerState = rememberPagerState(pageCount = { moments.size })
+            val startIdx = remember(initialMomentId, moments) {
+                if (initialMomentId == null) 0
+                else moments.indexOfFirst { it.id == initialMomentId }.coerceAtLeast(0)
+            }
+            val pagerState = rememberPagerState(initialPage = startIdx, pageCount = { moments.size })
             val currentMoment = moments.getOrNull(pagerState.currentPage)
 
             LaunchedEffect(pagerState.currentPage, moments, resolveTick, audioOverrides.toMap()) {
@@ -1321,6 +1336,18 @@ fun ZenkaiMomentsPager(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (onClose != null) {
+                                IconButton(
+                                    onClick = onClose,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
                             Text(
                                 text = "Moments",
                                 color = Color.White,

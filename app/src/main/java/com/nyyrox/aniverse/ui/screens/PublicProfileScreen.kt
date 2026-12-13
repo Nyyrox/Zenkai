@@ -188,6 +188,7 @@ fun PublicProfileScreen(
     var editingMoment by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubMoment?>(null) }
     var isSavingMomentEdit by remember { mutableStateOf(false) }
     var deletingMomentId by remember { mutableStateOf<Long?>(null) }
+    var activeReelsStartId by remember(userId) { mutableStateOf<Long?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Watching, 2: Completed, 3: Planning
     val refreshScope = rememberCoroutineScope()
 
@@ -1398,8 +1399,7 @@ fun PublicProfileScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF141418))
                                             .clickable {
-                                                if (onOpenMoments != null) onOpenMoments()
-                                                else m.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) }
+                                                activeReelsStartId = m.id
                                             }
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1931,6 +1931,31 @@ fun PublicProfileScreen(
                     }
                 }
             )
+        }
+
+        if (activeReelsStartId != null && userMoments.isNotEmpty()) {
+            androidx.activity.compose.BackHandler { activeReelsStartId = null }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                ZenkaiMomentsPager(
+                    vm = vm,
+                    currentUserId = myUserId,
+                    initialMoments = userMoments,
+                    initialMomentId = activeReelsStartId,
+                    onClose = { activeReelsStartId = null },
+                    onAnimeClick = { animeId ->
+                        activeReelsStartId = null
+                        onAnimeClick?.invoke(animeId)
+                    },
+                    onOpenUserProfile = { _ ->
+                        activeReelsStartId = null
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }

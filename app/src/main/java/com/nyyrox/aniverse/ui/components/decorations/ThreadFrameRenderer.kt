@@ -128,94 +128,86 @@ fun resolveThreadFrameStyle(decorationId: String?): ThreadFrameStyle? {
             doubleFrame = true,
             animatedShimmer = true
         )
-        // R2-Backed Scenic Thread Themes
+        // R2-Backed Scenic Thread Themes (restrained muted borders + crisp vector Canvas overlay)
         "blood-moon" -> ThreadFrameStyle(
             id = key,
             label = "Blood Moon",
-            borderColors = listOf(Color(0xFFF43F5E), Color(0xFF7F1D1D), Color(0xFFFB7185)),
-            borderWidth = 1.8.dp,
-            cornerAccentColor = Color(0xFFFB7185),
-            secondaryAccentColor = Color(0xFF9F1239),
-            innerGlowTop = Color(0x1EF43F5E),
-            motif = ThreadCornerMotif.SAKURA_BRANCH,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x669F1239), Color(0x44450A0A), Color(0x66BE123C)),
+            borderWidth = 1.1.dp,
+            cornerAccentColor = Color(0x66FB7185),
+            secondaryAccentColor = Color(0x449F1239),
+            innerGlowTop = Color(0x10F43F5E),
+            motif = ThreadCornerMotif.KATANA_SLASHES
         )
         "winter-frost" -> ThreadFrameStyle(
             id = key,
             label = "Winter Frost",
-            borderColors = listOf(Color(0xFFBAE6FD), Color(0xFF1E3A8A), Color(0xFF7DD3FC)),
-            borderWidth = 1.6.dp,
-            cornerAccentColor = Color(0xFFBAE6FD),
-            secondaryAccentColor = Color(0xFF38BDF8),
-            innerGlowTop = Color(0x1638BDF8),
+            borderColors = listOf(Color(0x557DD3FC), Color(0x441E3A8A), Color(0x55BAE6FD)),
+            borderWidth = 1.05.dp,
+            cornerAccentColor = Color(0x55BAE6FD),
+            secondaryAccentColor = Color(0x3D38BDF8),
+            innerGlowTop = Color(0x0E38BDF8),
             motif = ThreadCornerMotif.CELESTIAL_ORBIT
         )
         "crimson-christmas" -> ThreadFrameStyle(
             id = key,
             label = "Crimson Christmas",
-            borderColors = listOf(Color(0xFFEF4444), Color(0xFF991B1B), Color(0xFFFCA5A5)),
-            borderWidth = 1.6.dp,
-            cornerAccentColor = Color(0xFFFCA5A5),
-            secondaryAccentColor = Color(0xFFDC2626),
-            innerGlowTop = Color(0x18EF4444),
+            borderColors = listOf(Color(0x59DC2626), Color(0x447F1D1D), Color(0x55D97706)),
+            borderWidth = 1.05.dp,
+            cornerAccentColor = Color(0x55FCA5A5),
+            secondaryAccentColor = Color(0x44B91C1C),
+            innerGlowTop = Color(0x10EF4444),
             motif = ThreadCornerMotif.OBSIDIAN_BRACKETS
         )
         "sakura-moon" -> ThreadFrameStyle(
             id = key,
             label = "Sakura Moon",
-            borderColors = listOf(Color(0xFFF9A8D4), Color(0xFF831843), Color(0xFFF472B6)),
-            borderWidth = 1.7.dp,
-            cornerAccentColor = Color(0xFFFBCFE8),
-            secondaryAccentColor = Color(0xFFEC4899),
-            innerGlowTop = Color(0x1AF472B6),
-            motif = ThreadCornerMotif.SAKURA_BRANCH,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x55F472B6), Color(0x44831843), Color(0x55F9A8D4)),
+            borderWidth = 1.05.dp,
+            cornerAccentColor = Color(0x59FBCFE8),
+            secondaryAccentColor = Color(0x44EC4899),
+            innerGlowTop = Color(0x10F472B6),
+            motif = ThreadCornerMotif.SAKURA_BRANCH
         )
         "celestial-astra" -> ThreadFrameStyle(
             id = key,
             label = "Celestial Astra",
-            borderColors = listOf(Color(0xFFE2E8F0), Color(0xFF334155), Color(0xFFCBD5E1)),
-            borderWidth = 1.8.dp,
-            cornerAccentColor = Color(0xFFF8FAFC),
-            secondaryAccentColor = Color(0xFF94A3B8),
-            innerGlowTop = Color(0x18E2E8F0),
-            motif = ThreadCornerMotif.CELESTIAL_ORBIT,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x55CBD5E1), Color(0x441E293B), Color(0x5594A3B8)),
+            borderWidth = 1.05.dp,
+            cornerAccentColor = Color(0x55E2E8F0),
+            secondaryAccentColor = Color(0x3D64748B),
+            innerGlowTop = Color(0x0EE2E8F0),
+            motif = ThreadCornerMotif.CELESTIAL_ORBIT
         )
         "golden-dragon" -> ThreadFrameStyle(
             id = key,
             label = "Golden Dragon",
-            borderColors = listOf(Color(0xFFFDE047), Color(0xFF92400E), Color(0xFFFBBF24)),
-            borderWidth = 1.9.dp,
-            cornerAccentColor = Color(0xFFFEF08A),
-            secondaryAccentColor = Color(0xFFD97706),
-            innerGlowTop = Color(0x1EEAB308),
-            motif = ThreadCornerMotif.VOID_MONOLITH_RUNES,
-            doubleFrame = true,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x59D97706), Color(0x44451A03), Color(0x55F59E0B)),
+            borderWidth = 1.1.dp,
+            cornerAccentColor = Color(0x59FDE047),
+            secondaryAccentColor = Color(0x44B45309),
+            innerGlowTop = Color(0x10EAB308),
+            motif = ThreadCornerMotif.VOID_MONOLITH_RUNES
         )
         "zenkai-cyber" -> ThreadFrameStyle(
             id = key,
             label = "Zenkai Cyber",
-            borderColors = listOf(Color(0xFFF43F5E), Color(0xFF27272A), Color(0xFFFB7185)),
-            borderWidth = 1.7.dp,
-            cornerAccentColor = Color(0xFFF43F5E),
-            secondaryAccentColor = Color(0xFFE4E4E7),
-            innerGlowTop = Color(0x18F43F5E),
-            motif = ThreadCornerMotif.KATANA_SLASHES,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x59E11D48), Color(0x4427272A), Color(0x559F1239)),
+            borderWidth = 1.05.dp,
+            cornerAccentColor = Color(0x59F43F5E),
+            secondaryAccentColor = Color(0x44A1A1AA),
+            innerGlowTop = Color(0x0EF43F5E),
+            motif = ThreadCornerMotif.KATANA_SLASHES
         )
         "royal-sovereign" -> ThreadFrameStyle(
             id = key,
             label = "Royal Sovereign",
-            borderColors = listOf(Color(0xFFFDE047), Color(0xFF9F1239), Color(0xFFFBBF24)),
-            borderWidth = 2.0.dp,
-            cornerAccentColor = Color(0xFFFEF08A),
-            secondaryAccentColor = Color(0xFFE11D48),
-            innerGlowTop = Color(0x22E11D48),
-            motif = ThreadCornerMotif.CELESTIAL_ORBIT,
-            doubleFrame = true,
-            animatedShimmer = true
+            borderColors = listOf(Color(0x59D97706), Color(0x44881337), Color(0x55B45309)),
+            borderWidth = 1.15.dp,
+            cornerAccentColor = Color(0x59FDE047),
+            secondaryAccentColor = Color(0x44BE123C),
+            innerGlowTop = Color(0x12E11D48),
+            motif = ThreadCornerMotif.CELESTIAL_ORBIT
         )
         // Progression / Official Frames
         "tf_crimson_sigil" -> ThreadFrameStyle(
@@ -552,8 +544,128 @@ fun ThreadFrameContainer(
                 alpha = 0.85f,
                 modifier = Modifier.matchParentSize()
             )
+            CrispVectorParticleOverlay(
+                themeId = themeEntry.id,
+                modifier = Modifier.matchParentSize()
+            )
         }
         content()
+    }
+}
+
+@Composable
+private fun CrispVectorParticleOverlay(
+    themeId: String,
+    modifier: Modifier = Modifier
+) {
+    val inf = rememberInfiniteTransition(label = "vector_particles_$themeId")
+    val progress by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "drift"
+    )
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Deterministic lightweight particle seeds
+        val count = 12
+        for (i in 0 until count) {
+            val seed = (i * 0.6180339f) % 1f
+            val speedMul = if (i % 3 == 0) 1f else 2f
+            val dirY = if (themeId in setOf("blood-moon", "golden-dragon", "royal-sovereign")) -1f else 1f
+            val baseX = ((seed * 1.37f) % 1f) * w
+            val sway = sin((progress * 2f * Math.PI + i * 1.1).toDouble()).toFloat() * 14.dp.toPx()
+            val x = ((baseX + sway + if (themeId == "sakura-moon") progress * w * 0.25f else 0f) % w + w) % w
+            val y = (((seed + dirY * progress * speedMul) % 1f + 1f) % 1f) * h
+            val pulse = 0.45f + 0.4f * sin((progress * 4f * Math.PI + i * 1.7).toDouble()).toFloat().let { (it + 1f) * 0.5f }
+
+            when (themeId) {
+                "sakura-moon" -> {
+                    val r = (4.5f + (i % 3) * 1.6f).dp.toPx()
+                    val rot = progress * 360f + i * 47f
+                    val rad = Math.toRadians(rot.toDouble())
+                    val cosA = cos(rad).toFloat()
+                    val sinA = sin(rad).toFloat()
+                    // Authentic notched cherry-blossom petal via Bezier curves
+                    fun rotPt(lx: Float, ly: Float) = Offset(x + lx * cosA - ly * sinA, y + lx * sinA + ly * cosA)
+                    val tip = rotPt(0f, -r)
+                    val notchL = rotPt(-r * 0.22f, -r * 0.72f)
+                    val notchC = rotPt(0f, -r * 0.58f)
+                    val notchR = rotPt(r * 0.22f, -r * 0.72f)
+                    val base = rotPt(0f, r * 0.85f)
+                    val ctrlL1 = rotPt(-r * 0.85f, -r * 0.45f)
+                    val ctrlL2 = rotPt(-r * 0.55f, r * 0.55f)
+                    val ctrlR1 = rotPt(r * 0.55f, r * 0.55f)
+                    val ctrlR2 = rotPt(r * 0.85f, -r * 0.45f)
+                    val petal = Path().apply {
+                        moveTo(notchC.x, notchC.y)
+                        lineTo(notchL.x, notchL.y)
+                        cubicTo(ctrlL1.x, ctrlL1.y, ctrlL2.x, ctrlL2.y, base.x, base.y)
+                        cubicTo(ctrlR1.x, ctrlR1.y, ctrlR2.x, ctrlR2.y, notchR.x, notchR.y)
+                        close()
+                    }
+                    drawPath(petal, color = Color(0xFFFBCFE8).copy(alpha = 0.55f * pulse))
+                    drawCircle(color = Color(0xFFFFF1F2).copy(alpha = 0.35f * pulse), radius = r * 0.22f, center = Offset(x, y))
+                }
+                "winter-frost" -> {
+                    val r = (3.2f + (i % 3) * 1.1f).dp.toPx()
+                    val col = Color(0xFFE0F2FE).copy(alpha = 0.55f * pulse)
+                    val angBase = progress * Math.PI.toFloat() + i * 0.7f
+                    for (b in 0 until 3) {
+                        val a = angBase + b * (Math.PI.toFloat() / 3f)
+                        val dx = cos(a) * r
+                        val dy = sin(a) * r
+                        drawLine(col, Offset(x - dx, y - dy), Offset(x + dx, y + dy), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                    }
+                    drawCircle(Color.White.copy(alpha = 0.4f * pulse), radius = r * 0.22f, center = Offset(x, y))
+                }
+                "crimson-christmas" -> {
+                    if (i % 3 == 0) {
+                        val r = 4.dp.toPx()
+                        val col = Color(0xFFFDE68A).copy(alpha = 0.55f * pulse)
+                        drawLine(col, Offset(x - r, y), Offset(x + r, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(col, Offset(x, y - r), Offset(x, y + r), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                    } else {
+                        drawCircle(Color.White.copy(alpha = 0.42f * pulse), radius = 2.dp.toPx(), center = Offset(x, y))
+                    }
+                }
+                "blood-moon" -> {
+                    val r = (1.6f + (i % 3) * 0.8f).dp.toPx()
+                    drawCircle(Color(0xFFF43F5E).copy(alpha = 0.22f * pulse), radius = r * 2.2f, center = Offset(x, y))
+                    drawCircle(Color(0xFFFB923C).copy(alpha = 0.65f * pulse), radius = r, center = Offset(x, y))
+                }
+                "celestial-astra" -> {
+                    val r = (3.5f + (i % 3) * 1.2f).dp.toPx()
+                    val col = Color(0xFFF8FAFC).copy(alpha = 0.58f * pulse)
+                    drawLine(col, Offset(x - r, y), Offset(x + r, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(col, Offset(x, y - r), Offset(x, y + r), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(col, radius = r * 0.2f, center = Offset(x, y))
+                }
+                "golden-dragon", "royal-sovereign" -> {
+                    val r = (2.8f + (i % 3) * 0.9f).dp.toPx()
+                    val col = Color(0xFFFDE047).copy(alpha = 0.52f * pulse)
+                    drawCircle(Color(0xFFF59E0B).copy(alpha = 0.18f * pulse), radius = r * 1.8f, center = Offset(x, y))
+                    drawLine(col, Offset(x - r, y), Offset(x + r, y), strokeWidth = 0.9.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(col, Offset(x, y - r), Offset(x, y + r), strokeWidth = 0.9.dp.toPx(), cap = StrokeCap.Round)
+                }
+                "zenkai-cyber" -> {
+                    val len = 9.dp.toPx()
+                    drawLine(
+                        Color(0xFFE2E8F0).copy(alpha = 0.22f * pulse),
+                        start = Offset(x, y),
+                        end = Offset(x - 2.dp.toPx(), y + len),
+                        strokeWidth = 0.9.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
     }
 }
 
