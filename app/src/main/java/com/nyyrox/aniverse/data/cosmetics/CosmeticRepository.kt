@@ -161,6 +161,34 @@ object CosmeticRepository {
         return CosmeticBundle(items, owned, unlockedAt, custom)
     }
 
+    suspend fun fetchPublicCatalog(): Result<List<CosmeticItem>> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Catalog unavailable"))
+        }
+        try {
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/cosmetic_items?is_available=eq.true&order=category.asc,unlock_requirement.asc,name.asc")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $SB_ANON")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException("Could not load catalog (${resp.code})"))
+                }
+                val arr = JSONArray(resp.body?.string() ?: "[]")
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parseItem(it)) }
+                    }
+                }
+                Result.success(list)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun syncAndFetch(
         context: Context,
         token: String,

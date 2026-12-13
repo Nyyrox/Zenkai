@@ -1,6 +1,7 @@
 package com.nyyrox.aniverse.ui.components
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,8 +93,13 @@ fun CosmeticInventoryPanel(
             errorMsg = null
             val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
             if (token.isNullOrBlank() || userId.isBlank()) {
+                val catRes = CosmeticRepository.fetchPublicCatalog()
                 isLoading = false
-                errorMsg = "Sign in to sync your cosmetic inventory."
+                catRes.onSuccess { items ->
+                    bundle = CosmeticBundle(items = items)
+                }.onFailure {
+                    if (bundle == null) errorMsg = "Sign in to sync your cosmetic inventory."
+                }
                 return@launch
             }
             val res = CosmeticRepository.syncAndFetch(context, token, userId)
@@ -252,9 +259,13 @@ fun CosmeticInventoryPanel(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(errorMsg ?: "Error", color = textMuted, fontSize = 12.5.sp)
-                Button(
+                OutlinedButton(
                     onClick = { loadInventory() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    border = BorderStroke(1.dp, colors.glass.border),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = textPrimary
+                    ),
                     shape = CircleShape
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
