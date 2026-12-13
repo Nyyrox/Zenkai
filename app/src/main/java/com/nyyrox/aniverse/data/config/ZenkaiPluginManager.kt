@@ -80,10 +80,12 @@ data class InstalledExtensionPlugin(
                         it.startsWith("mal", ignoreCase = true) ||
                         it.startsWith("anilist", ignoreCase = true)
                 }
-            "series" -> "series" in normalized || "tv" in normalized || "asiandrama" in normalized || "cartoon" in normalized
+            "series" -> "series" in normalized || "tv" in normalized || "asiandrama" in normalized || "cartoon" in normalized ||
+                (kind == ExtensionKind.ANIYOMI_EXT && normalized == listOf("anime"))
             "live" -> "live" in normalized || "stremio_cat:tv" in normalized.joinToString(",")
             "torrent" -> "torrent" in normalized || "movie" in normalized || "series" in normalized
-            else -> "movie" in normalized || "animemovie" in normalized || "documentary" in normalized || "torrent" in normalized
+            else -> "movie" in normalized || "animemovie" in normalized || "documentary" in normalized || "torrent" in normalized ||
+                (kind == ExtensionKind.ANIYOMI_EXT && normalized == listOf("anime"))
         }
     }
 }
@@ -1970,7 +1972,7 @@ object ZenkaiPluginManager {
             iconUrl = entry?.iconUrl.orEmpty(),
             author = entry?.authors?.joinToString(", ").orEmpty(),
             description = entry?.description?.ifBlank { "Aniyomi Anime Extension" } ?: "Aniyomi Anime Extension",
-            types = listOf("anime"),
+            types = entry?.tvTypes?.takeIf { it.isNotEmpty() }?.map { it.lowercase() } ?: listOf("anime", "movie", "series"),
             enabled = true,
             repoUrl = entry?.repoUrl.orEmpty(),
             lang = entry?.lang?.ifBlank { "en" } ?: "en",
@@ -2582,7 +2584,7 @@ object ZenkaiPluginManager {
             }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(str("author").takeIf { it.isNotBlank() })
             val tvTypes = ((o["tvTypes"] as? JsonArray) ?: (o["supportedTypes"] as? JsonArray))?.mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.trim()?.takeIf { t -> t.isNotBlank() }
-            }.orEmpty().let { list -> if (list.isEmpty() && isAniyomiApk) listOf("Anime") else list }
+            }.orEmpty().let { list -> if (list.isEmpty() && isAniyomiApk) listOf("Anime", "Movie", "Series") else list }
 
             val kindStr = str("kind").ifBlank { str("pluginType") }.lowercase()
             val cleanLower = absUrl.substringBefore("?").lowercase()

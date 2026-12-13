@@ -267,32 +267,88 @@ object AniyomiRuntime {
         } else {
             runCatching { source.getEpisodeList(details) }.getOrDefault(emptyList())
         }
-        val eps = (if (directEps.isNotEmpty()) {
-            directEps
+        val seasonsList = if (directEps.isEmpty()) {
+            runCatching { source.getSeasonList(details) }.getOrDefault(emptyList())
         } else {
-            val seasons = runCatching { source.getSeasonList(details) }.getOrDefault(emptyList())
-            if (seasons.isNotEmpty()) {
-                seasons.flatMap { s -> runCatching { source.getEpisodeList(s) }.getOrDefault(emptyList()) }
-            } else {
-                runCatching { source.getEpisodeList(seed) }.getOrDefault(emptyList())
-            }
-        }).sortedBy { it.episode_number }
-
-        val mappedEpisodes = eps.mapIndexed { idx, ep ->
-            val epNum = if (ep.episode_number > 0f) ep.episode_number.toInt() else (idx + 1)
-            MovieEpisode(
-                episodeNumber = epNum,
-                name = ep.name.ifBlank { "Episode $epNum" },
-                overview = "",
-                still = details.thumbnail_url ?: item.posterUrl,
-                runtime = null,
-                airDate = null
-            )
+            emptyList()
         }
-        val epUrls = eps.mapIndexed { idx, ep ->
-            val epNum = if (ep.episode_number > 0f) ep.episode_number.toInt() else (idx + 1)
-            "DEFAULT_1_$epNum" to ep.url
-        }.toMap()
+
+        val episodesBySeason = linkedMapOf<Int, List<MovieEpisode>>()
+        val movieSeasons = mutableListOf<MovieSeason>()
+        val epUrls = linkedMapOf<String, String>()
+
+        if (directEps.isNotEmpty()) {
+            val sorted = directEps.sortedBy { if (it.episode_number >= 0f) it.episode_number else Float.MAX_VALUE }
+            val mapped = sorted.mapIndexed { idx, ep ->
+                val epNum = if (ep.episode_number > 0f) ep.episode_number.toInt() else (idx + 1)
+                epUrls["DEFAULT_1_$epNum"] = ep.url
+                MovieEpisode(
+                    episodeNumber = epNum,
+                    name = ep.name.ifBlank { "Episode $epNum" },
+                    overview = "",
+                    still = details.thumbnail_url ?: item.posterUrl,
+                    runtime = null,
+                    airDate = null
+                )
+            }
+            episodesBySeason[1] = mapped
+            movieSeasons.add(MovieSeason(1, "Episodes", mapped.size))
+        } else if (seasonsList.isNotEmpty()) {
+            val usedSeasonNums = hashSetOf<Int>()
+            seasonsList.forEachIndexed { sIdx, s ->
+                val rawNum = s.season_number.takeIf { it > 0 }?.toInt()
+                    ?: Regex("""\b(\d+)\b""").find(s.title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: (sIdx + 1)
+                var seasonNum = rawNum.coerceAtLeast(1)
+                while (!usedSeasonNums.add(seasonNum)) seasonNum++
+                val sEps = runCatching { source.getEpisodeList(s) }.getOrDefault(emptyList())
+                    .sortedBy { if (it.episode_number >= 0f) it.episode_number else Float.MAX_VALUE }
+                val mapped = sEps.mapIndexed { idx, ep ->
+                    val epNum = if (ep.episode_number > 0f) ep.episode_number.toInt() else (idx + 1)
+                    epUrls["DEFAULT_${seasonNum}_$epNum"] = ep.url
+                    MovieEpisode(
+                        episodeNumber = epNum,
+                        name = ep.name.ifBlank { "Episode $epNum" },
+                        overview = "",
+                        still = s.thumbnail_url ?: details.thumbnail_url ?: item.posterUrl,
+                        runtime = null,
+                        airDate = null
+                    )
+                }
+                if (mapped.isNotEmpty()) {
+                    episodesBySeason[seasonNum] = mapped
+                    movieSeasons.add(MovieSeason(seasonNum, s.title.ifBlank { "Season $seasonNum" }, mapped.size))
+                }
+            }
+        } else {
+            val fallbackEps = runCatching { source.getEpisodeList(seed) }.getOrDefault(emptyList())
+                .sortedBy { if (it.episode_number >= 0f) it.episode_number else Float.MAX_VALUE }
+            val mapped = fallbackEps.mapIndexed { idx, ep ->
+                val epNum = if (ep.episode_number > 0f) ep.episode_number.toInt() else (idx + 1)
+                epUrls["DEFAULT_1_$epNum"] = ep.url
+                MovieEpisode(
+                    episodeNumber = epNum,
+                    name = ep.name.ifBlank { "Episode $epNum" },
+                    overview = "",
+                    still = details.thumbnail_url ?: item.posterUrl,
+                    runtime = null,
+                    airDate = null
+                )
+            }
+            if (mapped.isNotEmpty()) {
+                episodesBySeason[1] = mapped
+                movieSeasons.add(MovieSeason(1, "Episodes", mapped.size))
+            }
+        }
+
+        val firstSeasonEps = episodesBySeason.values.firstOrNull().orEmpty()
+        val isSingleMovie = seasonsList.isEmpty() && firstSeasonEps.size == 1 && (
+            item.type.equals("movie", ignoreCase = true) ||
+                firstSeasonEps.first().name.contains("movie", ignoreCase = true) ||
+                firstSeasonEps.first().name.contains("full", ignoreCase = true) ||
+                directEps.firstOrNull()?.episode_number == 0f
+            )
+        val resolvedMediaType = if (isSingleMovie) "movie" else "tv"
 
         val statusLabel = when (details.status) {
             SAnime.ONGOING -> "Ongoing"
@@ -310,7 +366,7 @@ object AniyomiRuntime {
         val synthId = (serverId + ":" + item.url).hashCode().absoluteValue.coerceAtLeast(100_000)
         val movieDetails = MovieDetails(
             id = synthId,
-            type = "tv",
+            type = resolvedMediaType,
             title = details.title.ifBlank { item.title },
             overview = details.description.orEmpty(),
             poster = details.thumbnail_url ?: item.posterUrl,
@@ -321,7 +377,7 @@ object AniyomiRuntime {
             status = statusLabel,
             tagline = pluginName,
             genres = genres,
-            seasons = if (mappedEpisodes.isNotEmpty()) listOf(MovieSeason(1, "Episodes", mappedEpisodes.size)) else emptyList(),
+            seasons = movieSeasons,
             cast = emptyList(),
             similar = emptyList(),
             trailerKey = null
@@ -332,15 +388,15 @@ object AniyomiRuntime {
             serverId = serverId,
             pluginName = pluginName,
             details = movieDetails,
-            episodesByDubAndSeason = mapOf("DEFAULT" to mapOf(1 to mappedEpisodes)),
+            episodesByDubAndSeason = mapOf("DEFAULT" to episodesBySeason),
             episodeDataUrlByKey = epUrls,
             dubStatuses = listOf("DEFAULT"),
             recommendations = emptyList(),
             itemUrl = item.url,
-            directMovieDataUrl = null,
+            directMovieDataUrl = if (isSingleMovie) epUrls.values.firstOrNull() else null,
             tmdbIdHint = item.tmdbIdHint,
             imdbIdHint = item.imdbIdHint,
-            resolvedType = "tv"
+            resolvedType = resolvedMediaType
         )
     }
 
@@ -357,6 +413,13 @@ object AniyomiRuntime {
                 quality = "Auto",
                 error = "Aniyomi source not loaded"
             )
+        getVideoLinksForSource(source, episodeUrl)
+    }
+
+    private suspend fun getVideoLinksForSource(
+        source: AnimeSource,
+        episodeUrl: String
+    ): MovieStreamResult = withContext(Dispatchers.IO) {
         val ep = SEpisode.create().apply {
             url = episodeUrl
             name = "Episode"
@@ -461,60 +524,81 @@ object AniyomiRuntime {
     suspend fun resolveStreams(
         serverId: String,
         title: String?,
-        episode: Int
+        episode: Int,
+        season: Int = 1,
+        type: String = "tv"
     ): MovieStreamResult? = withContext(Dispatchers.IO) {
         val cleanTitle = title?.trim().orEmpty()
         if (cleanTitle.isBlank()) return@withContext null
-        val source = getPrimarySource(serverId) as? AnimeCatalogueSource ?: return@withContext null
+        val allSources = getAllSources(serverId).filterIsInstance<AnimeCatalogueSource>()
+        if (allSources.isEmpty()) return@withContext null
+        val prioritizedSources = (allSources.filter { it.lang.equals("en", ignoreCase = true) } +
+            allSources.filterNot { it.lang.equals("en", ignoreCase = true) }).distinct()
 
         val queries = listOfNotNull(
             cleanTitle,
             cleanTitle.split(Regex("[:\\-–]")).firstOrNull()?.trim()?.takeIf { it.length >= 2 && it != cleanTitle }
         ).distinct()
 
-        var hits: List<SAnime> = emptyList()
-        for (q in queries) {
-            hits = runCatching { source.getSearchAnime(1, q, AnimeFilterList()).animes }.getOrDefault(emptyList())
-            if (hits.isNotEmpty()) break
-        }
-        if (hits.isEmpty()) return@withContext null
-
         fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
         val targetNorm = norm(cleanTitle)
-        val bestAnime = hits.maxByOrNull { cand ->
-            val cn = norm(cand.title)
-            when {
-                cn == targetNorm -> 100
-                cn.startsWith(targetNorm) || targetNorm.startsWith(cn) -> 75
-                cn.contains(targetNorm) || targetNorm.contains(cn) -> 50
-                else -> 10
-            }
-        } ?: return@withContext null
+        val isMovie = type.equals("movie", ignoreCase = true)
 
-        val details = runCatching { source.getAnimeDetails(bestAnime) }.getOrDefault(bestAnime)
-        val directEps = if (details.fetch_type == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
-            emptyList()
-        } else {
-            runCatching { source.getEpisodeList(details) }.getOrDefault(emptyList())
-        }
-        val eps = if (directEps.isNotEmpty()) {
-            directEps
-        } else {
-            val seasons = runCatching { source.getSeasonList(details) }.getOrDefault(emptyList())
-            if (seasons.isNotEmpty()) {
-                seasons.flatMap { s -> runCatching { source.getEpisodeList(s) }.getOrDefault(emptyList()) }
+        for (source in prioritizedSources) {
+            var hits: List<SAnime> = emptyList()
+            for (q in queries) {
+                hits = runCatching { source.getSearchAnime(1, q, AnimeFilterList()).animes }.getOrDefault(emptyList())
+                if (hits.isNotEmpty()) break
+            }
+            if (hits.isEmpty()) continue
+
+            val bestAnime = hits.maxByOrNull { cand ->
+                val cn = norm(cand.title)
+                when {
+                    cn == targetNorm -> 100
+                    cn.startsWith(targetNorm) || targetNorm.startsWith(cn) -> 75
+                    cn.contains(targetNorm) || targetNorm.contains(cn) -> 50
+                    else -> 10
+                }
+            } ?: continue
+
+            val details = runCatching { source.getAnimeDetails(bestAnime) }.getOrDefault(bestAnime)
+            val directEps = if (details.fetch_type == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+                emptyList()
             } else {
-                runCatching { source.getEpisodeList(bestAnime) }.getOrDefault(emptyList())
+                runCatching { source.getEpisodeList(details) }.getOrDefault(emptyList())
             }
+            val eps = if (directEps.isNotEmpty()) {
+                directEps
+            } else {
+                val seasons = runCatching { source.getSeasonList(details) }.getOrDefault(emptyList())
+                if (seasons.isNotEmpty()) {
+                    val matchedSeason = seasons.firstOrNull { it.season_number.toInt() == season }
+                        ?: seasons.firstOrNull { Regex("""\b0*$season\b""").containsMatchIn(it.title) }
+                        ?: seasons.sortedBy { if (it.season_number > 0.0) it.season_number else Double.MAX_VALUE }
+                            .getOrNull((season - 1).coerceAtLeast(0))
+                        ?: seasons.first()
+                    runCatching { source.getEpisodeList(matchedSeason) }.getOrDefault(emptyList())
+                } else {
+                    runCatching { source.getEpisodeList(bestAnime) }.getOrDefault(emptyList())
+                }
+            }
+            if (eps.isEmpty()) continue
+
+            val matchedEp = if (isMovie) {
+                eps.firstOrNull { it.name.contains("movie", ignoreCase = true) || it.name.contains("full", ignoreCase = true) }
+                    ?: eps.firstOrNull { it.episode_number == 1f || it.episode_number == 0f }
+                    ?: eps.firstOrNull()
+            } else {
+                eps.firstOrNull { it.episode_number.toInt() == episode }
+                    ?: eps.firstOrNull { Regex("""\b0*$episode\b""").containsMatchIn(it.name) }
+                    ?: eps.sortedBy { if (it.episode_number > 0f) it.episode_number else Float.MAX_VALUE }
+                        .getOrNull(episode - 1)
+            } ?: continue
+
+            val res = getVideoLinksForSource(source, matchedEp.url)
+            if (res.success && res.streams.isNotEmpty()) return@withContext res
         }
-        if (eps.isEmpty()) return@withContext null
-
-        val matchedEp = eps.firstOrNull { it.episode_number.toInt() == episode }
-            ?: eps.firstOrNull { Regex("""\b0*$episode\b""").containsMatchIn(it.name) }
-            ?: eps.sortedBy { if (it.episode_number > 0f) it.episode_number else Float.MAX_VALUE }
-                .getOrNull(episode - 1)
-            ?: return@withContext null
-
-        getVideoLinks(serverId, matchedEp.url)
+        null
     }
 }

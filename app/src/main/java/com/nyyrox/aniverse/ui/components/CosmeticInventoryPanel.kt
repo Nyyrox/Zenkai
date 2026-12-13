@@ -312,120 +312,152 @@ fun CosmeticInventoryPanel(
                 val isPreviewing = activePreviewId == item.id
                 val isBusy = busyItemId == item.id
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isPreviewing) Color(0xFF17171D) else Color(0xFF111115))
-                        .border(
-                            1.dp,
-                            if (isEquipped) Color.White else if (isPreviewing) colors.accent else Color(0xFF1E1E26),
-                            RoundedCornerShape(14.dp)
-                        )
-                        .clickable { previewItemId = item.id }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                val isThreadFrame = item.category == CosmeticCategory.THREAD_FRAME.key
+                val itemContent: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = item.name,
+                                    color = if (isThreadFrame) Color.White else textPrimary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                AnimatedRarityLabel(rarity = item.rarity, fontSize = 11.sp)
+                            }
                             Text(
-                                text = item.name,
-                                color = textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                text = item.description,
+                                color = if (isThreadFrame) Color(0xFFD4D4D8) else textMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            AnimatedRarityLabel(rarity = item.rarity, fontSize = 11.sp)
+                            Text(
+                                text = if (owned) "Unlocked · ${item.unlockLabel()}" else "Locked · ${item.unlockLabel()}",
+                                color = if (owned) Color(0xFF4ADE80) else Color(0xFFA1A1AA),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
-                        Text(
-                            text = item.description,
-                            color = textMuted,
-                            fontSize = 11.5.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (owned) "Unlocked · ${item.unlockLabel()}" else "Locked · ${item.unlockLabel()}",
-                            color = if (owned) Color(0xFF4ADE80) else Color(0xFF71717A),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
 
-                    if (!owned && item.unlockType == "purchase" && item.price > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Transparent)
-                                .border(1.dp, colors.textPrimary.copy(alpha = 0.65f), CircleShape)
-                                .clickable {
-                                    previewItemId = item.id
-                                    confirmPurchaseItem = item
+                        if (!owned && item.unlockType == "purchase" && item.price > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isThreadFrame) Color(0x990D0D12) else Color.Transparent)
+                                    .border(1.dp, (if (isThreadFrame) Color.White else colors.textPrimary).copy(alpha = 0.65f), CircleShape)
+                                    .clickable {
+                                        previewItemId = item.id
+                                        confirmPurchaseItem = item
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    ZenkaiCoinIcon(size = 13.dp)
+                                    Text("${item.price} ZC", color = if (isThreadFrame) Color.White else textPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                ZenkaiCoinIcon(size = 13.dp)
-                                Text("${item.price} ZC", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                             }
-                        }
-                    } else if (!owned) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = "Locked", tint = textMuted, modifier = Modifier.size(13.dp))
-                            Text("Locked", color = textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (isEquipped) Color.Transparent else colors.accent)
-                                .then(
-                                    if (isEquipped) Modifier.border(1.dp, colors.textPrimary.copy(alpha = 0.5f), CircleShape)
-                                    else Modifier
-                                )
-                                .clickable(enabled = !isBusy) {
-                                    busyItemId = item.id
-                                    scope.launch {
-                                        val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken().orEmpty()
-                                        val nextId = if (isEquipped) null else item.id
-                                        val res = CosmeticRepository.equipCosmetic(context, token, userId, item.category, nextId)
-                                        busyItemId = null
-                                        res.onSuccess { updated ->
-                                            bundle = currentBundle.copy(customization = updated)
-                                            previewItemId = nextId
-                                            onCustomizationUpdated?.invoke(updated)
-                                            Toast.makeText(
-                                                context,
-                                                if (nextId == null) "Unequipped ${item.name}" else "Equipped ${item.name}",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }.onFailure { err ->
-                                            Toast.makeText(context, err.message ?: "Failed to equip", Toast.LENGTH_SHORT).show()
+                        } else if (!owned) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = "Locked", tint = if (isThreadFrame) Color(0xFFA1A1AA) else textMuted, modifier = Modifier.size(13.dp))
+                                Text("Locked", color = if (isThreadFrame) Color(0xFFA1A1AA) else textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isEquipped) (if (isThreadFrame) Color(0x880D0D12) else Color.Transparent) else colors.accent)
+                                    .then(
+                                        if (isEquipped) Modifier.border(1.dp, (if (isThreadFrame) Color.White else colors.textPrimary).copy(alpha = 0.55f), CircleShape)
+                                        else Modifier
+                                    )
+                                    .clickable(enabled = !isBusy) {
+                                        busyItemId = item.id
+                                        scope.launch {
+                                            val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken().orEmpty()
+                                            val nextId = if (isEquipped) null else item.id
+                                            val res = CosmeticRepository.equipCosmetic(context, token, userId, item.category, nextId)
+                                            busyItemId = null
+                                            res.onSuccess { updated ->
+                                                bundle = currentBundle.copy(customization = updated)
+                                                previewItemId = nextId
+                                                onCustomizationUpdated?.invoke(updated)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (nextId == null) "Unequipped ${item.name}" else "Equipped ${item.name}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Failed to equip", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                } else if (isEquipped) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = if (isThreadFrame) Color.White else textPrimary, modifier = Modifier.size(13.dp))
+                                        Text("Equipped", color = if (isThreadFrame) Color.White else textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Text("Equip", color = colors.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                            } else if (isEquipped) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = textPrimary, modifier = Modifier.size(13.dp))
-                                    Text("Equipped", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                Text("Equip", color = colors.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+                    }
+                }
+
+                if (isThreadFrame) {
+                    ThreadFrameContainer(
+                        decorationId = item.id,
+                        baseBackground = Color(0xFF0D0D11),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isEquipped || isPreviewing) {
+                                    Modifier.border(
+                                        1.5.dp,
+                                        if (isEquipped) Color.White else colors.accent,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                } else Modifier
+                            )
+                            .clickable { previewItemId = item.id }
+                    ) {
+                        itemContent()
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isPreviewing) Color(0xFF17171D) else Color(0xFF111115))
+                            .border(
+                                1.dp,
+                                if (isEquipped) Color.White else if (isPreviewing) colors.accent else Color(0xFF1E1E26),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { previewItemId = item.id }
+                    ) {
+                        itemContent()
                     }
                 }
             }

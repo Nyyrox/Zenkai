@@ -3,8 +3,8 @@
     "id": "blood-moon",
     "name": "Blood Moon",
     "background": "blood-moon-bg.webp",
-    "overlay": null,
-    "animation": null,
+    "overlay": "blood-moon-frame.webp",
+    "animation": "blood-moon-particles.webp",
     "rarity": "legendary",
     "loop": true
   },
@@ -12,8 +12,8 @@
     "id": "winter-frost",
     "name": "Winter Frost",
     "background": "winter-frost-bg.webp",
-    "overlay": null,
-    "animation": null,
+    "overlay": "winter-frost-frame.webp",
+    "animation": "winter-frost-particles.webp",
     "rarity": "rare",
     "loop": true
   },
@@ -21,8 +21,8 @@
     "id": "crimson-christmas",
     "name": "Crimson Christmas",
     "background": "crimson-christmas-bg.webp",
-    "overlay": null,
-    "animation": null,
+    "overlay": "crimson-christmas-frame.webp",
+    "animation": "crimson-christmas-particles.webp",
     "rarity": "rare",
     "loop": true
   },
@@ -30,9 +30,45 @@
     "id": "sakura-moon",
     "name": "Sakura Moon",
     "background": "sakura-moon-bg.webp",
-    "overlay": null,
-    "animation": null,
+    "overlay": "sakura-moon-frame.webp",
+    "animation": "sakura-moon-particles.webp",
     "rarity": "epic",
+    "loop": true
+  },
+  {
+    "id": "celestial-astra",
+    "name": "Celestial Astra",
+    "background": "celestial-astra-bg.webp",
+    "overlay": "celestial-astra-frame.webp",
+    "animation": "celestial-astra-particles.webp",
+    "rarity": "legendary",
+    "loop": true
+  },
+  {
+    "id": "golden-dragon",
+    "name": "Golden Dragon",
+    "background": "golden-dragon-bg.webp",
+    "overlay": "golden-dragon-frame.webp",
+    "animation": "golden-dragon-particles.webp",
+    "rarity": "legendary",
+    "loop": true
+  },
+  {
+    "id": "zenkai-cyber",
+    "name": "Zenkai Cyber",
+    "background": "zenkai-cyber-bg.webp",
+    "overlay": "zenkai-cyber-frame.webp",
+    "animation": "zenkai-cyber-particles.webp",
+    "rarity": "epic",
+    "loop": true
+  },
+  {
+    "id": "royal-sovereign",
+    "name": "Royal Sovereign",
+    "background": "royal-sovereign-bg.webp",
+    "overlay": "royal-sovereign-frame.webp",
+    "animation": "royal-sovereign-particles.webp",
+    "rarity": "transcendent",
     "loop": true
   }
 ]

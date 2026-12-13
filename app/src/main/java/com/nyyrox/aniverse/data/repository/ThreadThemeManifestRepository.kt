@@ -51,9 +51,29 @@ object ThreadThemeManifestRepository {
 
     val BUNDLED_ASSET_FILES = setOf(
         "blood-moon-bg.webp",
+        "blood-moon-frame.webp",
+        "blood-moon-particles.webp",
         "winter-frost-bg.webp",
+        "winter-frost-frame.webp",
+        "winter-frost-particles.webp",
         "crimson-christmas-bg.webp",
-        "sakura-moon-bg.webp"
+        "crimson-christmas-frame.webp",
+        "crimson-christmas-particles.webp",
+        "sakura-moon-bg.webp",
+        "sakura-moon-frame.webp",
+        "sakura-moon-particles.webp",
+        "celestial-astra-bg.webp",
+        "celestial-astra-frame.webp",
+        "celestial-astra-particles.webp",
+        "golden-dragon-bg.webp",
+        "golden-dragon-frame.webp",
+        "golden-dragon-particles.webp",
+        "zenkai-cyber-bg.webp",
+        "zenkai-cyber-frame.webp",
+        "zenkai-cyber-particles.webp",
+        "royal-sovereign-bg.webp",
+        "royal-sovereign-frame.webp",
+        "royal-sovereign-particles.webp"
     )
 
     private val defaultEntries = listOf(
@@ -61,6 +81,8 @@ object ThreadThemeManifestRepository {
             id = "blood-moon",
             name = "Blood Moon",
             background = "blood-moon-bg.webp",
+            overlay = "blood-moon-frame.webp",
+            animation = "blood-moon-particles.webp",
             rarity = "legendary",
             loop = true
         ),
@@ -68,6 +90,8 @@ object ThreadThemeManifestRepository {
             id = "winter-frost",
             name = "Winter Frost",
             background = "winter-frost-bg.webp",
+            overlay = "winter-frost-frame.webp",
+            animation = "winter-frost-particles.webp",
             rarity = "rare",
             loop = true
         ),
@@ -75,6 +99,8 @@ object ThreadThemeManifestRepository {
             id = "crimson-christmas",
             name = "Crimson Christmas",
             background = "crimson-christmas-bg.webp",
+            overlay = "crimson-christmas-frame.webp",
+            animation = "crimson-christmas-particles.webp",
             rarity = "rare",
             loop = true
         ),
@@ -82,7 +108,45 @@ object ThreadThemeManifestRepository {
             id = "sakura-moon",
             name = "Sakura Moon",
             background = "sakura-moon-bg.webp",
+            overlay = "sakura-moon-frame.webp",
+            animation = "sakura-moon-particles.webp",
             rarity = "epic",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "celestial-astra",
+            name = "Celestial Astra",
+            background = "celestial-astra-bg.webp",
+            overlay = "celestial-astra-frame.webp",
+            animation = "celestial-astra-particles.webp",
+            rarity = "legendary",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "golden-dragon",
+            name = "Golden Dragon",
+            background = "golden-dragon-bg.webp",
+            overlay = "golden-dragon-frame.webp",
+            animation = "golden-dragon-particles.webp",
+            rarity = "legendary",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "zenkai-cyber",
+            name = "Zenkai Cyber",
+            background = "zenkai-cyber-bg.webp",
+            overlay = "zenkai-cyber-frame.webp",
+            animation = "zenkai-cyber-particles.webp",
+            rarity = "epic",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "royal-sovereign",
+            name = "Royal Sovereign",
+            background = "royal-sovereign-bg.webp",
+            overlay = "royal-sovereign-frame.webp",
+            animation = "royal-sovereign-particles.webp",
+            rarity = "transcendent",
             loop = true
         )
     )

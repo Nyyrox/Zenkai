@@ -650,7 +650,9 @@ object MovieRepository {
                             com.nyyrox.aniverse.data.config.AniyomiRuntime.resolveStreams(
                                 serverId = ext.serverId,
                                 title = title,
-                                episode = animeEpisode ?: episode
+                                episode = animeEpisode ?: episode,
+                                season = season,
+                                type = type
                             )
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_NOVEL_PLUGIN,
                         com.nyyrox.aniverse.data.config.ExtensionKind.JS_MANGA_PLUGIN -> null

@@ -171,6 +171,52 @@ fun resolveThreadFrameStyle(decorationId: String?): ThreadFrameStyle? {
             motif = ThreadCornerMotif.SAKURA_BRANCH,
             animatedShimmer = true
         )
+        "celestial-astra" -> ThreadFrameStyle(
+            id = key,
+            label = "Celestial Astra",
+            borderColors = listOf(Color(0xFFE2E8F0), Color(0xFF334155), Color(0xFFCBD5E1)),
+            borderWidth = 1.8.dp,
+            cornerAccentColor = Color(0xFFF8FAFC),
+            secondaryAccentColor = Color(0xFF94A3B8),
+            innerGlowTop = Color(0x18E2E8F0),
+            motif = ThreadCornerMotif.CELESTIAL_ORBIT,
+            animatedShimmer = true
+        )
+        "golden-dragon" -> ThreadFrameStyle(
+            id = key,
+            label = "Golden Dragon",
+            borderColors = listOf(Color(0xFFFDE047), Color(0xFF92400E), Color(0xFFFBBF24)),
+            borderWidth = 1.9.dp,
+            cornerAccentColor = Color(0xFFFEF08A),
+            secondaryAccentColor = Color(0xFFD97706),
+            innerGlowTop = Color(0x1EEAB308),
+            motif = ThreadCornerMotif.VOID_MONOLITH_RUNES,
+            doubleFrame = true,
+            animatedShimmer = true
+        )
+        "zenkai-cyber" -> ThreadFrameStyle(
+            id = key,
+            label = "Zenkai Cyber",
+            borderColors = listOf(Color(0xFFF43F5E), Color(0xFF27272A), Color(0xFFFB7185)),
+            borderWidth = 1.7.dp,
+            cornerAccentColor = Color(0xFFF43F5E),
+            secondaryAccentColor = Color(0xFFE4E4E7),
+            innerGlowTop = Color(0x18F43F5E),
+            motif = ThreadCornerMotif.KATANA_SLASHES,
+            animatedShimmer = true
+        )
+        "royal-sovereign" -> ThreadFrameStyle(
+            id = key,
+            label = "Royal Sovereign",
+            borderColors = listOf(Color(0xFFFDE047), Color(0xFF9F1239), Color(0xFFFBBF24)),
+            borderWidth = 2.0.dp,
+            cornerAccentColor = Color(0xFFFEF08A),
+            secondaryAccentColor = Color(0xFFE11D48),
+            innerGlowTop = Color(0x22E11D48),
+            motif = ThreadCornerMotif.CELESTIAL_ORBIT,
+            doubleFrame = true,
+            animatedShimmer = true
+        )
         // Progression / Official Frames
         "tf_crimson_sigil" -> ThreadFrameStyle(
             id = key,
