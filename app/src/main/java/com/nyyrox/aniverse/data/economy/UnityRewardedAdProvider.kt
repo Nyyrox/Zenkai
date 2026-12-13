@@ -18,7 +18,7 @@ import kotlin.coroutines.resume
 
 /**
  * Unity Ads RewardedAdProvider implementation.
- * Game ID: 800527608 | Placement: BP_Rewarded_Android
+ * Game ID: 800527608 | Placement: Rewarded_Android
  * Never credits coins client-side — relies on server S2S callback (/api/ads/unity-ssv).
  */
 class UnityRewardedAdProvider private constructor(
@@ -239,7 +239,7 @@ class UnityRewardedAdProvider private constructor(
     companion object {
         private const val TAG = "ZenkaiUnityAds"
         const val UNITY_GAME_ID = "800527608"
-        const val UNITY_PLACEMENT_ID = "BP_Rewarded_Android"
+        const val UNITY_PLACEMENT_ID = "Rewarded_Android"
 
         @Volatile
         private var instance: UnityRewardedAdProvider? = null
