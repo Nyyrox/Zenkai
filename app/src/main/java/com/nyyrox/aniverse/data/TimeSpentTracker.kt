@@ -11,6 +11,7 @@ import java.util.Locale
 enum class CurrentActivityMode {
     EXPLORING_APP,
     WATCHING_ANIME,
+    WATCHING_MOVIES,
     READING_MANGA,
     READING_NOVEL
 }
@@ -20,15 +21,17 @@ enum class CurrentActivityMode {
  */
 data class ActivityTimeStats(
     val animeSeconds: Long = 0L,
+    val moviesSeconds: Long = 0L,
     val mangaSeconds: Long = 0L,
     val novelSeconds: Long = 0L,
     val appSeconds: Long = 0L
 ) {
-    val totalSeconds: Long get() = (animeSeconds + mangaSeconds + novelSeconds + appSeconds).coerceAtLeast(0L)
+    val totalSeconds: Long get() = (animeSeconds + moviesSeconds + mangaSeconds + novelSeconds + appSeconds).coerceAtLeast(0L)
     val totalMinutes: Long get() = totalSeconds / 60L
     val totalHours: Double get() = totalSeconds / 3600.0
 
     val animeRatio: Float get() = if (totalSeconds > 0) animeSeconds.toFloat() / totalSeconds.toFloat() else 0f
+    val moviesRatio: Float get() = if (totalSeconds > 0) moviesSeconds.toFloat() / totalSeconds.toFloat() else 0f
     val mangaRatio: Float get() = if (totalSeconds > 0) mangaSeconds.toFloat() / totalSeconds.toFloat() else 0f
     val novelRatio: Float get() = if (totalSeconds > 0) novelSeconds.toFloat() / totalSeconds.toFloat() else 0f
     val appRatio: Float get() = if (totalSeconds > 0) appSeconds.toFloat() / totalSeconds.toFloat() else 0f
@@ -37,6 +40,7 @@ data class ActivityTimeStats(
         if (secondsToAdd <= 0L) return this
         return when (mode) {
             CurrentActivityMode.WATCHING_ANIME -> copy(animeSeconds = animeSeconds + secondsToAdd)
+            CurrentActivityMode.WATCHING_MOVIES -> copy(moviesSeconds = moviesSeconds + secondsToAdd)
             CurrentActivityMode.READING_MANGA -> copy(mangaSeconds = mangaSeconds + secondsToAdd)
             CurrentActivityMode.READING_NOVEL -> copy(novelSeconds = novelSeconds + secondsToAdd)
             CurrentActivityMode.EXPLORING_APP -> copy(appSeconds = appSeconds + secondsToAdd)
@@ -48,12 +52,14 @@ data class ActivityTimeStats(
      */
     val formattedTotal: String get() = formatDuration(totalSeconds)
     val formattedAnime: String get() = formatDuration(animeSeconds)
+    val formattedMovies: String get() = formatDuration(moviesSeconds)
     val formattedManga: String get() = formatDuration(mangaSeconds)
     val formattedNovel: String get() = formatDuration(novelSeconds)
     val formattedApp: String get() = formatDuration(appSeconds)
 
     fun formattedTotal(): String = formattedTotal
     fun formattedAnime(): String = formattedAnime
+    fun formattedMovies(): String = formattedMovies
     fun formattedManga(): String = formattedManga
     fun formattedNovel(): String = formattedNovel
     fun formattedApp(): String = formattedApp
@@ -147,6 +153,7 @@ object TimeSpentExpSystem {
         val minutes = seconds / 60.0
         return when (mode) {
             CurrentActivityMode.WATCHING_ANIME -> (minutes * 20.0).toLong()
+            CurrentActivityMode.WATCHING_MOVIES -> (minutes * 20.0).toLong()
             CurrentActivityMode.READING_MANGA -> (minutes * 15.0).toLong()
             CurrentActivityMode.READING_NOVEL -> (minutes * 15.0).toLong()
             CurrentActivityMode.EXPLORING_APP -> (minutes * 3.0).toLong()

@@ -829,6 +829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (tickerCount % 6 == 0 && authState is AuthState.LoggedIn) {
                     val expToGrant = when (currentActivityMode) {
                         CurrentActivityMode.WATCHING_ANIME -> 20L
+                        CurrentActivityMode.WATCHING_MOVIES -> 20L
                         CurrentActivityMode.READING_MANGA -> 15L
                         CurrentActivityMode.READING_NOVEL -> 15L
                         CurrentActivityMode.EXPLORING_APP -> 0L
@@ -836,6 +837,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (expToGrant > 0L) {
                         val reason = when (currentActivityMode) {
                             CurrentActivityMode.WATCHING_ANIME -> "Watching"
+                            CurrentActivityMode.WATCHING_MOVIES -> "Watching Movies & Series"
                             CurrentActivityMode.READING_MANGA -> "Reading Manga"
                             CurrentActivityMode.READING_NOVEL -> "Reading Novel"
                             CurrentActivityMode.EXPLORING_APP -> ""

@@ -1242,6 +1242,42 @@ fun ProfileScreen(
                                 .background(borderColor)
                         )
 
+                        // Movies & Series Watch Time
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text(
+                                text = stats.formattedMovies.ifBlank { "0m" },
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = textPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF43F5E))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "MOVIES/TV",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMuted,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(borderColor)
+                        )
+
                         // Manga Reading Time
                         Column(horizontalAlignment = Alignment.Start) {
                             Text(

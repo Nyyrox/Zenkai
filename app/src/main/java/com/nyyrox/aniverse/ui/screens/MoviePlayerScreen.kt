@@ -193,7 +193,7 @@ fun MoviePlayerScreen(
         mutableStateOf(storage.getPreferredMovieQuality(id, type) == null)
     }
     DisposableEffect(vm) {
-        vm?.setActivityMode(com.nyyrox.aniverse.data.CurrentActivityMode.WATCHING_ANIME)
+        vm?.setActivityMode(com.nyyrox.aniverse.data.CurrentActivityMode.WATCHING_MOVIES)
         onDispose {
             vm?.setActivityMode(com.nyyrox.aniverse.data.CurrentActivityMode.EXPLORING_APP)
             vm?.syncTimeSpentAndReadingToCloud()
