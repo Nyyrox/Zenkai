@@ -45,6 +45,14 @@ data class PurchaseResult(
     val transactionId: String
 )
 
+data class AdRewardClaimResult(
+    val credited: Boolean,
+    val pendingSsv: Boolean,
+    val duplicate: Boolean,
+    val balance: Int,
+    val rewardAmount: Int
+)
+
 object WalletRepository {
     private val SB_URL get() = SupabaseManager.SUPABASE_URL.trimEnd('/')
     private val SB_ANON get() = SupabaseManager.ANON_KEY
@@ -187,6 +195,55 @@ object WalletRepository {
                         balance = bal,
                         cosmeticId = root.optString("cosmetic_id", cosmeticId),
                         transactionId = root.optString("transaction_id")
+                    )
+                )
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun claimRewardedAd(
+        context: Context,
+        token: String,
+        provider: String,
+        rewardId: String
+    ): Result<AdRewardClaimResult> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to claim ad rewards"))
+        }
+        try {
+            val payload = JSONObject()
+                .put("p_provider", provider)
+                .put("p_provider_reward_id", rewardId)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/rpc/claim_rewarded_ad")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .post(payload)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("message") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(msg ?: "Reward claim failed (${resp.code})"))
+                }
+                val root = JSONObject(raw)
+                val bal = root.optInt("balance", getCachedBalance(context))
+                val credited = root.optBoolean("credited", false)
+                if (credited) {
+                    saveCachedBalance(context, bal)
+                    cachedSummary = cachedSummary?.copy(balance = bal)
+                }
+                Result.success(
+                    AdRewardClaimResult(
+                        credited = credited,
+                        pendingSsv = root.optBoolean("pending_ssv", false),
+                        duplicate = root.optBoolean("duplicate", false),
+                        balance = bal,
+                        rewardAmount = root.optInt("reward_amount", 20)
                     )
                 )
             }

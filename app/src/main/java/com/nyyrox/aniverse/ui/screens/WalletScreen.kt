@@ -316,7 +316,25 @@ fun WalletScreen(
                                         isWatchingAd = false
                                         when (result) {
                                             is RewardedAdShowResult.VerifiedCallbackPending -> {
-                                                Toast.makeText(context, "Ad completed — verifying reward...", Toast.LENGTH_SHORT).show()
+                                                val token = vm.supabaseRepo.getValidAuthToken()
+                                                    ?: vm.supabaseRepo.getAuthToken().orEmpty()
+                                                val claimRes = WalletRepository.claimRewardedAd(
+                                                    context = context,
+                                                    token = token,
+                                                    provider = result.provider,
+                                                    rewardId = result.rewardId
+                                                )
+                                                claimRes.onSuccess { claimed ->
+                                                    val msg = when {
+                                                        claimed.credited -> "+${claimed.rewardAmount} ZC credited!"
+                                                        claimed.pendingSsv -> "Ad completed — verifying reward..."
+                                                        claimed.duplicate -> "Reward already claimed."
+                                                        else -> "Reward processed."
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Failed to claim reward", Toast.LENGTH_SHORT).show()
+                                                }
                                                 loadWallet(append = false)
                                             }
                                             RewardedAdShowResult.DismissedBeforeReward -> {
