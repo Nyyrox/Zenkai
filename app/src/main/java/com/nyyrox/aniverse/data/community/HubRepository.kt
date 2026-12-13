@@ -37,7 +37,8 @@ data class HubPost(
     val ts: Long,
     val isPinned: Boolean = false,
     val animeEpisode: Int? = null,
-    val isNsfw: Boolean = false
+    val isNsfw: Boolean = false,
+    val decorationId: String? = null
 ) {
     val authorName: String
         get() = dname?.takeIf { it.isNotBlank() && it != "null" }
@@ -173,7 +174,8 @@ object HubRepository {
         ts = o.optLong("ts", System.currentTimeMillis()),
         isPinned = o.optInt("is_pinned", 0) == 1 || o.optBoolean("is_pinned", false),
         animeEpisode = o.optInt("anime_episode", 0).takeIf { it > 0 },
-        isNsfw = o.optInt("is_nsfw", 0) == 1 || o.optBoolean("is_nsfw", false)
+        isNsfw = o.optInt("is_nsfw", 0) == 1 || o.optBoolean("is_nsfw", false),
+        decorationId = o.optString("decoration_id").takeIf { it.isNotBlank() && it != "null" }
     )
 
     private fun parseMoment(o: JSONObject): HubMoment = HubMoment(
@@ -490,7 +492,8 @@ object HubRepository {
         mediaUrls: List<String> = emptyList(),
         animeTitle: String? = null,
         animeEpisode: Int? = null,
-        isNsfw: Boolean = false
+        isNsfw: Boolean = false,
+        decorationId: String? = null
     ): Result<HubPost> = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject().apply {
@@ -501,6 +504,7 @@ object HubRepository {
                 if (!animeTitle.isNullOrBlank()) put("anime_title", animeTitle)
                 if (animeEpisode != null && animeEpisode > 0) put("anime_episode", animeEpisode)
                 if (isNsfw) put("is_nsfw", true)
+                if (!decorationId.isNullOrBlank()) put("decoration_id", decorationId)
             }
             val req = Request.Builder()
                 .url("$BASE_URL/api/hub/posts")

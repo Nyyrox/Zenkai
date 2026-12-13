@@ -911,9 +911,10 @@ fun ZenkaiHubScreen(
     if (showComposer) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         HubComposerSheet(
+            vm = vm,
             sheetState = sheetState,
             onDismiss = { showComposer = false },
-            onPublish = { tag, title, body, animeTitle, animeEpisode, isNsfw, uris, done ->
+            onPublish = { tag, title, body, animeTitle, animeEpisode, isNsfw, decorationId, uris, done ->
                 scope.launch {
                     val tok = vm.supabaseRepo.getValidAuthToken()
                     if (tok.isNullOrBlank()) {
@@ -931,7 +932,7 @@ fun ZenkaiHubScreen(
                         }
                         up.getOrNull()?.let { uploaded.add(it) }
                     }
-                    val createdRes = HubRepository.createPostWithResult(tok, tag, title, body, uploaded, animeTitle, animeEpisode, isNsfw)
+                    val createdRes = HubRepository.createPostWithResult(tok, tag, title, body, uploaded, animeTitle, animeEpisode, isNsfw, decorationId)
                     val created = createdRes.getOrNull()
                     if (created != null) {
                         vm.addExp(15L, "Zenkai Hub post")
@@ -1295,11 +1296,12 @@ internal fun OledHubPostCard(
     var showHeartBurst by remember { mutableStateOf(false) }
     var commentsOpenTrigger by remember { mutableIntStateOf(0) }
 
-    Box(
+    com.nyyrox.aniverse.ui.components.decorations.ThreadFrameContainer(
+        decorationId = post.decorationId,
+        baseBackground = OledCard,
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(OledCard)
             .pointerInput(post.id, myVote) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -1911,9 +1913,10 @@ private fun HubPostBodyText(text: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HubComposerSheet(
+    vm: MainViewModel,
     sheetState: androidx.compose.material3.SheetState,
     onDismiss: () -> Unit,
-    onPublish: (tag: String, title: String, body: String, animeTitle: String?, animeEpisode: Int?, isNsfw: Boolean, uris: List<Uri>, done: (Boolean) -> Unit) -> Unit
+    onPublish: (tag: String, title: String, body: String, animeTitle: String?, animeEpisode: Int?, isNsfw: Boolean, decorationId: String?, uris: List<Uri>, done: (Boolean) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val isAdult = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
@@ -1925,6 +1928,21 @@ private fun HubComposerSheet(
     var isNsfw by remember { mutableStateOf(false) }
     val selectedUris = remember { mutableStateListOf<Uri>() }
     var submitting by remember { mutableStateOf(false) }
+    var cosmeticBundle by remember { mutableStateOf(com.nyyrox.aniverse.data.cosmetics.CosmeticRepository.getCachedBundle(context)) }
+    LaunchedEffect(Unit) {
+        val tok = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+        val uid = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
+        if (!tok.isNullOrBlank() && !uid.isNullOrBlank()) {
+            com.nyyrox.aniverse.data.cosmetics.CosmeticRepository.syncAndFetch(context, tok, uid).onSuccess {
+                cosmeticBundle = it
+            }
+        }
+    }
+    val ownedThreadFrames = remember(cosmeticBundle) {
+        val b = cosmeticBundle ?: return@remember emptyList()
+        b.items.filter { it.category == "thread_frame" && it.isAvailable && it.id in b.ownedIds }
+    }
+    var selectedDeco by remember { mutableStateOf("default") } // "default", "none", or cosmetic_id
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         selectedUris.clear()
@@ -2037,6 +2055,50 @@ private fun HubComposerSheet(
                 }
             }
 
+            if (ownedThreadFrames.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "Thread Frame",
+                    color = MonoSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val defaultId = cosmeticBundle?.customization?.defaultThreadFrameId
+                    val defaultLabel = ownedThreadFrames.firstOrNull { it.id == defaultId }?.name?.let { "Default ($it)" } ?: "Default (None)"
+                    listOf("default" to defaultLabel, "none" to "None").forEach { (id, lbl) ->
+                        val sel = selectedDeco == id
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (sel) MonoWhite else OledSurface)
+                                .clickable { selectedDeco = id }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(lbl, color = if (sel) OledBlack else MonoSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    ownedThreadFrames.forEach { frame ->
+                        val sel = selectedDeco == frame.id
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (sel) MonoWhite else OledSurface)
+                                .clickable { selectedDeco = frame.id }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(frame.name, color = if (sel) OledBlack else MonoWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
 
             Row(
@@ -2076,6 +2138,7 @@ private fun HubComposerSheet(
                                 animeTitle.trim().ifBlank { null },
                                 animeEpisode.toIntOrNull(),
                                 isAdult && isNsfw,
+                                selectedDeco,
                                 selectedUris.toList()
                             ) {
                                 submitting = false

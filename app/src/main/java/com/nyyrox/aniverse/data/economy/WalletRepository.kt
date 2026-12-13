@@ -1,0 +1,197 @@
+package com.nyyrox.aniverse.data.economy
+
+import android.content.Context
+import com.nyyrox.aniverse.data.supabase.SupabaseManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+data class EconomyConfig(
+    val rewardedAdAmount: Int = 20,
+    val dailyAdLimit: Int = 10,
+    val adCooldownSeconds: Int = 30,
+    val rewardedAdsEnabled: Boolean = true,
+    val todayAdClaims: Int = 0
+)
+
+data class WalletTransaction(
+    val id: String,
+    val transactionType: String,
+    val amount: Int,
+    val balanceBefore: Int,
+    val balanceAfter: Int,
+    val source: String,
+    val referenceId: String? = null,
+    val description: String,
+    val createdAt: String
+)
+
+data class WalletSummary(
+    val balance: Int = 0,
+    val updatedAt: String? = null,
+    val config: EconomyConfig = EconomyConfig(),
+    val transactions: List<WalletTransaction> = emptyList()
+)
+
+data class PurchaseResult(
+    val balance: Int,
+    val cosmeticId: String,
+    val transactionId: String
+)
+
+object WalletRepository {
+    private val SB_URL get() = SupabaseManager.SUPABASE_URL.trimEnd('/')
+    private val SB_ANON get() = SupabaseManager.ANON_KEY
+    private const val PREFS_NAME = "zenkai_wallet_cache"
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var cachedSummary: WalletSummary? = null
+
+    fun getCachedBalance(context: Context): Int {
+        cachedSummary?.let { return it.balance }
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("balance", 0)
+    }
+
+    fun clearCache(context: Context) {
+        cachedSummary = null
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    private fun saveCachedBalance(context: Context, balance: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt("balance", balance)
+            .apply()
+    }
+
+    suspend fun fetchWalletSummary(
+        context: Context,
+        token: String,
+        userId: String,
+        limit: Int = 25,
+        offset: Int = 0
+    ): Result<WalletSummary> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank() || userId.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to view your Zenkai Wallet"))
+        }
+        try {
+            val payload = JSONObject()
+                .put("p_user_id", userId)
+                .put("p_limit", limit)
+                .put("p_offset", offset)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/rpc/get_wallet_summary")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .post(payload)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("message") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(msg ?: "Failed to load wallet (${resp.code})"))
+                }
+                val root = JSONObject(raw)
+                val cfgObj = root.optJSONObject("config")
+                val config = EconomyConfig(
+                    rewardedAdAmount = cfgObj?.optInt("rewarded_ad_amount", 20) ?: 20,
+                    dailyAdLimit = cfgObj?.optInt("daily_ad_limit", 10) ?: 10,
+                    adCooldownSeconds = cfgObj?.optInt("ad_cooldown_seconds", 30) ?: 30,
+                    rewardedAdsEnabled = cfgObj?.optBoolean("rewarded_ads_enabled", true) ?: true,
+                    todayAdClaims = cfgObj?.optInt("today_ad_claims", 0) ?: 0
+                )
+                val txArr = root.optJSONArray("transactions") ?: JSONArray()
+                val txs = buildList {
+                    for (i in 0 until txArr.length()) {
+                        txArr.optJSONObject(i)?.let { t ->
+                            add(
+                                WalletTransaction(
+                                    id = t.optString("id"),
+                                    transactionType = t.optString("transaction_type"),
+                                    amount = t.optInt("amount", 0),
+                                    balanceBefore = t.optInt("balance_before", 0),
+                                    balanceAfter = t.optInt("balance_after", 0),
+                                    source = t.optString("source"),
+                                    referenceId = t.optString("reference_id").takeIf { it.isNotBlank() && it != "null" },
+                                    description = t.optString("description"),
+                                    createdAt = t.optString("created_at")
+                                )
+                            )
+                        }
+                    }
+                }
+                val bal = root.optInt("balance", 0)
+                val summary = WalletSummary(
+                    balance = bal,
+                    updatedAt = root.optString("updated_at").takeIf { it.isNotBlank() && it != "null" },
+                    config = config,
+                    transactions = txs
+                )
+                if (offset == 0) {
+                    cachedSummary = summary
+                    saveCachedBalance(context, bal)
+                }
+                Result.success(summary)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun purchaseCosmetic(
+        context: Context,
+        token: String,
+        userId: String,
+        cosmeticId: String
+    ): Result<PurchaseResult> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank() || userId.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to purchase cosmetics"))
+        }
+        try {
+            val payload = JSONObject()
+                .put("p_user_id", userId)
+                .put("p_cosmetic_id", cosmeticId)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/rpc/purchase_cosmetic")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .post(payload)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("message") }.getOrNull()?.ifBlank { null }
+                    return@withContext Result.failure(IllegalStateException(msg ?: "Purchase failed (${resp.code})"))
+                }
+                val root = JSONObject(raw)
+                val bal = root.optInt("balance", 0)
+                saveCachedBalance(context, bal)
+                cachedSummary = cachedSummary?.copy(balance = bal)
+                Result.success(
+                    PurchaseResult(
+                        balance = bal,
+                        cosmeticId = root.optString("cosmetic_id", cosmeticId),
+                        transactionId = root.optString("transaction_id")
+                    )
+                )
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+}

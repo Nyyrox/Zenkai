@@ -544,8 +544,8 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Customizer 5-Tab Row
-                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension")
+                    // Customizer Tab Row (Profile Appearance + Thread Decorations + Inventory + App Appearance)
+                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension", "Threads", "Inventory", "Appearance")
                     ScrollableTabRow(
                         selectedTabIndex = editTab,
                         containerColor = Color.Transparent,
@@ -1464,6 +1464,73 @@ fun ProfileCustomizeScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // 5: Thread Decorations
+                        5 -> {
+                            com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
+                                vm = vm,
+                                initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.THREAD_FRAME,
+                                lockCategory = true,
+                                onOpenWallet = { onNavigate?.invoke("wallet") }
+                            )
+                        }
+
+                        // 6: Full Cosmetic Inventory & Marketplace
+                        6 -> {
+                            com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
+                                vm = vm,
+                                initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.PROFILE_FRAME,
+                                lockCategory = false,
+                                onOpenWallet = { onNavigate?.invoke("wallet") }
+                            )
+                        }
+
+                        // 7: App Appearance (Theme Mode & Colors)
+                        7 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Theme Mode", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(
+                                        ThemeMode.DARK to "Dark",
+                                        ThemeMode.LIGHT to "Light",
+                                        ThemeMode.SYSTEM to "System"
+                                    ).forEach { (mode, label) ->
+                                        val selected = vm.themeSettings.mode == mode
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (selected) colors.accent else cardElevated)
+                                                .border(1.dp, if (selected) colors.accent else borderColor, RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    vm.setThemeMode(mode)
+                                                    Toast.makeText(context, "Theme set to $label", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(vertical = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = if (selected) colors.onAccent else textPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Text("Accent & Color Presets", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                com.nyyrox.aniverse.ui.components.ZenkaiThemeColorPicker(
+                                    settings = vm.themeSettings,
+                                    onSelectPreset = { themeOption -> vm.setTheme(themeOption) },
+                                    onSelectCustomColors = { primary, secondary -> vm.setCustomThemeColors(primary, secondary) }
+                                )
                             }
                         }
                     }

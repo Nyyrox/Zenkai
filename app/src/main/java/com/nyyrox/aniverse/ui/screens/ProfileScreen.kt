@@ -1388,6 +1388,30 @@ fun ProfileScreen(
                             Icons.Default.AutoAwesome,
                             "zenka_setup"
                         ),
+                        ProfileFeatureEntry(
+                            "Zenkai Wallet",
+                            "${com.nyyrox.aniverse.data.economy.WalletRepository.getCachedBalance(context)} ZC · Earn, purchase & view ledger",
+                            Icons.Default.Star,
+                            "wallet"
+                        ),
+                        ProfileFeatureEntry(
+                            "Thread Decorations",
+                            "Collectible Hub post frames & default thread style",
+                            Icons.Default.AutoAwesome,
+                            "customize_threads"
+                        ),
+                        ProfileFeatureEntry(
+                            "Cosmetic Inventory",
+                            "Frames, avatar rings, backgrounds & nameplates",
+                            Icons.Default.Palette,
+                            "customize_inventory"
+                        ),
+                        ProfileFeatureEntry(
+                            "App Appearance",
+                            "Theme mode, accent presets & monochrome OLED look",
+                            Icons.Default.Palette,
+                            "customize_appearance"
+                        ),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
 
@@ -1405,6 +1429,9 @@ fun ProfileScreen(
                                             "servers" -> showServersSheet = true
                                             "plugins" -> showPluginsSheet = true
                                             "zenka_setup" -> vm.openOnboardingSetup()
+                                            "customize_threads" -> onOpenCustomize?.invoke(5)
+                                            "customize_inventory" -> onOpenCustomize?.invoke(6)
+                                            "customize_appearance" -> onOpenCustomize?.invoke(7)
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }
@@ -2211,6 +2238,8 @@ fun ProfileScreen(
                                         .background(if (isDark) Color(0xFF2A1517) else Color(0xFFFEE2E2))
                                         .border(1.dp, Color(0x44EF4444), CircleShape)
                                         .clickable {
+                                            com.nyyrox.aniverse.data.economy.WalletRepository.clearCache(context)
+                                            com.nyyrox.aniverse.data.cosmetics.CosmeticRepository.clearCache(context)
                                             vm.signOut()
                                             Toast.makeText(context, "Signed out", Toast.LENGTH_SHORT).show()
                                         }
