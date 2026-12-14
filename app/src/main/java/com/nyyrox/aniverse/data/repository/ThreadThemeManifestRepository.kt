@@ -57,7 +57,13 @@ object ThreadThemeManifestRepository {
         "celestial-astra-bg.webp",
         "golden-dragon-bg.webp",
         "zenkai-cyber-bg.webp",
-        "royal-sovereign-bg.webp"
+        "royal-sovereign-bg.webp",
+        "aurora-peaks-bg.webp",
+        "lantern-night-bg.webp",
+        "firefly-grove-bg.webp",
+        "deep-tide-bg.webp",
+        "storm-ridge-bg.webp",
+        "violet-nebula-bg.webp"
     )
 
     private val defaultEntries = listOf(
@@ -115,6 +121,48 @@ object ThreadThemeManifestRepository {
             name = "Royal Sovereign",
             background = "royal-sovereign-bg.webp",
             rarity = "transcendent",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "aurora-peaks",
+            name = "Aurora Peaks",
+            background = "aurora-peaks-bg.webp",
+            rarity = "epic",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "lantern-night",
+            name = "Lantern Night",
+            background = "lantern-night-bg.webp",
+            rarity = "epic",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "firefly-grove",
+            name = "Firefly Grove",
+            background = "firefly-grove-bg.webp",
+            rarity = "rare",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "deep-tide",
+            name = "Deep Tide",
+            background = "deep-tide-bg.webp",
+            rarity = "rare",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "storm-ridge",
+            name = "Storm Ridge",
+            background = "storm-ridge-bg.webp",
+            rarity = "legendary",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "violet-nebula",
+            name = "Violet Nebula",
+            background = "violet-nebula-bg.webp",
+            rarity = "legendary",
             loop = true
         )
     )

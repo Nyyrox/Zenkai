@@ -70,5 +70,59 @@
     "animation": null,
     "rarity": "transcendent",
     "loop": true
+  },
+  {
+    "id": "aurora-peaks",
+    "name": "Aurora Peaks",
+    "background": "aurora-peaks-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "epic",
+    "loop": true
+  },
+  {
+    "id": "lantern-night",
+    "name": "Lantern Night",
+    "background": "lantern-night-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "epic",
+    "loop": true
+  },
+  {
+    "id": "firefly-grove",
+    "name": "Firefly Grove",
+    "background": "firefly-grove-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "rare",
+    "loop": true
+  },
+  {
+    "id": "deep-tide",
+    "name": "Deep Tide",
+    "background": "deep-tide-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "rare",
+    "loop": true
+  },
+  {
+    "id": "storm-ridge",
+    "name": "Storm Ridge",
+    "background": "storm-ridge-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "legendary",
+    "loop": true
+  },
+  {
+    "id": "violet-nebula",
+    "name": "Violet Nebula",
+    "background": "violet-nebula-bg.webp",
+    "overlay": null,
+    "animation": null,
+    "rarity": "legendary",
+    "loop": true
   }
 ]
