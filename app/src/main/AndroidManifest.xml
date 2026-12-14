@@ -47,6 +47,7 @@
         android:hardwareAccelerated="true">
         <activity 
             android:name=".MainActivity" 
+            android:theme="@style/Theme.Zenkai.Starting"
             android:screenOrientation="user" 
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"

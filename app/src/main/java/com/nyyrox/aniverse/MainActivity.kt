@@ -298,9 +298,17 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 }
             }
             CompositionLocalProvider(LocalDensity provides fixedDensity) {
+                val showWinterSplash = androidx.compose.runtime.saveable.rememberSaveable {
+                    mutableStateOf(com.nyyrox.aniverse.ui.components.winter.WinterSeason.isActive)
+                }
                 Box(Modifier.fillMaxSize()) {
                     App(deepLinkUri = deepLinkUriState.value)
                     com.nyyrox.aniverse.player.MiniPlayerHost()
+                    if (showWinterSplash.value) {
+                        com.nyyrox.aniverse.ui.components.winter.WinterSplash {
+                            showWinterSplash.value = false
+                        }
+                    }
                 }
             }
         }

@@ -235,6 +235,36 @@ fun resolveThreadFrameStyle(decorationId: String?): ThreadFrameStyle? {
             label = "Violet Nebula",
             borderColors = listOf(Color(0x55A678FF), Color(0x44291250))
         )
+        "sunset-torii" -> ThreadFrameStyle(
+            id = key,
+            label = "Sunset Torii",
+            borderColors = listOf(Color(0x55FF9E7A), Color(0x445A2C5C))
+        )
+        "cloud-sea" -> ThreadFrameStyle(
+            id = key,
+            label = "Cloud Sea",
+            borderColors = listOf(Color(0x558DB4D8), Color(0x4414305C))
+        )
+        "moon-meadow" -> ThreadFrameStyle(
+            id = key,
+            label = "Moon Meadow",
+            borderColors = listOf(Color(0x55BFD4FF), Color(0x4410263A))
+        )
+        "first-light" -> ThreadFrameStyle(
+            id = key,
+            label = "First Light",
+            borderColors = listOf(Color(0x55FFC9A0), Color(0x44403A5C))
+        )
+        "ember-camp" -> ThreadFrameStyle(
+            id = key,
+            label = "Ember Camp",
+            borderColors = listOf(Color(0x55FF8A3D), Color(0x44451A0A))
+        )
+        "starfall-summit" -> ThreadFrameStyle(
+            id = key,
+            label = "Starfall Summit",
+            borderColors = listOf(Color(0x558E7BE8), Color(0x441B1A3A))
+        )
         // Progression / Official Frames
         "tf_crimson_sigil" -> ThreadFrameStyle(
             id = key,
@@ -327,6 +357,12 @@ private fun themeArt(id: String): ThemeArt = when (id) {
     "deep-tide" -> ThemeArt(ParticleKind.BUBBLE, alignment = Alignment.TopEnd)
     "storm-ridge" -> ThemeArt(ParticleKind.STORM, alignment = Alignment.TopEnd)
     "violet-nebula" -> ThemeArt(ParticleKind.METEOR, alignment = Alignment.TopEnd)
+    "sunset-torii" -> ThemeArt(ParticleKind.PETAL, alignment = Alignment.TopEnd)
+    "cloud-sea" -> ThemeArt(ParticleKind.GOLD, alignment = Alignment.TopEnd)
+    "moon-meadow" -> ThemeArt(ParticleKind.FIREFLY, alignment = Alignment.TopEnd)
+    "first-light" -> ThemeArt(ParticleKind.GOLD, alignment = Alignment.TopEnd)
+    "ember-camp" -> ThemeArt(ParticleKind.EMBER, alignment = Alignment.TopEnd)
+    "starfall-summit" -> ThemeArt(ParticleKind.METEOR, alignment = Alignment.TopEnd)
     else -> ThemeArt(ParticleKind.STAR)
 }
 

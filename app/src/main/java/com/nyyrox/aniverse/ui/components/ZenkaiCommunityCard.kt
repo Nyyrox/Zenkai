@@ -1,5 +1,9 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.components.winter.winterSnowCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithContent
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -92,7 +96,7 @@ fun ZenkaiCommunityCard(
 
     // Slow organic twinkle cycle (4.8 seconds)
     val infiniteTransition = rememberInfiniteTransition(label = "stars_twinkle")
-    val twinklePhase by infiniteTransition.animateFloat(
+    val twinklePhase = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -103,7 +107,7 @@ fun ZenkaiCommunityCard(
     )
 
     // Highlighted border pulse
-    val borderPulse by infiniteTransition.animateFloat(
+    val borderPulse = infiniteTransition.animateFloat(
         initialValue = 0.5f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(
@@ -122,17 +126,23 @@ fun ZenkaiCommunityCard(
             .offset(y = (-10).dp)
             .clip(RoundedCornerShape(22.dp))
             .shadow(12.dp, RoundedCornerShape(22.dp), spotColor = cardBrand.copy(alpha = 0.38f))
-            .border(
-                width = 1.3.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        cardBrand.copy(alpha = borderPulse),
-                        Color(0x70FFFFFF).copy(alpha = borderPulse),
-                        cardBrandSecondary.copy(alpha = borderPulse)
-                    )
-                ),
-                shape = RoundedCornerShape(22.dp)
-            ),
+            .winterSnowCap(22.dp)
+            // Read the pulse while drawing, so the card does not recompose every frame.
+            .drawWithContent {
+                drawContent()
+                val pulse = borderPulse.value
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        listOf(
+                            cardBrand.copy(alpha = pulse),
+                            Color.White.copy(alpha = pulse * 0.45f),
+                            cardBrandSecondary.copy(alpha = pulse)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                    style = Stroke(width = 2.6.dp.toPx())
+                )
+            },
         contentAlignment = Alignment.Center
     ) {
         // ── 1. Root Video Background (zenkai_bg.mp4) ───────────────────────────
@@ -153,13 +163,14 @@ fun ZenkaiCommunityCard(
                             )
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 var mediaPlayer: MediaPlayer? = null
+                                var surface: Surface? = null
 
                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                                     try {
                                         val uri = Uri.parse("android.resource://" + ctx.packageName + "/" + R.raw.zenkai_bg)
                                         mediaPlayer = MediaPlayer().apply {
                                             setDataSource(ctx, uri)
-                                            setSurface(Surface(st))
+                                            setSurface(Surface(st).also { surface = it })
                                             isLooping = true
                                             setVolume(0f, 0f)
                                             setOnPreparedListener { mp -> mp.start() }
@@ -171,11 +182,11 @@ fun ZenkaiCommunityCard(
                                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
 
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    try {
-                                        mediaPlayer?.stop()
-                                        mediaPlayer?.release()
-                                        mediaPlayer = null
-                                    } catch (_: Throwable) {}
+                                    // release() is safe in any state; stop() throws before prepare finishes.
+                                    runCatching { mediaPlayer?.release() }
+                                    mediaPlayer = null
+                                    surface?.release()
+                                    surface = null
                                     return true
                                 }
 
@@ -212,7 +223,7 @@ fun ZenkaiCommunityCard(
                 val px = star.relX * w
                 val py = star.relY * h
                 // Organic sine wave twinkle with distinct star phase
-                val alpha = (0.20f + 0.80f * sin(twinklePhase + star.phaseOffset).pow(2)).coerceIn(0.12f, 1f)
+                val alpha = (0.20f + 0.80f * sin(twinklePhase.value + star.phaseOffset).pow(2)).coerceIn(0.12f, 1f)
                 val starColor = Color(0xFFFFF0F5).copy(alpha = alpha)
 
                 // Soft outer star glow

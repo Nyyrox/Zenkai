@@ -63,10 +63,58 @@ object ThreadThemeManifestRepository {
         "firefly-grove-bg.webp",
         "deep-tide-bg.webp",
         "storm-ridge-bg.webp",
-        "violet-nebula-bg.webp"
+        "violet-nebula-bg.webp",
+        "sunset-torii-bg.webp",
+        "cloud-sea-bg.webp",
+        "moon-meadow-bg.webp",
+        "first-light-bg.webp",
+        "ember-camp-bg.webp",
+        "starfall-summit-bg.webp"
     )
 
     private val defaultEntries = listOf(
+        ThreadThemeManifestEntry(
+            id = "sunset-torii",
+            name = "Sunset Torii",
+            background = "sunset-torii-bg.webp",
+            rarity = "rare",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "cloud-sea",
+            name = "Cloud Sea",
+            background = "cloud-sea-bg.webp",
+            rarity = "common",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "moon-meadow",
+            name = "Moon Meadow",
+            background = "moon-meadow-bg.webp",
+            rarity = "common",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "first-light",
+            name = "First Light",
+            background = "first-light-bg.webp",
+            rarity = "common",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "ember-camp",
+            name = "Ember Camp",
+            background = "ember-camp-bg.webp",
+            rarity = "rare",
+            loop = true
+        ),
+        ThreadThemeManifestEntry(
+            id = "starfall-summit",
+            name = "Starfall Summit",
+            background = "starfall-summit-bg.webp",
+            rarity = "epic",
+            loop = true
+        ),
         ThreadThemeManifestEntry(
             id = "blood-moon",
             name = "Blood Moon",
@@ -141,7 +189,7 @@ object ThreadThemeManifestRepository {
             id = "firefly-grove",
             name = "Firefly Grove",
             background = "firefly-grove-bg.webp",
-            rarity = "rare",
+            rarity = "common",
             loop = true
         ),
         ThreadThemeManifestEntry(
@@ -155,14 +203,14 @@ object ThreadThemeManifestRepository {
             id = "storm-ridge",
             name = "Storm Ridge",
             background = "storm-ridge-bg.webp",
-            rarity = "legendary",
+            rarity = "rare",
             loop = true
         ),
         ThreadThemeManifestEntry(
             id = "violet-nebula",
             name = "Violet Nebula",
             background = "violet-nebula-bg.webp",
-            rarity = "legendary",
+            rarity = "epic",
             loop = true
         )
     )

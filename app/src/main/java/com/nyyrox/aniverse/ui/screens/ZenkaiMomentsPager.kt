@@ -1,5 +1,19 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
+import kotlin.math.abs
+import androidx.compose.runtime.key
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import android.graphics.Typeface
 import android.net.Uri
 import android.view.View
@@ -159,7 +173,8 @@ private data class ResolvedMomentMedia(
     val subtitles: List<SubtitleTrack> = emptyList(),
     val isHls: Boolean = true,
     val missingExtension: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 /** Persistent in-memory cache for resolved Moment streams and feeds so switching tabs or revisiting never reloads. */
@@ -167,6 +182,31 @@ private object MomentMediaCache {
     val resolved = ConcurrentHashMap<String, ResolvedMomentMedia>()
     val momentsBySort = ConcurrentHashMap<String, List<HubMoment>>()
     val votesBySort = ConcurrentHashMap<String, Map<Long, Int>>()
+    val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+}
+
+/** Outlives the pager, so a lookup is not thrown away when the person switches tabs. */
+private val momentResolveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+private const val STREAM_TTL_MS = 20 * 60 * 1000L
+private const val ERROR_TTL_MS = 3 * 60 * 1000L
+private const val RESOLVE_TIMEOUT_MS = 15_000L
+private const val STALL_TIMEOUT_MS = 25_000L
+
+/** Returns null on failure or timeout, even if the resolver ignores cancellation. */
+private suspend fun <T> attemptStream(block: suspend () -> T?): T? {
+    val job = momentResolveScope.async {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    val result = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { job.await() }
+    job.cancel()
+    return result
 }
 
 private data class HlsAudioOption(
@@ -340,6 +380,27 @@ fun ZenkaiMomentsPager(
     }
 
     val playerPool = remember { mutableMapOf<Long, ExoPlayer>() }
+    val autoRetried = remember { mutableSetOf<String>() }
+
+    // Stop sound when the app is in the background; resume only what was playing.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val resume = mutableListOf<ExoPlayer>()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                resume.clear()
+                playerPool.values.filter { it.playWhenReady }.forEach {
+                    resume.add(it)
+                    it.playWhenReady = false
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                resume.filter { p -> playerPool.values.any { it === p } }.forEach { it.playWhenReady = true }
+                resume.clear()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -361,6 +422,7 @@ fun ZenkaiMomentsPager(
         val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
         cachedToken = token
         val offset = if (append) moments.size else 0
+        val requestedSort = sort
         val res = HubRepository.fetchMoments(
             sort = sort,
             limit = 15,
@@ -368,6 +430,12 @@ fun ZenkaiMomentsPager(
             nsfw = UserPreferences.canViewNsfwCached(context),
             token = token
         )
+        if (requestedSort != sort) {
+            // The tab changed while this was in flight.
+            isRefreshing = false
+            if (append) isLoadingMore = false
+            return
+        }
         if (res.error != null) {
             if (!append && moments.isEmpty()) loadError = res.error
         } else if (append) {
@@ -409,9 +477,18 @@ fun ZenkaiMomentsPager(
         }
     }
 
-    suspend fun ensureResolved(m: HubMoment, audio: String) {
+    suspend fun ensureResolved(m: HubMoment, audio: String, preferFallback: Boolean = false) {
         val key = "${m.id}:$audio"
-        if (resolvedCache.containsKey(key)) return
+        resolvedCache[key]?.let { old ->
+            val age = System.currentTimeMillis() - old.createdAt
+            val usable = if (old.streamUrl != null) {
+                // Never swap the URL under a live player.
+                age < STREAM_TTL_MS || playerPool.containsKey(m.id)
+            } else {
+                age < ERROR_TTL_MS
+            }
+            if (usable) return
+        }
         if (isExtensionServerId(m.serverId) && ZenkaiPluginManager.findInstalledByServerId(m.serverId) == null) {
             resolvedCache[key] = ResolvedMomentMedia(missingExtension = true)
             resolveTick++
@@ -423,45 +500,52 @@ fun ZenkaiMomentsPager(
             resolveTick++
             return
         }
-        val normId = normalizeProviderId(m.serverId, audio)
-        val direct = runCatching {
-            DirectStreamResolver.resolveDirectStream(
-                anilistId = aid,
-                episode = m.episode,
-                providerId = normId,
-                isDub = audio == "dub",
-                animeTitle = m.animeTitle
-            )
-        }.getOrNull() ?: runCatching {
-            if (normId != m.serverId) {
+        if (!MomentMediaCache.inFlight.add(key)) {
+            // Another lookup is running for this clip: wait for it, then refresh this screen.
+            while (key in MomentMediaCache.inFlight) delay(200L)
+            resolveTick++
+            return
+        }
+        try {
+            val isDub = audio == "dub"
+            val normId = normalizeProviderId(m.serverId, audio)
+            suspend fun from(provider: String) = attemptStream {
                 DirectStreamResolver.resolveDirectStream(
                     anilistId = aid,
                     episode = m.episode,
-                    providerId = m.serverId,
-                    isDub = audio == "dub",
+                    providerId = provider,
+                    isDub = isDub,
                     animeTitle = m.animeTitle
                 )
-            } else null
-        }.getOrNull() ?: runCatching {
-            DirectStreamResolver.resolvePriorityStream(
-                anilistId = aid,
-                episode = m.episode,
-                isDub = audio == "dub",
-                animeTitle = m.animeTitle
-            )?.result
-        }.getOrNull()
+            }?.takeIf { it.streamUrl.isNotBlank() }
+            suspend fun fromPriority() = attemptStream {
+                DirectStreamResolver.resolvePriorityStream(
+                    anilistId = aid,
+                    episode = m.episode,
+                    isDub = isDub,
+                    animeTitle = m.animeTitle
+                )?.result
+            }?.takeIf { it.streamUrl.isNotBlank() }
 
-        resolvedCache[key] = if (direct != null && direct.streamUrl.isNotBlank()) {
-            ResolvedMomentMedia(
-                streamUrl = direct.streamUrl,
-                headers = direct.headers,
-                subtitles = direct.subtitles,
-                isHls = direct.isHls || direct.streamUrl.contains(".m3u8", ignoreCase = true)
-            )
-        } else {
-            ResolvedMomentMedia(error = "Stream unavailable")
+            val direct = (if (preferFallback) fromPriority() else null)
+                ?: from(normId)
+                ?: (if (normId != m.serverId) from(m.serverId) else null)
+                ?: (if (preferFallback) null else fromPriority())
+
+            resolvedCache[key] = if (direct != null) {
+                ResolvedMomentMedia(
+                    streamUrl = direct.streamUrl,
+                    headers = direct.headers,
+                    subtitles = direct.subtitles,
+                    isHls = direct.isHls || direct.streamUrl.contains(".m3u8", ignoreCase = true)
+                )
+            } else {
+                ResolvedMomentMedia(error = "Stream unavailable")
+            }
+        } finally {
+            MomentMediaCache.inFlight.remove(key)
+            resolveTick++
         }
-        resolveTick++
     }
 
     fun toggleLike(moment: HubMoment) {
@@ -482,6 +566,9 @@ fun ZenkaiMomentsPager(
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        // Back from an empty tab returns to Hot instead of leaving Moments.
+        BackHandler(enabled = !isProfileFeed && sort != "hot" && moments.isEmpty()) { sort = "hot" }
+
         if (isLoading) {
             ZenkaiFloatingLoader()
         } else if (moments.isEmpty()) {
@@ -517,7 +604,10 @@ fun ZenkaiMomentsPager(
                 if (initialMomentId == null) 0
                 else moments.indexOfFirst { it.id == initialMomentId }.coerceAtLeast(0)
             }
-            val pagerState = rememberPagerState(initialPage = startIdx, pageCount = { moments.size })
+            // A new tab starts at its first clip.
+            val pagerState = key(sort) {
+                rememberPagerState(initialPage = startIdx, pageCount = { moments.size })
+            }
             val currentMoment = moments.getOrNull(pagerState.currentPage)
 
             LaunchedEffect(pagerState.currentPage, moments, resolveTick, audioOverrides.toMap()) {
@@ -597,7 +687,7 @@ fun ZenkaiMomentsPager(
                         resolvedCache["${moment.id}:$activeAudio"]
                     }
                     val isCurrentPage = pagerState.currentPage == page
-                    var pinchZoomScale by remember(moment.id) { mutableFloatStateOf(1f) }
+                    var pinchZoomScale by remember(moment.id) { mutableFloatStateOf(0f) } // 0 = not pinched
                     var seekPosMs by remember(moment.id) { mutableLongStateOf(0L) }
                     var playerBuffering by remember(moment.id, activeAudio, resolved?.streamUrl) { mutableStateOf(true) }
                     var userPaused by remember(moment.id) { mutableStateOf(false) }
@@ -680,7 +770,7 @@ fun ZenkaiMomentsPager(
                         }
                     }
 
-                    DisposableEffect(player) {
+                    DisposableEffect(player, activeAudio, resolved?.streamUrl) {
                         if (player == null) return@DisposableEffect onDispose {}
                         val listener = object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -732,7 +822,29 @@ fun ZenkaiMomentsPager(
                         onDispose { player.removeListener(listener) }
                     }
 
-                    LaunchedEffect(isCurrentPage, player) {
+                    // One silent retry with a fresh URL, preferring another server.
+                    LaunchedEffect(playerError, isCurrentPage) {
+                        val retryKey = "${moment.id}:$activeAudio"
+                        if (isCurrentPage && playerError != null && autoRetried.add(retryKey)) {
+                            resolvedCache.remove(retryKey)
+                            playerPool.remove(moment.id)?.release()
+                            resolveTick++
+                            // Pager scope: this effect restarts as soon as the error state resets.
+                            scope.launch { ensureResolved(moment, activeAudio, preferFallback = true) }
+                        }
+                    }
+
+                    // A spinner must always end in video or a Retry button.
+                    LaunchedEffect(isCurrentPage, player, playerBuffering) {
+                        if (isCurrentPage && player != null && playerBuffering) {
+                            delay(STALL_TIMEOUT_MS)
+                            if (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE) {
+                                playerError = "This clip is taking too long to load"
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(isCurrentPage, player, activeAudio, resolved?.streamUrl) {
                         if (player != null && (player.isPlaying || player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED)) {
                             playerBuffering = false
                         }
@@ -747,7 +859,7 @@ fun ZenkaiMomentsPager(
 
                     val targetBaseScale = when {
                         playerEnded -> 0.85f
-                        pinchZoomScale != 1f -> pinchZoomScale
+                        pinchZoomScale != 0f -> pinchZoomScale
                         aspectMode == MomentAspectMode.SLIGHT_ZOOM -> 1.22f
                         else -> 1f
                     }
@@ -761,21 +873,69 @@ fun ZenkaiMomentsPager(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
-                            // 2-finger pinch zoom only
-                            .pointerInput(moment.id) {
+                            // 2-finger pinch zoom
+                            .pointerInput(moment.id, aspectMode) {
+                                val base = if (aspectMode == MomentAspectMode.SLIGHT_ZOOM) 1.22f else 1f
                                 awaitEachGesture {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         if (event.changes.size >= 2) {
                                             val zoom = event.calculateZoom()
                                             if (zoom != 1f) {
-                                                pinchZoomScale = (pinchZoomScale * zoom).coerceIn(0.85f, 2.5f)
+                                                // Start from what is on screen, so the picture does not jump.
+                                                val from = if (pinchZoomScale == 0f) base else pinchZoomScale
+                                                pinchZoomScale = (from * zoom).coerceIn(0.85f, 2.5f)
                                             }
                                             event.changes.forEach { it.consume() }
                                         }
                                         if (event.changes.all { !it.pressed }) break
                                     }
+                                    // Close to the default snaps back to it.
+                                    if (pinchZoomScale != 0f && abs(pinchZoomScale - base) < 0.08f) pinchZoomScale = 0f
                                 }
+                            }
+                            // Tap: pause/play. Double tap: like. Hold: 2x. Works on the whole page.
+                            .pointerInput(moment.id, player) {
+                                val current = player ?: return@pointerInput
+                                detectTapGestures(
+                                    onTap = {
+                                        if (current.playbackState == Player.STATE_ENDED) {
+                                            current.seekTo(0L)
+                                            current.playWhenReady = true
+                                            userPaused = false
+                                        } else {
+                                            val play = !current.playWhenReady
+                                            current.playWhenReady = play
+                                            userPaused = !play
+                                        }
+                                        interactionTick++
+                                    },
+                                    onDoubleTap = {
+                                        AppHaptics.tick(context)
+                                        if ((myVotes[moment.id] ?: 0) != 1) toggleLike(moment)
+                                        showHeartBurst = true
+                                        scope.launch {
+                                            delay(650L)
+                                            showHeartBurst = false
+                                        }
+                                    },
+                                    onLongPress = {
+                                        AppHaptics.tick(context)
+                                        speed2x = true
+                                        current.setPlaybackSpeed(2.0f)
+                                    },
+                                    onPress = {
+                                        // finally: also reset if a swipe cancels the hold.
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            if (speed2x) {
+                                                speed2x = false
+                                                current.setPlaybackSpeed(1.0f)
+                                            }
+                                        }
+                                    }
+                                )
                             }
                     ) {
                         when {
@@ -843,44 +1003,6 @@ fun ZenkaiMomentsPager(
                                             scaleX = videoScaleAnim
                                             scaleY = videoScaleAnim
                                         }
-                                        // Tap (pause/play), Double-Tap (like), and Hold (2x speed)
-                                        .pointerInput(moment.id, player) {
-                                            detectTapGestures(
-                                                onTap = {
-                                                    if (!controlsVisible) {
-                                                        interactionTick++
-                                                    } else {
-                                                        val nextPlay = !player.playWhenReady
-                                                        player.playWhenReady = nextPlay
-                                                        userPaused = !nextPlay
-                                                        interactionTick++
-                                                    }
-                                                },
-                                                onDoubleTap = {
-                                                    AppHaptics.tick(context)
-                                                    if ((myVotes[moment.id] ?: 0) != 1) {
-                                                        toggleLike(moment)
-                                                    }
-                                                    showHeartBurst = true
-                                                    scope.launch {
-                                                        delay(650L)
-                                                        showHeartBurst = false
-                                                    }
-                                                },
-                                                onLongPress = {
-                                                    AppHaptics.tick(context)
-                                                    speed2x = true
-                                                    player.setPlaybackSpeed(2.0f)
-                                                },
-                                                onPress = {
-                                                    tryAwaitRelease()
-                                                    if (speed2x) {
-                                                        speed2x = false
-                                                        player.setPlaybackSpeed(1.0f)
-                                                    }
-                                                }
-                                            )
-                                        }
                                 )
 
                                 if (playerBuffering && !playerEnded && !userPaused && !player.isPlaying && player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED) {
@@ -896,6 +1018,8 @@ fun ZenkaiMomentsPager(
                                             Button(
                                                 onClick = {
                                                     resolvedCache.remove("${moment.id}:$activeAudio")
+                                                    autoRetried.remove("${moment.id}:$activeAudio")
+                                                    playerPool.remove(moment.id)?.release()
                                                     playerError = null
                                                     resolveTick++
                                                     scope.launch { ensureResolved(moment, activeAudio) }
@@ -967,7 +1091,7 @@ fun ZenkaiMomentsPager(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Pause,
+                                    imageVector = Icons.Default.PlayArrow,
                                     contentDescription = "Paused",
                                     tint = Color.White,
                                     modifier = Modifier.size(34.dp)
@@ -1163,13 +1287,19 @@ fun ZenkaiMomentsPager(
                                         }
                                         // 3. Caption at the bottom
                                         if (moment.caption.isNotBlank()) {
+                                            val parsed = com.nyyrox.aniverse.ui.components.MomentCaption.parse(moment.caption)
+                                            var revealed by remember(moment.id) { mutableStateOf(!parsed.isSpoiler) }
+                                            var expanded by remember(moment.id) { mutableStateOf(false) }
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                moment.caption,
-                                                color = Color(0xFFE4E4E7),
+                                                if (revealed) parsed.text else "Spoiler · tap to reveal",
+                                                color = if (revealed) Color(0xFFE4E4E7) else Color(0xFFFBBF24),
                                                 fontSize = 13.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
+                                                maxLines = if (expanded) 8 else 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable {
+                                                    if (!revealed) revealed = true else expanded = !expanded
+                                                }
                                             )
                                         }
                                     }
@@ -1263,13 +1393,13 @@ fun ZenkaiMomentsPager(
 
                                 // Slim Instagram Reels-style seek bar (2.5dp)
                                 if (player != null) {
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(2.dp))
                                     val latestPlayer by rememberUpdatedState(player)
                                     val latestDur by rememberUpdatedState(clipDurationMs)
                                     BoxWithConstraints(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(14.dp)
+                                            .height(32.dp)
                                             .pointerInput(moment.id) {
                                                 val w = size.width.toFloat().coerceAtLeast(1f)
                                                 detectTapGestures { offset ->
@@ -1479,47 +1609,40 @@ fun ZenkaiMomentsPager(
                         }
                     }
 
-                    // Transparent Sort Pills: Hot · Top · Latest · Following
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        MOMENT_SORTS.forEach { (id, label) ->
-                            val selected = sort == id
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    if (sort != id) {
-                                        sort = id
-                                        interactionTick++
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
-                                )
-                                if (selected) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .width(16.dp)
-                                            .height(2.dp)
-                                            .background(Color.White, CircleShape)
-                                    )
-                                }
-                            }
-                        }
+                    MomentSortTabs(sort) {
+                        sort = it
+                        interactionTick++
                     }
                 }
+            }
+        }
+        // Over video, snow stays in the top band, away from faces and captions.
+        WinterSnowfall(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(if (isLoading || moments.isEmpty()) 1f else 0.28f),
+            flakes = 10,
+            strength = 0.35f
+        )
+
+        // Keep the tabs reachable while loading or when a tab is empty.
+        if (isLoading || moments.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (onClose != null) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                }
+                if (!isProfileFeed) MomentSortTabs(sort) { sort = it }
             }
         }
     }
@@ -1710,5 +1833,40 @@ fun ZenkaiMomentsPager(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun MomentSortTabs(selectedSort: String, onSelect: (String) -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        MOMENT_SORTS.forEach { (id, label) ->
+            val selected = selectedSort == id
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { if (!selected) onSelect(id) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                )
+                Spacer(Modifier.height(2.dp))
+                Box(
+                    Modifier
+                        .width(16.dp)
+                        .height(2.dp)
+                        .background(if (selected) Color.White else Color.Transparent, CircleShape)
+                )
+            }
+        }
     }
 }

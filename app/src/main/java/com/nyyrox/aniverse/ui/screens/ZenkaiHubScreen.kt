@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.components.winter.winterSnowCap
+import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -187,14 +189,18 @@ fun ZenkaiHubScreen(
 
     var activeSection by remember { mutableIntStateOf(initialTab) }
     if (activeSection == 1) {
-        CommunityScreen(
-            vm = vm,
-            onBack = { activeSection = 0 },
-            onAnimeClick = onAnimeClick,
-            onOpenUserProfile = onOpenUserProfile,
-            onOpenAscension = onOpenAscension,
-            modifier = modifier
-        )
+        Box(modifier) {
+            CommunityScreen(
+                vm = vm,
+                onBack = { activeSection = 0 },
+                onAnimeClick = onAnimeClick,
+                onOpenUserProfile = onOpenUserProfile,
+                onOpenAscension = onOpenAscension,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Very light, so chat stays readable.
+            WinterSnowfall(Modifier.matchParentSize(), flakes = 12, strength = 0.3f)
+        }
         return
     }
 
@@ -214,6 +220,11 @@ fun ZenkaiHubScreen(
     val viewedIds = remember { mutableSetOf<Long>() }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var feedRequest by remember { mutableIntStateOf(0) }
+    var loadedTab by remember { mutableIntStateOf(initialHubTab) }
+    var lastSearch by remember { mutableStateOf("") }
+    var showMyMoments by remember { mutableStateOf(false) }
 
     var showComposer by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
@@ -235,7 +246,14 @@ fun ZenkaiHubScreen(
     }
 
     suspend fun loadFeed(silent: Boolean = false) {
-        if (hubTab == 2) return
+        if (hubTab == 2 || hubTab == 3) return
+        val request = ++feedRequest
+        // Do not show Saved posts under Feed (or the reverse) while loading.
+        if (loadedTab != hubTab) {
+            posts = emptyList()
+            loadedTab = hubTab
+        }
+        loadError = null
         if (!silent) isLoading = true
         val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
         val res = if (hubTab == 1) {
@@ -249,6 +267,13 @@ fun ZenkaiHubScreen(
                 nsfw = com.nyyrox.aniverse.util.UserPreferences.canViewNsfwCached(context)
             )
         }
+        if (request != feedRequest) return // a newer request owns the screen
+        if (res.error != null) {
+            loadError = res.error
+            isLoading = false
+            isRefreshing = false
+            return
+        }
         var list = res.posts
         if (hubTab == 0 && focusPostId != null && focusPostId > 0L) {
             val found = list.firstOrNull { it.id == focusPostId }
@@ -260,6 +285,7 @@ fun ZenkaiHubScreen(
                 }
             }
         }
+        if (request != feedRequest) return
         posts = list
         myVotes.clear()
         myVotes.putAll(res.myVotes)
@@ -281,8 +307,9 @@ fun ZenkaiHubScreen(
     }
 
     LaunchedEffect(searchQuery) {
-        if (hubTab == 0) {
+        if (hubTab == 0 && searchQuery != lastSearch) {
             delay(280)
+            lastSearch = searchQuery
             loadFeed(silent = true)
             val q = searchQuery.trim().removePrefix("@")
             userResults = if (q.length >= 2) vm.supabaseRepo.searchUsers(q, limit = 8) else emptyList()
@@ -329,7 +356,7 @@ fun ZenkaiHubScreen(
                         onOpenHubPost = { _ -> hubTab = 0 },
                         showBackButton = false,
                         onCustomizeClick = onOpenCustomize,
-                        onOpenMoments = { hubTab = 3 }
+                        onOpenMoments = { showMyMoments = true }
                     )
                 }
             }
@@ -603,6 +630,28 @@ fun ZenkaiHubScreen(
                         CircularProgressIndicator(color = MonoWhite, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
                     }
                 }
+                loadError != null && posts.isEmpty() && userResults.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Could not load posts", color = MonoWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(loadError.orEmpty(), color = MonoMuted, fontSize = 13.sp)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Try again",
+                            color = OledBlack,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MonoWhite)
+                                .clickable { scope.launch { loadFeed() } }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        )
+                    }
+                }
                 posts.isEmpty() && userResults.isEmpty() -> {
                     Box(
                         modifier = Modifier
@@ -817,6 +866,10 @@ fun ZenkaiHubScreen(
             }
         }
         }
+        }
+
+        if (hubTab != 3) {
+            WinterSnowfall(Modifier.matchParentSize(), flakes = 16, strength = 0.4f)
         }
 
         // Floating Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
@@ -1265,6 +1318,17 @@ fun ZenkaiHubScreen(
                 }
             }
         }
+        if (showMyMoments && !currentUserId.isNullOrBlank()) {
+            ProfileMomentsScreen(
+                vm = vm,
+                userId = currentUserId,
+                currentUserId = currentUserId,
+                onClose = { showMyMoments = false },
+                onAnimeClick = onAnimeClick,
+                onOpenUserProfile = onOpenUserProfile,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -1303,6 +1367,12 @@ internal fun OledHubPostCard(
         showImageLayers = post.mediaUrls.isEmpty(),
         modifier = Modifier
             .fillMaxWidth()
+            // Cards with their own thread theme keep their design.
+            .then(
+                if (post.decorationId.isNullOrBlank() || post.decorationId == "none") {
+                    Modifier.winterSnowCap(20.dp)
+                } else Modifier
+            )
             .pointerInput(post.id, myVote) {
                 detectTapGestures(
                     onDoubleTap = {

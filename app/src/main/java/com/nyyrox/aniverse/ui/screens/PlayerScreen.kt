@@ -2780,17 +2780,17 @@ fun PlayerScreen(
                         val anchorSec = if (curSec < 20f) maxSec * 0.45f else curSec
                         val initStart = (anchorSec - 15f).coerceIn(0f, (maxSec - 20f).coerceAtLeast(0f))
                         val initEnd = (initStart + 30f).coerceAtMost(maxSec)
-                        var startSec by remember(showShareMomentDialog) { mutableStateOf(initStart) }
-                        var endSec by remember(showShareMomentDialog) { mutableStateOf(initEnd) }
+                        var startSec by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(initStart) }
+                        var endSec by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(initEnd) }
                         val latestStartSec by rememberUpdatedState(startSec)
                         val latestEndSec by rememberUpdatedState(endSec)
-                        var previewingClip by remember(showShareMomentDialog) { mutableStateOf(false) }
-                        var momentStep by remember(showShareMomentDialog) { mutableIntStateOf(0) } // 0 = Select Moment, 1 = Moment Studio Draft
-                        var showEmojiStrip by remember(showShareMomentDialog) { mutableStateOf(true) }
-                        var momentCaption by remember(showShareMomentDialog) { mutableStateOf("") }
-                        var momentNsfw by remember(showShareMomentDialog) { mutableStateOf(false) }
-                        var momentSpoiler by remember(showShareMomentDialog) { mutableStateOf(false) }
-                        var momentBusy by remember(showShareMomentDialog) { mutableStateOf(false) }
+                        var previewingClip by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(false) }
+                        var momentStep by remember(showShareMomentDialog, currentEpisode) { mutableIntStateOf(0) } // 0 = Select Moment, 1 = Moment Studio Draft
+                        var momentError by remember(showShareMomentDialog, currentEpisode) { mutableStateOf<String?>(null) }
+                        var momentCaption by remember(showShareMomentDialog, currentEpisode) { mutableStateOf("") }
+                        var momentNsfw by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(false) }
+                        var momentSpoiler by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(false) }
+                        var momentBusy by remember(showShareMomentDialog, currentEpisode) { mutableStateOf(false) }
                         val isAdultUser = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
 
                         fun fmtSec(s: Float): String {
@@ -2820,7 +2820,8 @@ fun PlayerScreen(
                         }
 
                         val clipLen = (endSec - startSec).toInt()
-                        val validRange = clipLen >= 5
+                        val canClip = activeExoPlayer != null && !isEmbedModeActive
+                        val validRange = clipLen >= 5 && canClip
 
                         Column(
                             modifier = Modifier
@@ -2874,7 +2875,7 @@ fun PlayerScreen(
 
                                 // Draggable CinePlayer Timeline Trimmer (zoomed local window so short clips stay wide & two handles never overlap)
                                 val winSpanSec = maxOf(90f, (endSec - startSec) * 1.8f).coerceAtMost(maxSec).coerceAtLeast(1f)
-                                var winStartSec by remember(showShareMomentDialog) {
+                                var winStartSec by remember(showShareMomentDialog, currentEpisode) {
                                     mutableStateOf((initStart - winSpanSec * 0.35f).coerceIn(0f, (maxSec - winSpanSec).coerceAtLeast(0f)))
                                 }
                                 val winEndSec = (winStartSec + winSpanSec).coerceAtMost(maxSec)
@@ -2962,7 +2963,10 @@ fun PlayerScreen(
                                                     change.consume()
                                                     previewingClip = false
                                                     val deltaSec = (dragAmount / usableWidthPx) * latestWinSpan
-                                                    val nextS = (latestStartSec + deltaSec).coerceIn(0f, (latestEndSec - 5f).coerceAtLeast(0f))
+                                                    val nextS = (latestStartSec + deltaSec).coerceIn(
+                                                        (latestEndSec - 120f).coerceAtLeast(0f),
+                                                        (latestEndSec - 5f).coerceAtLeast(0f)
+                                                    )
                                                     startSec = nextS
                                                     activeExoPlayer?.seekTo((nextS * 1000).toLong())
                                                 }
@@ -2984,7 +2988,10 @@ fun PlayerScreen(
                                                     change.consume()
                                                     previewingClip = false
                                                     val deltaSec = (dragAmount / usableWidthPx) * latestWinSpan
-                                                    val nextE = (latestEndSec + deltaSec).coerceIn((latestStartSec + 5f).coerceAtMost(maxSec), maxSec)
+                                                    val nextE = (latestEndSec + deltaSec).coerceIn(
+                                                        (latestStartSec + 5f).coerceAtMost(maxSec),
+                                                        (latestStartSec + 120f).coerceAtMost(maxSec)
+                                                    )
                                                     endSec = nextE
                                                     activeExoPlayer?.seekTo((nextE * 1000).toLong())
                                                 }
@@ -3008,7 +3015,7 @@ fun PlayerScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    listOf(15, 30, 45, 60).forEach { preset ->
+                                    listOf(15, 30, 60, 90, 120).forEach { preset ->
                                         val selected = kotlin.math.abs(clipLen - preset) <= 1
                                         Box(
                                             modifier = Modifier
@@ -3030,6 +3037,10 @@ fun PlayerScreen(
                                             )
                                         }
                                     }
+                                }
+
+                                if (!canClip) {
+                                    Text("Play this episode in the Zenkai Player to clip it.", color = Color(0xFFFBBF24), fontSize = 12.sp)
                                 }
 
                                 // Preview + Continue Row
@@ -3080,189 +3091,85 @@ fun PlayerScreen(
                                     }
                                 }
                             } else {
-                                // ── STEP 2: MOMENT STUDIO (DRAFT + CAPTION + EMOJIS + PUBLISH) ──
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.clickable { momentStep = 0 }
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
-                                        Text("Moment Studio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xFF064E3B))
-                                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                                        ) {
-                                            Text("Draft", color = Color(0xFF34D399), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Close",
-                                            tint = Color(0xFF9CA3AF),
-                                            modifier = Modifier.size(18.dp).clickable {
-                                                previewingClip = false
-                                                showShareMomentDialog = false
-                                            }
-                                        )
-                                    }
-                                }
-
-                                // Clip summary + show title
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(anime.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${fmtSec(startSec)} – ${fmtSec(endSec)} · $clipLen seconds selected", color = Color(0xFF9CA3AF), fontSize = 11.sp)
-                                    }
-                                    Text("EP ${"%02d".format(currentEpisode)}", color = Color(0xFFA1A1AA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                // Make it yours (Reaction | Edit clip | Spoiler)
-                                Text("Make it yours", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (showEmojiStrip) Color(0xFF23232A) else Color(0xFF16161C))
-                                            .clickable { showEmojiStrip = !showEmojiStrip }
-                                            .padding(10.dp)
-                                    ) {
-                                        Text("Reaction", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text("Choose a vibe", color = Color(0xFF9CA3AF), fontSize = 10.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF16161C))
-                                            .clickable { momentStep = 0 }
-                                            .padding(10.dp)
-                                    ) {
-                                        Text("Edit clip", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text("Trim your scene", color = Color(0xFF9CA3AF), fontSize = 10.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (momentSpoiler || momentNsfw) Color(0x33F43F5E) else Color(0xFF16161C))
-                                            .clickable {
-                                                momentSpoiler = !momentSpoiler
-                                                if (isAdultUser) momentNsfw = momentSpoiler
-                                            }
-                                            .padding(10.dp)
-                                    ) {
-                                        Text("Spoiler", color = if (momentSpoiler) Color(0xFFF87171) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text("Protect viewers", color = Color(0xFF9CA3AF), fontSize = 10.sp)
-                                    }
-                                }
-
-                                if (showEmojiStrip) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf("🔥", "💀", "😭", "❤️", "⚡", "👀", "🤯", "👑", "🎬", "✨").forEach { emoji ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color(0xFF18181F))
-                                                    .clickable {
-                                                        if (momentCaption.length + emoji.length <= 200) {
-                                                            momentCaption += emoji
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                                            ) {
-                                                Text(emoji, fontSize = 15.sp)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF16161C))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = momentCaption,
-                                        onValueChange = { if (it.length <= 200) momentCaption = it },
-                                        placeholder = { Text("Write something...", fontSize = 12.sp, color = Color(0xFF71717A)) },
-                                        maxLines = 2,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Public post · Visible in Zenkai Hub", color = Color(0xFF9CA3AF), fontSize = 10.5.sp)
-                                        Text("${momentCaption.length}/200", color = Color(0xFF71717A), fontSize = 10.5.sp)
-                                    }
-                                }
-
-                                Button(
-                                    enabled = validRange && !momentBusy,
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
-                                            if (token.isNullOrBlank()) {
-                                                android.widget.Toast.makeText(context, "Sign in to share moments", android.widget.Toast.LENGTH_SHORT).show()
-                                                return@launch
-                                            }
-                                            momentBusy = true
-                                            val rawCap = momentCaption.trim()
-                                            val finalCap = if (momentSpoiler && !rawCap.contains("||")) "||$rawCap||" else rawCap
-                                            val res = com.nyyrox.aniverse.data.community.HubRepository.createMoment(
-                                                token = token,
-                                                animeId = anime.id.toString(),
-                                                animeTitle = anime.title,
-                                                animeCover = anime.cover.takeIf { it.isNotBlank() },
-                                                episode = currentEpisode,
-                                                serverId = currentProvider.id,
-                                                audio = if (isDubSelected) "dub" else "sub",
-                                                startMs = (startSec * 1000).toLong(),
-                                                endMs = (endSec * 1000).toLong(),
-                                                caption = finalCap,
-                                                isNsfw = isAdultUser && momentNsfw
-                                            )
-                                            momentBusy = false
-                                            res.onSuccess {
-                                                previewingClip = false
-                                                android.widget.Toast.makeText(context, "Moment published to Zenkai Hub!", android.widget.Toast.LENGTH_SHORT).show()
-                                                showShareMomentDialog = false
-                                            }.onFailure { err ->
-                                                android.widget.Toast.makeText(context, err.message ?: "Failed to share moment", android.widget.Toast.LENGTH_SHORT).show()
-                                            }
+                                // ── STEP 2: PREVIEW, CAPTION, PUBLISH ──
+                                com.nyyrox.aniverse.ui.components.MomentPublishStep(
+                                    animeTitle = anime.title,
+                                    animeCover = anime.cover,
+                                    episode = currentEpisode,
+                                    startSec = startSec,
+                                    endSec = endSec,
+                                    positionSec = latestPlayerPosMs / 1000f,
+                                    previewing = previewingClip,
+                                    caption = momentCaption,
+                                    spoiler = momentSpoiler,
+                                    nsfw = momentNsfw,
+                                    showNsfwOption = isAdultUser,
+                                    busy = momentBusy,
+                                    error = momentError ?: if (canClip) null else "Play this episode in the Zenkai Player to publish.",
+                                    onTogglePreview = {
+                                        val p = activeExoPlayer
+                                        if (previewingClip) {
+                                            previewingClip = false
+                                            p?.playWhenReady = false
+                                        } else if (p != null) {
+                                            p.seekTo((startSec * 1000).toLong())
+                                            p.playWhenReady = true
+                                            previewingClip = true
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().height(44.dp)
-                                ) {
-                                    Text(if (momentBusy) "Publishing..." else "Publish Moment", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
+                                    onCaption = { momentCaption = it },
+                                    onSpoiler = { momentSpoiler = it },
+                                    onNsfw = { momentNsfw = it },
+                                    onBack = { momentStep = 0 },
+                                    onClose = {
+                                        previewingClip = false
+                                        showShareMomentDialog = false
+                                    },
+                                    onPublish = publish@{
+                                        if (momentBusy) return@publish
+                                        if (!validRange) {
+                                            momentError = "Choose a clip of at least 5 seconds in the Zenkai Player."
+                                            return@publish
+                                        }
+                                        // Set before launching so a double tap cannot publish twice.
+                                        momentBusy = true
+                                        momentError = null
+                                        coroutineScope.launch {
+                                            try {
+                                                val token = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                                                if (token.isNullOrBlank()) {
+                                                    momentError = "Sign in to share moments"
+                                                    return@launch
+                                                }
+                                                com.nyyrox.aniverse.data.community.HubRepository.createMoment(
+                                                    token = token,
+                                                    animeId = anime.id.toString(),
+                                                    animeTitle = anime.title,
+                                                    animeCover = anime.cover.takeIf { it.isNotBlank() },
+                                                    episode = currentEpisode,
+                                                    serverId = currentProvider.id,
+                                                    audio = if (isDubSelected) "dub" else "sub",
+                                                    startMs = (startSec * 1000).toLong(),
+                                                    endMs = (endSec * 1000).toLong(),
+                                                    caption = com.nyyrox.aniverse.ui.components.MomentCaption.build(momentCaption, momentSpoiler),
+                                                    isNsfw = isAdultUser && momentNsfw
+                                                ).onSuccess {
+                                                    previewingClip = false
+                                                    android.widget.Toast.makeText(context, "Moment published to Zenkai Hub!", android.widget.Toast.LENGTH_SHORT).show()
+                                                    showShareMomentDialog = false
+                                                }.onFailure { err ->
+                                                    momentError = err.message ?: "Failed to share moment"
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                momentError = e.message ?: "Failed to share moment"
+                                            } finally {
+                                                momentBusy = false
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     }

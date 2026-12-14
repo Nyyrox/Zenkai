@@ -50,7 +50,8 @@ data class HubFeedResult(
     val posts: List<HubPost>,
     val myVotes: Map<Long, Int>,
     val myBookmarks: Set<Long>,
-    val followingUids: Set<String> = emptySet()
+    val followingUids: Set<String> = emptySet(),
+    val error: String? = null
 )
 
 data class HubFollowStatus(
@@ -317,7 +318,7 @@ object HubRepository {
                 .build()
 
             http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet())
+                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet(), error = "Server error (${resp.code})")
                 val root = JSONObject(resp.body?.string() ?: "{}")
                 val arr = root.optJSONArray("posts") ?: JSONArray()
                 val posts = buildList {
@@ -349,8 +350,8 @@ object HubRepository {
                 }
                 HubFeedResult(posts, votesMap, bookmarks, followingUids)
             }
-        } catch (_: Throwable) {
-            HubFeedResult(emptyList(), emptyMap(), emptySet())
+        } catch (t: Throwable) {
+            HubFeedResult(emptyList(), emptyMap(), emptySet(), error = t.localizedMessage ?: "Network error")
         }
     }
 
@@ -364,7 +365,7 @@ object HubRepository {
                 .build()
 
             http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet())
+                if (!resp.isSuccessful) return@withContext HubFeedResult(emptyList(), emptyMap(), emptySet(), error = "Server error (${resp.code})")
                 val root = JSONObject(resp.body?.string() ?: "{}")
                 val arr = root.optJSONArray("posts") ?: JSONArray()
                 val posts = buildList {
@@ -383,8 +384,8 @@ object HubRepository {
                 }
                 HubFeedResult(posts, votesMap, bookmarks)
             }
-        } catch (_: Throwable) {
-            HubFeedResult(emptyList(), emptyMap(), emptySet())
+        } catch (t: Throwable) {
+            HubFeedResult(emptyList(), emptyMap(), emptySet(), error = t.localizedMessage ?: "Network error")
         }
     }
 

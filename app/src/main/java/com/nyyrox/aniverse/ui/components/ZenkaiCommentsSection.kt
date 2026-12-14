@@ -137,11 +137,18 @@ fun ZenkaiCommentsSection(
     val expandedReplies = remember { mutableStateMapOf<Long, Boolean>() }
 
     suspend fun refresh(force: Boolean = false) {
-        val res = CommentsRepository.fetchComments(targetId, sort, tokenProvider(), force)
-        comments = res.comments
-        likedIds = res.likedIds
-        reactionsMap = res.reactions
-        isLoading = false
+        try {
+            val res = CommentsRepository.fetchComments(targetId, sort, tokenProvider(), force)
+            comments = res.comments
+            likedIds = res.likedIds
+            reactionsMap = res.reactions
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not load comments", Toast.LENGTH_SHORT).show()
+        } finally {
+            isLoading = false
+        }
     }
 
     fun toggleReaction(commentId: Long, emoji: String) {

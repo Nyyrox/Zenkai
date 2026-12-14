@@ -121,10 +121,22 @@ fun CosmeticInventoryPanel(
     }
 
     val currentBundle = bundle ?: CosmeticBundle()
+    val themeCatalogOrder = remember {
+        com.nyyrox.aniverse.data.repository.ThreadThemeCatalog.items
+            .mapIndexed { idx, pair -> pair.first to idx }
+            .toMap()
+    }
     val categoryItems = remember(currentBundle.items, selectedCategory) {
-        currentBundle.items
-            .filter { it.category == selectedCategory.key && it.isAvailable }
-            .sortedWith(compareByDescending<CosmeticItem> { rarityPriority(it.rarity) }.thenBy { it.unlockRequirement })
+        val filtered = currentBundle.items.filter { it.category == selectedCategory.key && it.isAvailable }
+        if (selectedCategory == CosmeticCategory.THREAD_FRAME) {
+            filtered.sortedWith(
+                compareBy<CosmeticItem> { themeCatalogOrder[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { rarityPriority(it.rarity) }
+                    .thenBy { it.unlockRequirement }
+            )
+        } else {
+            filtered.sortedWith(compareByDescending<CosmeticItem> { rarityPriority(it.rarity) }.thenBy { it.unlockRequirement })
+        }
     }
     val equippedId = currentBundle.customization.equippedFor(selectedCategory.key)
     val activePreviewId = previewItemId ?: equippedId

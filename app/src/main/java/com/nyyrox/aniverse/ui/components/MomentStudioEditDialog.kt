@@ -64,12 +64,10 @@ fun MomentStudioEditDialog(
     onDismiss: () -> Unit,
     onSave: (caption: String, isNsfw: Boolean, audio: String) -> Unit
 ) {
-    val initialSpoiler = remember(moment.id) {
-        moment.caption.contains("[Spoiler]", ignoreCase = true)
-    }
-    var caption by remember(moment.id) { mutableStateOf(moment.caption) }
+    val parsed = remember(moment.id) { MomentCaption.parse(moment.caption) }
+    var caption by remember(moment.id) { mutableStateOf(parsed.text) }
     var isNsfw by remember(moment.id) { mutableStateOf(moment.isNsfw) }
-    var isSpoiler by remember(moment.id) { mutableStateOf(initialSpoiler) }
+    var isSpoiler by remember(moment.id) { mutableStateOf(parsed.isSpoiler) }
     var audio by remember(moment.id) { mutableStateOf(if (moment.audio.equals("dub", true)) "dub" else "sub") }
     var showEmojiStrip by remember(moment.id) { mutableStateOf(true) }
 
@@ -203,11 +201,6 @@ fun MomentStudioEditDialog(
                             .border(1.dp, if (isSpoiler) Color(0xFFF59E0B) else Color(0xFF23232B), RoundedCornerShape(12.dp))
                             .clickable {
                                 isSpoiler = !isSpoiler
-                                caption = if (isSpoiler) {
-                                    if (!caption.contains("[Spoiler]", true)) ("[Spoiler] $caption").trim().take(200) else caption
-                                } else {
-                                    caption.replace(Regex("\\[Spoiler\\]\\s*", RegexOption.IGNORE_CASE), "")
-                                }
                             }
                             .padding(10.dp)
                     ) {
@@ -229,7 +222,7 @@ fun MomentStudioEditDialog(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFF18181F))
                                     .clickable {
-                                        if (caption.length + em.length <= 200) {
+                                        if (caption.length + em.length + 1 <= MomentCaption.MAX_TEXT) {
                                             caption = if (caption.isEmpty() || caption.endsWith(" ")) "$caption$em" else "$caption $em"
                                         }
                                     }
@@ -252,7 +245,7 @@ fun MomentStudioEditDialog(
                 ) {
                     OutlinedTextField(
                         value = caption,
-                        onValueChange = { caption = it.take(200) },
+                        onValueChange = { caption = it.take(MomentCaption.MAX_TEXT) },
                         placeholder = { Text("Write something... This scene was insane 😭", color = Color(0xFF71717A), fontSize = 13.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color.Transparent,
@@ -283,7 +276,7 @@ fun MomentStudioEditDialog(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Text("${caption.length}/200", color = Color(0xFF71717A), fontSize = 11.sp)
+                        Text("${caption.length}/${MomentCaption.MAX_TEXT}", color = Color(0xFF71717A), fontSize = 11.sp)
                     }
                 }
 
@@ -305,7 +298,7 @@ fun MomentStudioEditDialog(
                 }
 
                 Button(
-                    onClick = { onSave(caption.trim(), isNsfw, audio) },
+                    onClick = { onSave(MomentCaption.build(caption, isSpoiler), isNsfw, audio) },
                     enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
