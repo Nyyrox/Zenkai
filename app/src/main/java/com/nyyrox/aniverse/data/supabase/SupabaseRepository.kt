@@ -1289,6 +1289,60 @@ class SupabaseRepository {
 
     }
 
+    data class DailyStreakRpcResult(
+        val success: Boolean,
+        val streak: Int,
+        val xpAwarded: Int,
+        val newTotalXp: Long?,
+        val newLevel: Int?,
+        val lastLoginDate: String?
+    )
+
+    suspend fun checkDailyLoginStreak(clientDate: String): DailyStreakRpcResult? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val uid = getCurrentUserId() ?: return@withContext null
+            val token = getValidAuthToken()
+                ?: client.auth.currentSessionOrNull()?.accessToken
+                ?: return@withContext null
+            try {
+                val mediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
+                val bodyJson = org.json.JSONObject()
+                    .put("p_client_date", clientDate)
+                    .toString()
+                val req = okhttp3.Request.Builder()
+                    .url("${SupabaseManager.SUPABASE_URL}/rest/v1/rpc/check_daily_login_streak")
+                    .post(bodyJson.toRequestBody(mediaType))
+                    .header("apikey", SupabaseManager.ANON_KEY)
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                sharedHttp.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || raw.isBlank()) return@withContext null
+                    val obj = org.json.JSONObject(raw)
+                    val ok = obj.optBoolean("success", false)
+                    if (!ok) return@withContext null
+                    val streak = obj.optInt("streak", 1).coerceAtLeast(1)
+                    val xpAwarded = obj.optInt("xp_awarded", 0)
+                    val newXp = if (obj.has("new_total_xp") && !obj.isNull("new_total_xp")) obj.optLong("new_total_xp") else null
+                    val newLvl = if (obj.has("new_level") && !obj.isNull("new_level")) obj.optInt("new_level") else null
+                    val lastDate = cleanJsonString(obj, "last_login_date") ?: clientDate
+                    if (xpAwarded > 0) {
+                        SupabaseLocalCache.invalidateProfile(uid, null)
+                    }
+                    DailyStreakRpcResult(
+                        success = true,
+                        streak = streak,
+                        xpAwarded = xpAwarded,
+                        newTotalXp = newXp,
+                        newLevel = newLvl,
+                        lastLoginDate = lastDate
+                    )
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
     suspend fun updateDecorations(
 
         userId: String,

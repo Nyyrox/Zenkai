@@ -1108,43 +1108,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
-    /** Re-evaluates daily login streak on app resume in case the app stayed in memory across midnight. */
+    @Volatile
+    private var lastServerStreakSyncedDate: String? = null
+
+    /** Re-evaluates daily login streak on app resume and syncs authoritatively via Supabase RPC. */
     fun checkDailyStreakOnResume() {
         val uid = supabaseRepo.getCurrentUserId() ?: return
         if (userProfile.id.isNullOrBlank() || userProfile.id == "guest" || userProfile.id == "null") return
         val todayStr = com.nyyrox.aniverse.data.TimeSpentRecord.getTodayDateString()
-        if (userProfile.lastActiveDate?.take(10) == todayStr) return
+        if (lastServerStreakSyncedDate == todayStr && cloudProfile?.lastActiveDate?.take(10) == todayStr) return
 
-        val eval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
-            lastActiveDateStr = userProfile.lastActiveDate,
-            currentStreak = userProfile.streakCount,
-            longestStreak = userProfile.longestStreak
-        )
-        if (eval.isNewDay) {
-            val newExp = userProfile.exp + eval.earnedExp
-            val newLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(newExp)
-            val updated = userProfile.copy(
-                exp = newExp,
-                totalXp = newExp,
-                level = newLevel,
-                streakCount = eval.newStreak,
-                longestStreak = eval.newLongest,
-                lastActiveDate = eval.todayStr
-            )
-            userProfile = updated
-            storage.saveUserProfile(updated)
-            cloudProfile = cloudProfile?.copy(streakCount = eval.newStreak, lastActiveDate = eval.todayStr)
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching {
-                    supabaseRepo.updateProfile(
-                        userId = uid,
-                        totalXp = newExp,
+        viewModelScope.launch(Dispatchers.IO) {
+            val rpcRes = supabaseRepo.checkDailyLoginStreak(todayStr)
+            if (rpcRes != null && rpcRes.success) {
+                val syncedDate = rpcRes.lastLoginDate ?: todayStr
+                lastServerStreakSyncedDate = syncedDate
+                withContext(Dispatchers.Main) {
+                    val newStreak = rpcRes.streak.coerceAtLeast(1)
+                    val newLongest = maxOf(userProfile.longestStreak, newStreak)
+                    val newExp = maxOf(userProfile.exp, rpcRes.newTotalXp ?: userProfile.exp)
+                    val newLevel = rpcRes.newLevel ?: com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(newExp)
+                    val updated = userProfile.copy(
                         exp = newExp,
+                        totalXp = newExp,
+                        level = newLevel,
+                        streakCount = newStreak,
+                        longestStreak = newLongest,
+                        lastActiveDate = syncedDate
+                    )
+                    userProfile = updated
+                    storage.saveUserProfile(updated)
+                    cloudProfile = cloudProfile?.copy(
+                        streakCount = newStreak,
+                        totalXp = newExp,
+                        level = newLevel,
+                        lastActiveDate = syncedDate
+                    )
+                }
+                return@launch
+            }
+
+            // Offline fallback only if local day hasn't been evaluated yet
+            if (userProfile.lastActiveDate?.take(10) == todayStr) return@launch
+            val eval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
+                lastActiveDateStr = userProfile.lastActiveDate,
+                currentStreak = userProfile.streakCount,
+                longestStreak = userProfile.longestStreak
+            )
+            if (eval.isNewDay) {
+                withContext(Dispatchers.Main) {
+                    val newExp = userProfile.exp + eval.earnedExp
+                    val newLevel = com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(newExp)
+                    val updated = userProfile.copy(
+                        exp = newExp,
+                        totalXp = newExp,
                         level = newLevel,
                         streakCount = eval.newStreak,
                         longestStreak = eval.newLongest,
                         lastActiveDate = eval.todayStr
                     )
+                    userProfile = updated
+                    storage.saveUserProfile(updated)
+                    cloudProfile = cloudProfile?.copy(streakCount = eval.newStreak, lastActiveDate = eval.todayStr)
                 }
             }
         }
@@ -4998,7 +5023,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         try {
 
-            val profile = supabaseRepo.getProfile(userId, forceRefresh = forceRefresh)
+            val todayStrForStreak = com.nyyrox.aniverse.data.TimeSpentRecord.getTodayDateString()
+            val streakRpc = if (lastServerStreakSyncedDate != todayStrForStreak) {
+                supabaseRepo.checkDailyLoginStreak(todayStrForStreak)?.also {
+                    if (it.success) lastServerStreakSyncedDate = it.lastLoginDate ?: todayStrForStreak
+                }
+            } else null
+
+            val profile = supabaseRepo.getProfile(userId, forceRefresh = forceRefresh || streakRpc != null)
 
             cloudProfile = profile
 
@@ -5018,13 +5050,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val localExp = if (isSameUser) userProfile.exp else 0L
 
-                val cloudStreak = (profile.streakCount ?: localStreak).coerceAtLeast(1)
+                val cloudStreak = (streakRpc?.streak ?: profile.streakCount ?: localStreak).coerceAtLeast(1)
 
                 val cloudLongest = maxOf(profile.longestStreak ?: localLongest, cloudStreak)
 
-                val cloudLastActive = profile.lastActiveDate ?: localLastActive
+                val cloudLastActive = streakRpc?.lastLoginDate ?: profile.lastActiveDate ?: localLastActive
 
-                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, localExp)
+                val cloudExp = maxOf(profile.totalXp ?: 0L, profile.exp ?: 0L, streakRpc?.newTotalXp ?: 0L, localExp)
 
                 val streakEval = com.nyyrox.aniverse.data.LevelAndStreakSystem.evaluateDailyStreak(
 
@@ -5036,7 +5068,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 )
 
-                val effectiveStreak = if (isSameUser) maxOf(streakEval.newStreak, localStreak) else streakEval.newStreak
+                val effectiveStreak = if (streakRpc?.success == true) {
+                    streakRpc.streak.coerceAtLeast(1)
+                } else if (isSameUser) {
+                    maxOf(streakEval.newStreak, localStreak)
+                } else {
+                    streakEval.newStreak
+                }
                 val effectiveLongest = maxOf(streakEval.newLongest, effectiveStreak, localLongest)
 
                 val finalExp = cloudExp
