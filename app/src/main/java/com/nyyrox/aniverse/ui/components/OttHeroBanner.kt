@@ -43,6 +43,8 @@ import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
+import com.nyyrox.aniverse.ui.components.winter.winterSnowCap
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -252,7 +254,14 @@ fun OttHeroBanner(
         ) {
 
 
-            // ── Upper 3D Stacked Media Cards Deck (5 cards visible: center + 2 on left + 2 on right) ──
+            // Subtle winter snowfall across hero banner
+        WinterSnowfall(
+            modifier = Modifier.fillMaxSize(),
+            flakes = 24,
+            strength = 0.62f
+        )
+
+        // ── Upper 3D Stacked Media Cards Deck (5 cards visible: center + 2 on left + 2 on right) ──
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -333,6 +342,7 @@ fun OttHeroBanner(
                                     cameraDistance = 12f * density
                                 }
                                 .clip(RoundedCornerShape(18.dp))
+                                .winterSnowCap(18.dp)
                                 .border(
                                     width = if (isCenter) 1.5.dp else 1.dp,
                                     brush = if (isCenter) {

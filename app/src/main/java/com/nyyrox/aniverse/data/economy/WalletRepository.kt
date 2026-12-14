@@ -53,6 +53,15 @@ data class AdRewardClaimResult(
     val rewardAmount: Int
 )
 
+data class RedeemCodeResult(
+    val redeemed: Boolean,
+    val code: String,
+    val coinAmount: Int,
+    val cosmeticId: String? = null,
+    val cosmeticName: String? = null,
+    val balance: Int = 0
+)
+
 object WalletRepository {
     private val SB_URL get() = SupabaseManager.SUPABASE_URL.trimEnd('/')
     private val SB_ANON get() = SupabaseManager.ANON_KEY
@@ -244,6 +253,63 @@ object WalletRepository {
                         duplicate = root.optBoolean("duplicate", false),
                         balance = bal,
                         rewardAmount = root.optInt("reward_amount", 20)
+                    )
+                )
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun redeemCode(
+        context: Context,
+        token: String,
+        code: String
+    ): Result<RedeemCodeResult> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to redeem codes"))
+        }
+        val clean = code.trim()
+        if (clean.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Please enter a redeem code"))
+        }
+        try {
+            val payload = JSONObject()
+                .put("p_code", clean)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/rpc/redeem_code")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .post(payload)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    val rawMsg = runCatching { JSONObject(raw).optString("message") }.getOrNull()?.ifBlank { null }
+                    val msg = if (rawMsg != null && (rawMsg.contains("PGRST202") || rawMsg.contains("Could not find the function", ignoreCase = true))) {
+                        "Redeem codes are not available right now."
+                    } else {
+                        rawMsg
+                    }
+                    return@withContext Result.failure(IllegalStateException(msg ?: "Redeem failed (${resp.code})"))
+                }
+                val root = JSONObject(raw)
+                val bal = root.optInt("balance", getCachedBalance(context))
+                val coinAmount = root.optInt("coin_amount", 0)
+                if (coinAmount > 0) {
+                    saveCachedBalance(context, bal)
+                    cachedSummary = cachedSummary?.copy(balance = bal)
+                }
+                Result.success(
+                    RedeemCodeResult(
+                        redeemed = root.optBoolean("redeemed", true),
+                        code = root.optString("code", clean.uppercase()),
+                        coinAmount = coinAmount,
+                        cosmeticId = root.optString("cosmetic_id").takeIf { it.isNotBlank() && it != "null" },
+                        cosmeticName = root.optString("cosmetic_name").takeIf { it.isNotBlank() && it != "null" },
+                        balance = bal
                     )
                 )
             }

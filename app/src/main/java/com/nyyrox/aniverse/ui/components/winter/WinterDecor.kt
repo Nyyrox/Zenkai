@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 
@@ -60,6 +61,7 @@ fun WinterSnowfall(
 
     Canvas(modifier) {
         val t = seconds.value
+        val oneDp = 1.dp.toPx()
         for (i in 0 until flakes) {
             val sx = frac(i * 0.618034f + 0.13f)
             val sy = frac(i * 0.754877f + 0.29f)
@@ -68,12 +70,37 @@ fun WinterSnowfall(
             val travel = frac(sy + t * speed.dp.toPx() / size.height.coerceAtLeast(1f))
             val sway = sin(t * (0.5f + 0.5f * sx) + i) * (if (near) 10f else 5f).dp.toPx()
             val edge = (travel * 8f).coerceAtMost(1f) * ((1f - travel) * 4f).coerceAtMost(1f)
-            drawCircle(
-                color = Color(0xFFEAF4FF),
-                radius = (if (near) 2.4f else 1.3f).dp.toPx(),
-                center = Offset(sx * size.width + sway, travel * size.height),
-                alpha = strength * edge * (if (near) 1f else 0.7f)
-            )
+            val a = strength * edge * (if (near) 1f else 0.7f)
+            val cx = sx * size.width + sway
+            val cy = travel * size.height
+            val center = Offset(cx, cy)
+            val r = (if (near) 2.6f else 1.4f) * oneDp
+
+            // Soft outer halo + mid frost glow for textured depth instead of flat dots.
+            drawCircle(color = Color(0xFFBFE0FF), radius = r * 2.1f, center = center, alpha = a * 0.18f)
+            drawCircle(color = Color(0xFFEAF4FF), radius = r * 1.15f, center = center, alpha = a * 0.48f)
+
+            if (near) {
+                // 6-point crystalline snowflake arms rotating gently.
+                val armLen = r * 1.75f
+                val spin = t * (0.45f + 0.25f * frac(i * 0.23f)) + i
+                val stroke = (0.85f * oneDp).coerceAtLeast(1f)
+                for (k in 0 until 3) {
+                    val ang = spin + k * (PI.toFloat() / 3f)
+                    val dx = cos(ang) * armLen
+                    val dy = sin(ang) * armLen
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(cx - dx, cy - dy),
+                        end = Offset(cx + dx, cy + dy),
+                        strokeWidth = stroke,
+                        alpha = a * 0.85f
+                    )
+                }
+                drawCircle(color = Color.White, radius = r * 0.52f, center = center, alpha = a)
+            } else {
+                drawCircle(color = Color.White, radius = r * 0.65f, center = center, alpha = a * 0.9f)
+            }
         }
     }
 }

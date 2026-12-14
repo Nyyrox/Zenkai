@@ -654,17 +654,6 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             IconButton(
-                                onClick = { showSettings = true },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
-                                    .border(1.dp, borderColor, CircleShape)
-                            ) {
-                                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = textPrimary, modifier = Modifier.size(18.dp))
-                            }
-
-                            IconButton(
                                 onClick = { onNavigate?.invoke("messages") },
                                 modifier = Modifier
                                     .size(38.dp)
@@ -1499,10 +1488,16 @@ fun ProfileScreen(
                             Icons.Default.AutoAwesome,
                             "customize_threads"
                         ),
+                        ProfileFeatureEntry(
+                            "Settings",
+                            "Preferences, cloud sync, messages, servers & plugins",
+                            Icons.Default.Settings,
+                            "open_settings"
+                        ),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
-                    // App-level items live in Settings; profile/social items stay on the profile.
-                    val appRoutes = setOf("discord_rpc", "wifi_proxy", "servers", "plugins", "zenka_setup", "downloads")
+                    // App-level items (including Messages) live in Settings; profile/social items stay on the profile.
+                    val appRoutes = setOf("messages", "discord_rpc", "wifi_proxy", "servers", "plugins", "zenka_setup", "downloads")
                     val featureList = allFeatures.filter { (it.route in appRoutes) == showSettings }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1512,6 +1507,7 @@ fun ProfileScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         when (item.route) {
+                                            "open_settings" -> showSettings = true
                                             "downloads" -> onNavigate?.invoke("downloads")
                                             "library" -> onSeeAllWatchlist?.invoke() ?: onNavigate?.invoke("library")
                                             "discord_rpc" -> showDiscordSheet = true

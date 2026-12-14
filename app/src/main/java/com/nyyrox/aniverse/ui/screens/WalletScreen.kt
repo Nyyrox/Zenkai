@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -36,6 +37,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,11 +62,12 @@ import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.economy.RewardedAdLoadState
 import com.nyyrox.aniverse.data.economy.RewardedAdProvider
 import com.nyyrox.aniverse.data.economy.RewardedAdShowResult
-import com.nyyrox.aniverse.data.economy.UnityRewardedAdProvider
+import com.nyyrox.aniverse.data.economy.StartIoRewardedAdProvider
 import com.nyyrox.aniverse.data.economy.WalletRepository
 import com.nyyrox.aniverse.data.economy.WalletSummary
 import com.nyyrox.aniverse.data.economy.WalletTransaction
 import com.nyyrox.aniverse.data.supabase.AuthState
+import com.nyyrox.aniverse.ui.components.MonetagWebAdDialog
 import com.nyyrox.aniverse.ui.components.ZenkaiCoinIcon
 import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import com.nyyrox.aniverse.viewmodel.MainViewModel
@@ -83,7 +87,7 @@ fun WalletScreen(
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
     val activeAdProvider = remember(adProvider, context) {
-        adProvider ?: UnityRewardedAdProvider.getInstance(context)
+        adProvider ?: StartIoRewardedAdProvider.getInstance(context)
     }
     val userId = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId().orEmpty()
 
@@ -95,6 +99,11 @@ fun WalletScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var txOffset by remember { mutableIntStateOf(0) }
     var isWatchingAd by remember { mutableStateOf(false) }
+    var showMonetagWebAd by remember { mutableStateOf(false) }
+    var redeemCodeInput by remember { mutableStateOf("") }
+    var isRedeeming by remember { mutableStateOf(false) }
+    var redeemStatusMsg by remember { mutableStateOf<String?>(null) }
+    var redeemIsError by remember { mutableStateOf(false) }
     val adLoadState by activeAdProvider.loadState.collectAsState()
 
     fun loadWallet(append: Boolean = false) {
@@ -137,6 +146,31 @@ fun WalletScreen(
     LaunchedEffect(userId) {
         loadWallet(append = false)
         if (userId.isNotBlank()) activeAdProvider.preload(userId)
+    }
+
+    fun claimAdReward(provider: String, rewardId: String) {
+        scope.launch {
+            val token = vm.supabaseRepo.getValidAuthToken()
+                ?: vm.supabaseRepo.getAuthToken().orEmpty()
+            val claimRes = WalletRepository.claimRewardedAd(
+                context = context,
+                token = token,
+                provider = provider,
+                rewardId = rewardId
+            )
+            claimRes.onSuccess { claimed ->
+                val msg = when {
+                    claimed.credited -> "+${claimed.rewardAmount} ZC credited!"
+                    claimed.pendingSsv -> "Ad completed — verifying reward..."
+                    claimed.duplicate -> "Reward already claimed."
+                    else -> "Reward processed."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Failed to claim reward", Toast.LENGTH_SHORT).show()
+            }
+            loadWallet(append = false)
+        }
     }
 
     val balanceFormatted = NumberFormat.getNumberInstance(Locale.US).format(summary?.balance ?: 0)
@@ -292,8 +326,8 @@ fun WalletScreen(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                val statusSub = when (val st = adLoadState) {
-                                    is RewardedAdLoadState.Unavailable -> st.reason
+                                val statusSub = when (adLoadState) {
+                                    is RewardedAdLoadState.Unavailable -> "Standard ad unavailable · Web ad ready"
                                     RewardedAdLoadState.Loading -> "Loading advertisement..."
                                     RewardedAdLoadState.Ready -> "Ad ready · Verified server-side"
                                     RewardedAdLoadState.Idle -> "Server-verified reward"
@@ -308,7 +342,12 @@ fun WalletScreen(
                             }
                             Button(
                                 onClick = {
-                                    if (isWatchingAd) return@Button
+                                    if (isWatchingAd || showMonetagWebAd) return@Button
+                                    if (adLoadState is RewardedAdLoadState.Unavailable) {
+                                        activeAdProvider.preload(userId)
+                                        showMonetagWebAd = true
+                                        return@Button
+                                    }
                                     isWatchingAd = true
                                     scope.launch {
                                         val act = context as? Activity
@@ -316,32 +355,15 @@ fun WalletScreen(
                                         isWatchingAd = false
                                         when (result) {
                                             is RewardedAdShowResult.VerifiedCallbackPending -> {
-                                                val token = vm.supabaseRepo.getValidAuthToken()
-                                                    ?: vm.supabaseRepo.getAuthToken().orEmpty()
-                                                val claimRes = WalletRepository.claimRewardedAd(
-                                                    context = context,
-                                                    token = token,
-                                                    provider = result.provider,
-                                                    rewardId = result.rewardId
-                                                )
-                                                claimRes.onSuccess { claimed ->
-                                                    val msg = when {
-                                                        claimed.credited -> "+${claimed.rewardAmount} ZC credited!"
-                                                        claimed.pendingSsv -> "Ad completed — verifying reward..."
-                                                        claimed.duplicate -> "Reward already claimed."
-                                                        else -> "Reward processed."
-                                                    }
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                }.onFailure { err ->
-                                                    Toast.makeText(context, err.message ?: "Failed to claim reward", Toast.LENGTH_SHORT).show()
-                                                }
-                                                loadWallet(append = false)
+                                                claimAdReward(result.provider, result.rewardId)
                                             }
                                             RewardedAdShowResult.DismissedBeforeReward -> {
                                                 Toast.makeText(context, "Ad dismissed early. No coins awarded.", Toast.LENGTH_SHORT).show()
                                             }
                                             is RewardedAdShowResult.Failed -> {
-                                                Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                                // Redirect to Monetag web ad when Start.io has no ads available
+                                                activeAdProvider.preload(userId)
+                                                showMonetagWebAd = true
                                             }
                                         }
                                     }
@@ -353,6 +375,106 @@ fun WalletScreen(
                             ) {
                                 Text(if (isWatchingAd) "..." else "Watch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+
+                // 2b. Redeem Code Card
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                            Text("Redeem Code", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "Enter a Zenkai promo code to claim Zenkai Coins or exclusive cosmetics.",
+                            color = colors.textMuted,
+                            fontSize = 11.5.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = redeemCodeInput,
+                                onValueChange = {
+                                    redeemCodeInput = it.uppercase().take(32)
+                                    redeemStatusMsg = null
+                                },
+                                placeholder = {
+                                    Text("ENTER CODE", color = colors.textMuted, fontSize = 12.5.sp)
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary,
+                                    focusedBorderColor = colors.accent,
+                                    unfocusedBorderColor = colors.glass.border,
+                                    cursorColor = colors.accent
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    if (isRedeeming || redeemCodeInput.isBlank()) return@Button
+                                    isRedeeming = true
+                                    redeemStatusMsg = null
+                                    scope.launch {
+                                        val token = vm.supabaseRepo.getValidAuthToken()
+                                            ?: vm.supabaseRepo.getAuthToken().orEmpty()
+                                        val res = WalletRepository.redeemCode(context, token, redeemCodeInput)
+                                        isRedeeming = false
+                                        res.onSuccess { claimed ->
+                                            redeemCodeInput = ""
+                                            val parts = buildList {
+                                                if (claimed.coinAmount > 0) add("+${claimed.coinAmount} ZC")
+                                                if (!claimed.cosmeticName.isNullOrBlank()) add("Unlocked ${claimed.cosmeticName}")
+                                                else if (!claimed.cosmeticId.isNullOrBlank()) add("Unlocked cosmetic")
+                                            }
+                                            val msg = if (parts.isNotEmpty()) parts.joinToString(" · ") else "Code redeemed!"
+                                            redeemIsError = false
+                                            redeemStatusMsg = msg
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            if (!claimed.cosmeticId.isNullOrBlank() && userId.isNotBlank() && token.isNotBlank()) {
+                                                com.nyyrox.aniverse.data.cosmetics.CosmeticRepository.syncAndFetch(context, token, userId)
+                                            }
+                                            loadWallet(append = false)
+                                        }.onFailure { err ->
+                                            val errText = err.message ?: "Invalid or expired redeem code"
+                                            redeemIsError = true
+                                            redeemStatusMsg = errText
+                                            Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                enabled = !isRedeeming && redeemCodeInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Text(if (isRedeeming) "..." else "Redeem", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        redeemStatusMsg?.let { statusText ->
+                            Text(
+                                text = statusText,
+                                color = if (redeemIsError) Color(0xFFF87171) else Color(0xFF4ADE80),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 }
@@ -459,6 +581,24 @@ fun WalletScreen(
                     Spacer(Modifier.height(16.dp))
                 }
             }
+        }
+
+        if (showMonetagWebAd) {
+            MonetagWebAdDialog(
+                rewardAmount = cfg?.rewardedAdAmount ?: 20,
+                onRewardCompleted = { rewardId ->
+                    showMonetagWebAd = false
+                    claimAdReward("monetag", rewardId)
+                },
+                onDismissBeforeReward = {
+                    showMonetagWebAd = false
+                    Toast.makeText(context, "Ad dismissed early. No coins awarded.", Toast.LENGTH_SHORT).show()
+                },
+                onLoadFailed = { msg ->
+                    showMonetagWebAd = false
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            )
         }
     }
 }

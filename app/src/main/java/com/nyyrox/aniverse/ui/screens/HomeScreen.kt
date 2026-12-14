@@ -3,6 +3,8 @@ package com.nyyrox.aniverse.ui.screens
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.ui.components.ZenkaCharacterPortrait
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
+import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
+import com.nyyrox.aniverse.ui.components.winter.winterSnowCap
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animate
@@ -536,7 +538,7 @@ internal fun PosterTile(
     anime: Anime? = null, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
     Column(modifier.width(140.dp).pressable(onClick)) {
-        Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)).shimmer(p)) {
+        Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)).shimmer(p).winterSnowCap(16.dp)) {
             AsyncImage(
                 model = image, contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
@@ -596,6 +598,7 @@ internal fun Top10Row(list: List<Anime>, p: HomePalette, onAnimeClick: (Int) -> 
                         .width(118.dp).height(176.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .shimmer(p)
+                        .winterSnowCap(14.dp)
                 ) {
                     AsyncImage(
                         model = anime.cover, contentDescription = anime.displayTitle,
@@ -792,6 +795,12 @@ internal fun HomeHero(
                 )
             }
         }
+
+        WinterSnowfall(
+            modifier = Modifier.fillMaxSize(),
+            flakes = 24,
+            strength = 0.62f
+        )
 
         // Foreground details & actions aligned to bottom
         val currentAnime = tmdbPngShows[pagerState.currentPage % count]

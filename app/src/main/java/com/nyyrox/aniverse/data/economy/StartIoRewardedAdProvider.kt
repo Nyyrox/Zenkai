@@ -54,9 +54,8 @@ class StartIoRewardedAdProvider private constructor(
         if (sdkInitialized) return
         synchronized(this) {
             if (sdkInitialized) return
-            Log.d(TAG, "Initializing Start.io SDK appId=$appId (testMode=true)")
+            Log.d(TAG, "Initializing Start.io SDK appId=$appId (liveMode)")
             StartAppSDK.init(appContext, appId, false)
-            StartAppSDK.setTestAdsEnabled(true)
             StartAppAd.disableSplash()
             sdkInitialized = true
         }

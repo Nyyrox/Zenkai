@@ -130,9 +130,10 @@ fun CosmeticInventoryPanel(
         val filtered = currentBundle.items.filter { it.category == selectedCategory.key && it.isAvailable }
         if (selectedCategory == CosmeticCategory.THREAD_FRAME) {
             filtered.sortedWith(
-                compareBy<CosmeticItem> { themeCatalogOrder[it.id] ?: Int.MAX_VALUE }
-                    .thenByDescending { rarityPriority(it.rarity) }
-                    .thenBy { it.unlockRequirement }
+                compareBy<CosmeticItem> { it.price }
+                    .thenBy { themeCatalogOrder[it.id] ?: Int.MAX_VALUE }
+                    .thenBy { rarityPriority(it.rarity) }
+                    .thenBy { it.name }
             )
         } else {
             filtered.sortedWith(compareByDescending<CosmeticItem> { rarityPriority(it.rarity) }.thenBy { it.unlockRequirement })

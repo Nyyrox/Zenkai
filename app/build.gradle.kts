@@ -17,8 +17,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 189
-        versionName = "1.7.8"
+        versionCode = 190
+        versionName = "1.7.9"
         setProperty("archivesBaseName", "ZENKAI")
     }
 
@@ -152,9 +152,8 @@ dependencies {
     implementation("io.github.jan-tennert.supabase:auth-kt")
     implementation("io.github.jan-tennert.supabase:postgrest-kt")
 
-    // Unity LevelPlay Mediation SDK + UnityAds Adapter (Rewarded Ads for Zenkai Coins)
-    implementation("com.unity3d.ads-mediation:mediation-sdk:9.8.0")
-    implementation("com.unity3d.ads-mediation:unityads-adapter:5.16.0")
+    // Start.io (StartApp) In-App SDK (Rewarded Video Ads for Zenkai Coins)
+    implementation("com.startapp:inapp-sdk:5.4.0")
     implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
     implementation("com.google.android.gms:play-services-appset:16.1.0")
 
