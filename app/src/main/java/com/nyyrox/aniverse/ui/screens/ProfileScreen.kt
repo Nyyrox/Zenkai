@@ -3,6 +3,8 @@
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -379,8 +381,14 @@ fun ProfileScreen(
     var skipFiller by remember { mutableStateOf(prefs.getBoolean("pref_skip_filler", false)) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    // Profile and app settings are two views of this screen.
+    var showSettings by remember { mutableStateOf(false) }
+    BackHandler(enabled = showSettings) { showSettings = false }
     var showEditSheet by remember { mutableStateOf(false) }
     var initialEditTab by remember { mutableIntStateOf(0) }
+    val openCustomize: (Int) -> Unit = { tab ->
+        if (onOpenCustomize != null) onOpenCustomize(tab) else { initialEditTab = tab; showEditSheet = true }
+    }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showDiscordSheet by remember { mutableStateOf(false) }
     var showAniListSheet by remember { mutableStateOf(false) }
@@ -524,6 +532,30 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (profile.usesRail) 28.dp else 110.dp)
         ) {
+            if (showSettings) {
+                item(key = "settings_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showSettings = false },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(cardElevated)
+                                .border(1.dp, borderColor, CircleShape)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                    }
+                }
+            } else {
             // Full-Bleed Profile Hero Header Banner with Cinematic Blend (matching Web ProfileHero)
             item(key = "profile_hero_header") {
                 Box(
@@ -621,6 +653,17 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            IconButton(
+                                onClick = { showSettings = true },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color(0x80000000) else Color(0xCCFFFFFF))
+                                    .border(1.dp, borderColor, CircleShape)
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = textPrimary, modifier = Modifier.size(18.dp))
+                            }
+
                             IconButton(
                                 onClick = { onNavigate?.invoke("messages") },
                                 modifier = Modifier
@@ -798,6 +841,24 @@ fun ProfileScreen(
                         }
                     }
 
+                    // Equipped badge: tap to change it without opening the full customizer.
+                    val equippedBadge = HUNTER_TITLES.firstOrNull { it.title == userProfile.equippedTitle }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cardElevated)
+                            .border(1.dp, borderColor, CircleShape)
+                            .clickable { openCustomize(CustomizeTab.BADGE_ID) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(equippedBadge?.badgeIcon ?: "\u2726", fontSize = 12.sp)
+                        Text(equippedBadge?.title ?: "Choose a badge", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                        Icon(Icons.Default.Edit, contentDescription = "Change badge", tint = textMuted, modifier = Modifier.size(11.dp))
+                    }
+
                     if (!isLoggedIn) {
                         Spacer(Modifier.height(2.dp))
                         Row(
@@ -811,7 +872,7 @@ fun ProfileScreen(
                                     .background(Color(0xFFF59E0B))
                             )
                             Text(
-                                text = "Guest Mode â€¢ Not synced to cloud",
+                                text = "Guest Mode • Not synced to cloud",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = textMuted
@@ -929,7 +990,7 @@ fun ProfileScreen(
                             fontFamily = FontFamily.Monospace,
                             color = textMuted
                         )
-                        Text(text = "â€¢", fontSize = 10.sp, color = textMuted)
+                        Text(text = "•", fontSize = 10.sp, color = textMuted)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -948,7 +1009,7 @@ fun ProfileScreen(
                                 color = Color(0xFFF59E0B)
                             )
                         }
-                        Text(text = "â€¢", fontSize = 10.sp, color = textMuted)
+                        Text(text = "•", fontSize = 10.sp, color = textMuted)
                         Text(
                             text = "${rank.name} (${rank.title})",
                             fontSize = 11.5.sp,
@@ -1385,6 +1446,8 @@ fun ProfileScreen(
                 }
             }
 
+            }
+
             // Explore & Features Section (Flat, clean, NO card styles)
             item(key = "profile_features_section") {
                 Column(
@@ -1393,7 +1456,7 @@ fun ProfileScreen(
                         .padding(horizontal = 20.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "EXPLORE & FEATURES",
+                        text = if (showSettings) "APP" else "EXPLORE & FEATURES",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = textMuted,
@@ -1402,7 +1465,7 @@ fun ProfileScreen(
 
                     Spacer(Modifier.height(8.dp))
 
-                    val featureList = listOf(
+                    val allFeatures = listOf(
                         ProfileFeatureEntry("Watch Together", "Watch anime in sync with friends & live chat", Icons.Default.Groups, "party"),
                         ProfileFeatureEntry("Zenkai Lounge", "Global chats, theories & episode reactions", Icons.Default.Forum, "community"),
                         ProfileFeatureEntry("Ascension & Ranks", "Level up via watchtime & hunter rank", Icons.Default.Star, "ascension"),
@@ -1414,7 +1477,7 @@ fun ProfileScreen(
                         ProfileFeatureEntry("Servers", if (hasServerUpdates) "Update available" else "Source extensions", Icons.Default.Dns, "servers"),
                         ProfileFeatureEntry(
                             "Plugins",
-                            "$enabledPluginsCount active Â· hot-swap rules, repos & tokens",
+                            "$enabledPluginsCount active · hot-swap rules, repos & tokens",
                             Icons.Default.Build,
                             "plugins"
                         ),
@@ -1436,14 +1499,11 @@ fun ProfileScreen(
                             Icons.Default.AutoAwesome,
                             "customize_threads"
                         ),
-                        ProfileFeatureEntry(
-                            "App Appearance",
-                            "Theme mode, accent presets & monochrome OLED look",
-                            Icons.Default.Palette,
-                            "customize_appearance"
-                        ),
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
+                    // App-level items live in Settings; profile/social items stay on the profile.
+                    val appRoutes = setOf("discord_rpc", "wifi_proxy", "servers", "plugins", "zenka_setup", "downloads")
+                    val featureList = allFeatures.filter { (it.route in appRoutes) == showSettings }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
                         featureList.forEachIndexed { index, item ->
@@ -1460,7 +1520,6 @@ fun ProfileScreen(
                                             "plugins" -> showPluginsSheet = true
                                             "zenka_setup" -> vm.openOnboardingSetup()
                                             "customize_threads" -> onOpenCustomize?.invoke(5)
-                                            "customize_appearance" -> onOpenCustomize?.invoke(6)
                                             else -> onNavigate?.invoke(item.route)
                                         }
                                     }
@@ -1539,6 +1598,7 @@ fun ProfileScreen(
                 }
             }
 
+            if (showSettings) {
             // Seamless Page Tabs (Scrollable so tabs never wrap text)
             item(key = "profile_tabs_header") {
                 val pageTabs = listOf("Preferences", "Cloud & Sync", "AniList", "About")
@@ -1688,7 +1748,7 @@ fun ProfileScreen(
                         // Anime Mode (for pure Anime, Manga & Light Novel fans)
                         SettingRow(
                             title = "Anime Mode",
-                            hint = "Hide Movies & TV Series â€” show only Anime, Manga & Light Novels"
+                            hint = "Hide Movies & TV Series — show only Anime, Manga & Light Novels"
                         ) {
                             Switch(
                                 checked = vm.isAnimeOnlyMode,
@@ -1696,8 +1756,8 @@ fun ProfileScreen(
                                     vm.updateAnimeOnlyMode(enabled)
                                     Toast.makeText(
                                         context,
-                                        if (enabled) "Anime Mode on â€” Anime, Manga & Novels only"
-                                        else "Anime Mode off â€” All categories visible",
+                                        if (enabled) "Anime Mode on — Anime, Manga & Novels only"
+                                        else "Anime Mode off — All categories visible",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 },
@@ -1717,9 +1777,9 @@ fun ProfileScreen(
                         SettingRow(
                             title = "Watchlist visibility",
                             hint = if (userProfile.isWatchlistPrivate)
-                                "Private â€” others cannot view your watchlist on your profile"
+                                "Private — others cannot view your watchlist on your profile"
                             else
-                                "Public â€” anyone can view your public watchlist"
+                                "Public — anyone can view your public watchlist"
                         ) {
                             val isPriv = userProfile.isWatchlistPrivate
                             Row(
@@ -2598,7 +2658,7 @@ fun ProfileScreen(
                         }
 
                         Text(
-                            text = "Zenkai v${com.nyyrox.aniverse.BuildConfig.VERSION_NAME} (Build ${com.nyyrox.aniverse.BuildConfig.VERSION_CODE}) â€¢ Android Native",
+                            text = "Zenkai v${com.nyyrox.aniverse.BuildConfig.VERSION_NAME} (Build ${com.nyyrox.aniverse.BuildConfig.VERSION_CODE}) • Android Native",
                             fontSize = 11.sp,
                             color = textMuted
                         )
@@ -2731,6 +2791,7 @@ fun ProfileScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                 }
+            }
             }
         }
         if (showEditSheet) {

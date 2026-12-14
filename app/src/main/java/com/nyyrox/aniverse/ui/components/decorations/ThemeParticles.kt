@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -18,7 +17,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
-import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -98,8 +96,6 @@ internal fun ThemeParticleField(
 ) {
     val seconds = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        // Leave a still frame when the system has animations turned off.
-        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) withFrameNanos { seconds.floatValue = (it - start) / 1_000_000_000f }
     }

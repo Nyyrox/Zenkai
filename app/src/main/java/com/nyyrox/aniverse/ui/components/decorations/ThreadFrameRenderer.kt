@@ -384,7 +384,8 @@ fun ThreadFrameContainer(
     LaunchedEffect(Unit) {
         ThreadThemeManifestRepository.ensureLoaded(context)
     }
-    val themeEntry = if (showImageLayers) ThreadThemeManifestRepository.get(decorationId) else null
+    val entry = ThreadThemeManifestRepository.get(decorationId)
+    val themeEntry = if (showImageLayers) entry else null
     val style = resolveThreadFrameStyle(decorationId)
 
     val glint: State<Float>? = if (style?.animatedShimmer == true) {
@@ -463,8 +464,9 @@ fun ThreadFrameContainer(
                         )
                     )
                 }
-            ThemeParticleField(art.particles, Modifier.matchParentSize())
         }
+        // Particles stay on for posts with media too; only the art layers are skipped there.
+        if (entry != null) ThemeParticleField(themeArt(entry.id).particles, Modifier.matchParentSize())
         content()
     }
 }

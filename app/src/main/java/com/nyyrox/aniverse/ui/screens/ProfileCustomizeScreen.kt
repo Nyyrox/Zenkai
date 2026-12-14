@@ -146,6 +146,20 @@ import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
+enum class CustomizeTab(val label: String) {
+    IDENTITY("Identity"), AVATAR("Avatar"), FRAME("Frame"), BANNER("Banner"),
+    NAME("Name"), FONT("Font"), EFFECT("Shader"), BADGE("Badge"), THREADS("Threads");
+
+    companion object {
+        const val BADGE_ID = 7
+        /** Old int ids still work: 4 was Ascension, 5 Threads, 6 Appearance (gone). */
+        fun from(i: Int) = when (i) {
+            1 -> AVATAR; 2 -> FRAME; 3 -> BANNER; 4 -> NAME; 5 -> THREADS
+            7 -> BADGE; 8 -> FONT; 9 -> EFFECT; else -> IDENTITY
+        }
+    }
+}
+
 @Composable
 fun ProfileCustomizeScreen(
     vm: MainViewModel,
@@ -175,7 +189,7 @@ fun ProfileCustomizeScreen(
             .background(pageBg)
             .statusBarsPadding()
     ) {
-                var editTab by remember { mutableIntStateOf(initialEditTab) }
+                var editTab by remember { mutableStateOf(CustomizeTab.from(initialEditTab)) }
                 var editName by remember { mutableStateOf(userProfile.displayName) }
                 var editBio by remember { mutableStateOf(userProfile.bio) }
                 var editUsername by remember { mutableStateOf(userProfile.username) }
@@ -188,7 +202,6 @@ fun ProfileCustomizeScreen(
                 var editEffectId by remember { mutableStateOf(userProfile.textEffectId ?: "none") }
                 var editTitle by remember { mutableStateOf(userProfile.equippedTitle ?: "Otaku") }
 
-                var ascensionSubTab by remember { mutableIntStateOf(0) }
                 val sheetEffectiveLevel = progress.level
 
                 var isUploadingAvatar by remember { mutableStateOf(false) }
@@ -407,7 +420,8 @@ fun ProfileCustomizeScreen(
                             .border(1.dp, borderColor, RoundedCornerShape(16.dp))
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            // Mini Banner Preview
+                            // Mini Banner Preview (only while editing the banner)
+                            if (editTab == CustomizeTab.BANNER) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -454,6 +468,8 @@ fun ProfileCustomizeScreen(
                                         color = Color.White
                                     )
                                 }
+                            }
+
                             }
 
                             // Mini Identity Info
@@ -517,12 +533,12 @@ fun ProfileCustomizeScreen(
                                             color = textMuted
                                         )
                                         Text(
-                                            text = "â€¢",
+                                            text = "•",
                                             fontSize = 9.sp,
                                             color = textMuted
                                         )
                                         Text(
-                                            text = "${getHunterRank(sheetEffectiveLevel).name} Â· $editTitle",
+                                            text = "${getHunterRank(sheetEffectiveLevel).name} · ${HUNTER_TITLES.firstOrNull { it.title == editTitle }?.badgeIcon.orEmpty()} $editTitle",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = getHunterRank(sheetEffectiveLevel).color
@@ -546,33 +562,32 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Customizer Tab Row (Profile Appearance + Thread Frames + App Appearance)
-                    val customizerTabs = listOf("Identity", "Avatar", "Frame", "Banner", "Ascension", "Threads", "Appearance")
-                    ScrollableTabRow(
-                        selectedTabIndex = editTab,
+                    // Customizer Tab Row (profile look only; app theme lives in Settings)
+                                        ScrollableTabRow(
+                        selectedTabIndex = editTab.ordinal,
                         containerColor = Color.Transparent,
                         contentColor = textPrimary,
                         edgePadding = 0.dp,
                         divider = {},
                         indicator = { tabPositions ->
-                            if (editTab < tabPositions.size) {
+                            if (editTab.ordinal < tabPositions.size) {
                                 TabRowDefaults.SecondaryIndicator(
-                                    Modifier.tabIndicatorOffset(tabPositions[editTab]),
+                                    Modifier.tabIndicatorOffset(tabPositions[editTab.ordinal]),
                                     color = colors.accent
                                 )
                             }
                         }
                     ) {
-                        customizerTabs.forEachIndexed { index, title ->
+                        CustomizeTab.values().forEach { tab ->
                             Tab(
-                                selected = editTab == index,
-                                onClick = { editTab = index },
+                                selected = editTab == tab,
+                                onClick = { editTab = tab },
                                 text = {
                                     Text(
-                                        text = title,
+                                        text = tab.label,
                                         fontSize = 12.5.sp,
-                                        fontWeight = if (editTab == index) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (editTab == index) colors.accent else textMuted
+                                        fontWeight = if (editTab == tab) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (editTab == tab) colors.accent else textMuted
                                     )
                                 }
                             )
@@ -581,9 +596,11 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
+                    // Tab content scrolls; preview + tabs stay pinned above it.
+                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     when (editTab) {
                         // 0: Identity
-                        0 -> {
+                        CustomizeTab.IDENTITY -> {
                             val fieldColors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = textPrimary,
                                 unfocusedTextColor = textPrimary,
@@ -663,12 +680,12 @@ fun ProfileCustomizeScreen(
                                 )
 
                                 val quotePresets = listOf(
-                                    "Watching the best seasonal anime ðŸ¿",
-                                    "Shonen fan forever âš”ï¸",
-                                    "Binge watching is my cardio âš¡",
-                                    "Living in my own anime universe ðŸŒ¸",
-                                    "Top tier anime lists & chill ðŸŽŒ",
-                                    "Domain Expansion. ðŸ¤ž"
+                                    "Watching the best seasonal anime 🍿",
+                                    "Shonen fan forever ⚔️",
+                                    "Binge watching is my cardio ⚡",
+                                    "Living in my own anime universe 🌸",
+                                    "Top tier anime lists & chill 🎌",
+                                    "Domain Expansion. 🤞"
                                 )
 
                                 LazyRow(
@@ -696,7 +713,7 @@ fun ProfileCustomizeScreen(
                         }
 
                         // 1: Avatar
-                        1 -> {
+                        CustomizeTab.AVATAR -> {
                             val canAvatar = canUploadCustomAvatar(sheetEffectiveLevel)
 
                             Column(
@@ -716,7 +733,7 @@ fun ProfileCustomizeScreen(
                                                 if (canAvatar) {
                                                     avatarPickerLauncher.launch("image/*")
                                                 } else {
-                                                    Toast.makeText(context, "ðŸ”’ Custom Avatar upload unlocks at Level 5 (D-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "🔒 Custom Avatar upload unlocks at Level 5 (D-Rank Hunter)!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -733,7 +750,7 @@ fun ProfileCustomizeScreen(
                                             text = when {
                                                 isUploadingAvatar -> "Uploading..."
                                                 canAvatar -> "Upload custom photo"
-                                                else -> "Upload photo (ðŸ”’ Lv 5)"
+                                                else -> "Upload photo (🔒 Lv 5)"
                                             },
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -846,7 +863,7 @@ fun ProfileCustomizeScreen(
                         }
 
                         // 2: Avatar Frame (with Level Gating)
-                        2 -> {
+                        CustomizeTab.FRAME -> {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -898,7 +915,7 @@ fun ProfileCustomizeScreen(
                                                 )
                                                 .clickable {
                                                     if (!isUnlocked) {
-                                                        Toast.makeText(context, "ðŸ”’ Requires Hunter Level $reqLvl to unlock!", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, "🔒 Requires Hunter Level $reqLvl to unlock!", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         editFrameId = frame.id
                                                     }
@@ -964,7 +981,7 @@ fun ProfileCustomizeScreen(
                         }
 
                         // 3: Banner
-                        3 -> {
+                        CustomizeTab.BANNER -> {
                             val canBanner = canUploadCustomBanner(sheetEffectiveLevel)
 
                             Column(
@@ -984,7 +1001,7 @@ fun ProfileCustomizeScreen(
                                                 if (canBanner) {
                                                     bannerPickerLauncher.launch("image/*")
                                                 } else {
-                                                    Toast.makeText(context, "ðŸ”’ Custom Banner upload unlocks at Level 10 (C-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "🔒 Custom Banner upload unlocks at Level 10 (C-Rank Hunter)!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1001,7 +1018,7 @@ fun ProfileCustomizeScreen(
                                             text = when {
                                                 isUploadingBanner -> "Uploading..."
                                                 canBanner -> "Upload banner"
-                                                else -> "Upload banner (ðŸ”’ Lv 10)"
+                                                else -> "Upload banner (🔒 Lv 10)"
                                             },
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1117,365 +1134,277 @@ fun ProfileCustomizeScreen(
                             }
                         }
 
-                        // 4: Ascension Armory (Name Colors, Fonts, Text Effects, Titles)
-                        4 -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(380.dp)
-                                    .nestedScroll(blockSheetScroll)
-                            ) {
-                                // Ascension Armory Header matching Web
-                                Row(
+                        CustomizeTab.NAME -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(NAME_COLORS) { col ->
+                                val unlocked = isNameColorUnlocked(col.id, sheetEffectiveLevel)
+                                val isEquipped = editColorId == col.id
+
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Default.ArrowUpward,
-                                                contentDescription = null,
-                                                tint = colors.accent,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "Ascension Armory // Level $sheetEffectiveLevel",
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = textPrimary
-                                            )
-                                        }
-                                        Text(
-                                            text = "Equip text effects, titles, and colors unlocked by leveling up.",
-                                            fontSize = 11.sp,
-                                            color = textMuted
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                        .border(
+                                            1.dp,
+                                            if (isEquipped) colors.accent else Color(0x24FFFFFF),
+                                            RoundedCornerShape(12.dp)
                                         )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            onBack()
-                                            onNavigate?.invoke("ascension")
-                                        },
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, borderColor),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Full Hunter System âž”", fontSize = 10.5.sp, color = textPrimary, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-
-                                // Armory Sub-tabs
-                                val armoryTabs = listOf("Colors", "Fonts", "Effects", "Titles")
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (!unlocked) {
+                                                Toast.makeText(context, "🔒 Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                editColorId = col.id
+                                            }
+                                        }
+                                        .padding(10.dp)
                                 ) {
-                                    itemsIndexed(armoryTabs) { idx, tabTitle ->
-                                        val on = ascensionSubTab == idx
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (on) colors.accent.copy(alpha = 0.2f) else Color(0x18FFFFFF))
-                                                .border(1.dp, if (on) colors.accent else Color(0x28FFFFFF), CircleShape)
-                                                .clickable { ascensionSubTab = idx }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    Column {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (col.isGradient && col.gradientColors.isNotEmpty()) {
+                                                            Brush.horizontalGradient(col.gradientColors)
+                                                        } else {
+                                                            Brush.horizontalGradient(listOf(col.color, col.color))
+                                                        }
+                                                    )
+                                            )
                                             Text(
-                                                text = tabTitle,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (on) colors.accent else textPrimary
+                                                text = col.name,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    }
-                                }
-
-                                when (ascensionSubTab) {
-                                    // Sub-tab 0: Name Colors & Gradients
-                                    0 -> {
-                                        LazyVerticalGrid(
-                                            columns = GridCells.Adaptive(minSize = 148.dp),
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            items(NAME_COLORS) { col ->
-                                                val unlocked = isNameColorUnlocked(col.id, sheetEffectiveLevel)
-                                                val isEquipped = editColorId == col.id
-
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                                        .border(
-                                                            1.dp,
-                                                            if (isEquipped) colors.accent else Color(0x24FFFFFF),
-                                                            RoundedCornerShape(12.dp)
-                                                        )
-                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            if (!unlocked) {
-                                                                Toast.makeText(context, "ðŸ”’ Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
-                                                            } else {
-                                                                editColorId = col.id
-                                                            }
-                                                        }
-                                                        .padding(10.dp)
-                                                ) {
-                                                    Column {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(16.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(
-                                                                        if (col.isGradient && col.gradientColors.isNotEmpty()) {
-                                                                            Brush.horizontalGradient(col.gradientColors)
-                                                                        } else {
-                                                                            Brush.horizontalGradient(listOf(col.color, col.color))
-                                                                        }
-                                                                    )
-                                                            )
-                                                            Text(
-                                                                text = col.name,
-                                                                fontSize = 12.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = textPrimary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        Spacer(Modifier.height(6.dp))
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(
-                                                                text = if (col.minLevel > 1) "Lv ${col.minLevel}" else "Free",
-                                                                fontSize = 10.sp,
-                                                                fontFamily = FontFamily.Monospace,
-                                                                color = if (unlocked) Color(0xFF38BDF8) else Color(0xFFF59E0B)
-                                                            )
-                                                            if (isEquipped) {
-                                                                Text("ACTIVE", fontSize = 9.sp, fontWeight = FontWeight.Black, color = colors.accent)
-                                                            } else if (!unlocked) {
-                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Sub-tab 1: Typography Font Styles
-                                    1 -> {
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            items(FONT_STYLES) { f ->
-                                                val unlocked = isFontUnlocked(f.id, sheetEffectiveLevel)
-                                                val isEquipped = editFontId == f.id
-
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x10FFFFFF))
-                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x20FFFFFF), RoundedCornerShape(10.dp))
-                                                        .clickable {
-                                                            if (!unlocked) {
-                                                                Toast.makeText(context, "ðŸ”’ Requires Hunter Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
-                                                            } else {
-                                                                editFontId = f.id
-                                                            }
-                                                        }
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = f.name,
-                                                            fontSize = 15.sp,
-                                                            fontFamily = f.fontFamily,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (isEquipped) colors.accent else textPrimary
-                                                        )
-                                                        Text(
-                                                            text = f.description,
-                                                            fontSize = 10.5.sp,
-                                                            color = textMuted,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    Spacer(Modifier.width(8.dp))
-                                                    if (isEquipped) {
-                                                        Text("ACTIVE", fontSize = 10.sp, fontWeight = FontWeight.Black, color = colors.accent)
-                                                    } else if (!unlocked) {
-                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                            Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
-                                                            Text("Lv ${f.minLevel}", fontSize = 10.sp, color = Color(0xFFF59E0B))
-                                                        }
-                                                    } else {
-                                                        Text("Free", fontSize = 10.sp, color = textMuted)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Sub-tab 2: Name Text Effects
-                                    2 -> {
-                                        LazyVerticalGrid(
-                                            columns = GridCells.Adaptive(minSize = 148.dp),
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            items(TEXT_EFFECTS) { eff ->
-                                                val unlocked = isEffectUnlocked(eff.id, sheetEffectiveLevel)
-                                                val isEquipped = editEffectId == eff.id
-
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
-                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            if (!unlocked) {
-                                                                Toast.makeText(context, "ðŸ”’ Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
-                                                            } else {
-                                                                editEffectId = eff.id
-                                                            }
-                                                        }
-                                                        .padding(10.dp)
-                                                ) {
-                                                    Column {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(
-                                                                text = eff.name,
-                                                                fontSize = 11.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = textPrimary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                            if (isEquipped) {
-                                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
-                                                            } else if (!unlocked) {
-                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
-                                                            }
-                                                        }
-                                                        Spacer(Modifier.height(8.dp))
-                                                        // Live Shader Preview of user name
-                                                        Box(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            TextEffectRenderer(
-                                                                effectId = eff.id,
-                                                                text = editName.ifBlank { "Zenkai" },
-                                                                fontId = editFontId,
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Sub-tab 3: Hunter Titles
-                                    3 -> {
-                                        LazyVerticalGrid(
-                                            columns = GridCells.Adaptive(minSize = 148.dp),
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            items(HUNTER_TITLES) { t ->
-                                                val unlocked = isTitleUnlocked(t.title, sheetEffectiveLevel)
-                                                val isEquipped = editTitle == t.title
-
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
-                                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            if (!unlocked) {
-                                                                Toast.makeText(context, "ðŸ”’ Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
-                                                            } else {
-                                                                editTitle = t.title
-                                                            }
-                                                        }
-                                                        .padding(10.dp)
-                                                ) {
-                                                    Column {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(
-                                                                text = "${t.badgeIcon} ${t.title}",
-                                                                fontSize = 12.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = textPrimary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                            if (isEquipped) {
-                                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
-                                                            } else if (!unlocked) {
-                                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
-                                                            }
-                                                        }
-                                                        Spacer(Modifier.height(4.dp))
-                                                        Text(
-                                                            text = t.description,
-                                                            fontSize = 10.sp,
-                                                            color = textMuted,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
+                                            Text(
+                                                text = if (col.minLevel > 1) "Lv ${col.minLevel}" else "Free",
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (unlocked) Color(0xFF38BDF8) else Color(0xFFF59E0B)
+                                            )
+                                            if (isEquipped) {
+                                                Text("ACTIVE", fontSize = 9.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                            } else if (!unlocked) {
+                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                        }
 
-                        // 5: Thread Frames & Marketplace (scrollable)
-                        5 -> {
+                        CustomizeTab.FONT -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(FONT_STYLES) { f ->
+                                val unlocked = isFontUnlocked(f.id, sheetEffectiveLevel)
+                                val isEquipped = editFontId == f.id
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x10FFFFFF))
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x20FFFFFF), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (!unlocked) {
+                                                Toast.makeText(context, "🔒 Requires Hunter Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                editFontId = f.id
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = f.name,
+                                            fontSize = 15.sp,
+                                            fontFamily = f.fontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isEquipped) colors.accent else textPrimary
+                                        )
+                                        Text(
+                                            text = f.description,
+                                            fontSize = 10.5.sp,
+                                            color = textMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (isEquipped) {
+                                        Text("ACTIVE", fontSize = 10.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                    } else if (!unlocked) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                            Text("Lv ${f.minLevel}", fontSize = 10.sp, color = Color(0xFFF59E0B))
+                                        }
+                                    } else {
+                                        Text("Free", fontSize = 10.sp, color = textMuted)
+                                    }
+                                }
+                            }
+                        }
+                        }
+
+                        CustomizeTab.EFFECT -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(TEXT_EFFECTS) { eff ->
+                                val unlocked = isEffectUnlocked(eff.id, sheetEffectiveLevel)
+                                val isEquipped = editEffectId == eff.id
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (!unlocked) {
+                                                Toast.makeText(context, "🔒 Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                editEffectId = eff.id
+                                            }
+                                        }
+                                        .padding(10.dp)
+                                ) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = eff.name,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isEquipped) {
+                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                            } else if (!unlocked) {
+                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                            }
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        // Live Shader Preview of user name
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            TextEffectRenderer(
+                                                effectId = eff.id,
+                                                text = editName.ifBlank { "Zenkai" },
+                                                fontId = editFontId,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        }
+
+                        CustomizeTab.BADGE -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(HUNTER_TITLES) { t ->
+                                val unlocked = isTitleUnlocked(t.title, sheetEffectiveLevel)
+                                val isEquipped = editTitle == t.title
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (!unlocked) {
+                                                Toast.makeText(context, "🔒 Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                editTitle = t.title
+                                            }
+                                        }
+                                        .padding(10.dp)
+                                ) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${t.badgeIcon} ${t.title}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isEquipped) {
+                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                            } else if (!unlocked) {
+                                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = t.description,
+                                            fontSize = 10.sp,
+                                            color = textMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        }
+
+                        // Thread Frames & Marketplace
+                        CustomizeTab.THREADS -> {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState())
                             ) {
                                 com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
                                     vm = vm,
@@ -1486,59 +1415,7 @@ fun ProfileCustomizeScreen(
                                 Spacer(Modifier.height(24.dp))
                             }
                         }
-
-                        // 6: App Appearance (Theme Mode & Colors, scrollable)
-                        6 -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text("Theme Mode", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    listOf(
-                                        ThemeMode.DARK to "Dark",
-                                        ThemeMode.LIGHT to "Light",
-                                        ThemeMode.SYSTEM to "System"
-                                    ).forEach { (mode, label) ->
-                                        val selected = vm.themeSettings.mode == mode
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (selected) colors.accent else cardElevated)
-                                                .border(1.dp, if (selected) colors.accent else borderColor, RoundedCornerShape(12.dp))
-                                                .clickable {
-                                                    vm.setThemeMode(mode)
-                                                    Toast.makeText(context, "Theme set to $label", Toast.LENGTH_SHORT).show()
-                                                }
-                                                .padding(vertical = 11.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                color = if (selected) colors.onAccent else textPrimary,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(4.dp))
-                                Text("Accent & Color Presets", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                com.nyyrox.aniverse.ui.components.ZenkaiThemeColorPicker(
-                                    settings = vm.themeSettings,
-                                    onSelectPreset = { themeOption -> vm.setTheme(themeOption) },
-                                    onSelectCustomColors = { primary, secondary -> vm.setCustomThemeColors(primary, secondary) }
-                                )
-                            }
-                        }
+                    }
                     }
                 }
     }

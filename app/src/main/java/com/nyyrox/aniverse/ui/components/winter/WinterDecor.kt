@@ -3,10 +3,11 @@ package com.nyyrox.aniverse.ui.components.winter
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.composed
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -16,7 +17,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
-import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.sin
@@ -34,6 +34,17 @@ object WinterSeason {
 
 private fun frac(v: Float) = v - floor(v)
 
+/** Seconds since first composition. Ignores the system animation scale on purpose: this is the season's look. */
+@Composable
+private fun rememberWinterSeconds(): State<Float> {
+    val seconds = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { seconds.floatValue = (it - start) / 1_000_000_000f }
+    }
+    return seconds
+}
+
 /**
  * Sparse two-depth snowfall. It takes no touches. Use at most one per screen.
  * Speeds are in dp per second.
@@ -45,15 +56,10 @@ fun WinterSnowfall(
     strength: Float = 0.5f
 ) {
     if (!WinterSeason.isActive) return
-    val seconds = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
-        val start = withFrameNanos { it }
-        while (true) withFrameNanos { seconds.floatValue = (it - start) / 1_000_000_000f }
-    }
+    val seconds = rememberWinterSeconds()
 
     Canvas(modifier) {
-        val t = seconds.floatValue
+        val t = seconds.value
         for (i in 0 until flakes) {
             val sx = frac(i * 0.618034f + 0.13f)
             val sy = frac(i * 0.754877f + 0.29f)
@@ -74,10 +80,13 @@ fun WinterSnowfall(
 
 /**
  * Snow settled on a card's top edge: deeper in the corners, thin in the middle
- * so it never covers the header. Static, so it costs nothing while scrolling.
+ * so it never covers the header. The drift twinkles and a few flakes slip off it.
+ * All motion is read in the draw phase, so the card never recomposes for it.
  */
 fun Modifier.winterSnowCap(corner: Dp): Modifier =
-    if (!WinterSeason.isActive) this else drawWithCache {
+    if (!WinterSeason.isActive) this else composed {
+    val seconds = rememberWinterSeconds()
+    drawWithCache {
         val w = size.width
         val r = corner.toPx()
         val u = 1.dp.toPx()
@@ -103,5 +112,25 @@ fun Modifier.winterSnowCap(corner: Dp): Modifier =
         onDrawWithContent {
             drawContent()
             drawPath(cap, fill)
+            val t = seconds.value
+            // Flakes leave the drift and fall a short way down the card.
+            for (i in 0 until 5) {
+                val p = frac(t / (5f + i) + i * 0.37f)
+                val x = frac(i * 0.618034f + 0.21f) * w + sin(t * 0.8f + i * 1.7f) * 4 * u
+                val fade = (p * 6f).coerceAtMost(1f) * ((1f - p) * 3f).coerceAtMost(1f)
+                drawCircle(Color(0xFFEAF4FF), (1.1f + 0.3f * (i % 3)) * u, Offset(x, (6f + p * 58f) * u), alpha = 0.75f * fade)
+            }
+            // Slow twinkles on the drift.
+            for (i in 0 until 3) {
+                val tw = sin(t * 1.4f + i * 2.1f).coerceAtLeast(0f).let { it * it * it }
+                if (tw > 0.02f) {
+                    val cx = frac(i * 0.754877f + 0.11f) * w
+                    val cy = (3f + 2f * i) * u
+                    val arm = (1f + 3f * tw) * u
+                    drawLine(Color.White, Offset(cx - arm, cy), Offset(cx + arm, cy), u, alpha = tw)
+                    drawLine(Color.White, Offset(cx, cy - arm), Offset(cx, cy + arm), u, alpha = tw)
+                }
+            }
         }
+    }
     }
