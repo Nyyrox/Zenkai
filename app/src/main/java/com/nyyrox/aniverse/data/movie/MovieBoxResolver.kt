@@ -1744,51 +1744,67 @@ object MovieBoxResolver {
         subjectId: String,
         season: Int = 1,
         page: Int = 1,
-        perPage: Int = 100
+        perPage: Int = 20
     ): List<MovieBoxShortEpisode> = withContext(Dispatchers.IO) {
-        val res = runCatching {
-            apiRequest("GET", "/wefeed-mobile-bff/shorts/mini-list?subjectId=$subjectId&se=$season&page=$page&perPage=$perPage")
-        }.getOrNull() ?: return@withContext emptyList()
-        val arr = res.optJSONObject("data")?.optJSONArray("items") ?: return@withContext emptyList()
+        val safePerPage = perPage.coerceIn(1, 20)
         val out = mutableListOf<MovieBoxShortEpisode>()
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val vObj = item.optJSONObject("video")
-            val primaryAddr = vObj?.optJSONObject("videoAddress")
-            val primaryUrl = primaryAddr?.optString("url").orEmpty()
-            val primaryRes = primaryAddr?.optString("resolution").orEmpty().ifBlank { "360" }
+        val seenEps = mutableSetOf<Int>()
+        var curPage = page.coerceAtLeast(1)
+        val maxPages = 15
 
-            val quals = mutableListOf<MovieBoxShortQuality>()
-            val seenRes = mutableSetOf<String>()
-            val addrList = vObj?.optJSONArray("addressList")
-            if (addrList != null) {
-                for (qIdx in 0 until addrList.length()) {
-                    val qObj = addrList.optJSONObject(qIdx) ?: continue
-                    val qUrl = qObj.optString("url").trim()
-                    val qRes = qObj.optString("resolution").trim().ifBlank { "360" }
-                    if (qUrl.startsWith("http") && seenRes.add(qRes)) {
-                        quals.add(MovieBoxShortQuality(qRes, qUrl))
+        while (curPage < page + maxPages) {
+            val res = runCatching {
+                apiRequest("GET", "/wefeed-mobile-bff/shorts/mini-list?subjectId=$subjectId&se=$season&page=$curPage&perPage=$safePerPage")
+            }.getOrNull() ?: break
+            val dataObj = res.optJSONObject("data") ?: break
+            val arr = dataObj.optJSONArray("items") ?: break
+            if (arr.length() == 0) break
+
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val vObj = item.optJSONObject("video")
+                val primaryAddr = vObj?.optJSONObject("videoAddress")
+                val primaryUrl = primaryAddr?.optString("url").orEmpty()
+                val primaryRes = primaryAddr?.optString("resolution").orEmpty().ifBlank { "360" }
+
+                val quals = mutableListOf<MovieBoxShortQuality>()
+                val seenRes = mutableSetOf<String>()
+                val addrList = vObj?.optJSONArray("addressList")
+                if (addrList != null) {
+                    for (qIdx in 0 until addrList.length()) {
+                        val qObj = addrList.optJSONObject(qIdx) ?: continue
+                        val qUrl = qObj.optString("url").trim()
+                        val qRes = qObj.optString("resolution").trim().ifBlank { "360" }
+                        if (qUrl.startsWith("http") && seenRes.add(qRes)) {
+                            quals.add(MovieBoxShortQuality(qRes, qUrl))
+                        }
                     }
                 }
-            }
-            if (primaryUrl.startsWith("http") && seenRes.add(primaryRes)) {
-                quals.add(MovieBoxShortQuality(primaryRes, primaryUrl))
-            }
-            val sortedQuals = quals.sortedByDescending { it.resolution.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
-            val bestUrl = sortedQuals.firstOrNull()?.url ?: primaryUrl
-            if (!bestUrl.startsWith("http")) continue
-            out.add(
-                MovieBoxShortEpisode(
-                    miniId = item.optString("miniId"),
-                    subjectId = item.optString("subjectId").ifBlank { subjectId },
-                    season = item.optInt("se", season),
-                    episode = item.optInt("ep", i + 1),
-                    title = item.optString("title").ifBlank { "Episode ${item.optInt("ep", i + 1)}" },
-                    videoUrl = bestUrl,
-                    durationSec = vObj?.optInt("duration", 0) ?: 0,
-                    qualities = sortedQuals
+                if (primaryUrl.startsWith("http") && seenRes.add(primaryRes)) {
+                    quals.add(MovieBoxShortQuality(primaryRes, primaryUrl))
+                }
+                val sortedQuals = quals.sortedByDescending { it.resolution.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+                val bestUrl = sortedQuals.firstOrNull()?.url ?: primaryUrl
+                if (!bestUrl.startsWith("http")) continue
+                val epNum = item.optInt("ep", out.size + 1)
+                if (!seenEps.add(epNum)) continue
+                out.add(
+                    MovieBoxShortEpisode(
+                        miniId = item.optString("miniId"),
+                        subjectId = item.optString("subjectId").ifBlank { subjectId },
+                        season = item.optInt("se", season),
+                        episode = epNum,
+                        title = item.optString("title").ifBlank { "Episode $epNum" },
+                        videoUrl = bestUrl,
+                        durationSec = vObj?.optInt("duration", 0) ?: 0,
+                        qualities = sortedQuals
+                    )
                 )
-            )
+            }
+
+            val hasMore = dataObj.optJSONObject("pager")?.optBoolean("hasMore", false) == true
+            if (!hasMore) break
+            curPage++
         }
         out.sortedBy { it.episode }
     }

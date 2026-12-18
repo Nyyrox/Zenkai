@@ -607,9 +607,9 @@ fun ShortsTvScreen(
     initialBrowseMode: Boolean = false,
     initialShow: MovieBoxCatalogItem? = null
 ) {
-    // Open as Player by default (or Browse when opened from Browse -> Shorts)
+    // First appearance is the MediaCard Grid unless launched directly with a show/items
     var mode by remember {
-        mutableIntStateOf(if (initialBrowseMode && initialShow == null && initialItems == null) 1 else 0)
+        mutableIntStateOf(if (initialShow != null || initialItems != null) 0 else 1)
     }
     var selectedShowForEpisodes by remember { mutableStateOf<MovieBoxCatalogItem?>(initialShow) }
     var searchQuery by remember { mutableStateOf("") }
@@ -908,7 +908,7 @@ fun ShortsTvScreen(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
                 onClick = {
-                    if (mode == 0 && initialBrowseMode && selectedShowForEpisodes != null) {
+                    if (mode == 0 && initialShow == null && selectedShowForEpisodes != null) {
                         selectedShowForEpisodes = null
                         mode = 1
                     } else {
@@ -946,12 +946,6 @@ fun ShortsTvScreen(
                             activePlayerItems = null
                             mode = 0
                         }
-                    )
-                } else {
-                    GlassIconButton(
-                        icon = Icons.Default.Search,
-                        contentDescription = "Browse & Search Shorts",
-                        onClick = { mode = 1 }
                     )
                 }
             }
@@ -1191,6 +1185,8 @@ private fun ShortsReelPage(
         }
     }
 
+    val playerScope = rememberCoroutineScope()
+    var resumePosMs by remember(activeEp?.miniId, item.subjectId) { mutableLongStateOf(0L) }
     val player = remember(streamUrl) {
         if (streamUrl.isNullOrBlank()) null
         else {
@@ -1204,6 +1200,7 @@ private fun ShortsReelPage(
                     volume = if (isMuted) 0f else 1f
                     repeatMode = Player.REPEAT_MODE_OFF
                     setMediaItem(MediaItem.fromUri(streamUrl))
+                    if (resumePosMs > 0L) seekTo(resumePosMs)
                     prepare()
                     playWhenReady = isActive && !isPaused
                 }
@@ -1253,6 +1250,7 @@ private fun ShortsReelPage(
                 durationMs = d
                 if (!isScrubbing) {
                     positionMs = pos
+                    resumePosMs = pos
                     progress = (pos.toFloat() / d.toFloat()).coerceIn(0f, 1f)
                 }
             }
@@ -1275,37 +1273,25 @@ private fun ShortsReelPage(
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(player) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    val downTime = System.currentTimeMillis()
-                    var triggered2x = false
-                    while (true) {
-                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Main)
-                        val anyPressed = event.changes.any { it.pressed }
-                        if (!anyPressed) {
-                            if (triggered2x) {
-                                is2xSpeed = false
-                            } else if (System.currentTimeMillis() - downTime < 350L) {
-                                val moved = event.changes.any {
-                                    (it.position - it.previousPosition).getDistance() > 24f
-                                }
-                                if (!moved) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    isPaused = !isPaused
-                                }
-                            }
-                            break
-                        }
-                        val moved = event.changes.any {
-                            (it.position - it.previousPosition).getDistance() > 24f
-                        }
-                        if (!moved && !triggered2x && System.currentTimeMillis() - downTime >= 350L) {
-                            triggered2x = true
+                detectTapGestures(
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isPaused = !isPaused
+                    },
+                    onPress = {
+                        val holdJob = playerScope.launch {
+                            kotlinx.coroutines.delay(280L)
                             is2xSpeed = true
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            holdJob.cancel()
+                            is2xSpeed = false
+                        }
                     }
-                }
+                )
             }
     ) {
         AsyncImage(
@@ -1354,11 +1340,11 @@ private fun ShortsReelPage(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC000000))
-                    .border(1.dp, ShortsTokens.Crimson, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .background(Color(0xBB000000))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
-                Text("2x Speed >>", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("2x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
