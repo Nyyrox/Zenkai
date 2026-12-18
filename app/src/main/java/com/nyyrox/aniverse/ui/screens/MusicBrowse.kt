@@ -1,24 +1,34 @@
 package com.nyyrox.aniverse.ui.screens
 
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import com.nyyrox.aniverse.data.music.DlStatus
 import com.nyyrox.aniverse.data.music.DownloadRepository
 import com.nyyrox.aniverse.data.music.MusicPlaylist
@@ -1482,9 +1492,30 @@ internal fun CollectionScreen(
     }
     val id = if (item is PlaylistItem) item.playlistId else (item as? AlbumItem)?.id.orEmpty()
     val playlists = playerValue { it.playlists }
+    val context = LocalContext.current
     var playlistTargetSong by remember { mutableStateOf<SongItem?>(null) }
+    val hdThumb = remember(item.thumbnail) { MusicRepository.highResArtworkUrl(item.thumbnail) }
+    var tintColor by remember(hdThumb) { mutableStateOf(Color(0xFF1A1A22)) }
+    LaunchedEffect(hdThumb) {
+        if (!hdThumb.isNullOrBlank()) {
+            tintColor = extractPosterColors(context, hdThumb).first
+        }
+    }
 
-    Column {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to tintColor.copy(alpha = 0.34f),
+                        0.38f to Color(0xFF0A0A0D),
+                        0.72f to Color(0xFF000000),
+                        1.00f to tintColor.copy(alpha = 0.14f),
+                    )
+                )
+            ),
+    ) {
         Header("", onBack)
         Loader("col-$id", {
             when (item) {
@@ -1493,6 +1524,9 @@ internal fun CollectionScreen(
                 else -> Result.success(emptyList<SongItem>())
             }
         }) { songs ->
+            LaunchedEffect(songs) {
+                if (songs.isNotEmpty()) MusicRepository.preloadSongs(songs.take(3))
+            }
             val currentId = playerValue { it.currentSong?.id }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item {
@@ -1535,8 +1569,16 @@ private fun ArtistHeroScreen(
     open: (YTItem, List<SongItem>) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val playlists = playerValue { it.playlists }
     var playlistTargetSong by remember { mutableStateOf<SongItem?>(null) }
+    val hdArtistThumb = remember(artist.thumbnail) { MusicRepository.highResArtworkUrl(artist.thumbnail) }
+    var artistTint by remember(hdArtistThumb) { mutableStateOf(Color(0xFF1A1A22)) }
+    LaunchedEffect(hdArtistThumb) {
+        if (!hdArtistThumb.isNullOrBlank()) {
+            artistTint = extractPosterColors(context, hdArtistThumb).first
+        }
+    }
 
     Loader(
         key = "artist-${artist.id}",
@@ -1547,13 +1589,33 @@ private fun ArtistHeroScreen(
         val allSongs = remember(page) {
             page?.sections?.flatMap { it.items }?.filterIsInstance<SongItem>().orEmpty()
         }
+        LaunchedEffect(allSongs) {
+            if (allSongs.isNotEmpty()) MusicRepository.preloadSongs(allSongs.take(3))
+        }
         val recentAlbum = remember(page) {
             page?.sections?.flatMap { it.items }?.filterIsInstance<AlbumItem>()?.firstOrNull()
         }
         val currentId = playerValue { it.currentSong?.id }
         var isFav by remember { mutableStateOf(false) }
 
-        Box(Modifier.fillMaxSize().background(Color(0xFF000000))) {
+        val subsText = page?.subscriberCountText?.takeIf { it.isNotBlank() }
+        val listenersText = resolvedArtist.subtitle?.takeIf {
+            it.isNotBlank() && !it.equals("Artist", ignoreCase = true) && it != subsText
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFF000000),
+                            0.65f to Color(0xFF000000),
+                            1.00f to artistTint.copy(alpha = 0.22f),
+                        )
+                    )
+                ),
+        ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 28.dp),
@@ -1592,13 +1654,32 @@ private fun ArtistHeroScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            page?.subscriberCountText?.takeIf { it.isNotBlank() }?.let { subs ->
-                                Text(
-                                    text = subs,
-                                    fontSize = 12.5.sp,
-                                    color = Color(0xAAFFFFFF),
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
+                            if (subsText != null || listenersText != null) {
+                                Row(
+                                    modifier = Modifier.padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    subsText?.let { subs ->
+                                        Text(
+                                            text = if (subs.contains("subscriber", ignoreCase = true)) subs else "$subs subscribers",
+                                            fontSize = 12.sp,
+                                            color = Color(0xCCFFFFFF),
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                    if (subsText != null && listenersText != null) {
+                                        Text("·", fontSize = 12.sp, color = Color(0x88FFFFFF))
+                                    }
+                                    listenersText?.let { list ->
+                                        Text(
+                                            text = if (list.contains("listener", ignoreCase = true) || list.contains("audience", ignoreCase = true)) list else "$list monthly listeners",
+                                            fontSize = 12.sp,
+                                            color = Color(0xCCFFFFFF),
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(14.dp))
                             Row(
@@ -1669,18 +1750,16 @@ private fun ArtistHeroScreen(
                     }
                 }
 
-            // Recent Album glass card
+            // Recent Album blended cleanly with screen (no boxed background)
             recentAlbum?.let { alb ->
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x16FFFFFF))
-                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { open(alb, allSongs) }
-                            .padding(12.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Art(alb.thumbnail, Modifier.size(64.dp), RoundedCornerShape(10.dp))
@@ -1764,8 +1843,8 @@ private fun ArtistHeroScreen(
                 }
             }
 
-            // About the artist + Subscriber pill
-            if (!page?.description.isNullOrBlank() || !page?.subscriberCountText.isNullOrBlank()) {
+            // About the artist + Subscribers & Monthly Listeners
+            if (!page?.description.isNullOrBlank() || subsText != null || listenersText != null) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp)) {
                         Text(
@@ -1786,16 +1865,48 @@ private fun ArtistHeroScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        page?.subscriberCountText?.takeIf { it.isNotBlank() }?.let { subs ->
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color(0x1AFFFFFF))
-                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                        if (subsText != null || listenersText != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(subs, fontSize = 12.sp, color = Color.White)
+                                subsText?.let { subs ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(Color(0x18FFFFFF))
+                                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(20.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Default.Person, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            if (subs.contains("subscriber", ignoreCase = true)) subs else "$subs subscribers",
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                                listenersText?.let { list ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(Color(0x18FFFFFF))
+                                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(20.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Default.GraphicEq, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            if (list.contains("listener", ignoreCase = true) || list.contains("audience", ignoreCase = true)) list else "$list monthly listeners",
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1851,6 +1962,10 @@ private fun Sections(
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             hasMore && total > 0 && last >= total - 3
         }
+    }
+    LaunchedEffect(sections) {
+        val topSongs = sections.flatMap { it.items }.filterIsInstance<SongItem>().take(3)
+        if (topSongs.isNotEmpty()) MusicRepository.preloadSongs(topSongs)
     }
     LaunchedEffect(shouldLoadMore) {
         if (shouldLoadMore) onLoadMore?.invoke()
@@ -1914,28 +2029,224 @@ internal fun Art(url: Any?, modifier: Modifier, shape: androidx.compose.ui.graph
     AsyncImage(resolved, null, modifier.clip(shape), contentScale = ContentScale.Crop)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SongRow(song: SongItem, current: Boolean, rank: Int? = null, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val swipeX = remember(song.id) { Animatable(0f) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showPlaylistPicker by remember { mutableStateOf(false) }
+    val playlists = playerValue { it.playlists }
+    val dlState = downloadStateOf(song.id)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp)),
     ) {
-        if (rank != null) {
-            Text(
-                text = rank.toString(),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(24.dp),
-            )
+        // Swipe background: Right = Play next, Left = Add to queue
+        if (swipeX.value > 8f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFF1A2A1E))
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Play next", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else if (swipeX.value < -8f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFF1F232B))
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Queue", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        Art(song.thumbnail, Modifier.size(48.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(song.title, color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle(song), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeX.value.roundToInt(), 0) }
+                .background(Color.Transparent)
+                .pointerInput(song.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val threshold = 110f
+                            when {
+                                swipeX.value >= threshold -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    MusicRepository.playNext(song)
+                                }
+                                swipeX.value <= -threshold -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    MusicRepository.addToQueue(song)
+                                }
+                            }
+                            scope.launch {
+                                swipeX.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium))
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { swipeX.animateTo(0f, spring()) }
+                        },
+                    ) { change, dx ->
+                        change.consume()
+                        scope.launch {
+                            swipeX.snapTo((swipeX.value + dx).coerceIn(-180f, 180f))
+                        }
+                    }
+                }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (rank != null) {
+                Text(
+                    text = rank.toString(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(24.dp),
+                )
+            }
+            Art(song.thumbnail, Modifier.size(48.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    song.title,
+                    color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle(song),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            song.durationSeconds?.let {
+                Text(
+                    formatDuration(it * 1000L),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showMenu = true
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(Icons.Default.MoreVert, "Options", tint = Color(0xAAFFFFFF), modifier = Modifier.size(19.dp))
+            }
         }
-        song.durationSeconds?.let { Text(formatDuration(it * 1000L), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        DownloadButton(song = song, size = 34.dp)
+    }
+
+    if (showMenu) {
+        val itemColors = ListItemDefaults.colors(
+            containerColor = Color.Transparent,
+            headlineColor = Color.White,
+            supportingColor = Color(0x88FFFFFF),
+            leadingIconColor = Color(0xCCFFFFFF),
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showMenu = false },
+            containerColor = Color(0xFF060608),
+            dragHandle = null,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Art(song.thumbnail, Modifier.size(46.dp), RoundedCornerShape(8.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(song.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(subtitle(song), color = Color(0x88FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                ListItem(
+                    headlineContent = { Text("Start radio") },
+                    leadingContent = { Icon(Icons.Default.Sensors, null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable {
+                        MusicRepository.startRadio(song)
+                        showMenu = false
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Play next") },
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable {
+                        MusicRepository.playNext(song)
+                        showMenu = false
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Add to queue") },
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable {
+                        MusicRepository.addToQueue(song)
+                        showMenu = false
+                    },
+                )
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            when (dlState?.status) {
+                                DlStatus.DONE -> "Downloaded (tap to remove)"
+                                DlStatus.RUNNING -> "Downloading ${(dlState.progress * 100).toInt()}% (tap to cancel)"
+                                DlStatus.QUEUED -> "Queued for download (tap to cancel)"
+                                else -> "Download"
+                            }
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Default.Download, null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable {
+                        when (dlState?.status) {
+                            null, DlStatus.FAILED -> DownloadRepository.download(song)
+                            DlStatus.QUEUED, DlStatus.RUNNING -> DownloadRepository.cancel(song.id)
+                            DlStatus.DONE -> DownloadRepository.remove(song.id)
+                        }
+                        showMenu = false
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Add to playlist") },
+                    leadingContent = { Icon(Icons.Default.PlaylistAdd, null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable {
+                        showMenu = false
+                        showPlaylistPicker = true
+                    },
+                )
+            }
+        }
+    }
+
+    if (showPlaylistPicker) {
+        AddToPlaylistSheet(
+            song = song,
+            playlists = playlists,
+            onDismiss = { showPlaylistPicker = false },
+        )
     }
 }
 

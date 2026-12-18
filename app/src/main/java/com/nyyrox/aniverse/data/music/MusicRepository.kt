@@ -187,7 +187,10 @@ object MusicRepository {
     private var activeAudioCandidates: List<AudioCandidate> = emptyList()
     private var activeCandidateIndex: Int = 0
     private var activeSongId: String? = null
+    private var didFreshRetryForSongId: String? = null
     private val playSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val resolvedStreamCache = android.util.LruCache<String, Pair<Long, List<AudioCandidate>>>(48)
+    private const val STREAM_CACHE_TTL_MS = 25 * 60 * 1000L
 
     fun getExoPlayer(): ExoPlayer? = exoPlayer
 
@@ -400,11 +403,91 @@ object MusicRepository {
     suspend fun moreSearchResults(continuation: PageContinuation): Result<ItemsPage<com.metrolist.innertubex.pages.YTItem>> =
         withContext(Dispatchers.IO) { runCatching { innerTube.moreSearchResults(continuation) } }
 
+    private suspend fun resolveCandidatesCached(
+        song: SongItem,
+        quality: AudioQuality,
+        forceRefresh: Boolean = false,
+    ): List<AudioCandidate> {
+        val cacheKey = "${song.id}:${quality.name}"
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            resolvedStreamCache.get(cacheKey)?.let { (exp, list) ->
+                if (exp > now && list.isNotEmpty()) return list
+            }
+        }
+        val fresh = AudioSourceResolver.resolveCandidates(
+            song = song,
+            quality = quality,
+            innerTubeExtractor = extractor,
+            client = okHttpBase,
+            sourcePriority = _playerState.value.sourcePriority,
+            prewarmIfNeeded = forceRefresh,
+        )
+        if (fresh.isNotEmpty()) {
+            resolvedStreamCache.put(cacheKey, (now + STREAM_CACHE_TTL_MS) to fresh)
+        }
+        return fresh
+    }
+
+    /** Preload stream URLs in background for upcoming queue / explore / search tracks. */
+    fun preloadSongs(songs: List<SongItem>) {
+        if (songs.isEmpty()) return
+        val quality = effectiveQuality()
+        val now = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            songs.distinctBy { it.id }.take(4).forEach { s ->
+                val cacheKey = "${s.id}:${quality.name}"
+                val hit = resolvedStreamCache.get(cacheKey)
+                if (hit == null || hit.first <= now) {
+                    runCatching { resolveCandidatesCached(s, quality) }
+                }
+            }
+        }
+    }
+
+    fun playNext(song: SongItem) {
+        val st = _playerState.value
+        if (st.currentSong == null) {
+            playSong(song, listOf(song))
+            return
+        }
+        val mutable = st.queue.toMutableList()
+        val existingIdx = mutable.indexOfFirst { it.id == song.id }
+        var curIdx = st.queueIndex
+        if (existingIdx >= 0) {
+            if (existingIdx == curIdx) return
+            mutable.removeAt(existingIdx)
+            if (existingIdx < curIdx) curIdx--
+        }
+        val insertAt = (curIdx + 1).coerceIn(0, mutable.size)
+        mutable.add(insertAt, song)
+        _playerState.update { it.copy(queue = mutable, queueIndex = curIdx) }
+        updateNotificationNav()
+        preloadSongs(listOf(song))
+    }
+
+    fun addToQueue(song: SongItem) {
+        val st = _playerState.value
+        if (st.currentSong == null) {
+            playSong(song, listOf(song))
+            return
+        }
+        if (st.queue.any { it.id == song.id }) return
+        _playerState.update { it.copy(queue = it.queue + song) }
+        updateNotificationNav()
+        preloadSongs(listOf(song))
+    }
+
+    fun startRadio(song: SongItem) {
+        playSong(song, listOf(song))
+    }
+
     fun playSong(song: SongItem, queue: List<SongItem> = listOf(song), slideDirection: Int = 1) {
         val ctx = appContext ?: return
         val mySeq = playSeq.incrementAndGet()
         playJob?.cancel()
         activeSongId = song.id
+        didFreshRetryForSongId = null
         activeAudioCandidates = emptyList()
         activeCandidateIndex = 0
         exoPlayer?.let { p ->
@@ -449,6 +532,7 @@ object MusicRepository {
                     lastHeaders = emptyMap()
                     startExoPlayback(ctx, song, local, null, emptyMap(), useVideo = false, seekMs = 0L)
                     loadLyricsAsync(song)
+                    preloadSongs(normalizedQueue.drop(idx + 1).take(2))
                     if (normalizedQueue.size <= 1 && _playerState.value.autoPlayRelated) {
                         launch(Dispatchers.IO) {
                             runCatching { innerTube.watchQueue(videoId = song.id) }.onSuccess { wq ->
@@ -458,6 +542,7 @@ object MusicRepository {
                                         if (st.currentSong?.id == song.id && st.queue.size <= 1) st.copy(queue = listOf(song) + related, queueIndex = 0) else st
                                     }
                                     updateNotificationNav()
+                                    preloadSongs(related.take(2))
                                 }
                             }
                         }
@@ -469,13 +554,7 @@ object MusicRepository {
                 DownloadRepository.download(song)
             }
             val quality = effectiveQuality()
-            val candidates = AudioSourceResolver.resolveCandidates(
-                song = song,
-                quality = quality,
-                innerTubeExtractor = extractor,
-                client = okHttpBase,
-                sourcePriority = _playerState.value.sourcePriority,
-            )
+            val candidates = resolveCandidatesCached(song, quality)
             if (mySeq != playSeq.get() || _playerState.value.currentSong?.id != song.id) return@launch
 
             val first = candidates.firstOrNull()
@@ -504,66 +583,7 @@ object MusicRepository {
 
             startExoPlayback(ctx, song, first.url, null, first.headers, useVideo = false, seekMs = 0L)
             loadLyricsAsync(song)
-
-            // Probe optional video stream + quality variants in background without ever blocking audio playback
-            launch(Dispatchers.IO) {
-                val collectedVariants = mutableListOf<com.nyyrox.aniverse.data.extractor.TrailerQualityVariant>()
-                val itxVideo = runCatching {
-                    val vHints = ContentHints(
-                        isExplicit = song.explicit,
-                        wantVideo = true,
-                        maxVideoHeight = 720,
-                    ).withStreamCapabilities(
-                        allowHls = true,
-                        allowSabr = false,
-                        allowBoundedRange = true,
-                        allowProgressive = true,
-                    )
-                    extractor.extract(videoId = song.id, hints = vHints, audioQuality = quality)
-                }.getOrNull()
-                val itxUrl = itxVideo?.videoUrl?.takeIf { it.isNotBlank() }
-                if (itxUrl != null) {
-                    val ua = itxVideo.headers["User-Agent"] ?: "Mozilla/5.0"
-                    collectedVariants += com.nyyrox.aniverse.data.extractor.TrailerQualityVariant(
-                        label = "Auto (720p)",
-                        height = 720,
-                        streamUrl = itxUrl,
-                        userAgent = ua,
-                        isHls = itxUrl.contains(".m3u8", ignoreCase = true),
-                        isAdaptiveVideoOnly = true,
-                        audioUrl = lastAudioUrl,
-                    )
-                }
-                val trailerFallback = runCatching { YouTubeTrailerExtractor.extract(song.id) }.getOrNull()
-                if (trailerFallback != null) {
-                    collectedVariants += trailerFallback.variants
-                    if (collectedVariants.isEmpty() && trailerFallback.streamUrl.isNotBlank()) {
-                        collectedVariants += com.nyyrox.aniverse.data.extractor.TrailerQualityVariant(
-                            label = trailerFallback.qualityLabel ?: "Auto",
-                            height = 720,
-                            streamUrl = trailerFallback.streamUrl,
-                            userAgent = trailerFallback.userAgent,
-                            isHls = trailerFallback.isHls,
-                            isAdaptiveVideoOnly = trailerFallback.isAdaptiveVideoOnly,
-                            audioUrl = trailerFallback.audioUrl ?: lastAudioUrl,
-                        )
-                    }
-                }
-                val distinctVariants = collectedVariants
-                    .filter { it.streamUrl.isNotBlank() }
-                    .distinctBy { it.label }
-                val primaryUrl = distinctVariants.firstOrNull()?.streamUrl
-                if (primaryUrl != null && _playerState.value.currentSong?.id == song.id) {
-                    lastVideoUrl = primaryUrl
-                    _playerState.update {
-                        it.copy(
-                            videoAvailable = true,
-                            videoVariants = distinctVariants,
-                            selectedVideoQualityLabel = distinctVariants.first().label,
-                        )
-                    }
-                }
-            }
+            preloadSongs(normalizedQueue.drop(idx + 1).take(2))
 
             // If queue only had this single song, populate related up-next tracks in background
             if (normalizedQueue.size <= 1 && _playerState.value.autoPlayRelated) {
@@ -577,6 +597,7 @@ object MusicRepository {
                                 } else st
                             }
                             updateNotificationNav()
+                            preloadSongs(related.take(2))
                         }
                     }
                 }
@@ -893,6 +914,31 @@ object MusicRepository {
                                 useVideo = keepVideo,
                                 seekMs = resumePosMs,
                             )
+                            return
+                        }
+                        if (currentSong != null && activeSongId == currentSong.id && didFreshRetryForSongId != currentSong.id) {
+                            didFreshRetryForSongId = currentSong.id
+                            val mySeq = playSeq.get()
+                            scope.launch {
+                                val refreshed = resolveCandidatesCached(currentSong, effectiveQuality(), forceRefresh = true)
+                                val freshFirst = refreshed.firstOrNull()
+                                if (freshFirst != null && mySeq == playSeq.get() && _playerState.value.currentSong?.id == currentSong.id) {
+                                    activeAudioCandidates = refreshed
+                                    activeCandidateIndex = 0
+                                    lastAudioUrl = freshFirst.url
+                                    lastHeaders = freshFirst.headers
+                                    _playerState.update { it.copy(isLoading = true, error = null, activeSources = refreshed, currentAudioSource = freshFirst) }
+                                    startExoPlayback(context, currentSong, freshFirst.url, null, freshFirst.headers, useVideo = false, seekMs = resumePosMs)
+                                } else if (_playerState.value.currentSong?.id == currentSong.id) {
+                                    _playerState.update {
+                                        it.copy(
+                                            isLoading = false,
+                                            isPlaying = false,
+                                            error = error.localizedMessage ?: "Playback failed",
+                                        )
+                                    }
+                                }
+                            }
                             return
                         }
                         _playerState.update {

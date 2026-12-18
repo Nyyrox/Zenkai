@@ -1130,46 +1130,7 @@ internal fun NowPlayingScreen(
                                         }
                                     },
                             ) {
-                                if (state.isVideoMode && cardSong.id == song.id) {
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            PlayerView(ctx).apply {
-                                                useController = false
-                                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                                layoutParams = ViewGroup.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                )
-                                                player = MusicRepository.getExoPlayer()
-                                            }
-                                        },
-                                        update = { pv ->
-                                            val p = MusicRepository.getExoPlayer()
-                                            if (pv.player !== p) pv.player = p
-                                        },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(24.dp))
-                                }
-                                if (state.isVideoMode && cardSong.id == song.id) {
-                                    Icon(
-                                        imageVector = Icons.Default.Fullscreen,
-                                        contentDescription = "Fullscreen",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(10.dp)
-                                            .size(26.dp)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                isVideoFullscreen = true
-                                            },
-                                    )
-                                }
+                                Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(24.dp))
                                 if (cardSong.id == song.id && doubleTapHeartAlpha.value > 0.01f) {
                                     Icon(
                                         imageVector = Icons.Default.Favorite,
@@ -1183,38 +1144,6 @@ internal fun NowPlayingScreen(
                                                 scaleX = doubleTapHeartScale.value
                                                 scaleY = doubleTapHeartScale.value
                                             },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (state.videoAvailable) {
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .graphicsLayer { alpha = chromeAlpha() }
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(20.dp))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        MusicRepository.toggleVideoMode()
-                                    }
-                                    .padding(horizontal = 15.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (state.isVideoMode) Icons.Default.MusicNote else Icons.Default.OndemandVideo,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        text = if (state.isVideoMode) "Switch to Audio" else "Switch to Video",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
@@ -1654,182 +1583,6 @@ internal fun NowPlayingScreen(
             },
         )
     }
-    if (isVideoFullscreen && state.isVideoMode) {
-        var controlsVisible by remember { mutableStateOf(true) }
-        var fsSeek by remember(song.id) { mutableStateOf<Float?>(null) }
-        val fsDuration = state.durationMs.coerceAtLeast(1L).toFloat()
-        val fsPosition = fsSeek ?: state.positionMs.toFloat().coerceIn(0f, fsDuration)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { controlsVisible = !controlsVisible },
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        player = MusicRepository.getExoPlayer()
-                    }
-                },
-                update = { pv ->
-                    val p = MusicRepository.getExoPlayer()
-                    if (pv.player !== p) pv.player = p
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = controlsVisible,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(180)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x55000000))
-                        .systemBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                ) {
-                    // Top-right: Quality selector first, then Minimize / Exit Fullscreen
-                    Row(
-                        modifier = Modifier.align(Alignment.TopEnd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .border(1.2.dp, Color(0x88FFFFFF), RoundedCornerShape(16.dp))
-                                    .clickable { showVideoQualityMenu = true }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(Icons.Default.HighQuality, "Quality", tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = state.selectedVideoQualityLabel,
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showVideoQualityMenu,
-                                onDismissRequest = { showVideoQualityMenu = false },
-                                containerColor = Color(0xFF0B0B0D),
-                            ) {
-                                val variants = state.videoVariants
-                                if (variants.isEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text("Auto", color = Color.White) },
-                                        onClick = { showVideoQualityMenu = false },
-                                    )
-                                } else {
-                                    variants.forEach { v ->
-                                        val isSelected = v.label == state.selectedVideoQualityLabel
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    v.label,
-                                                    color = Color.White,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                if (isSelected) Icon(Icons.Default.Check, null, tint = Color.White)
-                                            },
-                                            onClick = {
-                                                showVideoQualityMenu = false
-                                                MusicRepository.selectVideoQuality(v)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isVideoFullscreen = false
-                            },
-                        ) {
-                            Icon(Icons.Default.FullscreenExit, "Exit fullscreen", tint = Color.White, modifier = Modifier.size(28.dp))
-                        }
-                    }
-
-                    // Center: Clean Previous, Play/Pause, Next with proper spacing
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(38.dp),
-                    ) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                MusicRepository.previousTrack()
-                            },
-                        ) {
-                            Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(40.dp))
-                        }
-                        PlayPauseHero(
-                            isPlaying = state.isPlaying,
-                            isLoading = state.isLoading,
-                            glow = Color.Transparent,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                MusicRepository.togglePlayPause()
-                            },
-                        )
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                MusicRepository.nextTrack()
-                            },
-                        ) {
-                            Icon(Icons.Default.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(40.dp))
-                        }
-                    }
-
-                    // Bottom: Sleek seekbar + loading bar
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                    ) {
-                        CapsuleSeekBar(
-                            progress = (fsPosition / fsDuration).coerceIn(0f, 1f),
-                            isLoading = state.isLoading,
-                            onScrubStart = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                            onScrub = { frac -> fsSeek = frac * fsDuration },
-                            onScrubEnd = {
-                                fsSeek?.let { MusicRepository.seekTo(it.toLong()) }
-                                fsSeek = null
-                            },
-                        )
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text(formatDuration(fsPosition.toLong()), fontSize = 12.sp, color = Color(0xBBFFFFFF))
-                            Text(formatDuration(state.durationMs), fontSize = 12.sp, color = Color(0xBBFFFFFF))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     if (showPlaylistSheet) {
         AddToPlaylistSheet(
             song = song,
@@ -3078,7 +2831,7 @@ internal fun buildSequentialWordAnnotated(
     }
 }
 
-private suspend fun extractPosterColors(context: Context, imageUrl: String): Pair<Color, Color> =
+internal suspend fun extractPosterColors(context: Context, imageUrl: String): Pair<Color, Color> =
     withContext(Dispatchers.IO) {
         runCatching {
             val loader = SingletonImageLoader.get(context)

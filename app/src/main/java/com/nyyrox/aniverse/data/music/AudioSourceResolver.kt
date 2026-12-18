@@ -263,7 +263,10 @@ object AudioSourceResolver {
         client: OkHttpClient,
     ): List<AudioCandidate> {
         return runCatching {
-            val primaryArtist = song.artists.firstOrNull()?.name.orEmpty()
+            val primaryArtist = song.artists.firstOrNull()?.name
+                ?.replace(" - Topic", "", ignoreCase = true)
+                ?.trim()
+                .orEmpty()
             val cleanTitle = normalizeTitle(song.title)
             if (cleanTitle.isBlank()) return@runCatching emptyList()
 
@@ -285,16 +288,20 @@ object AudioSourceResolver {
                 val results = root.optJSONObject("data")?.optJSONArray("results")
                     ?: return@runCatching emptyList()
 
-                val candidates = mutableListOf<AudioCandidate>()
-                for (i in 0 until minOf(results.length(), 5)) {
+                val expectedDur = song.durationSeconds
+                var bestItem: JSONObject? = null
+                var bestDurDiff = Int.MAX_VALUE
+                for (i in 0 until minOf(results.length(), 6)) {
                     val item = results.optJSONObject(i) ?: continue
                     val itemTitle = decodeHtml(item.optString("name"))
                     if (!titlesMatch(cleanTitle, normalizeTitle(itemTitle))) continue
 
-                    // Verify duration if known (within +-8 seconds)
-                    val expectedDur = song.durationSeconds
+                    // Allow up to +-45s difference (YouTube Music videos often include intros/outros)
                     val actualDur = item.optInt("duration", -1)
-                    if (expectedDur != null && expectedDur > 0 && actualDur > 0 && abs(expectedDur - actualDur) > 8) {
+                    val durDiff = if (expectedDur != null && expectedDur > 0 && actualDur > 0) {
+                        abs(expectedDur - actualDur)
+                    } else 0
+                    if (expectedDur != null && expectedDur > 0 && actualDur > 0 && durDiff > 45) {
                         continue
                     }
 
@@ -316,24 +323,29 @@ object AudioSourceResolver {
                         }
                     }
 
-                    val urls = item.optJSONArray("downloadUrl") ?: continue
-                    for (uIdx in urls.length() - 1 downTo 0) {
-                        val uObj = urls.optJSONObject(uIdx) ?: continue
-                        val url = uObj.optString("url").ifBlank { uObj.optString("link") }
-                        if (!url.startsWith("http")) continue
-                        val qStr = uObj.optString("quality")
-                        val kbps = qStr.replace("kbps", "", ignoreCase = true).trim().toIntOrNull() ?: 160
-                        if (quality == AudioQuality.LOW && kbps > 128) continue
-                        candidates += AudioCandidate(
-                            url = url,
-                            headers = emptyMap(),
-                            source = "JioSaavn-${kbps}k",
-                            bitrateKbps = kbps,
-                            mimeType = "audio/mp4",
-                            audioSource = AudioSource.JIOSAAVN,
-                        )
+                    if (durDiff < bestDurDiff) {
+                        bestDurDiff = durDiff
+                        bestItem = item
                     }
-                    if (candidates.isNotEmpty()) break
+                }
+
+                val candidates = mutableListOf<AudioCandidate>()
+                val urls = bestItem?.optJSONArray("downloadUrl") ?: return@runCatching emptyList()
+                for (uIdx in urls.length() - 1 downTo 0) {
+                    val uObj = urls.optJSONObject(uIdx) ?: continue
+                    val url = uObj.optString("url").ifBlank { uObj.optString("link") }
+                    if (!url.startsWith("http")) continue
+                    val qStr = uObj.optString("quality")
+                    val kbps = qStr.replace("kbps", "", ignoreCase = true).trim().toIntOrNull() ?: 160
+                    if (quality == AudioQuality.LOW && kbps > 128) continue
+                    candidates += AudioCandidate(
+                        url = url,
+                        headers = emptyMap(),
+                        source = "JioSaavn-${kbps}k",
+                        bitrateKbps = kbps,
+                        mimeType = "audio/mp4",
+                        audioSource = AudioSource.JIOSAAVN,
+                    )
                 }
                 candidates
             }

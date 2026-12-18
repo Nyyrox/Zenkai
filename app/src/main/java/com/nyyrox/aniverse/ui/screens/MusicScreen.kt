@@ -3,7 +3,9 @@ package com.nyyrox.aniverse.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -119,7 +121,24 @@ fun MusicScreen(onBack: () -> Unit) {
                         )
                     }
 
-                    NavigationBar(containerColor = Color(0xFF000000)) {
+                    NavigationBar(
+                        containerColor = Color(0xFF000000),
+                        modifier = Modifier.pointerInput(hasSong) {
+                            if (!hasSong) return@pointerInput
+                            var accY = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { accY = 0f },
+                                onDragEnd = {
+                                    if (accY < -44f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        playerOpen = true
+                                    }
+                                    accY = 0f
+                                },
+                                onDragCancel = { accY = 0f },
+                            ) { _, dy -> accY += dy }
+                        },
+                    ) {
                         listOf(
                             "Listen Now" to Icons.Default.PlayCircle,
                             "Explore" to Icons.Default.GridView,
