@@ -39,9 +39,10 @@ object MovieBoxResolver {
 
     private const val SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
     private const val SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
-    private const val MODERN_USER_AGENT = "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+    private const val MODERN_USER_AGENT = "com.community.mbox.ng/50020133 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
     private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
     private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
+    private const val MOBILE_CONFIG_URL = "$NATIVE_API_BASE/wefeed-mobile-bff/app/config"
     private const val BOOTSTRAP_HOST = "https://apig.inmoviebox.com"
     private const val BOOTSTRAP_URL = "$BOOTSTRAP_HOST/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
     private const val H5_API_BASE = "https://h5-api.aoneroom.com"
@@ -224,6 +225,10 @@ object MovieBoxResolver {
     @Volatile
     private var tokenExpiresAt: Long = 0L
     @Volatile
+    private var cachedH5Token: String? = null
+    @Volatile
+    private var h5TokenExpiresAt: Long = 0L
+    @Volatile
     private var deviceId: String? = null
     private val captionCache = java.util.concurrent.ConcurrentHashMap<String, List<MovieSubtitle>>()
 
@@ -275,7 +280,7 @@ object MovieBoxResolver {
     }
 
     private fun generateClientInfo(devId: String): String {
-        return """{"package_name":"com.community.mbox.in","version_name":"4.0.03.0920.03","version_code":50020130,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
+        return """{"package_name":"com.community.mbox.ng","version_name":"4.0.03.1028.03","version_code":50020133,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
     }
 
     private fun buildCanonicalString(
@@ -338,7 +343,7 @@ object MovieBoxResolver {
         token: String? = null,
         devId: String? = null
     ): Map<String, String> {
-        val ts = System.currentTimeMillis() / 1000
+        val ts = System.currentTimeMillis()
         val effectiveDevId = devId ?: getDeviceId()
         val accept = "application/json"
         val contentType = if (body != null) "application/json" else ""
@@ -371,22 +376,20 @@ object MovieBoxResolver {
         var resolvedToken: String? = null
         var lastError: Throwable? = null
 
-        coroutineScope {
-            val h5Job = async {
-                withTimeoutOrNull(5000L) { bootstrapH5Token() }
+        for (url in listOf(MOBILE_CONFIG_URL, BOOTSTRAP_URL)) {
+            val tok = withTimeoutOrNull(4500L) {
+                runCatching {
+                    val headers = buildAuthHeaders("GET", url, null, null, devId)
+                    val resp = executeHttp("GET", url, headers = headers, readTimeoutMs = 4500)
+                    if (resp.code in 200..299) {
+                        extractTokenFromResponseHeaders(resp.headers)
+                    } else null
+                }.onFailure { lastError = it }.getOrNull()
             }
-            val mobileJob = async {
-                withTimeoutOrNull(4000L) {
-                    runCatching {
-                        val headers = buildAuthHeaders("GET", BOOTSTRAP_URL, null, null, devId)
-                        val resp = executeHttp("GET", BOOTSTRAP_URL, headers = headers, readTimeoutMs = 4000)
-                        if (resp.code in 200..299) {
-                            extractTokenFromResponseHeaders(resp.headers)
-                        } else null
-                    }.onFailure { lastError = it }.getOrNull()
-                }
+            if (!tok.isNullOrBlank()) {
+                resolvedToken = tok
+                break
             }
-            resolvedToken = h5Job.await() ?: mobileJob.await()
         }
 
         val finalToken = resolvedToken
@@ -394,7 +397,7 @@ object MovieBoxResolver {
 
         cachedToken = finalToken
         tokenExpiresAt = System.currentTimeMillis() + (2 * 3600 * 1000L)
-        Log.d(TAG, "MovieBox token bootstrapped successfully: ${finalToken.take(15)}...")
+        Log.d(TAG, "MovieBox mobile token bootstrapped successfully: ${finalToken.take(15)}...")
         finalToken
     }
 
@@ -449,7 +452,7 @@ object MovieBoxResolver {
             val subType = if (sub.optInt("subjectType", 1) == 1) "movie" else "tv"
             val relDate = sub.optString("releaseDate")
             val detailUrl = sub.optString("detailUrl").ifBlank { item.optString("detailUrl") }
-            val detailPath = detailUrl.substringAfterLast("/", "")
+            val detailPath = sub.optString("detailPath").ifBlank { detailUrl.substringAfterLast("/", "") }
 
             if (subId.isNotBlank() && subTitle.isNotBlank()) {
                 list.add(
@@ -467,8 +470,8 @@ object MovieBoxResolver {
     }
 
     private suspend fun bootstrapH5Token(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
-        val cur = cachedToken
-        if (!forceRefresh && !cur.isNullOrEmpty() && System.currentTimeMillis() < tokenExpiresAt) {
+        val cur = cachedH5Token
+        if (!forceRefresh && !cur.isNullOrEmpty() && System.currentTimeMillis() < h5TokenExpiresAt) {
             return@withContext cur
         }
         val bootstrapUrls = listOf(
@@ -489,8 +492,8 @@ object MovieBoxResolver {
                 if (resp.code in 200..299) extractTokenFromResponseHeaders(resp.headers) else null
             }.getOrNull()
             if (!tok.isNullOrBlank()) {
-                cachedToken = tok
-                tokenExpiresAt = System.currentTimeMillis() + (2 * 3600 * 1000L)
+                cachedH5Token = tok
+                h5TokenExpiresAt = System.currentTimeMillis() + (2 * 3600 * 1000L)
                 return@withContext tok
             }
         }
