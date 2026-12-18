@@ -901,6 +901,22 @@ fun PlayerScreen(
                 )
             }
         }
+        if (!inParty && com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("moviebox") &&
+            list.none { it.serverId.equals("moviebox", ignoreCase = true) }
+        ) {
+            val mbUrl = if (directStreamResult == null && currentProvider.id.equals("moviebox", ignoreCase = true)) {
+                tmdbMovieResult?.streamUrl.orEmpty()
+            } else ""
+            list.add(
+                com.nyyrox.aniverse.data.extractor.StreamServerOption(
+                    serverId = "moviebox",
+                    serverName = "MovieBox",
+                    streamUrl = mbUrl,
+                    isHls = false,
+                    headers = tmdbMovieResult?.headers.orEmpty()
+                )
+            )
+        }
         val hasAcdnStream = (isAcdnMapped || audioAvailability.hasAcdn || directStreamResult?.serverName.equals("ACDN", ignoreCase = true)) &&
             com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("acdn")
         if (hasAcdnStream) {

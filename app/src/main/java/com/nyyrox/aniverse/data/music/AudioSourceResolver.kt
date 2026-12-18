@@ -348,7 +348,7 @@ object AudioSourceResolver {
                             append(item.optString("primaryArtists"))
                         }.lowercase()
                         val expectedFirst = primaryArtist.lowercase().trim()
-                        if (artistText.isNotBlank() && !artistText.contains(expectedFirst)) {
+                        if (artistText.isNotBlank() && !artistsMatch(primaryArtist, artistText)) {
                             continue
                         }
                     }
@@ -389,6 +389,19 @@ object AudioSourceResolver {
             .replace(Regex("[^a-z0-9.\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+    private fun artistsMatch(expected: String, actual: String): Boolean {
+        val expNorm = normalizeTitle(expected)
+        val actNorm = normalizeTitle(actual)
+        if (expNorm.isBlank() || actNorm.isBlank()) return true
+        if (actNorm.contains(expNorm) || expNorm.contains(actNorm)) return true
+        val stopWords = setOf("the", "and", "feat", "ft", "with")
+        val expTokens = expNorm.split(" ").filter { it.length >= 2 && it !in stopWords }
+        if (expTokens.isEmpty()) return true
+        val actTokens = actNorm.split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+        val matched = expTokens.count { t -> t in actTokens || actNorm.contains(t) }
+        return matched * 2 >= expTokens.size
+    }
 
     private fun titlesMatch(a: String, b: String): Boolean {
         if (a.isBlank() || b.isBlank()) return false

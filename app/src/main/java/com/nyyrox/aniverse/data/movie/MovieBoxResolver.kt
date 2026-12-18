@@ -887,6 +887,7 @@ object MovieBoxResolver {
         addQuery(originalTitle)
         addQuery(resolvedTitle.split(Regex("[:\\-–]")).firstOrNull())
         addQuery(callerTitle.split(Regex("[:\\-–]")).firstOrNull())
+        addQuery(resolvedTitle.replace(Regex("[^a-zA-Z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim())
         for (alt in altTitles.take(4)) addQuery(alt)
 
         // Clean & robust title matcher
@@ -962,11 +963,11 @@ object MovieBoxResolver {
             val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
             if (targetYearNum > 0 && cYear > 0) {
                 val diff = abs(cYear - targetYearNum)
-                val maxAllowedDiff = if (targetType == "tv") 2 else 1
+                val maxAllowedDiff = if (targetType == "tv") 3 else 2
                 when {
                     diff == 0 -> score += 50
                     diff == 1 -> score += 15
-                    diff <= maxAllowedDiff -> score -= 20
+                    diff <= maxAllowedDiff -> score -= 30
                     else -> return 0
                 }
             } else if (targetYearNum > 0 && cYear == 0) {
@@ -1022,7 +1023,7 @@ object MovieBoxResolver {
 
         // 3. Discover Dubs (tolerate native subject-api errors so H5 web engine still resolves!)
         val details = runCatching {
-            withTimeoutOrNull(if (matched.detailPath.isNotBlank()) 3500L else 6000L) { getMovieBoxDetails(matched.subjectId) }
+            withTimeoutOrNull(if (matched.detailPath.isNotBlank()) 2000L else 3500L) { getMovieBoxDetails(matched.subjectId) }
         }.getOrNull() ?: MbDetails(
             subjectId = matched.subjectId,
             title = matched.title,
@@ -1452,9 +1453,10 @@ object MovieBoxResolver {
             }
         }
 
-        // Sort descending by resolution (2160p -> 1080p -> 720p -> 480p -> 360p), preferring HEVC/lighter encodes
+        // Sort descending by resolution (2160p -> 1080p -> 720p -> 480p -> 360p), preferring bcdnxw (play) over bcdnw (download)
         rawStreams.sortWith(
             compareByDescending<RawStream> { it.resolutionNum }
+                .thenBy { if (it.url.contains("bcdnw.", ignoreCase = true)) 1 else 0 }
                 .thenBy { if (it.size > 0) it.size else Long.MAX_VALUE }
         )
 
