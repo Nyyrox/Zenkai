@@ -208,9 +208,31 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
     var isShuffling by remember { mutableStateOf(false) }
     var loadingMood by remember { mutableStateOf<String?>(null) }
     val recentSongs = playerValue { it.recentSongs }
+    val favoriteSongs = playerValue { it.favoriteSongs }
+    val playlists = playerValue { it.playlists }
+    val recentSearches = playerValue { it.recentSearches }
     val topArtist = playerValue { it.topArtist }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    val playlistSongs = remember(playlists) { playlists.flatMap { it.songs } }
+    val tasteText = remember(favoriteSongs, playlists, recentSongs, recentSearches, topArtist) {
+        buildString {
+            favoriteSongs.forEach { append(it.title).append(' ').append(it.artists.joinToString { a -> a.name }).append(' ') }
+            playlists.forEach { append(it.name).append(' ') }
+            playlistSongs.forEach { append(it.title).append(' ').append(it.artists.joinToString { a -> a.name }).append(' ') }
+            recentSongs.take(8).forEach { append(it.title).append(' ').append(it.artists.joinToString { a -> a.name }).append(' ') }
+            recentSearches.forEach { append(it).append(' ') }
+            if (!topArtist.isNullOrBlank()) append(topArtist)
+        }.lowercase()
+    }
+    val personalizedMoods = remember(tasteText) {
+        if (tasteText.isBlank()) CuratedMoodSpecs
+        else CuratedMoodSpecs.sortedByDescending { mood ->
+            val words = (mood.title + " " + mood.query).lowercase().split(" ").filter { it.length >= 3 }
+            words.count { tasteText.contains(it) }
+        }
+    }
 
     fun playMood(mood: MoodSpec) {
         if (loadingMood != null) return
@@ -238,17 +260,45 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
         }
     }
 
+    var recommendedSongs by remember(favoriteSongs.size, playlistSongs.size, recentSongs.size, topArtist) {
+        mutableStateOf<List<SongItem>>(emptyList())
+    }
+    LaunchedEffect(favoriteSongs.size, playlistSongs.size, recentSongs.size, topArtist) {
+        val seedSongs = (favoriteSongs + playlistSongs + recentSongs).distinctBy { it.id }
+        val seedQuery = when {
+            seedSongs.isNotEmpty() -> {
+                val pick = seedSongs.first()
+                val art = pick.artists.firstOrNull()?.name.orEmpty()
+                listOf(art, pick.title, "mix").filter { it.isNotBlank() }.joinToString(" ")
+            }
+            !topArtist.isNullOrBlank() -> "$topArtist similar songs"
+            else -> null
+        }
+        if (seedQuery != null) {
+            MusicRepository.search(seedQuery, SearchFilter.SONGS).onSuccess { page ->
+                val seenIds = seedSongs.map { it.id }.toSet()
+                val fetched = page.items.filterIsInstance<SongItem>()
+                val fresh = fetched.filter { it.id !in seenIds }
+                recommendedSongs = (fresh + fetched).distinctBy { it.id }.take(10)
+            }
+        }
+    }
+
     fun playRandomShuffle(homeSections: List<Section>) {
         if (isShuffling) return
         scope.launch {
             isShuffling = true
             val homeSongs = homeSections.flatMap { it.items }.filterIsInstance<SongItem>()
-            val pool = (recentSongs + topArtistSongs + homeSongs).distinctBy { it.id }.shuffled()
+            val personalPool = (favoriteSongs + playlistSongs + recentSongs + recommendedSongs + topArtistSongs)
+                .distinctBy { it.id }
+            val pool = (if (personalPool.size >= 4) personalPool else (personalPool + homeSongs))
+                .distinctBy { it.id }
+                .shuffled()
             if (pool.isNotEmpty()) {
                 MusicRepository.playSong(pool.first(), pool)
             } else {
-                val genre = SuggestedGenres.random()
-                MusicRepository.search("$genre top songs", SearchFilter.SONGS).onSuccess { page ->
+                val moodQuery = personalizedMoods.take(4).randomOrNull()?.query ?: "${SuggestedGenres.random()} top songs"
+                MusicRepository.search(moodQuery, SearchFilter.SONGS).onSuccess { page ->
                     val fetched = page.items.filterIsInstance<SongItem>().shuffled()
                     if (fetched.isNotEmpty()) MusicRepository.playSong(fetched.first(), fetched)
                 }
@@ -346,7 +396,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(CuratedMoodSpecs) { mood ->
+                            items(personalizedMoods) { mood ->
                                 val isLoadingThis = loadingMood == mood.title
                                 Box(
                                     modifier = Modifier
@@ -363,7 +413,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                                             .fillMaxWidth()
                                             .height(164.dp)
                                             .align(Alignment.TopCenter),
-                                        showCornerWave = true,
+                                        showCornerWave = false,
                                     )
                                     if (isLoadingThis) {
                                         CircularProgressIndicator(
@@ -448,6 +498,22 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                                 }
                             }
                         }
+                    }
+                }
+
+                if (recommendedSongs.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Recommended for You",
+                            Modifier.padding(16.dp, 18.dp, 16.dp, 8.dp),
+                            fontFamily = MusicUiFont,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                    items(recommendedSongs.take(6)) { song ->
+                        SongRow(song, song.id == currentId) { MusicRepository.playSong(song, recommendedSongs) }
                     }
                 }
 
@@ -1031,33 +1097,17 @@ internal fun BrowseScreen(open: (YTItem, List<SongItem>) -> Unit) {
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
                                             }
-                                            // Solid semi-transparent color + dark/light glass tint (no gradient)
+                                            // Lighter solid semi-transparent tint over cover artwork (no gradient, no overlay icon)
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .background(mood.bgColor.copy(alpha = 0.68f)),
+                                                    .background(mood.bgColor.copy(alpha = 0.42f)),
                                             )
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .background(Color(0x38000000)),
+                                                    .background(Color(0x22000000)),
                                             )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(64.dp)
-                                                    .align(Alignment.Center)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0x26FFFFFF))
-                                                    .border(1.dp, Color(0x44FFFFFF), CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = mood.icon,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(34.dp),
-                                                )
-                                            }
                                         }
                                         Spacer(Modifier.height(7.dp))
                                         Text(

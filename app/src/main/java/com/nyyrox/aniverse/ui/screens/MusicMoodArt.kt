@@ -84,7 +84,7 @@ internal fun MoodArtwork(
     artType: MoodArtType,
     lineColor: Color,
     modifier: Modifier = Modifier,
-    showCornerWave: Boolean = true,
+    showCornerWave: Boolean = false,
 ) {
     Box(modifier = modifier) {
         Canvas(Modifier.fillMaxSize()) {
@@ -98,22 +98,6 @@ internal fun MoodArtwork(
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round,
             )
-
-            // Top-right 3-arc wave mark (Apple Music mood badge)
-            if (showCornerWave) {
-                val badgeStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                val bx = w - 18.dp.toPx()
-                val by = 14.dp.toPx()
-                for (i in 0..2) {
-                    val yOff = i * 3.5.dp.toPx()
-                    val halfW = (7.5f - i * 1.1f).dp.toPx()
-                    val p = Path().apply {
-                        moveTo(bx - halfW, by + yOff)
-                        quadraticTo(bx, by + yOff + 2.5.dp.toPx(), bx + halfW, by + yOff)
-                    }
-                    drawPath(p, Color.White.copy(alpha = 0.85f), style = badgeStroke)
-                }
-            }
 
             when (artType) {
                 MoodArtType.FEELING_BLUE -> {

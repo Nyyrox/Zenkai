@@ -344,6 +344,22 @@ internal fun NowPlayingScreen(
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var likeBannerText by remember { mutableStateOf<String?>(null) }
     var likeBannerSeq by remember { mutableIntStateOf(0) }
+    var doubleTapHeartSeq by remember { mutableIntStateOf(0) }
+    val doubleTapHeartScale = remember { Animatable(0f) }
+    val doubleTapHeartAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(doubleTapHeartSeq) {
+        if (doubleTapHeartSeq > 0) {
+            doubleTapHeartScale.snapTo(0.4f)
+            doubleTapHeartAlpha.snapTo(1f)
+            doubleTapHeartScale.animateTo(
+                1.18f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            )
+            delay(180L)
+            doubleTapHeartAlpha.animateTo(0f, tween(260))
+        }
+    }
     var dragY by remember { mutableFloatStateOf(0f) }
     var seek by remember(song.id) { mutableStateOf<Float?>(null) }
 
@@ -668,12 +684,22 @@ internal fun NowPlayingScreen(
                                         if (!state.isVideoMode && cardSong.id == song.id) translationX += artShakeX
                                     }
                                     .clip(RoundedCornerShape(18.dp))
-                                    .pointerInput(cardSong.id) {
+                                    .pointerInput(cardSong.id, isFavorite) {
                                         detectTapGestures(
                                             onPress = {
                                                 isCardPressed = true
                                                 tryAwaitRelease()
                                                 isCardPressed = false
+                                            },
+                                            onDoubleTap = {
+                                                doubleTapHeartSeq++
+                                                if (!isFavorite) {
+                                                    triggerLikeToggle()
+                                                } else {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    likeBannerText = "Added to Liked Songs"
+                                                    likeBannerSeq++
+                                                }
                                             },
                                         )
                                     }
@@ -713,6 +739,21 @@ internal fun NowPlayingScreen(
                                     )
                                 } else {
                                     Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(18.dp))
+                                }
+                                if (cardSong.id == song.id && doubleTapHeartAlpha.value > 0.01f) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = null,
+                                        tint = Color(0xFFE5484D),
+                                        modifier = Modifier
+                                            .size(84.dp)
+                                            .align(Alignment.Center)
+                                            .graphicsLayer {
+                                                alpha = doubleTapHeartAlpha.value
+                                                scaleX = doubleTapHeartScale.value
+                                                scaleY = doubleTapHeartScale.value
+                                            },
+                                    )
                                 }
                             }
                         }
@@ -1111,7 +1152,7 @@ internal fun NowPlayingScreen(
                 Icon(
                     imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = if (isFavorite) Color(0xFFE5484D) else Color.White,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
@@ -1354,7 +1395,7 @@ private fun AnimatedLikeButton(
                 val ringR = size.minDimension * (0.22f + 0.28f * p)
                 val alpha = (1f - p).coerceIn(0f, 1f)
                 drawCircle(
-                    color = Color.White.copy(alpha = alpha * 0.45f),
+                    color = Color(0xFFE5484D).copy(alpha = alpha * 0.55f),
                     radius = ringR,
                     center = Offset(cx, cy),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx()),
@@ -1366,7 +1407,7 @@ private fun AnimatedLikeButton(
                     val sx = cx + (kotlin.math.cos(angle) * dist).toFloat()
                     val sy = cy + (kotlin.math.sin(angle) * dist).toFloat()
                     drawCircle(
-                        color = Color.White.copy(alpha = alpha * 0.9f),
+                        color = Color(0xFFE5484D).copy(alpha = alpha * 0.9f),
                         radius = (2.4f * (1f - p * 0.5f)).dp.toPx(),
                         center = Offset(sx, sy),
                     )
@@ -1376,7 +1417,7 @@ private fun AnimatedLikeButton(
         Icon(
             imageVector = if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
             contentDescription = "Favorite",
-            tint = if (liked) Color.White else Color(0x99FFFFFF),
+            tint = if (liked) Color(0xFFE5484D) else Color(0x99FFFFFF),
             modifier = Modifier
                 .size(23.dp)
                 .graphicsLayer {
