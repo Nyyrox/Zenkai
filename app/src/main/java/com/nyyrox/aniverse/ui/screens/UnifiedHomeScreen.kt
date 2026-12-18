@@ -79,6 +79,7 @@ internal enum class HomeCategory(val label: String) {
     ANIME("Anime"),
     MOVIES("Movies"),
     SERIES("Series"),
+    SHORTS("Shorts"),
     MANGA("Manga"),
     NOVEL("Novel")
 }
@@ -191,6 +192,9 @@ fun HomeScreen(
                     onSeeAll = onOpenHub
                 )
             }
+            item(key = "all_shorts_tv_row") {
+                ShortsTvHomeRow(p = p, onOpenShorts = { category = HomeCategory.SHORTS })
+            }
             item(key = "all_moments_promo") {
                 ZenkaiMomentsHomeCard(p = p, onExploreMoments = onOpenMoments)
             }
@@ -244,6 +248,10 @@ fun HomeScreen(
                         onOpenHub = onOpenHub,
                         onOpenMoments = onOpenMoments,
                         onOpenHubPost = onOpenHubPost
+                    )
+
+                    HomeCategory.SHORTS -> ShortsTvScreen(
+                        onBack = { category = HomeCategory.ALL }
                     )
 
                     HomeCategory.MANGA -> MangaHomeScreen(
@@ -440,5 +448,74 @@ private fun CategoryPill(label: String, selected: Boolean, p: HomePalette, onCli
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun ShortsTvHomeRow(
+    p: HomePalette,
+    onOpenShorts: () -> Unit
+) {
+    var shorts by remember { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        shorts = com.nyyrox.aniverse.data.movie.MovieBoxResolver.fetchShortsReel(page = 1, perPage = 10)
+    }
+    if (shorts.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Shorts TV", color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Vertical mini-dramas & reels", color = p.textMuted, fontSize = 12.sp)
+            }
+            Text(
+                "Watch All",
+                color = p.rating,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onOpenShorts() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(shorts, key = { it.subjectId }) { item ->
+                Column(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenShorts() }
+                ) {
+                    coil3.compose.AsyncImage(
+                        model = item.posterUrl,
+                        contentDescription = item.title,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(162.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.chipBg)
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        item.title,
+                        color = p.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }

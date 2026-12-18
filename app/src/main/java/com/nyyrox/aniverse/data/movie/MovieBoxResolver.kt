@@ -1581,4 +1581,163 @@ object MovieBoxResolver {
             headers = best.headers
         )
     }
+
+    data class MovieBoxFilterGroup(
+        val filterType: String,
+        val title: String,
+        val options: List<String>
+    )
+
+    data class MovieBoxCatalogItem(
+        val subjectId: String,
+        val subjectType: Int,
+        val title: String,
+        val description: String,
+        val posterUrl: String,
+        val releaseDate: String,
+        val genre: String,
+        val countryName: String,
+        val detailPath: String,
+        val totalEpisode: Int,
+        val firstEpUrl: String?
+    )
+
+    data class MovieBoxShortEpisode(
+        val miniId: String,
+        val subjectId: String,
+        val season: Int,
+        val episode: Int,
+        val title: String,
+        val videoUrl: String,
+        val durationSec: Int
+    )
+
+    suspend fun fetchFilterItems(): List<MovieBoxFilterGroup> = withContext(Dispatchers.IO) {
+        val res = runCatching {
+            apiRequest("GET", "/wefeed-mobile-bff/subject-api/filter-items?channelId=1")
+        }.getOrNull() ?: return@withContext emptyList()
+        val typeList = res.optJSONObject("data")?.optJSONArray("typeList") ?: return@withContext emptyList()
+        val out = mutableListOf<MovieBoxFilterGroup>()
+        val firstType = typeList.optJSONObject(0) ?: return@withContext emptyList()
+        val items = firstType.optJSONArray("items") ?: return@withContext emptyList()
+        for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i) ?: continue
+            val fType = obj.optString("filterType")
+            val title = obj.optString("title").ifBlank { fType }
+            val valsArr = obj.optJSONArray("filterVals") ?: JSONArray()
+            val vals = mutableListOf<String>()
+            for (j in 0 until valsArr.length()) {
+                val v = valsArr.optString(j)
+                if (v.isNotBlank()) vals.add(v)
+            }
+            if (fType.isNotBlank() && vals.isNotEmpty()) {
+                out.add(MovieBoxFilterGroup(fType, title, vals))
+            }
+        }
+        out
+    }
+
+    private fun parseCatalogItems(arr: JSONArray?): List<MovieBoxCatalogItem> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<MovieBoxCatalogItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val sub = obj.optJSONObject("subject") ?: obj
+            val id = sub.optString("subjectId")
+            val title = sub.optString("title")
+            if (id.isBlank() || title.isBlank()) continue
+            val coverUrl = sub.optJSONObject("cover")?.optString("url").orEmpty()
+            val detailPath = sub.optString("detailPath")
+                .ifBlank { sub.optString("detailUrl").substringAfterLast("/", "") }
+            val firstEpUrl = sub.optJSONObject("firstEp")
+                ?.optJSONObject("video")
+                ?.optJSONObject("videoAddress")
+                ?.optString("url")
+                ?.takeIf { it.startsWith("http") }
+            list.add(
+                MovieBoxCatalogItem(
+                    subjectId = id,
+                    subjectType = sub.optInt("subjectType", 1),
+                    title = title,
+                    description = sub.optString("description"),
+                    posterUrl = coverUrl,
+                    releaseDate = sub.optString("releaseDate"),
+                    genre = sub.optString("genre"),
+                    countryName = sub.optString("countryName"),
+                    detailPath = detailPath,
+                    totalEpisode = sub.optInt("totalEpisode", 0),
+                    firstEpUrl = firstEpUrl
+                )
+            )
+        }
+        return list
+    }
+
+    suspend fun fetchCatalogList(
+        subjectType: Int = 1,
+        page: Int = 1,
+        perPage: Int = 24,
+        genre: String? = null,
+        country: String? = null,
+        year: String? = null,
+        classify: String? = null,
+        sort: String? = null
+    ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("page", page)
+            put("perPage", perPage)
+            put("subjectType", subjectType)
+            if (!genre.isNullOrBlank() && !genre.equals("All", true)) put("genre", genre)
+            if (!country.isNullOrBlank() && !country.equals("All", true)) put("country", country)
+            if (!year.isNullOrBlank() && !year.equals("All", true)) put("year", year)
+            if (!classify.isNullOrBlank() && !classify.equals("All", true)) put("classify", classify)
+            if (!sort.isNullOrBlank() && !sort.equals("All", true)) put("sort", sort)
+        }.toString()
+        val res = runCatching {
+            apiRequest("POST", "/wefeed-mobile-bff/subject-api/list", body)
+        }.getOrNull() ?: return@withContext emptyList()
+        parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
+    }
+
+    suspend fun fetchShortsReel(
+        page: Int = 1,
+        perPage: Int = 15
+    ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
+        val body = """{"page":$page,"perPage":$perPage}"""
+        val res = runCatching {
+            apiRequest("POST", "/wefeed-mobile-bff/shorts/reel", body)
+        }.getOrNull() ?: return@withContext emptyList()
+        parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
+    }
+
+    suspend fun fetchShortEpisodes(
+        subjectId: String,
+        season: Int = 1,
+        page: Int = 1,
+        perPage: Int = 100
+    ): List<MovieBoxShortEpisode> = withContext(Dispatchers.IO) {
+        val res = runCatching {
+            apiRequest("GET", "/wefeed-mobile-bff/shorts/mini-list?subjectId=$subjectId&se=$season&page=$page&perPage=$perPage")
+        }.getOrNull() ?: return@withContext emptyList()
+        val arr = res.optJSONObject("data")?.optJSONArray("items") ?: return@withContext emptyList()
+        val out = mutableListOf<MovieBoxShortEpisode>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val vObj = item.optJSONObject("video")
+            val url = vObj?.optJSONObject("videoAddress")?.optString("url").orEmpty()
+            if (!url.startsWith("http")) continue
+            out.add(
+                MovieBoxShortEpisode(
+                    miniId = item.optString("miniId"),
+                    subjectId = item.optString("subjectId").ifBlank { subjectId },
+                    season = item.optInt("se", season),
+                    episode = item.optInt("ep", i + 1),
+                    title = item.optString("title").ifBlank { "Episode ${item.optInt("ep", i + 1)}" },
+                    videoUrl = url,
+                    durationSec = vObj?.optInt("duration", 0) ?: 0
+                )
+            )
+        }
+        out.sortedBy { it.episode }
+    }
 }

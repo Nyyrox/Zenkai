@@ -1071,6 +1071,19 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
+                                screen == "shorts_tv" -> {
+                                    com.nyyrox.aniverse.ui.screens.ShortsTvScreen(
+                                        onBack = { pop() }
+                                    )
+                                }
+
+                                screen == "moviebox_hub" -> {
+                                    com.nyyrox.aniverse.ui.screens.MovieBoxCatalogScreen(
+                                        onBack = { pop() },
+                                        onOpenTmdb = { id, type -> push("movie_detail:$id:$type") }
+                                    )
+                                }
+
                                 screen == "zenka_ai" -> {
                                     com.nyyrox.aniverse.ui.screens.ZenkaAiScreen(
                                         vm = vm,
@@ -1712,7 +1725,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             com.nyyrox.aniverse.data.music.MusicRepository.pausePlayback()
                         }
                     }
-                    if (currentRoute != "music" && !isPlayerOrReaderRoute && currentRoute != "login" && currentRoute != "splash") {
+                    if (currentRoute != "music" && currentRoute != "shorts_tv" && !isPlayerOrReaderRoute && currentRoute != "login" && currentRoute != "splash") {
                         com.nyyrox.aniverse.ui.screens.MusicEdgeMiniOverlay(
                             onOpenMusic = { push("music") },
                             modifier = Modifier.align(Alignment.CenterEnd),

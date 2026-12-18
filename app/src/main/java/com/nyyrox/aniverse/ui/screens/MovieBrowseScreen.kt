@@ -176,6 +176,11 @@ fun MovieBrowseScreen(
         if (mediaType == "tv") MovieRepository.TV_GENRES else MovieRepository.MOVIE_GENRES
     }
 
+    if (mediaType == "shorts") {
+        ShortsTvScreen(onBack = { mediaType = "all" })
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -219,7 +224,7 @@ fun MovieBrowseScreen(
                         .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("all" to "All", "movie" to "Movies", "tv" to "Series").forEach { (typeKey, label) ->
+                    listOf("all" to "All", "movie" to "Movies", "tv" to "Series", "shorts" to "Shorts").forEach { (typeKey, label) ->
                         val isSel = mediaType == typeKey
                         Box(
                             modifier = Modifier

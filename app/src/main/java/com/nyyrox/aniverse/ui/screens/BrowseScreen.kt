@@ -154,6 +154,11 @@ fun BrowseScreen(
         }
     }
 
+    if (selectedSource == "Shorts") {
+        ShortsTvScreen(onBack = { selectedSource = "AniList" })
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -249,10 +254,10 @@ fun BrowseScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
-                                .background(if (!isAniList) p.rating else Color.Transparent)
+                                .background(if (selectedSource == "TMDB") p.rating else Color.Transparent)
                                 .zenkaiFocus(shape = RoundedCornerShape(15.dp))
                                 .clickable {
-                                    if (isAniList) {
+                                    if (selectedSource != "TMDB") {
                                         selectedSource = "TMDB"
                                         triggerSearch(1)
                                     }
@@ -263,8 +268,25 @@ fun BrowseScreen(
                             Text(
                                 text = "TMDB",
                                 fontSize = 11.sp,
-                                fontWeight = if (!isAniList) FontWeight.Bold else FontWeight.Medium,
-                                color = if (!isAniList) Color.White else p.textMuted
+                                fontWeight = if (selectedSource == "TMDB") FontWeight.Bold else FontWeight.Medium,
+                                color = if (selectedSource == "TMDB") Color.White else p.textMuted
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(if (selectedSource == "Shorts") p.rating else Color.Transparent)
+                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
+                                .clickable { selectedSource = "Shorts" }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Shorts",
+                                fontSize = 11.sp,
+                                fontWeight = if (selectedSource == "Shorts") FontWeight.Bold else FontWeight.Medium,
+                                color = if (selectedSource == "Shorts") Color.White else p.textMuted
                             )
                         }
                     }
