@@ -212,7 +212,7 @@ object YouTubeTrailerExtractor {
             val ios = iosDef.await()
             val android = androidDef.await()
             val vr = vrDef.await()
-            mergeStreams(videoId, ios, vr ?: android)
+            mergeStreams(videoId, ios, vr ?: android) ?: queryPipedFallback(videoId)
         }
 
         val ttl = if (resolved != null) STREAM_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS
@@ -403,8 +403,10 @@ object YouTubeTrailerExtractor {
 
                 val streamingData = root.optJSONObject("streamingData") ?: return null
                 val hlsUrl = streamingData.optString("hlsManifestUrl").takeIf { it.startsWith("http") }
-                val adaptiveVariants = parseAdaptiveFormats(streamingData.optJSONArray("adaptiveFormats"), userAgent)
+                val adaptiveArray = streamingData.optJSONArray("adaptiveFormats")
+                val adaptiveVariants = parseAdaptiveFormats(adaptiveArray, userAgent)
                 val progressiveVariants = parseProgressiveFormats(streamingData.optJSONArray("formats"), userAgent)
+                val directAudioUrl = findBestAdaptiveAudioUrl(adaptiveArray)
 
                 val combinedByHeight = linkedMapOf<Int, TrailerQualityVariant>()
                 adaptiveVariants.forEach { combinedByHeight[it.height] = it }
@@ -412,8 +414,8 @@ object YouTubeTrailerExtractor {
                 val variants = combinedByHeight.values.sortedByDescending { it.height }
 
                 val primaryVariant = variants.firstOrNull()
-                val primaryUrl = primaryVariant?.streamUrl ?: hlsUrl ?: return null
-                val primaryLabel = primaryVariant?.label ?: if (hlsUrl != null) "Auto (HLS)" else null
+                val primaryUrl = primaryVariant?.streamUrl ?: hlsUrl ?: directAudioUrl ?: return null
+                val primaryLabel = primaryVariant?.label ?: if (hlsUrl != null) "Auto (HLS)" else if (directAudioUrl != null) "Audio" else null
                 val progFallback = progressiveVariants.firstOrNull()
                 ExtractedTrailerStream(
                     videoId = videoId,
@@ -423,8 +425,8 @@ object YouTubeTrailerExtractor {
                     isAdaptiveVideoOnly = primaryVariant?.isAdaptiveVideoOnly == true,
                     qualityLabel = primaryLabel,
                     hlsUrl = hlsUrl,
-                    audioUrl = primaryVariant?.audioUrl,
-                    audioUserAgent = primaryVariant?.audioUserAgent,
+                    audioUrl = primaryVariant?.audioUrl ?: directAudioUrl,
+                    audioUserAgent = primaryVariant?.audioUserAgent ?: if (directAudioUrl != null) userAgent else null,
                     audioIsMuxed = primaryVariant?.audioIsMuxed == true,
                     progressiveFallback = progFallback,
                     variants = variants
@@ -443,6 +445,28 @@ object YouTubeTrailerExtractor {
             height >= 1080 && !base.contains("HD", ignoreCase = true) -> "$base HD"
             else -> base
         }
+    }
+
+    private fun findBestAdaptiveAudioUrl(adaptiveFormats: JSONArray?): String? {
+        if (adaptiveFormats == null || adaptiveFormats.length() == 0) return null
+        var bestAudioUrl: String? = null
+        var bestAudioScore = -1
+        for (i in 0 until adaptiveFormats.length()) {
+            val fmt = adaptiveFormats.optJSONObject(i) ?: continue
+            val url = fmt.optString("url")
+            if (!url.startsWith("http")) continue
+            val mimeType = fmt.optString("mimeType")
+            if (!mimeType.startsWith("audio/", ignoreCase = true)) continue
+            val isMp4a = mimeType.contains("mp4a", ignoreCase = true) || mimeType.contains("audio/mp4", ignoreCase = true)
+            val isAacLc = mimeType.contains("mp4a.40.2", ignoreCase = true)
+            val bitrateKbps = (fmt.optInt("bitrate", 0) / 1000).coerceAtLeast(0)
+            val score = (if (isMp4a) 100_000 else 20_000) + (if (isAacLc) 10_000 else 0) + bitrateKbps
+            if (score > bestAudioScore) {
+                bestAudioScore = score
+                bestAudioUrl = url
+            }
+        }
+        return bestAudioUrl
     }
 
     private fun parseAdaptiveFormats(adaptiveFormats: JSONArray?, userAgent: String): List<TrailerQualityVariant> {
@@ -543,5 +567,80 @@ object YouTubeTrailerExtractor {
         return bestByHeight.values
             .map { it.second }
             .sortedByDescending { it.height }
+    }
+
+    private fun queryPipedFallback(videoId: String): ExtractedTrailerStream? {
+        val hosts = listOf("https://pipedapi.kavin.rocks", "https://api.piped.private.coffee")
+        val ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        for (base in hosts) {
+            try {
+                val req = Request.Builder()
+                    .url("$base/streams/$videoId")
+                    .addHeader("User-Agent", ua)
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) continue
+                    val root = JSONObject(resp.body.string())
+                    val hls = root.optString("hls").takeIf { it.startsWith("http") }
+                    val audioStreams = root.optJSONArray("audioStreams")
+                    var bestAudio: String? = null
+                    if (audioStreams != null) {
+                        for (i in 0 until audioStreams.length()) {
+                            val a = audioStreams.optJSONObject(i) ?: continue
+                            val u = a.optString("url")
+                            if (u.startsWith("http") && a.optString("mimeType").contains("mp4", ignoreCase = true)) {
+                                bestAudio = u
+                                break
+                            }
+                        }
+                    }
+                    val videoStreams = root.optJSONArray("videoStreams")
+                    val variants = mutableListOf<TrailerQualityVariant>()
+                    if (videoStreams != null) {
+                        for (i in 0 until videoStreams.length()) {
+                            val v = videoStreams.optJSONObject(i) ?: continue
+                            val u = v.optString("url")
+                            if (!u.startsWith("http")) continue
+                            val q = v.optString("quality")
+                            val h = Regex("(\\d+)p").find(q)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: continue
+                            val videoOnly = v.optBoolean("videoOnly", true)
+                            if (videoOnly && bestAudio == null) continue
+                            variants += TrailerQualityVariant(
+                                label = q.ifBlank { "${h}p" },
+                                height = h,
+                                streamUrl = u,
+                                userAgent = ua,
+                                isHls = false,
+                                isAdaptiveVideoOnly = videoOnly,
+                                audioUrl = if (videoOnly) bestAudio else null,
+                                audioUserAgent = if (videoOnly) ua else null,
+                                audioIsMuxed = !videoOnly
+                            )
+                        }
+                    }
+                    val sorted = variants.distinctBy { it.height }.sortedByDescending { it.height }
+                    val prog = sorted.firstOrNull { !it.isAdaptiveVideoOnly }
+                    val top = sorted.firstOrNull()
+                    if (hls != null || top != null) {
+                        return ExtractedTrailerStream(
+                            videoId = videoId,
+                            streamUrl = hls ?: top!!.streamUrl,
+                            userAgent = ua,
+                            isHls = hls != null && top == null,
+                            isAdaptiveVideoOnly = top?.isAdaptiveVideoOnly == true,
+                            qualityLabel = top?.label ?: "Auto (HLS)",
+                            hlsUrl = hls,
+                            audioUrl = top?.audioUrl,
+                            audioUserAgent = top?.audioUserAgent,
+                            audioIsMuxed = top?.audioIsMuxed == true,
+                            progressiveFallback = prog,
+                            variants = sorted
+                        )
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return null
     }
 }

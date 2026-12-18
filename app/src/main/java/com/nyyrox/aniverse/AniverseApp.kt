@@ -218,7 +218,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         currentRoute.startsWith("movie_player_ext:") ||
         currentRoute.startsWith("manga_reader:") ||
         currentRoute.startsWith("novel_reader:")
-    val isRootRoute = listOf("home", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
+    val isRootRoute = listOf("home", "library", "more", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
     val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 
     val detailId = if (currentRoute.startsWith("detail:")) {
@@ -325,6 +325,10 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         if (vm.activeDetailAnimeId != null) vm.closeAnimeDetail()
         if (vm.activeDetailMangaId != null) vm.closeMangaDetail()
         if (vm.activeDetailNovelSlug != null) vm.closeNovelDetail()
+        if (tab == "zenka_ai") {
+            if (navStack.lastOrNull() != "zenka_ai") push("zenka_ai")
+            return
+        }
         if (navStack.lastOrNull() != tab) {
             navStack = listOf(tab)
             when (tab) {
@@ -335,6 +339,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                 "browse" -> {}
                 "airing" -> if (vm.airing.isEmpty()) vm.loadAiring()
                 "party" -> {}
+                "more" -> {}
                 "profile" -> vm.refreshStorageData()
                 "watchlist", "library" -> vm.refreshStorageData()
             }
@@ -1023,7 +1028,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
-                                screen == "customize_profile" || screen.startsWith("customize_profile:") -> {
+                                screen == "settings" || screen == "customize_profile" || screen.startsWith("customize_profile:") -> {
                                     val initTab = screen.substringAfter(":", "0").toIntOrNull() ?: 0
                                     com.nyyrox.aniverse.ui.screens.ProfileCustomizeScreen(
                                         vm = vm,
@@ -1045,6 +1050,40 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         vm = vm,
                                         onBack = { pop() },
                                         onOpenMarketplace = { push("customize_profile:5") }
+                                    )
+                                }
+
+                                screen == "more" -> {
+                                    com.nyyrox.aniverse.ui.screens.MoreScreen(
+                                        onNavigate = { target ->
+                                            when (target) {
+                                                "home", "library", "more", "profile" -> switchTab(target)
+                                                else -> push(target)
+                                            }
+                                        },
+                                        bottomPadding = if (deviceProfile.usesRail) 28.dp else 100.dp
+                                    )
+                                }
+
+                                screen == "music" -> {
+                                    com.nyyrox.aniverse.ui.screens.MusicScreen(
+                                        onBack = { pop() }
+                                    )
+                                }
+
+                                screen == "zenka_ai" -> {
+                                    com.nyyrox.aniverse.ui.screens.ZenkaAiScreen(
+                                        vm = vm,
+                                        onBack = { if (navStack.size > 1) pop() else switchTab("home") },
+                                        onAnimeClick = { id -> push("detail:$id") },
+                                        onOpenSettings = { push("zenka_ai_settings") }
+                                    )
+                                }
+
+                                screen == "zenka_ai_settings" -> {
+                                    com.nyyrox.aniverse.ui.screens.ZenkaAiSettingsScreen(
+                                        vm = vm,
+                                        onBack = { pop() }
                                     )
                                 }
 
@@ -1668,6 +1707,17 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         currentRoute.startsWith("movie_player") ||
                         currentRoute.startsWith("manga_reader") ||
                         currentRoute.startsWith("novel_reader")
+                    LaunchedEffect(isPlayerOrReaderRoute) {
+                        if (isPlayerOrReaderRoute) {
+                            com.nyyrox.aniverse.data.music.MusicRepository.pausePlayback()
+                        }
+                    }
+                    if (currentRoute != "music" && !isPlayerOrReaderRoute && currentRoute != "login" && currentRoute != "splash") {
+                        com.nyyrox.aniverse.ui.screens.MusicEdgeMiniOverlay(
+                            onOpenMusic = { push("music") },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
                     if (showGlobalPluginsSheet) {
                         com.nyyrox.aniverse.ui.components.PluginsSheet(
                             onDismiss = { showGlobalPluginsSheet = false },

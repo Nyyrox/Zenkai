@@ -201,6 +201,12 @@ fun ProfileCustomizeScreen(
                 var editFontId by remember { mutableStateOf(userProfile.equippedFontStyle ?: "default") }
                 var editEffectId by remember { mutableStateOf(userProfile.textEffectId ?: "none") }
                 var editTitle by remember { mutableStateOf(userProfile.equippedTitle ?: "Otaku") }
+                var previewThreadFrameId by remember {
+                    mutableStateOf(
+                        com.nyyrox.aniverse.data.cosmetics.CosmeticRepository
+                            .getCachedBundle(context)?.customization?.defaultThreadFrameId
+                    )
+                }
 
                 val sheetEffectiveLevel = progress.level
 
@@ -411,7 +417,69 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Live Real-Time Profile Preview Card
+                    // Live Real-Time Preview Card (Thread Frame preview on Threads tab, Profile preview otherwise)
+                    if (editTab == CustomizeTab.THREADS) {
+                        com.nyyrox.aniverse.ui.components.decorations.ThreadFrameContainer(
+                            decorationId = previewThreadFrameId,
+                            baseBackground = Color(0xFF0D0D11),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF1B1B22)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (editAvatarUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = editAvatarUrl,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = editName.take(1).ifBlank { "Z" }.uppercase(),
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = editName.ifBlank { editUsername.ifBlank { "Zenkai Hunter" } },
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (previewThreadFrameId != null) "Thread Frame Preview" else "Default Hub Card",
+                                            color = Color(0xFF9CA3AF),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "This is how your Hub posts will look in the feed with the selected frame.",
+                                    color = Color(0xFFD4D4D8),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                    } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -558,6 +626,7 @@ fun ProfileCustomizeScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -1410,6 +1479,8 @@ fun ProfileCustomizeScreen(
                                     vm = vm,
                                     initialCategory = com.nyyrox.aniverse.data.cosmetics.CosmeticCategory.THREAD_FRAME,
                                     lockCategory = true,
+                                    showThreadPreview = false,
+                                    onPreviewThreadFrame = { previewThreadFrameId = it },
                                     onOpenWallet = { onNavigate?.invoke("wallet") }
                                 )
                                 Spacer(Modifier.height(24.dp))

@@ -115,12 +115,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -1004,6 +1006,15 @@ fun CommunityScreen(
     }
 
     var inputText by remember { mutableStateOf("") }
+    var inputFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    LaunchedEffect(inputText) {
+        if (inputFieldValue.text != inputText) {
+            inputFieldValue = TextFieldValue(
+                text = inputText,
+                selection = TextRange(inputText.length),
+            )
+        }
+    }
     var isSending by remember { mutableStateOf(false) }
 
     // Replies, reactions, long-press menu
@@ -1526,6 +1537,11 @@ fun CommunityScreen(
                                     val isMe = (!currentUserId.isNullOrBlank() && msg.userId == currentUserId) ||
                                             (myHandle.isNotBlank() && cleanHandle.equals(myHandle, ignoreCase = true)) ||
                                             (myName.isNotBlank() && authorName.equals(myName, ignoreCase = true))
+                                    val mentionsMe = remember(msg.content, myHandle, myName) {
+                                        val lower = msg.content.lowercase()
+                                        (myHandle.isNotBlank() && Regex("""@${Regex.escape(myHandle.lowercase())}\b""").containsMatchIn(lower)) ||
+                                            (myName.isNotBlank() && Regex("""@${Regex.escape(myName.lowercase())}\b""").containsMatchIn(lower))
+                                    }
 
                                     val senderProfile = if (isMe) {
                                         null
@@ -1799,7 +1815,17 @@ fun CommunityScreen(
 
                                             // Clean Flat Message Body (double-tap to like, long-press for menu)
                                             Column(
-                                                modifier = Modifier.fillMaxWidth()
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (mentionsMe) {
+                                                            Modifier
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(CM_CRIMSON.copy(alpha = 0.12f))
+                                                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        } else Modifier
+                                                    )
                                             ) {
                                                 // Reply quote
                                                 if (msg.replyTo != null) {
@@ -2367,11 +2393,12 @@ fun CommunityScreen(
                                 )
                             }
                             BasicTextField(
-                                value = inputText,
-                                onValueChange = {
-                                    if (it.length <= MAX_MSG_LEN) {
-                                        inputText = it
-                                        if (it.isNotBlank()) roomSocket.onTyping() else roomSocket.stopTyping()
+                                value = inputFieldValue,
+                                onValueChange = { next ->
+                                    if (next.text.length <= MAX_MSG_LEN) {
+                                        inputFieldValue = next
+                                        inputText = next.text
+                                        if (next.text.isNotBlank()) roomSocket.onTyping() else roomSocket.stopTyping()
                                     }
                                 },
                                 visualTransformation = CM_INPUT_EMOJI_VISUAL_TRANSFORM,

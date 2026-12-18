@@ -287,12 +287,9 @@ object GithubReleaseExtractor {
             .url(targetUrl)
             .header("User-Agent", "Mozilla/5.0 (Android) ZenkaiUpdater")
             .build()
-        val finalUrl: String
-        val pageHtml: String
-        apiClient.newCall(req).execute().use { resp ->
+        val (finalUrl, pageHtml) = apiClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            finalUrl = resp.request.url.toString()
-            pageHtml = resp.body?.string().orEmpty()
+            resp.request.url.toString() to resp.body?.string().orEmpty()
         }
         val tag = tagOverride?.takeIf { it.isNotBlank() }
             ?: Regex("""/releases/tag/([^/?#]+)""").find(finalUrl)?.groupValues?.get(1)?.trim()

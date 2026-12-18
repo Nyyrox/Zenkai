@@ -23,7 +23,8 @@ class YouTubeChunkedDataSourceFactory(
         YouTubeChunkedDataSource(upstreamFactory.createDataSource(), chunkSizeBytes)
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE_BYTES = 2 * 1024 * 1024 // 2 MB per bounded chunk
+        const val DEFAULT_CHUNK_SIZE_BYTES = 512 * 1024 // 512 KB bounded chunks avoid CDN 403s on short streams
+        const val AUDIO_CHUNK_SIZE_BYTES = 256 * 1024
     }
 }
 
@@ -81,18 +82,32 @@ private class YouTubeChunkedDataSource(
         chunkRecoveriesInRead = 0
 
         val requestedLen = dataSpec.length
-        val firstChunkLen = if (requestedLen != C.LENGTH_UNSET.toLong()) {
+        var attemptChunk = if (requestedLen != C.LENGTH_UNSET.toLong()) {
             minOf(chunkSizeBytes.toLong(), requestedLen)
         } else {
             chunkSizeBytes.toLong()
         }
 
-        val chunkSpec = dataSpec.buildUpon()
-            .setPosition(currentPosition)
-            .setLength(firstChunkLen)
-            .build()
-
-        val upstreamLen = openWithRetry(chunkSpec)
+        var upstreamLen = -1L
+        var openErr: java.io.IOException? = null
+        // If CDN rejects a chunk >= file length with 403, step down to 256KB / 128KB
+        for (step in 0..2) {
+            val chunkSpec = dataSpec.buildUpon()
+                .setPosition(currentPosition)
+                .setLength(attemptChunk)
+                .build()
+            try {
+                upstreamLen = openWithRetry(chunkSpec)
+                openErr = null
+                break
+            } catch (e: java.io.IOException) {
+                openErr = e
+                val nextSize = attemptChunk / 2L
+                if (nextSize < 65_536L) throw e
+                attemptChunk = nextSize
+            }
+        }
+        if (openErr != null) throw openErr
 
         val contentRange = upstream.responseHeaders.entries
             .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }

@@ -1,0 +1,326 @@
+package com.nyyrox.aniverse.data.music
+
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.pages.SongItem
+import com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.URLEncoder
+import kotlin.math.abs
+
+data class AudioCandidate(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val source: String,
+    val bitrateKbps: Int,
+    val mimeType: String,
+)
+
+/**
+ * Resolves an ordered list of verified, same-track audio stream candidates prioritized
+ * by audio quality (320kbps M4A -> highest bitrate Opus/M4A -> fallback streams).
+ * Never substitutes an unrelated/alternative song.
+ */
+object AudioSourceResolver {
+
+    private const val INNERTUBE_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+    private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    private const val SAAVN_SEARCH_URL = "https://jiosaavn-api-privatecvc2.vercel.app/api/search/songs?query="
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun resolveCandidates(
+        song: SongItem,
+        quality: AudioQuality,
+        innerTubeExtractor: InnerTubeExtractor,
+        client: OkHttpClient,
+        prewarmIfNeeded: Boolean = true,
+    ): List<AudioCandidate> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val saavnDef = async {
+                if (quality == AudioQuality.LOW) emptyList() else fetchJioSaavnMatch(song, quality, client)
+            }
+            val iosDef = async {
+                fetchDirectIosAudio(song.id, quality, client)
+            }
+            val innerTubeDef = async {
+                fetchInnerTubeX(song, quality, innerTubeExtractor, prewarmIfNeeded)
+            }
+
+            val combined = mutableListOf<AudioCandidate>()
+            combined += saavnDef.await()
+            combined += iosDef.await()
+            combined += innerTubeDef.await()
+
+            if (combined.isEmpty()) {
+                val trailer = runCatching { YouTubeTrailerExtractor.extract(song.id) }.getOrNull()
+                val tUrl = trailer?.audioUrl?.takeIf { it.isNotBlank() }
+                    ?: trailer?.streamUrl?.takeIf { it.isNotBlank() }
+                if (tUrl != null) {
+                    val ua = trailer?.audioUserAgent ?: trailer?.userAgent.orEmpty()
+                    val hdrs = if (ua.isNotBlank()) mapOf("User-Agent" to ua) else emptyMap()
+                    combined += AudioCandidate(
+                        url = tUrl,
+                        headers = hdrs,
+                        source = "YouTubeFallback",
+                        bitrateKbps = 128,
+                        mimeType = if (trailer?.isHls == true) "application/x-mpegURL" else "audio/mp4",
+                    )
+                }
+            }
+
+            val deduped = combined
+                .filter { it.url.isNotBlank() }
+                .distinctBy { it.url }
+
+            when (quality) {
+                AudioQuality.LOW -> deduped.sortedBy { it.bitrateKbps }
+                AudioQuality.MP4 -> deduped.sortedWith(
+                    compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) }
+                        .thenByDescending { it.bitrateKbps }
+                )
+                else -> deduped.sortedByDescending { it.bitrateKbps }
+            }
+        }
+    }
+
+    private suspend fun fetchInnerTubeX(
+        song: SongItem,
+        quality: AudioQuality,
+        extractor: InnerTubeExtractor,
+        prewarmIfNeeded: Boolean,
+    ): List<AudioCandidate> {
+        val out = mutableListOf<AudioCandidate>()
+        val first = runCatching {
+            val hints = ContentHints(isExplicit = song.explicit, wantVideo = false)
+                .withStreamCapabilities(
+                    allowHls = true,
+                    allowSabr = false,
+                    allowBoundedRange = true,
+                    allowProgressive = true,
+                )
+            extractor.extract(videoId = song.id, hints = hints, audioQuality = quality)
+        }.getOrNull()
+
+        if (first != null && first.audioUrl.isNotBlank()) {
+            out += AudioCandidate(
+                url = first.audioUrl,
+                headers = first.headers,
+                source = "InnerTubeX(${first.clientName})",
+                bitrateKbps = 160,
+                mimeType = "audio/webm",
+            )
+            return out
+        }
+
+        if (prewarmIfNeeded) {
+            runCatching { extractor.prewarm() }
+            val retry = runCatching {
+                val hints = ContentHints(isExplicit = song.explicit, wantVideo = false)
+                    .withStreamCapabilities(
+                        allowHls = true,
+                        allowSabr = true,
+                        allowBoundedRange = true,
+                        allowProgressive = true,
+                    )
+                extractor.extract(videoId = song.id, hints = hints, audioQuality = quality)
+            }.getOrNull()
+
+            if (retry != null && retry.audioUrl.isNotBlank()) {
+                out += AudioCandidate(
+                    url = retry.audioUrl,
+                    headers = retry.headers,
+                    source = "InnerTubeX(${retry.clientName})",
+                    bitrateKbps = 144,
+                    mimeType = "audio/webm",
+                )
+            }
+        }
+        return out
+    }
+
+    private fun fetchDirectIosAudio(
+        videoId: String,
+        quality: AudioQuality,
+        client: OkHttpClient,
+    ): List<AudioCandidate> {
+        return runCatching {
+            val clientJson = JSONObject().apply {
+                put("clientName", "IOS")
+                put("clientVersion", "20.10.4")
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("userAgent", IOS_UA)
+                put("osName", "iPhone")
+                put("osVersion", "18.3.2.22D82")
+                put("hl", "en")
+                put("gl", "US")
+            }
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", clientJson))
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+            val req = Request.Builder()
+                .url(INNERTUBE_PLAYER_URL)
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", IOS_UA)
+                .header("X-YouTube-Client-Name", "5")
+                .header("X-YouTube-Client-Version", "20.10.4")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val body = resp.body.string()
+                if (body.isBlank()) return@runCatching emptyList()
+                val root = JSONObject(body)
+                val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+                if (!status.equals("OK", ignoreCase = true)) return@runCatching emptyList()
+
+                val sd = root.optJSONObject("streamingData") ?: return@runCatching emptyList()
+                val adaptive = sd.optJSONArray("adaptiveFormats")
+                val list = mutableListOf<AudioCandidate>()
+                if (adaptive != null) {
+                    for (i in 0 until adaptive.length()) {
+                        val fmt = adaptive.optJSONObject(i) ?: continue
+                        val mime = fmt.optString("mimeType")
+                        if (!mime.startsWith("audio/", ignoreCase = true)) continue
+                        val url = fmt.optString("url")
+                        if (!url.startsWith("http")) continue
+                        val bitrateKbps = (fmt.optInt("bitrate", 128_000) / 1000).coerceAtLeast(32)
+                        list += AudioCandidate(
+                            url = url,
+                            headers = mapOf("User-Agent" to IOS_UA),
+                            source = "YouTube-IOS",
+                            bitrateKbps = bitrateKbps,
+                            mimeType = mime.substringBefore(";"),
+                        )
+                    }
+                }
+                val hls = sd.optString("hlsManifestUrl")
+                if (hls.startsWith("http")) {
+                    list += AudioCandidate(
+                        url = hls,
+                        headers = mapOf("User-Agent" to IOS_UA),
+                        source = "YouTube-IOS-HLS",
+                        bitrateKbps = 128,
+                        mimeType = "application/x-mpegURL",
+                    )
+                }
+                if (quality == AudioQuality.LOW) list.sortedBy { it.bitrateKbps }
+                else list.sortedByDescending { it.bitrateKbps }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchJioSaavnMatch(
+        song: SongItem,
+        quality: AudioQuality,
+        client: OkHttpClient,
+    ): List<AudioCandidate> {
+        return runCatching {
+            val primaryArtist = song.artists.firstOrNull()?.name.orEmpty()
+            val cleanTitle = normalizeTitle(song.title)
+            if (cleanTitle.isBlank()) return@runCatching emptyList()
+
+            val query = listOf(cleanTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("$SAAVN_SEARCH_URL$encoded")
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val body = resp.body.string()
+                if (body.isBlank()) return@runCatching emptyList()
+                val root = JSONObject(body)
+                if (!root.optString("status").equals("SUCCESS", ignoreCase = true)) {
+                    return@runCatching emptyList()
+                }
+                val results = root.optJSONObject("data")?.optJSONArray("results")
+                    ?: return@runCatching emptyList()
+
+                val candidates = mutableListOf<AudioCandidate>()
+                for (i in 0 until minOf(results.length(), 5)) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val itemTitle = decodeHtml(item.optString("name"))
+                    if (!titlesMatch(cleanTitle, normalizeTitle(itemTitle))) continue
+
+                    // Verify duration if known (within +-8 seconds)
+                    val expectedDur = song.durationSeconds
+                    val actualDur = item.optInt("duration", -1)
+                    if (expectedDur != null && expectedDur > 0 && actualDur > 0 && abs(expectedDur - actualDur) > 8) {
+                        continue
+                    }
+
+                    // Verify artist overlap if artist is known
+                    if (primaryArtist.isNotBlank()) {
+                        val artistText = buildString {
+                            val artistsObj = item.optJSONObject("artists")
+                            val primaryArr = artistsObj?.optJSONArray("primary")
+                            if (primaryArr != null) {
+                                for (j in 0 until primaryArr.length()) {
+                                    append(primaryArr.optJSONObject(j)?.optString("name").orEmpty()).append(' ')
+                                }
+                            }
+                            append(item.optString("primaryArtists"))
+                        }.lowercase()
+                        val expectedFirst = primaryArtist.lowercase().trim()
+                        if (artistText.isNotBlank() && !artistText.contains(expectedFirst)) {
+                            continue
+                        }
+                    }
+
+                    val urls = item.optJSONArray("downloadUrl") ?: continue
+                    for (uIdx in urls.length() - 1 downTo 0) {
+                        val uObj = urls.optJSONObject(uIdx) ?: continue
+                        val url = uObj.optString("url").ifBlank { uObj.optString("link") }
+                        if (!url.startsWith("http")) continue
+                        val qStr = uObj.optString("quality")
+                        val kbps = qStr.replace("kbps", "", ignoreCase = true).trim().toIntOrNull() ?: 160
+                        if (quality == AudioQuality.LOW && kbps > 128) continue
+                        candidates += AudioCandidate(
+                            url = url,
+                            headers = emptyMap(),
+                            source = "JioSaavn-${kbps}k",
+                            bitrateKbps = kbps,
+                            mimeType = "audio/mp4",
+                        )
+                    }
+                    if (candidates.isNotEmpty()) break
+                }
+                candidates
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun normalizeTitle(raw: String): String =
+        decodeHtml(raw)
+            .lowercase()
+            .replace(Regex("\\s*[\\[(].*?[\\])]"), "")
+            .replace(Regex("[^a-z0-9.\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun titlesMatch(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        return a == b || a.contains(b) || b.contains(a)
+    }
+
+    private fun decodeHtml(s: String): String =
+        s.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&apos;", "'")
+}

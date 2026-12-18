@@ -83,7 +83,9 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
@@ -424,7 +426,14 @@ private fun AvatarOrIcon(
                         ),
                     contentScale = ContentScale.Crop
                 )
-            } else {
+            } else if (tab.iconRes != null) {
+                Icon(
+                    painter = painterResource(id = tab.iconRes),
+                    contentDescription = tab.label,
+                    tint = if (selected) p.text else p.textMuted,
+                    modifier = Modifier.size(iconSize)
+                )
+            } else if (tab.icon != null) {
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tab.label,
@@ -433,7 +442,14 @@ private fun AvatarOrIcon(
                 )
             }
         }
-    } else {
+    } else if (tab.iconRes != null) {
+        Icon(
+            painter = painterResource(id = tab.iconRes),
+            contentDescription = tab.label,
+            tint = if (selected) p.text else p.textMuted,
+            modifier = Modifier.size(iconSize)
+        )
+    } else if (tab.icon != null) {
         Icon(
             imageVector = tab.icon,
             contentDescription = tab.label,
@@ -793,15 +809,16 @@ fun LiquidGlassSwitch(
 
 private data class NavTabItem(
     val route: String,
-    val icon: ImageVector,
-    val label: String
+    val icon: ImageVector? = null,
+    val label: String,
+    val iconRes: Int? = null
 )
 
 private val DockTabs = listOf(
-    NavTabItem("home", Icons.Default.Home, "Home"),
-    NavTabItem("browse", Icons.Default.Explore, "Browse"),
-    NavTabItem("airing", Icons.Default.Schedule, "Schedule"),
-    NavTabItem("party", Icons.Default.Groups, "Party")
+    NavTabItem("home", icon = Icons.Default.Home, label = "Home"),
+    NavTabItem("library", icon = Icons.Default.VideoLibrary, label = "Library"),
+    NavTabItem("zenka_ai", label = "Zenkai AI", iconRes = R.drawable.ic_robot_chatbot),
+    NavTabItem("more", icon = Icons.Default.GridView, label = "More")
 )
 
 @Composable

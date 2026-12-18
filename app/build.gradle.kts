@@ -11,14 +11,14 @@ plugins {
 
 android {
     namespace = "com.nyyrox.aniverse"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 190
-        versionName = "1.7.9"
+        versionCode = 191
+        versionName = "1.8.0"
         setProperty("archivesBaseName", "ZENKAI")
     }
 
@@ -93,7 +93,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        freeCompilerArgs += listOf("-Xskip-metadata-version-check")
+    }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -157,8 +160,11 @@ dependencies {
     implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
     implementation("com.google.android.gms:play-services-appset:16.1.0")
 
-    // Ktor engine (required by Supabase SDK)
+    // Ktor engine (required by Supabase SDK & InnerTubeX)
     implementation("io.ktor:ktor-client-okhttp:3.1.3")
+
+    // InnerTubeX (YouTube Music API library for Kotlin)
+    implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
 
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")

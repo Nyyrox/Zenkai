@@ -15,6 +15,7 @@ object ActivePlayerHolder {
     @Volatile var onSkipPrev: (() -> Unit)? = null
     @Volatile var hasNext: Boolean = false
     @Volatile var hasPrev: Boolean = false
+    @Volatile var isMusicPlayback: Boolean = false
     @Volatile var onSessionReady: ((androidx.media3.session.MediaSession) -> Unit)? = null
 
     fun attach(
@@ -22,13 +23,15 @@ object ActivePlayerHolder {
         skipNext: (() -> Unit)? = null,
         skipPrev: (() -> Unit)? = null,
         hasNextEp: Boolean = false,
-        hasPrevEp: Boolean = false
+        hasPrevEp: Boolean = false,
+        isMusic: Boolean = false
     ) {
         player = exoPlayer
         onSkipNext = skipNext
         onSkipPrev = skipPrev
         hasNext = hasNextEp
         hasPrev = hasPrevEp
+        isMusicPlayback = isMusic
     }
 
     fun updateNavigation(
@@ -49,5 +52,6 @@ object ActivePlayerHolder {
         onSkipPrev = null
         hasNext = false
         hasPrev = false
+        isMusicPlayback = false
     }
 }

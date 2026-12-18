@@ -448,7 +448,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             isInPictureInPictureMode
         } else false
-        if (!inPip) {
+        if (!inPip && !com.nyyrox.aniverse.service.ActivePlayerHolder.isMusicPlayback) {
             com.nyyrox.aniverse.service.ActivePlayerHolder.player?.pause()
         }
     }

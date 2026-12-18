@@ -66,6 +66,8 @@ fun CosmeticInventoryPanel(
     vm: MainViewModel,
     initialCategory: CosmeticCategory = CosmeticCategory.THREAD_FRAME,
     lockCategory: Boolean = false,
+    showThreadPreview: Boolean = true,
+    onPreviewThreadFrame: ((String?) -> Unit)? = null,
     onOpenWallet: (() -> Unit)? = null,
     onCustomizationUpdated: ((UserCustomization) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -142,6 +144,12 @@ fun CosmeticInventoryPanel(
     val equippedId = currentBundle.customization.equippedFor(selectedCategory.key)
     val activePreviewId = previewItemId ?: equippedId
 
+    LaunchedEffect(activePreviewId, selectedCategory) {
+        if (selectedCategory == CosmeticCategory.THREAD_FRAME) {
+            onPreviewThreadFrame?.invoke(activePreviewId)
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -189,7 +197,7 @@ fun CosmeticInventoryPanel(
         }
 
         // Live Preview for Thread Frames
-        if (selectedCategory == CosmeticCategory.THREAD_FRAME) {
+        if (showThreadPreview && selectedCategory == CosmeticCategory.THREAD_FRAME) {
             ThreadFrameContainer(
                 decorationId = activePreviewId,
                 baseBackground = Color(0xFF0D0D11),

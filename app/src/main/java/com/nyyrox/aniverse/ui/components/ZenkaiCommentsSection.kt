@@ -1092,7 +1092,7 @@ fun TopCommentsHomeRow(
     }
 }
 
-private val COMMENT_MENTION_QUERY_RE = Regex("""(?:^|\s)@([A-Za-z0-9_]{3,})$""")
+private val COMMENT_MENTION_QUERY_RE = Regex("""(?:^|\s)@([A-Za-z0-9_]{1,})$""")
 
 @Composable
 internal fun MentionSuggestBar(
@@ -1105,7 +1105,7 @@ internal fun MentionSuggestBar(
     var suggestions by remember { mutableStateOf<List<com.nyyrox.aniverse.data.community.HubPostLiker>>(emptyList()) }
 
     LaunchedEffect(query) {
-        if (query.length < 3) {
+        if (query.isEmpty()) {
             suggestions = emptyList()
             return@LaunchedEffect
         }
@@ -1113,7 +1113,7 @@ internal fun MentionSuggestBar(
         suggestions = com.nyyrox.aniverse.data.community.HubRepository.searchMentionUsers(query)
     }
 
-    if (query.length < 3 || suggestions.isEmpty()) return
+    if (query.isEmpty() || suggestions.isEmpty()) return
 
     Column(
         modifier = Modifier

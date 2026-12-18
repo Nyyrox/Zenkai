@@ -2450,7 +2450,10 @@ fun CinePlayerView(
                                 val audioFactory = if (externalAudioTrackOnly) {
                                     audioBaseFactory
                                 } else {
-                                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(audioBaseFactory)
+                                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
+                                        audioBaseFactory,
+                                        com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory.AUDIO_CHUNK_SIZE_BYTES
+                                    )
                                 }
                                 val audioItem = MediaItem.Builder().setUri(Uri.parse(activeAudioUrl)).build()
                                 val rawAudioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(audioFactory)
@@ -5889,11 +5892,13 @@ fun CinePlayerView(
                         builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
                     } else {
-                        val group = p.currentTracks.groups[track.groupIndex]
-                        builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                            .setOverrideForType(
-                                TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
-                            )
+                        val group = p.currentTracks.groups.getOrNull(track.groupIndex)
+                        if (group != null && track.trackIndex in 0 until group.length) {
+                            builder.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                                .setOverrideForType(
+                                    TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
+                                )
+                        }
                     }
                     p.trackSelectionParameters = builder.build()
                 }

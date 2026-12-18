@@ -1457,6 +1457,7 @@ fun ProfileScreen(
                     val allFeatures = listOf(
                         ProfileFeatureEntry("Watch Together", "Watch anime in sync with friends & live chat", Icons.Default.Groups, "party"),
                         ProfileFeatureEntry("Zenkai Lounge", "Global chats, theories & episode reactions", Icons.Default.Forum, "community"),
+                        ProfileFeatureEntry("Zenka AI", "Personal anime & web assistant with your data", Icons.Default.AutoAwesome, "zenka_ai"),
                         ProfileFeatureEntry("Ascension & Ranks", "Level up via watchtime & hunter rank", Icons.Default.Star, "ascension"),
                         ProfileFeatureEntry("Messages", "Direct messages & conversations", Icons.Default.Email, "messages"),
                         ProfileFeatureEntry("Airing & Schedule", "Release calendar & episode countdowns", Icons.Default.Schedule, "airing"),
@@ -1489,6 +1490,12 @@ fun ProfileScreen(
                             "customize_threads"
                         ),
                         ProfileFeatureEntry(
+                            "AI Companion",
+                            "Gender, personality, charm, affection, avatar & banner",
+                            Icons.Default.AutoAwesome,
+                            "zenka_ai_settings"
+                        ),
+                        ProfileFeatureEntry(
                             "Settings",
                             "Preferences, cloud sync, messages, servers & plugins",
                             Icons.Default.Settings,
@@ -1497,7 +1504,7 @@ fun ProfileScreen(
                         ProfileFeatureEntry("Downloads", "Manage offline anime and downloaded episodes", Icons.Default.Download, "downloads")
                     )
                     // App-level items (including Messages) live in Settings; profile/social items stay on the profile.
-                    val appRoutes = setOf("messages", "discord_rpc", "wifi_proxy", "servers", "plugins", "zenka_setup", "downloads")
+                    val appRoutes = setOf("messages", "discord_rpc", "wifi_proxy", "servers", "plugins", "zenka_setup", "zenka_ai_settings", "downloads")
                     val featureList = allFeatures.filter { (it.route in appRoutes) == showSettings }
 
                     Column(modifier = Modifier.fillMaxWidth()) {

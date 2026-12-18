@@ -650,7 +650,23 @@ object HubRepository {
 
     suspend fun searchMentionUsers(query: String): List<HubPostLiker> = withContext(Dispatchers.IO) {
         val clean = query.trim().removePrefix("@").replace(Regex("""[^A-Za-z0-9_]"""), "")
-        if (clean.length < 3) return@withContext emptyList()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val zenkaMatch = if ("zenka".startsWith(clean.lowercase()) || "ai".startsWith(clean.lowercase())) {
+            listOf(
+                HubPostLiker(
+                    uid = "zenka-ai",
+                    uname = "zenka",
+                    dname = "Zenka AI",
+                    avatar = null,
+                    level = 99,
+                    isVerified = true,
+                    ts = 0L
+                )
+            )
+        } else {
+            emptyList()
+        }
+        if (clean.length < 3) return@withContext zenkaMatch
         try {
             val url = "${com.nyyrox.aniverse.data.supabase.SupabaseManager.SUPABASE_URL}/rest/v1/profiles" +
                 "?select=id,username,display_name,avatar_url,level,verified" +
@@ -664,9 +680,9 @@ object HubRepository {
                 .get()
                 .build()
             http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
+                if (!resp.isSuccessful) return@withContext zenkaMatch
                 val arr = JSONArray(resp.body?.string() ?: "[]")
-                buildList {
+                zenkaMatch + buildList {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
                         val id = o.optString("id")
@@ -686,7 +702,7 @@ object HubRepository {
                 }
             }
         } catch (_: Throwable) {
-            emptyList()
+            zenkaMatch
         }
     }
 
