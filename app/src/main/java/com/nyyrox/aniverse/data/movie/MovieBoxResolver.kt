@@ -832,6 +832,7 @@ object MovieBoxResolver {
         var resolvedTitle = callerTitle
         var resolvedYear = year?.trim()?.take(4).orEmpty()
         var originalTitle = ""
+        var expectedRuntimeSec = 0.0
         val altTitles = mutableListOf<String>()
         val targetType = if (type.equals("tv", ignoreCase = true) || type.equals("series", ignoreCase = true)) "tv" else "movie"
 
@@ -855,6 +856,15 @@ object MovieBoxResolver {
                     val tmdbDate = root.optString("release_date").ifBlank { root.optString("first_air_date") }.take(4)
                     if (tmdbDate.isNotBlank()) {
                         resolvedYear = tmdbDate
+                    }
+                    val runtimeMins = if (targetType == "tv") {
+                        val epRuns = root.optJSONArray("episode_run_time")
+                        if (epRuns != null && epRuns.length() > 0) epRuns.optInt(0, 0) else 0
+                    } else {
+                        root.optInt("runtime", 0)
+                    }
+                    if (runtimeMins > 0) {
+                        expectedRuntimeSec = runtimeMins * 60.0
                     }
                     val altObj = root.optJSONObject("alternative_titles")
                     val altArr = altObj?.optJSONArray(if (targetType == "tv") "results" else "titles")
@@ -1441,15 +1451,38 @@ object MovieBoxResolver {
             Log.d(TAG, "MovieBox extracted ${sortedSubtitles.size} native captions for '${matched.title}'")
         }
 
-        // Filter out trailer/clip streams (< 20 min) for feature-length movies when duration metadata is present
-        if (targetType == "movie" && rawStreams.isNotEmpty()) {
+        // Filter out trailer/clip streams (< 20 min) for feature-length movies and verify TMDB runtime when known
+        if (rawStreams.isNotEmpty()) {
             val withKnownDur = rawStreams.filter { it.duration > 0.0 }
-            if (withKnownDur.isNotEmpty() && withKnownDur.all { it.duration < 1200.0 }) {
-                throw IllegalStateException("MovieBox only has a trailer/clip for '${matched.title}'")
+            if (targetType == "movie") {
+                if (withKnownDur.isNotEmpty() && withKnownDur.all { it.duration < 1200.0 }) {
+                    throw IllegalStateException("MovieBox only has a trailer/clip for '${matched.title}'")
+                }
+                val fullLengthOnly = rawStreams.filter { it.duration <= 0.0 || it.duration >= 1200.0 }
+                if (fullLengthOnly.isNotEmpty()) {
+                    rawStreams.retainAll(fullLengthOnly.toSet())
+                }
             }
-            val fullLengthOnly = rawStreams.filter { it.duration <= 0.0 || it.duration >= 1200.0 }
-            if (fullLengthOnly.isNotEmpty()) {
-                rawStreams.retainAll(fullLengthOnly.toSet())
+            if (expectedRuntimeSec > 0.0 && withKnownDur.isNotEmpty()) {
+                val toleranceSec = if (targetType == "tv") {
+                    maxOf(expectedRuntimeSec * 0.40, 600.0)
+                } else {
+                    maxOf(expectedRuntimeSec * 0.35, 1200.0)
+                }
+                fun durationMatches(dur: Double): Boolean =
+                    dur <= 0.0 || abs(dur - expectedRuntimeSec) <= toleranceSec
+
+                if (rawStreams.none { it.duration > 0.0 && durationMatches(it.duration) } &&
+                    rawStreams.all { it.duration > 0.0 }
+                ) {
+                    throw IllegalStateException(
+                        "Wrong stream on MovieBox for '${matched.title}' (duration mismatch vs ${expectedRuntimeSec.toInt() / 60}m)"
+                    )
+                }
+                val timingMatched = rawStreams.filter { durationMatches(it.duration) }
+                if (timingMatched.isNotEmpty()) {
+                    rawStreams.retainAll(timingMatched.toSet())
+                }
             }
         }
 
