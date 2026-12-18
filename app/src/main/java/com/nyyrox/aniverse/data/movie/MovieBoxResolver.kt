@@ -92,7 +92,7 @@ object MovieBoxResolver {
         val mediaType = (headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value
             ?: "application/json").toMediaType()
         val reqBody = if (upperMethod == "POST" || upperMethod == "PUT") {
-            (bodyStr ?: "").toRequestBody(mediaType)
+            (bodyStr ?: "").toByteArray(Charsets.UTF_8).toRequestBody(mediaType)
         } else null
         val req = Request.Builder()
             .url(url)
