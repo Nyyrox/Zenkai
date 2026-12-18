@@ -609,13 +609,22 @@ fun ShortsTvScreen(
     initialItems: List<MovieBoxCatalogItem>? = null,
     initialIndex: Int = 0,
     initialBrowseMode: Boolean = false,
-    initialShow: MovieBoxCatalogItem? = null
+    initialShow: MovieBoxCatalogItem? = null,
+    initialEpisodeIndex: Int = 0,
+    initialPositionMs: Long = 0L
 ) {
+    val context = LocalContext.current
     // First appearance is the MediaCard Grid unless launched directly with a show/items
     var mode by remember {
         mutableIntStateOf(if (initialShow != null || initialItems != null) 0 else 1)
     }
     var selectedShowForEpisodes by remember { mutableStateOf<MovieBoxCatalogItem?>(initialShow) }
+    var resumeEpisodeIndex by remember { mutableIntStateOf(initialEpisodeIndex) }
+    var resumePositionMs by remember { mutableLongStateOf(initialPositionMs) }
+    LaunchedEffect(Unit) {
+        MovieBoxResolver.loadShortsHistory(context)
+    }
+    val shortsHistory = MovieBoxResolver.shortsHistory
     var searchQuery by remember { mutableStateOf("") }
     var submittedSearch by remember { mutableStateOf("") }
     var filterGroups by remember { mutableStateOf<List<MovieBoxFilterGroup>>(emptyList()) }
@@ -759,6 +768,8 @@ fun ShortsTvScreen(
                             items = itemsToPlay,
                             startIndex = activePlayerStartIndex,
                             selectedShow = selectedShowForEpisodes,
+                            initialEpIndex = resumeEpisodeIndex,
+                            initialPosMs = resumePositionMs,
                             showOverlay = showPlayerOverlay,
                             onShowOverlayChange = { showPlayerOverlay = it },
                             onLoadMore = {
@@ -862,6 +873,107 @@ fun ShortsTvScreen(
                             }
                         )
                     }
+                    if (submittedSearch.isBlank() && shortsHistory.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 6.dp)
+                        ) {
+                            Text(
+                                text = "Continue Watching",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            )
+                            androidx.compose.foundation.lazy.LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(shortsHistory.size, key = { shortsHistory[it].subjectId }) { idx ->
+                                    val h = shortsHistory[idx]
+                                    val frac = if (h.durationMs > 0L) (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                    Column(
+                                        modifier = Modifier
+                                            .width(104.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                selectedShowForEpisodes = h.toCatalogItem()
+                                                resumeEpisodeIndex = h.episodeIndex
+                                                resumePositionMs = h.positionMs
+                                                activePlayerItems = listOf(h.toCatalogItem())
+                                                activePlayerStartIndex = 0
+                                                showPlayerOverlay = true
+                                                mode = 0
+                                            }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(144.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(ShortsTokens.ChipBg)
+                                        ) {
+                                            AsyncImage(
+                                                model = h.posterUrl,
+                                                contentDescription = h.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Text(
+                                                text = "EP ${h.episodeNumber}",
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(5.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(Color(0xAA000000))
+                                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Remove",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xAA000000))
+                                                    .clickable { MovieBoxResolver.removeShortsHistory(context, h.subjectId) }
+                                                    .padding(2.dp)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .height(3.dp)
+                                                    .background(Color(0x55FFFFFF))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxHeight()
+                                                        .fillMaxWidth(frac)
+                                                        .background(ShortsTokens.Crimson)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = h.title,
+                                            color = ShortsTokens.Text,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     PosterGrid(
                         items = browseItems,
                         columns = 2,
@@ -875,6 +987,8 @@ fun ShortsTvScreen(
                         },
                         onItemClick = { item ->
                             selectedShowForEpisodes = item
+                            resumeEpisodeIndex = 0
+                            resumePositionMs = 0L
                             activePlayerItems = listOf(item)
                             activePlayerStartIndex = 0
                             showPlayerOverlay = true
@@ -978,6 +1092,8 @@ private fun ShortsVerticalPlayer(
     items: List<MovieBoxCatalogItem>,
     startIndex: Int,
     selectedShow: MovieBoxCatalogItem? = null,
+    initialEpIndex: Int = 0,
+    initialPosMs: Long = 0L,
     showOverlay: Boolean = true,
     onShowOverlayChange: (Boolean) -> Unit = {},
     onLoadMore: () -> Unit
@@ -988,15 +1104,24 @@ private fun ShortsVerticalPlayer(
     var showQualitySheet by remember { mutableStateOf(false) }
     var selectedQualityRes by remember { mutableStateOf<String?>(null) }
     var activeEpisodes by remember(selectedShow?.subjectId) { mutableStateOf<List<MovieBoxShortEpisode>>(emptyList()) }
-    var activeEpIndex by remember(selectedShow?.subjectId) { mutableIntStateOf(0) }
+    var activeEpIndex by remember(selectedShow?.subjectId, initialEpIndex) { mutableIntStateOf(initialEpIndex) }
     val scope = rememberCoroutineScope()
 
     if (selectedShow != null) {
+        val epCount = activeEpisodes.size.coerceAtLeast(1)
+        val epPagerState = rememberPagerState(initialPage = 0) { epCount }
+        var didScrollInitialEp by remember(selectedShow.subjectId, initialEpIndex) { mutableStateOf(false) }
         LaunchedEffect(selectedShow.subjectId) {
             activeEpisodes = MovieBoxResolver.fetchShortEpisodes(selectedShow.subjectId, season = 1)
         }
-        val epCount = activeEpisodes.size.coerceAtLeast(1)
-        val epPagerState = rememberPagerState(initialPage = 0) { epCount }
+        LaunchedEffect(activeEpisodes.size, initialEpIndex) {
+            if (activeEpisodes.isNotEmpty() && !didScrollInitialEp) {
+                didScrollInitialEp = true
+                if (initialEpIndex > 0) {
+                    epPagerState.scrollToPage(initialEpIndex.coerceIn(0, activeEpisodes.lastIndex))
+                }
+            }
+        }
 
         LaunchedEffect(epPagerState.currentPage, activeEpisodes.size) {
             if (activeEpisodes.isNotEmpty()) {
@@ -1020,7 +1145,9 @@ private fun ShortsVerticalPlayer(
                     item = selectedShow,
                     isActive = isActivePage,
                     activeEp = ep,
+                    episodeIndex = epPage,
                     episodeCount = activeEpisodes.size,
+                    initialPosMs = if (epPage == initialEpIndex) initialPosMs else 0L,
                     selectedQualityRes = selectedQualityRes,
                     isMuted = isMuted,
                     useZoom = useZoom,
@@ -1102,7 +1229,9 @@ private fun ShortsVerticalPlayer(
             item = item,
             isActive = isActivePage,
             activeEp = if (isActivePage) activeEpisodes.getOrNull(activeEpIndex) else null,
+            episodeIndex = if (isActivePage) activeEpIndex else 0,
             episodeCount = if (isActivePage) activeEpisodes.size else 0,
+            initialPosMs = 0L,
             selectedQualityRes = selectedQualityRes,
             isMuted = isMuted,
             useZoom = useZoom,
@@ -1162,7 +1291,9 @@ private fun ShortsReelPage(
     item: MovieBoxCatalogItem,
     isActive: Boolean,
     activeEp: MovieBoxShortEpisode?,
+    episodeIndex: Int = 0,
     episodeCount: Int,
+    initialPosMs: Long = 0L,
     selectedQualityRes: String?,
     isMuted: Boolean,
     useZoom: Boolean,
@@ -1211,7 +1342,7 @@ private fun ShortsReelPage(
     }
 
     val playerScope = rememberCoroutineScope()
-    var resumePosMs by remember(activeEp?.miniId, item.subjectId) { mutableLongStateOf(0L) }
+    var resumePosMs by remember(activeEp?.miniId, item.subjectId) { mutableLongStateOf(initialPosMs) }
     val player = remember(streamUrl) {
         if (streamUrl.isNullOrBlank()) null
         else {
@@ -1259,6 +1390,18 @@ private fun ShortsReelPage(
         player?.addListener(listener)
         isBuffering = player?.playbackState == Player.STATE_BUFFERING
         onDispose {
+            val pos = player?.currentPosition ?: positionMs
+            val dur = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs
+            if (isActiveState && pos > 1000L) {
+                MovieBoxResolver.saveShortsProgress(
+                    context = context,
+                    item = item,
+                    episodeIndex = episodeIndex,
+                    episodeNumber = activeEp?.episode ?: (episodeIndex + 1),
+                    positionMs = pos,
+                    durationMs = dur
+                )
+            }
             player?.removeListener(listener)
             if (playerView.player === player) playerView.player = null
             player?.release()
@@ -1268,6 +1411,7 @@ private fun ShortsReelPage(
     LaunchedEffect(player, isActive) {
         val p = player ?: return@LaunchedEffect
         if (!isActive) return@LaunchedEffect
+        var tick = 0
         while (true) {
             val d = p.duration
             val pos = p.currentPosition
@@ -1278,6 +1422,17 @@ private fun ShortsReelPage(
                     resumePosMs = pos
                     progress = (pos.toFloat() / d.toFloat()).coerceIn(0f, 1f)
                 }
+                if (tick % 12 == 0 && pos > 1500L) {
+                    MovieBoxResolver.saveShortsProgress(
+                        context = context,
+                        item = item,
+                        episodeIndex = episodeIndex,
+                        episodeNumber = activeEp?.episode ?: (episodeIndex + 1),
+                        positionMs = pos,
+                        durationMs = d
+                    )
+                }
+                tick++
             }
             delay(150)
         }

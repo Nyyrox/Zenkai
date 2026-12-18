@@ -1,7 +1,11 @@
 package com.nyyrox.aniverse.data.movie
 
+import android.content.Context
 import android.util.Base64
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.nyyrox.aniverse.data.tmdb.TmdbRepository
 import com.nyyrox.aniverse.player.StreamProxyServer
 import kotlinx.coroutines.Dispatchers
@@ -1807,5 +1811,134 @@ object MovieBoxResolver {
             curPage++
         }
         out.sortedBy { it.episode }
+    }
+
+    data class ShortWatchHistoryItem(
+        val subjectId: String,
+        val title: String,
+        val posterUrl: String,
+        val genre: String = "",
+        val totalEpisode: Int = 0,
+        val episodeIndex: Int = 0,
+        val episodeNumber: Int = 1,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val updatedAt: Long = System.currentTimeMillis()
+    ) {
+        fun toCatalogItem(): MovieBoxCatalogItem = MovieBoxCatalogItem(
+            subjectId = subjectId,
+            subjectType = 7,
+            title = title,
+            description = "",
+            posterUrl = posterUrl,
+            releaseDate = "",
+            genre = genre,
+            countryName = "",
+            detailPath = "",
+            totalEpisode = totalEpisode,
+            firstEpUrl = null
+        )
+    }
+
+    var shortsHistory by mutableStateOf<List<ShortWatchHistoryItem>>(emptyList())
+        private set
+
+    private const val SHORTS_HIST_PREF = "zenkai_shorts_history"
+    private const val SHORTS_HIST_KEY = "items_v1"
+
+    fun loadShortsHistory(context: Context): List<ShortWatchHistoryItem> {
+        val raw = context.applicationContext
+            .getSharedPreferences(SHORTS_HIST_PREF, Context.MODE_PRIVATE)
+            .getString(SHORTS_HIST_KEY, null)
+            .orEmpty()
+        if (raw.isBlank()) {
+            shortsHistory = emptyList()
+            return emptyList()
+        }
+        val list = mutableListOf<ShortWatchHistoryItem>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("subjectId")
+                val title = o.optString("title")
+                if (id.isBlank() || title.isBlank()) continue
+                list.add(
+                    ShortWatchHistoryItem(
+                        subjectId = id,
+                        title = title,
+                        posterUrl = o.optString("posterUrl"),
+                        genre = o.optString("genre"),
+                        totalEpisode = o.optInt("totalEpisode", 0),
+                        episodeIndex = o.optInt("episodeIndex", 0),
+                        episodeNumber = o.optInt("episodeNumber", 1),
+                        positionMs = o.optLong("positionMs", 0L),
+                        durationMs = o.optLong("durationMs", 0L),
+                        updatedAt = o.optLong("updatedAt", 0L)
+                    )
+                )
+            }
+        }
+        val sorted = list.sortedByDescending { it.updatedAt }
+        shortsHistory = sorted
+        return sorted
+    }
+
+    private fun persistShortsHistory(context: Context, list: List<ShortWatchHistoryItem>) {
+        val capped = list.sortedByDescending { it.updatedAt }.take(30)
+        shortsHistory = capped
+        val arr = JSONArray()
+        capped.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("subjectId", item.subjectId)
+                    put("title", item.title)
+                    put("posterUrl", item.posterUrl)
+                    put("genre", item.genre)
+                    put("totalEpisode", item.totalEpisode)
+                    put("episodeIndex", item.episodeIndex)
+                    put("episodeNumber", item.episodeNumber)
+                    put("positionMs", item.positionMs)
+                    put("durationMs", item.durationMs)
+                    put("updatedAt", item.updatedAt)
+                }
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences(SHORTS_HIST_PREF, Context.MODE_PRIVATE)
+            .edit()
+            .putString(SHORTS_HIST_KEY, arr.toString())
+            .apply()
+    }
+
+    fun saveShortsProgress(
+        context: Context,
+        item: MovieBoxCatalogItem,
+        episodeIndex: Int,
+        episodeNumber: Int,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (item.subjectId.isBlank() || item.title.isBlank()) return
+        val current = if (shortsHistory.isEmpty()) loadShortsHistory(context) else shortsHistory
+        val updated = ShortWatchHistoryItem(
+            subjectId = item.subjectId,
+            title = item.title,
+            posterUrl = item.posterUrl,
+            genre = item.genre,
+            totalEpisode = item.totalEpisode,
+            episodeIndex = episodeIndex.coerceAtLeast(0),
+            episodeNumber = episodeNumber.coerceAtLeast(1),
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs.coerceAtLeast(0L),
+            updatedAt = System.currentTimeMillis()
+        )
+        val next = listOf(updated) + current.filterNot { it.subjectId == item.subjectId }
+        persistShortsHistory(context, next)
+    }
+
+    fun removeShortsHistory(context: Context, subjectId: String) {
+        val current = if (shortsHistory.isEmpty()) loadShortsHistory(context) else shortsHistory
+        persistShortsHistory(context, current.filterNot { it.subjectId == subjectId })
     }
 }

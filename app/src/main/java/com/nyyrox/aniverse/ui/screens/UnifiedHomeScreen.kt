@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -191,7 +194,14 @@ fun HomeScreen(
         }
         var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
         var activeShortShow by remember { mutableStateOf<MovieBoxResolver.MovieBoxCatalogItem?>(null) }
+        var activeShortEpIndex by remember { mutableStateOf(0) }
+        var activeShortPosMs by remember { mutableStateOf(0L) }
         var openShortsBrowse by remember { mutableStateOf(false) }
+        val homeContext = LocalContext.current
+        LaunchedEffect(Unit) {
+            MovieBoxResolver.loadShortsHistory(homeContext)
+        }
+        val shortsHistory = MovieBoxResolver.shortsHistory
         val allCommunityAndHub: LazyListScope.() -> Unit = {
             item(key = "all_community_buzz") {
                 com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
@@ -209,11 +219,29 @@ fun HomeScreen(
                     onSeeAll = onOpenHub
                 )
             }
+            if (shortsHistory.isNotEmpty()) {
+                item(key = "all_shorts_continue_row") {
+                    ShortsContinueHomeRow(
+                        p = p,
+                        history = shortsHistory,
+                        onResume = { h ->
+                            activeShortEpIndex = h.episodeIndex
+                            activeShortPosMs = h.positionMs
+                            activeShortShow = h.toCatalogItem()
+                        },
+                        onRemove = { id -> MovieBoxResolver.removeShortsHistory(homeContext, id) }
+                    )
+                }
+            }
             item(key = "all_shorts_tv_row") {
                 ShortsTvHomeRow(
                     p = p,
                     onOpenAll = { category = HomeCategory.SHORTS },
-                    onOpenShow = { show -> activeShortShow = show }
+                    onOpenShow = { show ->
+                        activeShortEpIndex = 0
+                        activeShortPosMs = 0L
+                        activeShortShow = show
+                    }
                 )
             }
             item(key = "all_moments_promo") {
@@ -273,7 +301,16 @@ fun HomeScreen(
 
                     HomeCategory.SHORTS -> ShortsHomeContent(
                         p = p,
-                        onOpenShow = { show -> activeShortShow = show },
+                        onOpenShow = { show ->
+                            activeShortEpIndex = 0
+                            activeShortPosMs = 0L
+                            activeShortShow = show
+                        },
+                        onResumeHistory = { h ->
+                            activeShortEpIndex = h.episodeIndex
+                            activeShortPosMs = h.positionMs
+                            activeShortShow = h.toCatalogItem()
+                        },
                         onBrowseAll = { openShortsBrowse = true }
                     )
 
@@ -307,7 +344,9 @@ fun HomeScreen(
         activeShortShow?.let { show ->
             ShortsTvScreen(
                 onBack = { activeShortShow = null },
-                initialShow = show
+                initialShow = show,
+                initialEpisodeIndex = activeShortEpIndex,
+                initialPositionMs = activeShortPosMs
             )
         }
         if (openShortsBrowse) {
@@ -560,8 +599,11 @@ private fun ShortsTvHomeRow(
 private fun ShortsHomeContent(
     p: HomePalette,
     onOpenShow: (MovieBoxResolver.MovieBoxCatalogItem) -> Unit,
+    onResumeHistory: (MovieBoxResolver.ShortWatchHistoryItem) -> Unit,
     onBrowseAll: () -> Unit
 ) {
+    val context = LocalContext.current
+    val shortsHistory = MovieBoxResolver.shortsHistory
     var trending by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
     var romance by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
     var ceo by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
@@ -618,6 +660,17 @@ private fun ShortsHomeContent(
                     listScrolling = listState.isScrollInProgress,
                     onOpenShow = onOpenShow,
                     onBrowseAll = onBrowseAll
+                )
+            }
+        }
+
+        if (shortsHistory.isNotEmpty()) {
+            item(key = "shorts_continue") {
+                ShortsContinueHomeRow(
+                    p = p,
+                    history = shortsHistory,
+                    onResume = onResumeHistory,
+                    onRemove = { id -> MovieBoxResolver.removeShortsHistory(context, id) }
                 )
             }
         }
@@ -936,6 +989,98 @@ private fun ShortsGenreRow(
                     Spacer(Modifier.height(5.dp))
                     Text(
                         item.title,
+                        color = p.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortsContinueHomeRow(
+    p: HomePalette,
+    history: List<MovieBoxResolver.ShortWatchHistoryItem>,
+    onResume: (MovieBoxResolver.ShortWatchHistoryItem) -> Unit,
+    onRemove: (String) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text("Continue Watching Shorts", color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("Pick up your mini-dramas where you left off", color = p.textMuted, fontSize = 12.sp)
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(history, key = { "cont_short_${it.subjectId}" }) { h ->
+                val frac = if (h.durationMs > 0L) (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                Column(
+                    modifier = Modifier
+                        .width(116.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onResume(h) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(166.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.chipBg)
+                    ) {
+                        coil3.compose.AsyncImage(
+                            model = h.posterUrl,
+                            contentDescription = h.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Text(
+                            text = "EP ${h.episodeNumber}",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xAA000000))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xAA000000))
+                                .clickable { onRemove(h.subjectId) }
+                                .padding(2.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color(0x55FFFFFF))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(frac)
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        h.title,
                         color = p.text,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
