@@ -56,7 +56,8 @@ object AudioSourceResolver {
 
     private const val INNERTUBE_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
     private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-    private const val SAAVN_SEARCH_URL = "https://jiosaavn-api-privatecvc2.vercel.app/api/search/songs?query="
+    private const val SAAVN_SEARCH_URL = "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query="
+    private const val SAAVN_FALLBACK_URL = "https://saavn.sumit.co/api/search/songs?query="
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     suspend fun resolveCandidates(
@@ -108,15 +109,25 @@ object AudioSourceResolver {
                 .distinctBy { it.url }
 
             val priorityOrder = AudioSource.fromIds(sourcePriority.map { it.id })
+            fun reliabilityTier(c: AudioCandidate): Int = when {
+                c.audioSource == AudioSource.JIOSAAVN || c.audioSource == AudioSource.INNERTUBEX -> 0
+                c.mimeType.contains("mpegURL", ignoreCase = true) -> 0
+                else -> 1 // Raw YouTube iOS / Fallback adaptive URLs without PO-Token fail mid-stream
+            }
+            fun priorityRank(c: AudioCandidate): Int =
+                priorityOrder.indexOf(c.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx }
+
             val comparator = when (quality) {
-                AudioQuality.LOW -> compareBy<AudioCandidate> { it.bitrateKbps }
-                    .thenBy { priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } }
-                AudioQuality.MP4 -> compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) }
-                    .thenBy { priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } }
+                AudioQuality.LOW -> compareBy<AudioCandidate> { reliabilityTier(it) }
+                    .thenBy { it.bitrateKbps }
+                    .thenBy { priorityRank(it) }
+                AudioQuality.MP4 -> compareBy<AudioCandidate> { reliabilityTier(it) }
+                    .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
                     .thenByDescending { it.bitrateKbps }
-                else -> compareBy<AudioCandidate> {
-                    priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx }
-                }.thenByDescending { it.bitrateKbps }
+                    .thenBy { priorityRank(it) }
+                else -> compareBy<AudioCandidate> { reliabilityTier(it) }
+                    .thenByDescending { it.bitrateKbps }
+                    .thenBy { priorityRank(it) }
             }
             deduped.sortedWith(comparator)
         }
@@ -272,8 +283,26 @@ object AudioSourceResolver {
 
             val query = listOf(cleanTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
             val encoded = URLEncoder.encode(query, "UTF-8")
+
+            for (baseUrl in listOf(SAAVN_SEARCH_URL, SAAVN_FALLBACK_URL)) {
+                val parsed = querySaavnEndpoint("$baseUrl$encoded", cleanTitle, primaryArtist, song.durationSeconds, quality, client)
+                if (parsed.isNotEmpty()) return@runCatching parsed
+            }
+            emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun querySaavnEndpoint(
+        url: String,
+        cleanTitle: String,
+        primaryArtist: String,
+        expectedDur: Int?,
+        quality: AudioQuality,
+        client: OkHttpClient,
+    ): List<AudioCandidate> {
+        return runCatching {
             val req = Request.Builder()
-                .url("$SAAVN_SEARCH_URL$encoded")
+                .url(url)
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
 
@@ -282,13 +311,14 @@ object AudioSourceResolver {
                 val body = resp.body.string()
                 if (body.isBlank()) return@runCatching emptyList()
                 val root = JSONObject(body)
-                if (!root.optString("status").equals("SUCCESS", ignoreCase = true)) {
+                val ok = root.optString("status").equals("SUCCESS", ignoreCase = true) ||
+                    root.optBoolean("success", false)
+                if (!ok) {
                     return@runCatching emptyList()
                 }
                 val results = root.optJSONObject("data")?.optJSONArray("results")
                     ?: return@runCatching emptyList()
 
-                val expectedDur = song.durationSeconds
                 var bestItem: JSONObject? = null
                 var bestDurDiff = Int.MAX_VALUE
                 for (i in 0 until minOf(results.length(), 6)) {
@@ -333,13 +363,13 @@ object AudioSourceResolver {
                 val urls = bestItem?.optJSONArray("downloadUrl") ?: return@runCatching emptyList()
                 for (uIdx in urls.length() - 1 downTo 0) {
                     val uObj = urls.optJSONObject(uIdx) ?: continue
-                    val url = uObj.optString("url").ifBlank { uObj.optString("link") }
-                    if (!url.startsWith("http")) continue
+                    val dlUrl = uObj.optString("url").ifBlank { uObj.optString("link") }
+                    if (!dlUrl.startsWith("http")) continue
                     val qStr = uObj.optString("quality")
                     val kbps = qStr.replace("kbps", "", ignoreCase = true).trim().toIntOrNull() ?: 160
                     if (quality == AudioQuality.LOW && kbps > 128) continue
                     candidates += AudioCandidate(
-                        url = url,
+                        url = dlUrl,
                         headers = emptyMap(),
                         source = "JioSaavn-${kbps}k",
                         bitrateKbps = kbps,

@@ -145,6 +145,9 @@ object YouTubeTrailerExtractor {
         tier: HeroNetworkTier,
         maxAutoHeight: Int = 2160
     ): TrailerQualityVariant? {
+        // Prefer HLS in Auto mode: each .ts segment is an independent HTTP 200 request with muxed audio+video,
+        // avoiding mid-stream 403s and MergingMediaSource stalls on raw adaptive googlevideo URLs.
+        variants.firstOrNull { it.isHls }?.let { return it }
         val nonHls = variants.filter { !it.isHls }.sortedByDescending { it.height }
         if (nonHls.isEmpty()) return variants.firstOrNull()
         val targetMax = when (tier) {

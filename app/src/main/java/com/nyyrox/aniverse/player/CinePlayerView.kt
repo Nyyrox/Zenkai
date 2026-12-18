@@ -2427,7 +2427,10 @@ fun CinePlayerView(
                             .apply { clearKeyDrmProvider?.let { setDrmSessionManagerProvider(it) } }
                             .createMediaSource(item)
                         else -> {
-                            val videoFactory = if (isChunkedAdaptiveVideo && isDirectStream && !isLocalFile) {
+                            val videoFactory = if (
+                                isDirectStream && !isLocalFile &&
+                                (isChunkedAdaptiveVideo || streamUrl.contains("googlevideo.com", ignoreCase = true))
+                            ) {
                                 com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(factory)
                             } else {
                                 factory
@@ -2447,7 +2450,7 @@ fun CinePlayerView(
                                 } else {
                                     factory
                                 }
-                                val audioFactory = if (externalAudioTrackOnly) {
+                                val audioFactory = if (externalAudioTrackOnly && !activeAudioUrl.contains("googlevideo.com", ignoreCase = true)) {
                                     audioBaseFactory
                                 } else {
                                     com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
