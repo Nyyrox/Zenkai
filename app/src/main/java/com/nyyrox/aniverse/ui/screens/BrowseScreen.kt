@@ -155,7 +155,7 @@ fun BrowseScreen(
     }
 
     if (selectedSource == "Shorts") {
-        ShortsTvScreen(onBack = { selectedSource = "AniList" })
+        ShortsTvScreen(onBack = { selectedSource = "AniList" }, initialBrowseMode = true)
         return
     }
 

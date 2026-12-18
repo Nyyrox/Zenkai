@@ -27,9 +27,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -43,6 +50,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -591,18 +603,26 @@ private fun ShortsPosterCard(
 fun ShortsTvScreen(
     onBack: () -> Unit,
     initialItems: List<MovieBoxCatalogItem>? = null,
-    initialIndex: Int = 0
+    initialIndex: Int = 0,
+    initialBrowseMode: Boolean = false,
+    initialShow: MovieBoxCatalogItem? = null
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0 = Reel Player, 1 = Browse Grid
+    // Open as Player by default (or Browse when opened from Browse -> Shorts)
+    var mode by remember {
+        mutableIntStateOf(if (initialBrowseMode && initialShow == null && initialItems == null) 1 else 0)
+    }
+    var selectedShowForEpisodes by remember { mutableStateOf<MovieBoxCatalogItem?>(initialShow) }
+    var searchQuery by remember { mutableStateOf("") }
+    var submittedSearch by remember { mutableStateOf("") }
     var filterGroups by remember { mutableStateOf<List<MovieBoxFilterGroup>>(emptyList()) }
     var selectedSort by remember { mutableStateOf("ForYou") }
     var selectedLang by remember { mutableStateOf("All") }
     var selectedGenre by remember { mutableStateOf("All") }
     var selectedCountry by remember { mutableStateOf("All") }
-    var showFilters by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(initialBrowseMode) }
 
-    var reelItems by remember { mutableStateOf(initialItems ?: emptyList()) }
-    var isLoadingReel by remember { mutableStateOf(initialItems == null) }
+    var reelItems by remember { mutableStateOf(initialShow?.let { listOf(it) } ?: initialItems ?: emptyList()) }
+    var isLoadingReel by remember { mutableStateOf(initialShow == null && initialItems == null) }
     var isLoadingMoreReel by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
@@ -622,17 +642,17 @@ fun ShortsTvScreen(
     val scope = rememberCoroutineScope()
 
     val hasFilters = selectedSort != "ForYou" || selectedLang != "All" ||
-        selectedGenre != "All" || selectedCountry != "All"
-    val browseKey = "$selectedSort|$selectedLang|$selectedGenre|$selectedCountry"
+        selectedCountry != "All"
+    val browseKey = "$submittedSearch|$selectedSort|$selectedLang|$selectedCountry"
 
     LaunchedEffect(reloadKey) {
         if (filterGroups.isEmpty()) {
             launch { filterGroups = MovieBoxResolver.fetchFilterItems() }
         }
-        if (initialItems == null) {
+        if (initialShow == null && initialItems == null) {
             isLoadingReel = true
             try {
-                reelItems = MovieBoxResolver.fetchShortsReel(page = 1, perPage = 15)
+                reelItems = MovieBoxResolver.fetchShortsReel(page = 1, perPage = 10)
             } finally {
                 isLoadingReel = false
             }
@@ -647,15 +667,19 @@ fun ShortsTvScreen(
             browseItems = emptyList()
             isLoadingBrowse = true
             try {
-                val list = MovieBoxResolver.fetchCatalogList(
-                    subjectType = 7,
-                    page = 1,
-                    perPage = 24,
-                    genre = selectedGenre,
-                    country = selectedCountry,
-                    classify = selectedLang,
-                    sort = selectedSort
-                )
+                val list = if (submittedSearch.isNotBlank()) {
+                    MovieBoxResolver.searchShorts(query = submittedSearch, page = 1, perPage = 20)
+                } else {
+                    MovieBoxResolver.fetchCatalogList(
+                        subjectType = 7,
+                        page = 1,
+                        perPage = 20,
+                        genre = null,
+                        country = selectedCountry,
+                        classify = selectedLang,
+                        sort = selectedSort
+                    )
+                }
                 browseItems = list
                 loadedBrowseKey = browseKey
                 browseGridState.scrollToItem(0)
@@ -672,15 +696,19 @@ fun ShortsTvScreen(
             isLoadingMoreBrowse = true
             try {
                 val next = browsePage + 1
-                val more = MovieBoxResolver.fetchCatalogList(
-                    subjectType = 7,
-                    page = next,
-                    perPage = 24,
-                    genre = selectedGenre,
-                    country = selectedCountry,
-                    classify = selectedLang,
-                    sort = selectedSort
-                )
+                val more = if (submittedSearch.isNotBlank()) {
+                    MovieBoxResolver.searchShorts(query = submittedSearch, page = next, perPage = 20)
+                } else {
+                    MovieBoxResolver.fetchCatalogList(
+                        subjectType = 7,
+                        page = next,
+                        perPage = 20,
+                        genre = null,
+                        country = selectedCountry,
+                        classify = selectedLang,
+                        sort = selectedSort
+                    )
+                }
                 if (gen == browseGen) {
                     val merged = (browseItems + more).distinctBy { it.subjectId }
                     if (more.isEmpty() || merged.size == browseItems.size) {
@@ -725,13 +753,14 @@ fun ShortsTvScreen(
                         ShortsVerticalPlayer(
                             items = itemsToPlay,
                             startIndex = activePlayerStartIndex,
+                            selectedShow = selectedShowForEpisodes,
                             onLoadMore = {
-                                if (activePlayerItems == null && !isLoadingMoreReel) {
+                                if (activePlayerItems == null && selectedShowForEpisodes == null && !isLoadingMoreReel) {
                                     scope.launch {
                                         isLoadingMoreReel = true
                                         try {
-                                            val nextPage = (reelItems.size / 15) + 1
-                                            val more = MovieBoxResolver.fetchShortsReel(page = nextPage, perPage = 15)
+                                            val nextPage = (reelItems.size / 10) + 1
+                                            val more = MovieBoxResolver.fetchShortsReel(page = nextPage, perPage = 10)
                                             if (more.isNotEmpty()) {
                                                 reelItems = (reelItems + more).distinctBy { it.subjectId }
                                             }
@@ -751,8 +780,57 @@ fun ShortsTvScreen(
                         .statusBarsPadding()
                         .padding(top = 56.dp)
                 ) {
+                    // Search bar for Shorts
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ShortsTokens.ChipBg)
+                            .border(1.dp, ShortsTokens.Border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = ShortsTokens.Muted, modifier = Modifier.size(18.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text("Search Shorts dramas...", color = ShortsTokens.Muted, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                                cursorBrush = SolidColor(ShortsTokens.Crimson),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    loadedBrowseKey = ""
+                                    submittedSearch = searchQuery.trim()
+                                }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = ShortsTokens.Muted,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable {
+                                        searchQuery = ""
+                                        if (submittedSearch.isNotEmpty()) {
+                                            loadedBrowseKey = ""
+                                            submittedSearch = ""
+                                        }
+                                    }
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(
-                        visible = showFilters,
+                        visible = showFilters && submittedSearch.isBlank(),
                         enter = fadeIn(tween(200)) + expandVertically(tween(260, easing = FastOutSlowInEasing)),
                         exit = fadeOut(tween(150)) + shrinkVertically(tween(220))
                     ) {
@@ -763,6 +841,7 @@ fun ShortsTvScreen(
                             selectedGenre = selectedGenre,
                             selectedCountry = selectedCountry,
                             selectedYear = "All",
+                            showGenre = false,
                             showYear = false,
                             onSortChange = { selectedSort = it },
                             onLangChange = { selectedLang = it },
@@ -772,7 +851,6 @@ fun ShortsTvScreen(
                             onReset = {
                                 selectedSort = "ForYou"
                                 selectedLang = "All"
-                                selectedGenre = "All"
                                 selectedCountry = "All"
                             }
                         )
@@ -789,11 +867,9 @@ fun ShortsTvScreen(
                             browseReload++
                         },
                         onItemClick = { item ->
-                            val idx = browseItems
-                                .indexOfFirst { it.subjectId == item.subjectId }
-                                .coerceAtLeast(0)
-                            activePlayerItems = browseItems
-                            activePlayerStartIndex = idx
+                            selectedShowForEpisodes = item
+                            activePlayerItems = listOf(item)
+                            activePlayerStartIndex = 0
                             mode = 0
                         },
                         modifier = Modifier.weight(1f)
@@ -831,37 +907,54 @@ fun ShortsTvScreen(
             GlassIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
-                onClick = onBack
-            )
-
-            SegmentedControl(
-                labels = listOf("For You", "Browse"),
-                selected = mode,
-                onSelect = { idx ->
-                    if (idx == 0) {
-                        activePlayerItems = null
-                        activePlayerStartIndex = 0
+                onClick = {
+                    if (mode == 0 && initialBrowseMode && selectedShowForEpisodes != null) {
+                        selectedShowForEpisodes = null
+                        mode = 1
+                    } else {
+                        onBack()
                     }
-                    mode = idx
                 }
             )
 
-            val filtersOpen = showFilters && mode == 1
-            GlassIconButton(
-                icon = Icons.Default.Tune,
-                contentDescription = "Filters",
-                onClick = {
-                    if (mode == 0) {
-                        mode = 1
-                        showFilters = true
-                    } else {
-                        showFilters = !showFilters
-                    }
-                },
-                container = if (filtersOpen) Color.White else ShortsTokens.Glass,
-                contentColor = if (filtersOpen) Color.Black else Color.White,
-                showBadge = hasFilters && !filtersOpen
+            Text(
+                text = if (mode == 1) "Shorts Browse" else (selectedShowForEpisodes?.title ?: "Shorts TV"),
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (mode == 1) {
+                    val filtersOpen = showFilters
+                    GlassIconButton(
+                        icon = Icons.Default.Tune,
+                        contentDescription = "Filters",
+                        onClick = { showFilters = !showFilters },
+                        container = if (filtersOpen) Color.White else ShortsTokens.Glass,
+                        contentColor = if (filtersOpen) Color.Black else Color.White,
+                        showBadge = hasFilters && !filtersOpen
+                    )
+                    GlassIconButton(
+                        icon = Icons.Default.PlayArrow,
+                        contentDescription = "Shorts Player",
+                        onClick = {
+                            selectedShowForEpisodes = null
+                            activePlayerItems = null
+                            mode = 0
+                        }
+                    )
+                } else {
+                    GlassIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "Browse & Search Shorts",
+                        onClick = { mode = 1 }
+                    )
+                }
+            }
         }
     }
 }
@@ -873,19 +966,103 @@ fun ShortsTvScreen(
 private fun ShortsVerticalPlayer(
     items: List<MovieBoxCatalogItem>,
     startIndex: Int,
+    selectedShow: MovieBoxCatalogItem? = null,
     onLoadMore: () -> Unit
 ) {
-    val pagerState = rememberPagerState(
-        initialPage = startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    ) { items.size }
     var isMuted by remember { mutableStateOf(false) }
     var useZoom by remember { mutableStateOf(true) }
     var showEpisodes by remember { mutableStateOf(false) }
-    var activeEpisodes by remember { mutableStateOf<List<MovieBoxShortEpisode>>(emptyList()) }
-    var activeEpIndex by remember { mutableIntStateOf(0) }
+    var showQualitySheet by remember { mutableStateOf(false) }
+    var selectedQualityRes by remember { mutableStateOf<String?>(null) }
+    var activeEpisodes by remember(selectedShow?.subjectId) { mutableStateOf<List<MovieBoxShortEpisode>>(emptyList()) }
+    var activeEpIndex by remember(selectedShow?.subjectId) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    // Paging more items must not touch the current episode state.
+    if (selectedShow != null) {
+        LaunchedEffect(selectedShow.subjectId) {
+            activeEpisodes = MovieBoxResolver.fetchShortEpisodes(selectedShow.subjectId, season = 1)
+        }
+        val epCount = activeEpisodes.size.coerceAtLeast(1)
+        val epPagerState = rememberPagerState(initialPage = 0) { epCount }
+
+        LaunchedEffect(epPagerState.currentPage, activeEpisodes.size) {
+            if (activeEpisodes.isNotEmpty()) {
+                activeEpIndex = epPagerState.currentPage.coerceIn(0, activeEpisodes.lastIndex)
+            }
+        }
+
+        if (activeEpisodes.isEmpty() && selectedShow.firstEpUrl.isNullOrBlank()) {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = ShortsTokens.Crimson)
+            }
+        } else {
+            VerticalPager(
+                state = epPagerState,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1
+            ) { epPage ->
+                val ep = activeEpisodes.getOrNull(epPage)
+                val isActivePage = epPagerState.currentPage == epPage
+                ShortsReelPage(
+                    item = selectedShow,
+                    isActive = isActivePage,
+                    activeEp = ep,
+                    episodeCount = activeEpisodes.size,
+                    selectedQualityRes = selectedQualityRes,
+                    isMuted = isMuted,
+                    useZoom = useZoom,
+                    onToggleMute = { isMuted = !isMuted },
+                    onToggleZoom = { useZoom = !useZoom },
+                    onOpenQuality = { showQualitySheet = true },
+                    onOpenEpisodes = { showEpisodes = true },
+                    onEnded = {
+                        if (epPage + 1 < activeEpisodes.size) {
+                            scope.launch { epPagerState.animateScrollToPage(epPage + 1) }
+                        }
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        val o = ((epPagerState.currentPage - epPage) + epPagerState.currentPageOffsetFraction)
+                            .absoluteValue.coerceIn(0f, 1f)
+                        val s = 1f - 0.07f * o
+                        scaleX = s
+                        scaleY = s
+                        alpha = 1f - 0.5f * o
+                    }
+                )
+            }
+        }
+
+        if (showEpisodes) {
+            EpisodeSheet(
+                title = selectedShow.title,
+                episodes = activeEpisodes,
+                activeIndex = epPagerState.currentPage,
+                onSelect = { idx ->
+                    showEpisodes = false
+                    scope.launch { epPagerState.scrollToPage(idx) }
+                },
+                onDismiss = { showEpisodes = false }
+            )
+        }
+        if (showQualitySheet) {
+            val curEp = activeEpisodes.getOrNull(epPagerState.currentPage)
+            QualitySheet(
+                qualities = curEp?.qualities.orEmpty(),
+                selectedRes = selectedQualityRes,
+                onSelect = { res ->
+                    selectedQualityRes = res
+                    showQualitySheet = false
+                },
+                onDismiss = { showQualitySheet = false }
+            )
+        }
+        return
+    }
+
+    val pagerState = rememberPagerState(
+        initialPage = startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    ) { items.size }
+
     LaunchedEffect(pagerState.currentPage, items.size) {
         if (pagerState.currentPage >= items.size - 3) onLoadMore()
     }
@@ -911,10 +1088,12 @@ private fun ShortsVerticalPlayer(
             isActive = isActivePage,
             activeEp = if (isActivePage) activeEpisodes.getOrNull(activeEpIndex) else null,
             episodeCount = if (isActivePage) activeEpisodes.size else 0,
+            selectedQualityRes = selectedQualityRes,
             isMuted = isMuted,
             useZoom = useZoom,
             onToggleMute = { isMuted = !isMuted },
             onToggleZoom = { useZoom = !useZoom },
+            onOpenQuality = { showQualitySheet = true },
             onOpenEpisodes = { showEpisodes = true },
             onEnded = {
                 if (activeEpIndex + 1 < activeEpisodes.size) {
@@ -923,7 +1102,6 @@ private fun ShortsVerticalPlayer(
                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                 }
             },
-            // Subtle depth while swiping: neighbours recede and dim.
             modifier = Modifier.graphicsLayer {
                 val o = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                     .absoluteValue.coerceIn(0f, 1f)
@@ -947,6 +1125,18 @@ private fun ShortsVerticalPlayer(
             onDismiss = { showEpisodes = false }
         )
     }
+    if (showQualitySheet) {
+        val curEp = activeEpisodes.getOrNull(activeEpIndex)
+        QualitySheet(
+            qualities = curEp?.qualities.orEmpty(),
+            selectedRes = selectedQualityRes,
+            onSelect = { res ->
+                selectedQualityRes = res
+                showQualitySheet = false
+            },
+            onDismiss = { showQualitySheet = false }
+        )
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -956,10 +1146,12 @@ private fun ShortsReelPage(
     isActive: Boolean,
     activeEp: MovieBoxShortEpisode?,
     episodeCount: Int,
+    selectedQualityRes: String?,
     isMuted: Boolean,
     useZoom: Boolean,
     onToggleMute: () -> Unit,
     onToggleZoom: () -> Unit,
+    onOpenQuality: () -> Unit,
     onOpenEpisodes: () -> Unit,
     onEnded: () -> Unit,
     modifier: Modifier = Modifier
@@ -969,9 +1161,21 @@ private fun ShortsReelPage(
     // The player listener lives longer than one composition: always read fresh values.
     val isActiveState by rememberUpdatedState(isActive)
     val onEndedState by rememberUpdatedState(onEnded)
-
-    val streamUrl = activeEp?.videoUrl ?: item.firstEpUrl
+    val pickedQuality = remember(activeEp, selectedQualityRes) {
+        val quals = activeEp?.qualities.orEmpty()
+        if (selectedQualityRes != null) quals.firstOrNull { it.resolution == selectedQualityRes }
+        else quals.firstOrNull()
+    }
+    val streamUrl = pickedQuality?.url ?: activeEp?.videoUrl ?: item.firstEpUrl
+    val activeResLabel = pickedQuality?.resolution?.let { "${it}p" }
+        ?: activeEp?.qualities?.firstOrNull()?.resolution?.let { "${it}p" }
+        ?: "Auto"
     var isPaused by remember { mutableStateOf(false) }
+    var is2xSpeed by remember { mutableStateOf(false) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var durationMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    var positionMs by remember(streamUrl) { mutableLongStateOf(0L) }
     var firstFrame by remember(streamUrl) { mutableStateOf(false) }
     var isBuffering by remember(streamUrl) { mutableStateOf(false) }
     var progress by remember(streamUrl) { mutableFloatStateOf(0f) }
@@ -1010,9 +1214,10 @@ private fun ShortsReelPage(
         if (!isActive) isPaused = false
     }
 
-    LaunchedEffect(player, isActive, isPaused, isMuted) {
+    LaunchedEffect(player, isActive, isPaused, isMuted, is2xSpeed) {
         val p = player ?: return@LaunchedEffect
         p.volume = if (isMuted) 0f else 1f
+        p.setPlaybackSpeed(if (is2xSpeed) 2.0f else 1.0f)
         p.playWhenReady = isActive && !isPaused
         if (!isActive) p.seekTo(0)
     }
@@ -1043,10 +1248,15 @@ private fun ShortsReelPage(
         if (!isActive) return@LaunchedEffect
         while (true) {
             val d = p.duration
-            progress = if (d != C.TIME_UNSET && d > 0) {
-                (p.currentPosition.toFloat() / d.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-            delay(200)
+            val pos = p.currentPosition
+            if (d != C.TIME_UNSET && d > 0) {
+                durationMs = d
+                if (!isScrubbing) {
+                    positionMs = pos
+                    progress = (pos.toFloat() / d.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            delay(150)
         }
     }
 
@@ -1064,12 +1274,38 @@ private fun ShortsReelPage(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                isPaused = !isPaused
+            .pointerInput(player) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    val downTime = System.currentTimeMillis()
+                    var triggered2x = false
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Main)
+                        val anyPressed = event.changes.any { it.pressed }
+                        if (!anyPressed) {
+                            if (triggered2x) {
+                                is2xSpeed = false
+                            } else if (System.currentTimeMillis() - downTime < 350L) {
+                                val moved = event.changes.any {
+                                    (it.position - it.previousPosition).getDistance() > 24f
+                                }
+                                if (!moved) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isPaused = !isPaused
+                                }
+                            }
+                            break
+                        }
+                        val moved = event.changes.any {
+                            (it.position - it.previousPosition).getDistance() > 24f
+                        }
+                        if (!moved && !triggered2x && System.currentTimeMillis() - downTime >= 350L) {
+                            triggered2x = true
+                            is2xSpeed = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    }
+                }
             }
     ) {
         AsyncImage(
@@ -1104,6 +1340,26 @@ private fun ShortsReelPage(
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(30.dp)
             )
+        }
+
+        AnimatedVisibility(
+            visible = is2xSpeed,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp),
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(120))
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xCC000000))
+                    .border(1.dp, ShortsTokens.Crimson, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text("2x Speed >>", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
         AnimatedVisibility(
@@ -1192,6 +1448,11 @@ private fun ShortsReelPage(
                         onClick = onToggleMute
                     )
                     ShortsRailButton(
+                        icon = Icons.Default.HighQuality,
+                        label = activeResLabel,
+                        onClick = onOpenQuality
+                    )
+                    ShortsRailButton(
                         icon = Icons.Default.AspectRatio,
                         label = if (useZoom) "Fill" else "Fit",
                         onClick = onToggleZoom
@@ -1204,23 +1465,122 @@ private fun ShortsReelPage(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Progress: the one persistent crimson element on screen
+            if (isScrubbing && durationMs > 0L) {
+                val curSec = ((scrubFraction * durationMs).toLong() / 1000L).coerceAtLeast(0L)
+                val totSec = (durationMs / 1000L).coerceAtLeast(0L)
+                Text(
+                    text = "${"%02d:%02d".format(curSec / 60, curSec % 60)} / ${"%02d:%02d".format(totSec / 60, totSec % 60)}",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+
+            // Swipable / scrubbable bottom seek bar
+            var barWidthPx by remember { mutableIntStateOf(1) }
+            val shownFraction = if (isScrubbing) scrubFraction else animatedProgress
             Box(
-                Modifier
+                modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x33FFFFFF))
+                    .height(24.dp)
+                    .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+                    .pointerInput(player, durationMs) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                            if (durationMs > 0L) {
+                                player?.seekTo((frac * durationMs).toLong())
+                                progress = frac
+                            }
+                        }
+                    }
+                    .pointerInput(player, durationMs) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                isScrubbing = true
+                                scrubFraction = (offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                scrubFraction = (change.position.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                if (durationMs > 0L) {
+                                    player?.seekTo((scrubFraction * durationMs).toLong())
+                                    progress = scrubFraction
+                                }
+                                isScrubbing = false
+                            },
+                            onDragCancel = { isScrubbing = false }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
             ) {
                 Box(
                     Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedProgress)
-                        .background(ShortsTokens.Crimson)
-                )
+                        .fillMaxWidth()
+                        .height(if (isScrubbing) 5.dp else 3.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(shownFraction)
+                            .background(ShortsTokens.Crimson)
+                    )
+                }
             }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QualitySheet(
+    qualities: List<MovieBoxResolver.MovieBoxShortQuality>,
+    selectedRes: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ShortsTokens.Surface,
+        scrimColor = Color(0x99000000),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Video Quality", color = ShortsTokens.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            listOf(null to "Auto (Best)").plus(qualities.map { it.resolution to "${it.resolution}p" }).forEach { (resKey, label) ->
+                val sel = selectedRes == resKey
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (sel) ShortsTokens.Crimson else ShortsTokens.ChipBg)
+                        .clickable { onSelect(resKey) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, color = Color.White, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                    if (sel) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -1517,6 +1877,7 @@ private fun MovieBoxFilterPanel(
     selectedGenre: String,
     selectedCountry: String,
     selectedYear: String,
+    showGenre: Boolean = true,
     showYear: Boolean,
     onSortChange: (String) -> Unit,
     onLangChange: (String) -> Unit,
@@ -1542,7 +1903,7 @@ private fun MovieBoxFilterPanel(
     ) {
         FilterChipRow("Sort", sortOpts, selectedSort, onSortChange)
         FilterChipRow("Lang", langOpts, selectedLang, onLangChange)
-        FilterChipRow("Genre", genreOpts, selectedGenre, onGenreChange)
+        if (showGenre) FilterChipRow("Genre", genreOpts, selectedGenre, onGenreChange)
         FilterChipRow("Region", countryOpts, selectedCountry, onCountryChange)
         if (showYear) FilterChipRow("Year", yearOpts, selectedYear, onYearChange)
 

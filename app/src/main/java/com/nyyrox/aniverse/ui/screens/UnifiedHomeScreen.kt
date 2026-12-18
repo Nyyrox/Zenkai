@@ -175,6 +175,7 @@ fun HomeScreen(
             animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, onAnimeClick)
         }
         var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
+        var activeShortShow by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem?>(null) }
         val allCommunityAndHub: LazyListScope.() -> Unit = {
             item(key = "all_community_buzz") {
                 com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
@@ -193,7 +194,11 @@ fun HomeScreen(
                 )
             }
             item(key = "all_shorts_tv_row") {
-                ShortsTvHomeRow(p = p, onOpenShorts = { category = HomeCategory.SHORTS })
+                ShortsTvHomeRow(
+                    p = p,
+                    onOpenAll = { category = HomeCategory.SHORTS },
+                    onOpenShow = { show -> activeShortShow = show }
+                )
             }
             item(key = "all_moments_promo") {
                 ZenkaiMomentsHomeCard(p = p, onExploreMoments = onOpenMoments)
@@ -279,6 +284,12 @@ fun HomeScreen(
                     openedHubPost = null
                     vm.openPublicProfile(uid)
                 }
+            )
+        }
+        activeShortShow?.let { show ->
+            ShortsTvScreen(
+                onBack = { activeShortShow = null },
+                initialShow = show
             )
         }
     }
@@ -454,7 +465,8 @@ private fun CategoryPill(label: String, selected: Boolean, p: HomePalette, onCli
 @Composable
 private fun ShortsTvHomeRow(
     p: HomePalette,
-    onOpenShorts: () -> Unit
+    onOpenAll: () -> Unit,
+    onOpenShow: (com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem) -> Unit
 ) {
     var shorts by remember { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -480,7 +492,7 @@ private fun ShortsTvHomeRow(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable { onOpenShorts() }
+                    .clickable { onOpenAll() }
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
@@ -493,7 +505,7 @@ private fun ShortsTvHomeRow(
                     modifier = Modifier
                         .width(114.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onOpenShorts() }
+                        .clickable { onOpenShow(item) }
                 ) {
                     coil3.compose.AsyncImage(
                         model = item.posterUrl,

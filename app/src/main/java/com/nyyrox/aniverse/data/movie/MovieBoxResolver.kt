@@ -1602,6 +1602,11 @@ object MovieBoxResolver {
         val firstEpUrl: String?
     )
 
+    data class MovieBoxShortQuality(
+        val resolution: String,
+        val url: String
+    )
+
     data class MovieBoxShortEpisode(
         val miniId: String,
         val subjectId: String,
@@ -1609,7 +1614,8 @@ object MovieBoxResolver {
         val episode: Int,
         val title: String,
         val videoUrl: String,
-        val durationSec: Int
+        val durationSec: Int,
+        val qualities: List<MovieBoxShortQuality> = emptyList()
     )
 
     suspend fun fetchFilterItems(): List<MovieBoxFilterGroup> = withContext(Dispatchers.IO) {
@@ -1700,6 +1706,26 @@ object MovieBoxResolver {
         parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
     }
 
+    suspend fun searchShorts(
+        query: String,
+        page: Int = 1,
+        perPage: Int = 20
+    ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        val body = JSONObject().apply {
+            put("keyword", clean)
+            put("page", page)
+            put("perPage", perPage.coerceIn(1, 20))
+            put("subjectType", 7)
+        }.toString()
+        val res = runCatching {
+            apiRequest("POST", "/wefeed-mobile-bff/subject-api/search", body)
+        }.getOrNull() ?: return@withContext emptyList()
+        parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
+            .filter { it.subjectType == 7 }
+    }
+
     suspend fun fetchShortsReel(
         page: Int = 1,
         perPage: Int = 10
@@ -1728,8 +1754,29 @@ object MovieBoxResolver {
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             val vObj = item.optJSONObject("video")
-            val url = vObj?.optJSONObject("videoAddress")?.optString("url").orEmpty()
-            if (!url.startsWith("http")) continue
+            val primaryAddr = vObj?.optJSONObject("videoAddress")
+            val primaryUrl = primaryAddr?.optString("url").orEmpty()
+            val primaryRes = primaryAddr?.optString("resolution").orEmpty().ifBlank { "360" }
+
+            val quals = mutableListOf<MovieBoxShortQuality>()
+            val seenRes = mutableSetOf<String>()
+            val addrList = vObj?.optJSONArray("addressList")
+            if (addrList != null) {
+                for (qIdx in 0 until addrList.length()) {
+                    val qObj = addrList.optJSONObject(qIdx) ?: continue
+                    val qUrl = qObj.optString("url").trim()
+                    val qRes = qObj.optString("resolution").trim().ifBlank { "360" }
+                    if (qUrl.startsWith("http") && seenRes.add(qRes)) {
+                        quals.add(MovieBoxShortQuality(qRes, qUrl))
+                    }
+                }
+            }
+            if (primaryUrl.startsWith("http") && seenRes.add(primaryRes)) {
+                quals.add(MovieBoxShortQuality(primaryRes, primaryUrl))
+            }
+            val sortedQuals = quals.sortedByDescending { it.resolution.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+            val bestUrl = sortedQuals.firstOrNull()?.url ?: primaryUrl
+            if (!bestUrl.startsWith("http")) continue
             out.add(
                 MovieBoxShortEpisode(
                     miniId = item.optString("miniId"),
@@ -1737,8 +1784,9 @@ object MovieBoxResolver {
                     season = item.optInt("se", season),
                     episode = item.optInt("ep", i + 1),
                     title = item.optString("title").ifBlank { "Episode ${item.optInt("ep", i + 1)}" },
-                    videoUrl = url,
-                    durationSec = vObj?.optInt("duration", 0) ?: 0
+                    videoUrl = bestUrl,
+                    durationSec = vObj?.optInt("duration", 0) ?: 0,
+                    qualities = sortedQuals
                 )
             )
         }

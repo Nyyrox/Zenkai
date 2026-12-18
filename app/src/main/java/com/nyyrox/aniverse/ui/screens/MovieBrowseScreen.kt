@@ -177,7 +177,7 @@ fun MovieBrowseScreen(
     }
 
     if (mediaType == "shorts") {
-        ShortsTvScreen(onBack = { mediaType = "all" })
+        ShortsTvScreen(onBack = { mediaType = "all" }, initialBrowseMode = true)
         return
     }
 
