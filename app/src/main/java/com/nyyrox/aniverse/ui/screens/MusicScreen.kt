@@ -11,10 +11,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
 import com.metrolist.innertubex.pages.*
 import com.nyyrox.aniverse.data.music.MusicPlayerState
 import com.nyyrox.aniverse.data.music.MusicRepository
@@ -48,6 +50,7 @@ private data class Dest(val key: String, val depth: Int, val tab: Int, val item:
 fun MusicScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    var miniArtCenterWindow by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(Unit) { MusicRepository.init(context) }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -109,7 +112,12 @@ fun MusicScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    AnimatedVisibility(hasSong) { MiniPlayer { playerOpen = true } }
+                    AnimatedVisibility(hasSong) {
+                        MiniPlayer(
+                            onExpand = { playerOpen = true },
+                            onArtPositioned = { miniArtCenterWindow = it },
+                        )
+                    }
 
                     NavigationBar(containerColor = Color(0xFF000000)) {
                         listOf(
@@ -139,6 +147,7 @@ fun MusicScreen(onBack: () -> Unit) {
                 ) {
                     NowPlayingScreen(
                         onMinimize = { playerOpen = false },
+                        miniArtCenterWindow = miniArtCenterWindow,
                         onOpenArtist = { artist ->
                             playerOpen = false
                             stack.add(artist)

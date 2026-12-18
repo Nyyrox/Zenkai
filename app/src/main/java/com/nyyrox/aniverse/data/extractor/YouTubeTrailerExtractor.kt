@@ -198,6 +198,9 @@ object YouTubeTrailerExtractor {
         null
     }
 
+    @Volatile
+    var innerTubeVideoResolver: (suspend (String) -> ExtractedTrailerStream?)? = null
+
     suspend fun extract(videoKeyOrUrl: String): ExtractedTrailerStream? = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(videoKeyOrUrl) ?: return@withContext null
         val now = System.currentTimeMillis()
@@ -206,13 +209,25 @@ object YouTubeTrailerExtractor {
         }
 
         val resolved = coroutineScope {
+            val itxDef = async { runCatching { innerTubeVideoResolver?.invoke(videoId) }.getOrNull() }
             val iosDef = async { queryIosClient(videoId) }
             val androidDef = async { queryAndroidClient(videoId) }
             val vrDef = async { queryAndroidVrClient(videoId) }
+            val itx = itxDef.await()
             val ios = iosDef.await()
             val android = androidDef.await()
             val vr = vrDef.await()
-            mergeStreams(videoId, ios, vr ?: android) ?: queryPipedFallback(videoId)
+            val legacy = mergeStreams(videoId, ios, vr ?: android)
+            when {
+                itx != null && legacy != null -> itx.copy(
+                    hlsUrl = itx.hlsUrl ?: legacy.hlsUrl,
+                    progressiveFallback = itx.progressiveFallback ?: legacy.progressiveFallback,
+                    variants = (itx.variants + legacy.variants).distinctBy { v -> "${v.height}-${v.isHls}" }.sortedByDescending { v -> v.height },
+                )
+                itx != null -> itx
+                legacy != null -> legacy
+                else -> queryPipedFallback(videoId)
+            }
         }
 
         val ttl = if (resolved != null) STREAM_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS

@@ -531,7 +531,10 @@ fun MusicEdgeMiniOverlay(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-internal fun MiniPlayer(onExpand: () -> Unit) {
+internal fun MiniPlayer(
+    onExpand: () -> Unit,
+    onArtPositioned: (Offset) -> Unit = {},
+) {
     val song = playerValue { it.currentSong } ?: return
     val isPlaying = playerValue { it.isPlaying }
     val isLoading = playerValue { it.isLoading }
@@ -631,6 +634,9 @@ internal fun MiniPlayer(onExpand: () -> Unit) {
                         song.thumbnail,
                         Modifier
                             .size(46.dp)
+                            .onGloballyPositioned { coords ->
+                                onArtPositioned(coords.boundsInWindow().center)
+                            }
                             .graphicsLayer { scaleX = artScale; scaleY = artScale },
                         RoundedCornerShape(13.dp),
                     )
@@ -704,7 +710,8 @@ internal fun NowPlayingScreen(
     onMinimize: () -> Unit,
     onOpenArtist: (ArtistItem) -> Unit = {},
     onOpenAlbum: (AlbumItem) -> Unit = {},
-    /** Distance from the window bottom to the centre of the mini-player art. Tune to your layout. */
+    miniArtCenterWindow: Offset? = null,
+    /** Fallback distance from the window bottom to the centre of the mini-player art. */
     miniArtBottomOffset: Dp = 96.dp,
 ) {
     val context = LocalContext.current
@@ -723,6 +730,8 @@ internal fun NowPlayingScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
+    var isVideoFullscreen by remember(song.id) { mutableStateOf(false) }
+    var showVideoQualityMenu by remember { mutableStateOf(false) }
     var likeBannerText by remember { mutableStateOf<String?>(null) }
     var likeBannerSeq by remember { mutableIntStateOf(0) }
     var doubleTapHeartSeq by remember { mutableIntStateOf(0) }
@@ -1068,7 +1077,8 @@ internal fun NowPlayingScreen(
                                         val base = artScale * pressScale
                                         val m = if (isCur && cardBounds.width > 1f) morph() else 0f
                                         if (m > 0f) {
-                                            val target = Offset(rootBounds.left + 45.dp.toPx(), rootBounds.bottom - miniArtBottomOffset.toPx())
+                                            val target = miniArtCenterWindow
+                                                ?: Offset(rootBounds.left + 45.dp.toPx(), rootBounds.bottom - miniArtBottomOffset.toPx())
                                             val miniScale = 46.dp.toPx() / cardBounds.width
                                             translationX += m * (target.x - cardBounds.center.x)
                                             translationY = m * (target.y - cardBounds.center.y)
@@ -1085,12 +1095,6 @@ internal fun NowPlayingScreen(
                                             scaleY = base
                                         }
                                     }
-                                    .shadow(
-                                        glowElevation,
-                                        RoundedCornerShape(24.dp),
-                                        ambientColor = posterColors.first,
-                                        spotColor = posterColors.first,
-                                    )
                                     .clip(RoundedCornerShape(24.dp))
                                     .pointerInput(cardSong.id, isFavorite) {
                                         detectTapGestures(
@@ -1148,6 +1152,24 @@ internal fun NowPlayingScreen(
                                 } else {
                                     Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(24.dp))
                                 }
+                                if (state.isVideoMode && cardSong.id == song.id) {
+                                    Icon(
+                                        imageVector = Icons.Default.Fullscreen,
+                                        contentDescription = "Fullscreen",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                            .size(26.dp)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                isVideoFullscreen = true
+                                            },
+                                    )
+                                }
                                 if (cardSong.id == song.id && doubleTapHeartAlpha.value > 0.01f) {
                                     Icon(
                                         imageVector = Icons.Default.Favorite,
@@ -1172,10 +1194,12 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .graphicsLayer { alpha = chromeAlpha() }
                                     .clip(RoundedCornerShape(20.dp))
-                                    .background(Color(0x1EFFFFFF))
-                                    .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
-                                    .clickable { MusicRepository.toggleVideoMode() }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    .border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(20.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        MusicRepository.toggleVideoMode()
+                                    }
+                                    .padding(horizontal = 15.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1183,14 +1207,14 @@ internal fun NowPlayingScreen(
                                         imageVector = if (state.isVideoMode) Icons.Default.MusicNote else Icons.Default.OndemandVideo,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(7.dp))
                                     Text(
                                         text = if (state.isVideoMode) "Switch to Audio" else "Switch to Video",
                                         color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
@@ -1630,6 +1654,182 @@ internal fun NowPlayingScreen(
             },
         )
     }
+    if (isVideoFullscreen && state.isVideoMode) {
+        var controlsVisible by remember { mutableStateOf(true) }
+        var fsSeek by remember(song.id) { mutableStateOf<Float?>(null) }
+        val fsDuration = state.durationMs.coerceAtLeast(1L).toFloat()
+        val fsPosition = fsSeek ?: state.positionMs.toFloat().coerceIn(0f, fsDuration)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { controlsVisible = !controlsVisible },
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        player = MusicRepository.getExoPlayer()
+                    }
+                },
+                update = { pv ->
+                    val p = MusicRepository.getExoPlayer()
+                    if (pv.player !== p) pv.player = p
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x55000000))
+                        .systemBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                ) {
+                    // Top-right: Quality selector first, then Minimize / Exit Fullscreen
+                    Row(
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.2.dp, Color(0x88FFFFFF), RoundedCornerShape(16.dp))
+                                    .clickable { showVideoQualityMenu = true }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.HighQuality, "Quality", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = state.selectedVideoQualityLabel,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showVideoQualityMenu,
+                                onDismissRequest = { showVideoQualityMenu = false },
+                                containerColor = Color(0xFF0B0B0D),
+                            ) {
+                                val variants = state.videoVariants
+                                if (variants.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Auto", color = Color.White) },
+                                        onClick = { showVideoQualityMenu = false },
+                                    )
+                                } else {
+                                    variants.forEach { v ->
+                                        val isSelected = v.label == state.selectedVideoQualityLabel
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    v.label,
+                                                    color = Color.White,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                if (isSelected) Icon(Icons.Default.Check, null, tint = Color.White)
+                                            },
+                                            onClick = {
+                                                showVideoQualityMenu = false
+                                                MusicRepository.selectVideoQuality(v)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isVideoFullscreen = false
+                            },
+                        ) {
+                            Icon(Icons.Default.FullscreenExit, "Exit fullscreen", tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                    }
+
+                    // Center: Clean Previous, Play/Pause, Next with proper spacing
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(38.dp),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                MusicRepository.previousTrack()
+                            },
+                        ) {
+                            Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(40.dp))
+                        }
+                        PlayPauseHero(
+                            isPlaying = state.isPlaying,
+                            isLoading = state.isLoading,
+                            glow = Color.Transparent,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                MusicRepository.togglePlayPause()
+                            },
+                        )
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                MusicRepository.nextTrack()
+                            },
+                        ) {
+                            Icon(Icons.Default.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(40.dp))
+                        }
+                    }
+
+                    // Bottom: Sleek seekbar + loading bar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    ) {
+                        CapsuleSeekBar(
+                            progress = (fsPosition / fsDuration).coerceIn(0f, 1f),
+                            isLoading = state.isLoading,
+                            onScrubStart = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                            onScrub = { frac -> fsSeek = frac * fsDuration },
+                            onScrubEnd = {
+                                fsSeek?.let { MusicRepository.seekTo(it.toLong()) }
+                                fsSeek = null
+                            },
+                        )
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                            Text(formatDuration(fsPosition.toLong()), fontSize = 12.sp, color = Color(0xBBFFFFFF))
+                            Text(formatDuration(state.durationMs), fontSize = 12.sp, color = Color(0xBBFFFFFF))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showPlaylistSheet) {
         AddToPlaylistSheet(
             song = song,
@@ -1854,8 +2054,11 @@ private fun AnimatedLikeButton(
     Box(
         modifier = Modifier
             .size(44.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (burst.value > 0f) {
@@ -2755,11 +2958,9 @@ private fun LivePlayingLyricPreview(
 
     Column(
         modifier = Modifier
-            .fillMaxWidth(0.88f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0x14FFFFFF))
+            .fillMaxWidth(0.90f)
             .clickable(onClick = onOpenFullLyrics)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
@@ -2808,19 +3009,6 @@ private fun LivePlayingLyricPreview(
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (nextLine != null) {
-                    Text(
-                        text = nextLine.text,
-                        color = Color(0x55FFFFFF),
-                        fontFamily = LyricsFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 6.dp),
                     )
                 }
             }

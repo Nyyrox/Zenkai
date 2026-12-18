@@ -111,6 +111,8 @@ data class MusicPlayerState(
     val sourcePriority: List<AudioSource> = AudioSource.defaultPriority,
     val activeSources: List<AudioCandidate> = emptyList(),
     val currentAudioSource: AudioCandidate? = null,
+    val videoVariants: List<com.nyyrox.aniverse.data.extractor.TrailerQualityVariant> = emptyList(),
+    val selectedVideoQualityLabel: String = "Auto",
 )
 
 object MusicRepository {
@@ -217,6 +219,9 @@ object MusicRepository {
             ?: emptyList()
         val savedPriority = AudioSource.fromIds(priorityIds)
         DownloadRepository.init(app)
+        YouTubeTrailerExtractor.innerTubeVideoResolver = { videoId ->
+            extractTrailerStreamViaInnerTubeX(videoId)
+        }
         _playerState.update {
             it.copy(
                 mobileQuality = mobileQ,
@@ -429,6 +434,8 @@ object MusicRepository {
                 lyricsOptions = emptyList(),
                 activeSources = emptyList(),
                 currentAudioSource = null,
+                videoVariants = emptyList(),
+                selectedVideoQualityLabel = "Auto",
             )
         }
 
@@ -498,9 +505,10 @@ object MusicRepository {
             startExoPlayback(ctx, song, first.url, null, first.headers, useVideo = false, seekMs = 0L)
             loadLyricsAsync(song)
 
-            // Probe optional video stream in background without ever blocking audio playback
+            // Probe optional video stream + quality variants in background without ever blocking audio playback
             launch(Dispatchers.IO) {
-                runCatching {
+                val collectedVariants = mutableListOf<com.nyyrox.aniverse.data.extractor.TrailerQualityVariant>()
+                val itxVideo = runCatching {
                     val vHints = ContentHints(
                         isExplicit = song.explicit,
                         wantVideo = true,
@@ -512,10 +520,47 @@ object MusicRepository {
                         allowProgressive = true,
                     )
                     extractor.extract(videoId = song.id, hints = vHints, audioQuality = quality)
-                }.getOrNull()?.let { vStream ->
-                    if (!vStream.videoUrl.isNullOrBlank() && _playerState.value.currentSong?.id == song.id) {
-                        lastVideoUrl = vStream.videoUrl
-                        _playerState.update { it.copy(videoAvailable = true) }
+                }.getOrNull()
+                val itxUrl = itxVideo?.videoUrl?.takeIf { it.isNotBlank() }
+                if (itxUrl != null) {
+                    val ua = itxVideo.headers["User-Agent"] ?: "Mozilla/5.0"
+                    collectedVariants += com.nyyrox.aniverse.data.extractor.TrailerQualityVariant(
+                        label = "Auto (720p)",
+                        height = 720,
+                        streamUrl = itxUrl,
+                        userAgent = ua,
+                        isHls = itxUrl.contains(".m3u8", ignoreCase = true),
+                        isAdaptiveVideoOnly = true,
+                        audioUrl = lastAudioUrl,
+                    )
+                }
+                val trailerFallback = runCatching { YouTubeTrailerExtractor.extract(song.id) }.getOrNull()
+                if (trailerFallback != null) {
+                    collectedVariants += trailerFallback.variants
+                    if (collectedVariants.isEmpty() && trailerFallback.streamUrl.isNotBlank()) {
+                        collectedVariants += com.nyyrox.aniverse.data.extractor.TrailerQualityVariant(
+                            label = trailerFallback.qualityLabel ?: "Auto",
+                            height = 720,
+                            streamUrl = trailerFallback.streamUrl,
+                            userAgent = trailerFallback.userAgent,
+                            isHls = trailerFallback.isHls,
+                            isAdaptiveVideoOnly = trailerFallback.isAdaptiveVideoOnly,
+                            audioUrl = trailerFallback.audioUrl ?: lastAudioUrl,
+                        )
+                    }
+                }
+                val distinctVariants = collectedVariants
+                    .filter { it.streamUrl.isNotBlank() }
+                    .distinctBy { it.label }
+                val primaryUrl = distinctVariants.firstOrNull()?.streamUrl
+                if (primaryUrl != null && _playerState.value.currentSong?.id == song.id) {
+                    lastVideoUrl = primaryUrl
+                    _playerState.update {
+                        it.copy(
+                            videoAvailable = true,
+                            videoVariants = distinctVariants,
+                            selectedVideoQualityLabel = distinctVariants.first().label,
+                        )
                     }
                 }
             }
@@ -588,7 +633,17 @@ object MusicRepository {
                 }
                 .build()
         }
-        val factory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(client))
+        val httpFactory = OkHttpDataSource.Factory(client)
+        val upstreamFactory: androidx.media3.datasource.DataSource.Factory =
+            if (audioUrl.contains("googlevideo.com", ignoreCase = true) && !audioUrl.contains(".m3u8", ignoreCase = true)) {
+                com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
+                    upstreamFactory = httpFactory,
+                    chunkSizeBytes = com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory.AUDIO_CHUNK_SIZE_BYTES,
+                )
+            } else {
+                httpFactory
+            }
+        val factory = DefaultDataSource.Factory(context, upstreamFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(factory)
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
@@ -605,8 +660,21 @@ object MusicRepository {
             .build()
         val audioSource = mediaSourceFactory.createMediaSource(audioItem)
 
-        val finalSource = if (useVideo && !videoUrl.isNullOrBlank()) {
-            val videoSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(videoUrl))
+        val videoSource = if (useVideo && !videoUrl.isNullOrBlank()) {
+            val vUpstream: androidx.media3.datasource.DataSource.Factory =
+                if (videoUrl.contains("googlevideo.com", ignoreCase = true) && !videoUrl.contains(".m3u8", ignoreCase = true)) {
+                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
+                        upstreamFactory = httpFactory,
+                        chunkSizeBytes = com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory.DEFAULT_CHUNK_SIZE_BYTES,
+                    )
+                } else {
+                    httpFactory
+                }
+            DefaultMediaSourceFactory(DefaultDataSource.Factory(context, vUpstream))
+                .createMediaSource(MediaItem.fromUri(videoUrl))
+        } else null
+
+        val finalSource = if (videoSource != null) {
             MergingMediaSource(videoSource, audioSource)
         } else {
             audioSource
@@ -632,6 +700,65 @@ object MusicRepository {
         val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: st.positionMs
         _playerState.update { it.copy(isVideoMode = nextMode, isLoading = true) }
         startExoPlayback(ctx, song, audioUrl, videoUrl, lastHeaders, useVideo = nextMode, seekMs = currentPos)
+    }
+
+    fun selectVideoQuality(variant: com.nyyrox.aniverse.data.extractor.TrailerQualityVariant) {
+        val ctx = appContext ?: return
+        val st = _playerState.value
+        val song = st.currentSong ?: return
+        val audioUrl = lastAudioUrl ?: return
+        lastVideoUrl = variant.streamUrl
+        val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: st.positionMs
+        _playerState.update {
+            it.copy(
+                selectedVideoQualityLabel = variant.label,
+                isVideoMode = true,
+                isLoading = true,
+            )
+        }
+        startExoPlayback(ctx, song, audioUrl, variant.streamUrl, lastHeaders, useVideo = true, seekMs = currentPos)
+    }
+
+    private suspend fun extractTrailerStreamViaInnerTubeX(videoId: String): com.nyyrox.aniverse.data.extractor.ExtractedTrailerStream? {
+        return withContext(Dispatchers.IO) {
+            val v720 = runCatching {
+                val hints = ContentHints(wantVideo = true, maxVideoHeight = 1080)
+                    .withStreamCapabilities(
+                        allowHls = true,
+                        allowSabr = true,
+                        allowBoundedRange = true,
+                        allowProgressive = true,
+                    )
+                extractor.extract(videoId = videoId, hints = hints, audioQuality = AudioQuality.HIGH)
+            }.getOrNull() ?: return@withContext null
+
+            val vUrl = v720.videoUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
+            val aUrl = v720.audioUrl.takeIf { it.isNotBlank() }
+            val ua = v720.headers["User-Agent"] ?: "Mozilla/5.0"
+            val isHls = vUrl.contains(".m3u8", ignoreCase = true)
+            val variant = com.nyyrox.aniverse.data.extractor.TrailerQualityVariant(
+                label = if (isHls) "Auto (HLS)" else "1080p HD",
+                height = 1080,
+                streamUrl = vUrl,
+                userAgent = ua,
+                isHls = isHls,
+                isAdaptiveVideoOnly = !isHls && aUrl != null,
+                audioUrl = aUrl,
+                audioUserAgent = ua,
+            )
+            com.nyyrox.aniverse.data.extractor.ExtractedTrailerStream(
+                videoId = videoId,
+                streamUrl = vUrl,
+                userAgent = ua,
+                isHls = isHls,
+                isAdaptiveVideoOnly = !isHls && aUrl != null,
+                qualityLabel = variant.label,
+                hlsUrl = if (isHls) vUrl else null,
+                audioUrl = aUrl,
+                audioUserAgent = ua,
+                variants = listOf(variant),
+            )
+        }
     }
 
     fun toggleShuffle() {
@@ -746,6 +873,7 @@ object MusicRepository {
                     override fun onPlayerError(error: PlaybackException) {
                         val currentSong = _playerState.value.currentSong
                         val nextIdx = activeCandidateIndex + 1
+                        val resumePosMs = (player.currentPosition.takeIf { it > 0L } ?: _playerState.value.positionMs).coerceAtLeast(0L)
                         if (currentSong != null &&
                             activeSongId == currentSong.id &&
                             nextIdx in activeAudioCandidates.indices
@@ -755,7 +883,16 @@ object MusicRepository {
                             lastAudioUrl = next.url
                             lastHeaders = next.headers
                             _playerState.update { it.copy(isLoading = true, error = null, currentAudioSource = next) }
-                            startExoPlayback(context, currentSong, next.url, null, next.headers, useVideo = false, seekMs = 0L)
+                            val keepVideo = _playerState.value.isVideoMode
+                            startExoPlayback(
+                                context = context,
+                                song = currentSong,
+                                audioUrl = next.url,
+                                videoUrl = if (keepVideo) lastVideoUrl else null,
+                                headers = next.headers,
+                                useVideo = keepVideo,
+                                seekMs = resumePosMs,
+                            )
                             return
                         }
                         _playerState.update {
