@@ -1,10 +1,13 @@
 package com.nyyrox.aniverse.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,14 +24,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,20 +52,27 @@ import com.nyyrox.aniverse.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.data.Anime
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
 import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.LocalChromeScrollState
 import com.nyyrox.aniverse.viewmodel.MainViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -175,7 +190,8 @@ fun HomeScreen(
             animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, onAnimeClick)
         }
         var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
-        var activeShortShow by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem?>(null) }
+        var activeShortShow by remember { mutableStateOf<MovieBoxResolver.MovieBoxCatalogItem?>(null) }
+        var openShortsBrowse by remember { mutableStateOf(false) }
         val allCommunityAndHub: LazyListScope.() -> Unit = {
             item(key = "all_community_buzz") {
                 com.nyyrox.aniverse.ui.components.TopCommentsHomeRow(
@@ -255,8 +271,10 @@ fun HomeScreen(
                         onOpenHubPost = onOpenHubPost
                     )
 
-                    HomeCategory.SHORTS -> ShortsTvScreen(
-                        onBack = { category = HomeCategory.ALL }
+                    HomeCategory.SHORTS -> ShortsHomeContent(
+                        p = p,
+                        onOpenShow = { show -> activeShortShow = show },
+                        onBrowseAll = { openShortsBrowse = true }
                     )
 
                     HomeCategory.MANGA -> MangaHomeScreen(
@@ -290,6 +308,12 @@ fun HomeScreen(
             ShortsTvScreen(
                 onBack = { activeShortShow = null },
                 initialShow = show
+            )
+        }
+        if (openShortsBrowse) {
+            ShortsTvScreen(
+                onBack = { openShortsBrowse = false },
+                initialBrowseMode = true
             )
         }
     }
@@ -525,6 +549,398 @@ private fun ShortsTvHomeRow(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortsHomeContent(
+    p: HomePalette,
+    onOpenShow: (MovieBoxResolver.MovieBoxCatalogItem) -> Unit,
+    onBrowseAll: () -> Unit
+) {
+    var trending by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var romance by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var ceo by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var revenge by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var fantasy by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var latest by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        isLoading = true
+        try {
+            coroutineScope {
+                val tDef = async { MovieBoxResolver.fetchShortsReel(page = 1, perPage = 10) }
+                val rDef = async { MovieBoxResolver.searchShorts("romance", page = 1, perPage = 14) }
+                val cDef = async { MovieBoxResolver.searchShorts("ceo", page = 1, perPage = 14) }
+                val rvDef = async { MovieBoxResolver.searchShorts("revenge", page = 1, perPage = 14) }
+                val fDef = async { MovieBoxResolver.searchShorts("werewolf", page = 1, perPage = 14) }
+                val lDef = async { MovieBoxResolver.fetchCatalogList(subjectType = 7, page = 1, perPage = 16, sort = "Latest") }
+                trending = tDef.await()
+                romance = rDef.await()
+                ceo = cDef.await()
+                revenge = rvDef.await()
+                fantasy = fDef.await()
+                latest = lDef.await()
+            }
+        } finally {
+            isLoading = false
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val profile = LocalZenkaiDeviceProfile.current
+    val heroShows = remember(trending, latest) {
+        (trending + latest).distinctBy { it.subjectId }.take(6)
+    }
+
+    if (isLoading && heroShows.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = p.rating, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = if (profile.usesRail) 28.dp else 110.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (heroShows.isNotEmpty()) {
+            item(key = "shorts_hero") {
+                ShortsHeroBanner(
+                    shows = heroShows,
+                    listScrolling = listState.isScrollInProgress,
+                    onOpenShow = onOpenShow,
+                    onBrowseAll = onBrowseAll
+                )
+            }
+        }
+
+        if (trending.isNotEmpty()) {
+            item(key = "shorts_trending") {
+                ShortsGenreRow(
+                    title = "Trending Shorts",
+                    subtitle = "Most watched mini-dramas right now",
+                    items = trending,
+                    p = p,
+                    onOpenShow = onOpenShow,
+                    actionLabel = "Browse All",
+                    onActionClick = onBrowseAll
+                )
+            }
+        }
+
+        if (romance.isNotEmpty()) {
+            item(key = "shorts_romance") {
+                ShortsGenreRow(
+                    title = "Romance & Drama",
+                    subtitle = "Love stories, secrets & second chances",
+                    items = romance,
+                    p = p,
+                    onOpenShow = onOpenShow
+                )
+            }
+        }
+
+        if (ceo.isNotEmpty()) {
+            item(key = "shorts_ceo") {
+                ShortsGenreRow(
+                    title = "Billionaire & CEO",
+                    subtitle = "Hidden identities & contract marriages",
+                    items = ceo,
+                    p = p,
+                    onOpenShow = onOpenShow
+                )
+            }
+        }
+
+        if (revenge.isNotEmpty()) {
+            item(key = "shorts_revenge") {
+                ShortsGenreRow(
+                    title = "Revenge & Betrayal",
+                    subtitle = "Plot twists & satisfying comebacks",
+                    items = revenge,
+                    p = p,
+                    onOpenShow = onOpenShow
+                )
+            }
+        }
+
+        if (fantasy.isNotEmpty()) {
+            item(key = "shorts_fantasy") {
+                ShortsGenreRow(
+                    title = "Fantasy & Werewolf",
+                    subtitle = "Supernatural alphas & fated mates",
+                    items = fantasy,
+                    p = p,
+                    onOpenShow = onOpenShow
+                )
+            }
+        }
+
+        if (latest.isNotEmpty()) {
+            item(key = "shorts_latest") {
+                ShortsGenreRow(
+                    title = "New Releases",
+                    subtitle = "Freshly added vertical series",
+                    items = latest,
+                    p = p,
+                    onOpenShow = onOpenShow
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortsHeroBanner(
+    shows: List<MovieBoxResolver.MovieBoxCatalogItem>,
+    listScrolling: Boolean,
+    onOpenShow: (MovieBoxResolver.MovieBoxCatalogItem) -> Unit,
+    onBrowseAll: () -> Unit
+) {
+    val count = shows.size
+    val virtualCount = if (count > 1) count * 500 else count
+    val initialPage = if (count > 1) (virtualCount / 2) - ((virtualCount / 2) % count) else 0
+    val pagerState = rememberPagerState(initialPage = initialPage) { virtualCount }
+
+    LaunchedEffect(pagerState, listScrolling) {
+        while (true) {
+            delay(6500)
+            if (!listScrolling && !pagerState.isScrollInProgress && count > 1) {
+                pagerState.animateScrollToPage(
+                    pagerState.currentPage + 1,
+                    animationSpec = tween(700, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(480.dp)
+            .background(Color.Black)
+    ) {
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            val show = shows[page % count]
+            val isCurrent = pagerState.currentPage == page
+            val zoom = remember { Animatable(1.0f) }
+
+            LaunchedEffect(isCurrent) {
+                if (isCurrent) {
+                    zoom.snapTo(1.0f)
+                    zoom.animateTo(1.09f, tween(6500, easing = LinearEasing))
+                } else {
+                    zoom.snapTo(1.0f)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { onOpenShow(show) }
+            ) {
+                coil3.compose.AsyncImage(
+                    model = show.posterUrl,
+                    contentDescription = show.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoom.value
+                            scaleY = zoom.value
+                        }
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0x66000000),
+                                0.35f to Color.Transparent,
+                                0.68f to Color(0xAA000000),
+                                1f to Color.Black
+                            )
+                        )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val meta = listOfNotNull(
+                        "SHORTS TV",
+                        show.totalEpisode.takeIf { it > 0 }?.let { "$it EPS" },
+                        show.genre.takeIf { it.isNotBlank() }?.substringBefore(",")?.uppercase()
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = show.title,
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (show.description.isNotBlank()) {
+                        Text(
+                            text = show.description,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White)
+                                .clickable { onOpenShow(show) }
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Text("Watch Now", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x55000000))
+                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(999.dp))
+                                .clickable { onBrowseAll() }
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Explore All", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (count > 1) {
+            val activeDot = pagerState.currentPage % count
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                repeat(count) { i ->
+                    Box(
+                        modifier = Modifier
+                            .height(4.dp)
+                            .width(if (i == activeDot) 18.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (i == activeDot) Color.White else Color.White.copy(alpha = 0.35f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortsGenreRow(
+    title: String,
+    subtitle: String,
+    items: List<MovieBoxResolver.MovieBoxCatalogItem>,
+    p: HomePalette,
+    onOpenShow: (MovieBoxResolver.MovieBoxCatalogItem) -> Unit,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = p.textMuted, fontSize = 12.sp)
+            }
+            if (actionLabel != null && onActionClick != null) {
+                Text(
+                    actionLabel,
+                    color = p.rating,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onActionClick() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(items, key = { "${title}_${it.subjectId}" }) { item ->
+                Column(
+                    modifier = Modifier
+                        .width(116.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenShow(item) }
+                ) {
+                    Box {
+                        coil3.compose.AsyncImage(
+                            model = item.posterUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(166.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.chipBg)
+                        )
+                        if (item.totalEpisode > 0) {
+                            Text(
+                                text = "${item.totalEpisode} Ep",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xAA000000))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        item.title,
+                        color = p.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -59,6 +60,7 @@ import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.Anime
 import com.nyyrox.aniverse.data.manga.MangaCard
 import com.nyyrox.aniverse.data.manga.MangaRepository
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.movie.MovieItem
 import com.nyyrox.aniverse.data.movie.MovieRepository
 import com.nyyrox.aniverse.data.novel.NovelItem
@@ -72,7 +74,8 @@ import java.util.Locale
 
 enum class SearchTab(val label: String) {
     ANIME("Anime"),
-    MOVIES("Movies & TV"),
+    MOVIES("Movies"),
+    SHORTS("Shorts"),
     MANGA("Manga"),
     NOVEL("Novels")
 }
@@ -96,6 +99,7 @@ fun SearchScreen(
     var selectedTab by remember(initialTab, isAnimeOnly) {
         val resolved = when (initialTab.lowercase()) {
             "movie", "movies", "tv", "series" -> SearchTab.MOVIES
+            "shorts", "short" -> SearchTab.SHORTS
             "manga" -> SearchTab.MANGA
             "novel", "novels" -> SearchTab.NOVEL
             else -> SearchTab.ANIME
@@ -111,6 +115,8 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var animeResults by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var movieResults by remember { mutableStateOf<List<MovieItem>>(emptyList()) }
+    var shortsResults by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxCatalogItem>>(emptyList()) }
+    var activeShortShow by remember { mutableStateOf<MovieBoxResolver.MovieBoxCatalogItem?>(null) }
     var mangaResults by remember { mutableStateOf<List<MangaCard>>(emptyList()) }
     var novelResults by remember { mutableStateOf<List<NovelItem>>(emptyList()) }
     var selectedNovelSource by remember { mutableStateOf<NovelSource?>(null) }
@@ -121,6 +127,7 @@ fun SearchScreen(
         if (q.isBlank()) {
             animeResults = emptyList()
             movieResults = emptyList()
+            shortsResults = emptyList()
             mangaResults = emptyList()
             novelResults = emptyList()
             isSearching = false
@@ -138,6 +145,11 @@ fun SearchScreen(
                         MovieRepository.search(q, "multi")
                     }
                 }
+                SearchTab.SHORTS -> {
+                    shortsResults = withContext(Dispatchers.IO) {
+                        MovieBoxResolver.searchShorts(q, page = 1, perPage = 20)
+                    }
+                }
                 SearchTab.MANGA -> {
                     mangaResults = withContext(Dispatchers.IO) {
                         MangaRepository.search(q)
@@ -153,6 +165,7 @@ fun SearchScreen(
             when (selectedTab) {
                 SearchTab.ANIME -> animeResults = emptyList()
                 SearchTab.MOVIES -> movieResults = emptyList()
+                SearchTab.SHORTS -> shortsResults = emptyList()
                 SearchTab.MANGA -> mangaResults = emptyList()
                 SearchTab.NOVEL -> novelResults = emptyList()
             }
@@ -232,6 +245,7 @@ fun SearchScreen(
                                     val hint = when (selectedTab) {
                                         SearchTab.ANIME -> "Search anime by title, genre..."
                                         SearchTab.MOVIES -> "Search movies & TV series..."
+                                        SearchTab.SHORTS -> "Search Shorts mini-dramas..."
                                         SearchTab.MANGA -> "Search manga, manhwa & comics..."
                                         SearchTab.NOVEL -> "Search web & light novels..."
                                     }
@@ -295,6 +309,7 @@ fun SearchScreen(
                             val icon = when (tab) {
                                 SearchTab.ANIME -> Icons.Default.Movie
                                 SearchTab.MOVIES -> Icons.Default.Tv
+                                SearchTab.SHORTS -> Icons.Default.Slideshow
                                 SearchTab.MANGA -> Icons.Default.AutoStories
                                 SearchTab.NOVEL -> Icons.AutoMirrored.Filled.MenuBook
                             }
@@ -302,12 +317,13 @@ fun SearchScreen(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = if (isSelected) p.onAccent else p.textSub,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = tab.label,
                                 color = if (isSelected) p.onAccent else p.textSub,
-                                fontSize = 13.sp,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
@@ -395,6 +411,7 @@ fun SearchScreen(
                                 val icon = when (selectedTab) {
                                     SearchTab.ANIME -> Icons.Default.Movie
                                     SearchTab.MOVIES -> Icons.Default.Tv
+                                    SearchTab.SHORTS -> Icons.Default.Slideshow
                                     SearchTab.MANGA -> Icons.Default.AutoStories
                                     SearchTab.NOVEL -> Icons.AutoMirrored.Filled.MenuBook
                                 }
@@ -411,6 +428,7 @@ fun SearchScreen(
                             val title = when (selectedTab) {
                                 SearchTab.ANIME -> "Explore Anime"
                                 SearchTab.MOVIES -> "Explore Movies & Series"
+                                SearchTab.SHORTS -> "Explore Shorts TV"
                                 SearchTab.MANGA -> "Discover Manga & Manhwa"
                                 SearchTab.NOVEL -> "Read Web & Light Novels"
                             }
@@ -427,6 +445,7 @@ fun SearchScreen(
                             val subtitle = when (selectedTab) {
                                 SearchTab.ANIME -> "Search thousands of series, movies and OVAs powered by AniList."
                                 SearchTab.MOVIES -> "Search millions of films and TV series powered by TMDB."
+                                SearchTab.SHORTS -> "Search vertical mini-dramas, romance & revenge series."
                                 SearchTab.MANGA -> "Search across top manga, manhwa & comics from AniList and sources."
                                 SearchTab.NOVEL -> "Search thousands of web novels, light novels and translations."
                             }
@@ -466,6 +485,7 @@ fun SearchScreen(
 
                     selectedTab == SearchTab.ANIME && animeResults.isEmpty() ||
                     selectedTab == SearchTab.MOVIES && movieResults.isEmpty() ||
+                    selectedTab == SearchTab.SHORTS && shortsResults.isEmpty() ||
                     selectedTab == SearchTab.MANGA && mangaResults.isEmpty() ||
                     selectedTab == SearchTab.NOVEL && novelResults.isEmpty() -> {
                         // No Results State
@@ -529,6 +549,72 @@ fun SearchScreen(
                                         }
                                     }
                                 }
+                                SearchTab.SHORTS -> {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(shortsResults, key = { "short_${it.subjectId}" }) { item ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(p.chipBg.copy(alpha = 0.65f))
+                                                    .clickable { activeShortShow = item }
+                                                    .padding(10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AsyncImage(
+                                                    model = item.posterUrl,
+                                                    contentDescription = item.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .width(68.dp)
+                                                        .height(96.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(p.chipBg)
+                                                )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = item.title,
+                                                        color = p.text,
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val meta = listOfNotNull(
+                                                        item.totalEpisode.takeIf { it > 0 }?.let { "$it Episodes" },
+                                                        item.genre.takeIf { it.isNotBlank() }
+                                                    ).joinToString(" · ")
+                                                    if (meta.isNotBlank()) {
+                                                        Text(
+                                                            text = meta,
+                                                            color = p.textMuted,
+                                                            fontSize = 12.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    if (item.description.isNotBlank()) {
+                                                        Text(
+                                                            text = item.description,
+                                                            color = p.textSub,
+                                                            fontSize = 12.sp,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 SearchTab.MANGA -> {
                                     LazyColumn(
                                         modifier = Modifier.fillMaxSize(),
@@ -565,6 +651,12 @@ fun SearchScreen(
                 }
             }
         }
+    }
+    activeShortShow?.let { show ->
+        ShortsTvScreen(
+            onBack = { activeShortShow = null },
+            initialShow = show
+        )
     }
 }
 

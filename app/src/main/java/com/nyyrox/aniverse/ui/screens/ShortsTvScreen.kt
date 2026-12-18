@@ -198,7 +198,8 @@ private fun GlassIconButton(
     size: Dp = 40.dp,
     container: Color = ShortsTokens.Glass,
     contentColor: Color = Color.White,
-    showBadge: Boolean = false
+    showBadge: Boolean = false,
+    showBackground: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     val bg by animateColorAsState(container, tween(200), label = "btnBg")
@@ -210,9 +211,16 @@ private fun GlassIconButton(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, ShortsTokens.Border, CircleShape),
+            .then(
+                if (showBackground) {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(bg)
+                        .border(1.dp, ShortsTokens.Border, CircleShape)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription, tint = fg, modifier = Modifier.size(20.dp))
@@ -334,15 +342,11 @@ private fun ShortsRailButton(
             }
     ) {
         Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(ShortsTokens.Glass)
-                .border(1.dp, ShortsTokens.Border, CircleShape),
+            modifier = Modifier.size(40.dp),
             contentAlignment = Alignment.Center
         ) {
             Crossfade(targetState = icon, animationSpec = tween(180), label = "railIcon") {
-                Icon(it, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(it, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -638,6 +642,7 @@ fun ShortsTvScreen(
 
     var activePlayerItems by remember { mutableStateOf(initialItems) }
     var activePlayerStartIndex by remember { mutableIntStateOf(initialIndex) }
+    var showPlayerOverlay by remember { mutableStateOf(true) }
 
     val scope = rememberCoroutineScope()
 
@@ -754,6 +759,8 @@ fun ShortsTvScreen(
                             items = itemsToPlay,
                             startIndex = activePlayerStartIndex,
                             selectedShow = selectedShowForEpisodes,
+                            showOverlay = showPlayerOverlay,
+                            onShowOverlayChange = { showPlayerOverlay = it },
                             onLoadMore = {
                                 if (activePlayerItems == null && selectedShowForEpisodes == null && !isLoadingMoreReel) {
                                     scope.launch {
@@ -870,6 +877,7 @@ fun ShortsTvScreen(
                             selectedShowForEpisodes = item
                             activePlayerItems = listOf(item)
                             activePlayerStartIndex = 0
+                            showPlayerOverlay = true
                             mode = 0
                         },
                         modifier = Modifier.weight(1f)
@@ -880,9 +888,9 @@ fun ShortsTvScreen(
 
         // Top scrim so the floating header stays legible over video
         AnimatedVisibility(
-            visible = mode == 0,
-            enter = fadeIn(tween(250)),
-            exit = fadeOut(tween(250)),
+            visible = mode == 0 && showPlayerOverlay,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(280)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Box(
@@ -896,57 +904,66 @@ fun ShortsTvScreen(
         }
 
         // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        AnimatedVisibility(
+            visible = mode != 0 || showPlayerOverlay,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(280)),
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            GlassIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                onClick = {
-                    if (mode == 0 && initialShow == null && selectedShowForEpisodes != null) {
-                        selectedShowForEpisodes = null
-                        mode = 1
-                    } else {
-                        onBack()
-                    }
-                }
-            )
-
-            Text(
-                text = if (mode == 1) "Shorts Browse" else (selectedShowForEpisodes?.title ?: "Shorts TV"),
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (mode == 1) {
-                    val filtersOpen = showFilters
-                    GlassIconButton(
-                        icon = Icons.Default.Tune,
-                        contentDescription = "Filters",
-                        onClick = { showFilters = !showFilters },
-                        container = if (filtersOpen) Color.White else ShortsTokens.Glass,
-                        contentColor = if (filtersOpen) Color.Black else Color.White,
-                        showBadge = hasFilters && !filtersOpen
-                    )
-                    GlassIconButton(
-                        icon = Icons.Default.PlayArrow,
-                        contentDescription = "Shorts Player",
-                        onClick = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    showBackground = mode != 0,
+                    onClick = {
+                        if (mode == 0 && initialShow == null && selectedShowForEpisodes != null) {
                             selectedShowForEpisodes = null
-                            activePlayerItems = null
-                            mode = 0
+                            mode = 1
+                        } else {
+                            onBack()
                         }
-                    )
+                    }
+                )
+
+                Text(
+                    text = if (mode == 1) "Shorts Browse" else (selectedShowForEpisodes?.title ?: "Shorts TV"),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (mode == 1) {
+                        val filtersOpen = showFilters
+                        GlassIconButton(
+                            icon = Icons.Default.Tune,
+                            contentDescription = "Filters",
+                            onClick = { showFilters = !showFilters },
+                            container = if (filtersOpen) Color.White else ShortsTokens.Glass,
+                            contentColor = if (filtersOpen) Color.Black else Color.White,
+                            showBadge = hasFilters && !filtersOpen
+                        )
+                        GlassIconButton(
+                            icon = Icons.Default.PlayArrow,
+                            contentDescription = "Shorts Player",
+                            onClick = {
+                                selectedShowForEpisodes = null
+                                activePlayerItems = null
+                                showPlayerOverlay = true
+                                mode = 0
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -961,6 +978,8 @@ private fun ShortsVerticalPlayer(
     items: List<MovieBoxCatalogItem>,
     startIndex: Int,
     selectedShow: MovieBoxCatalogItem? = null,
+    showOverlay: Boolean = true,
+    onShowOverlayChange: (Boolean) -> Unit = {},
     onLoadMore: () -> Unit
 ) {
     var isMuted by remember { mutableStateOf(false) }
@@ -1005,6 +1024,8 @@ private fun ShortsVerticalPlayer(
                     selectedQualityRes = selectedQualityRes,
                     isMuted = isMuted,
                     useZoom = useZoom,
+                    showOverlay = showOverlay,
+                    onShowOverlayChange = onShowOverlayChange,
                     onToggleMute = { isMuted = !isMuted },
                     onToggleZoom = { useZoom = !useZoom },
                     onOpenQuality = { showQualitySheet = true },
@@ -1085,6 +1106,8 @@ private fun ShortsVerticalPlayer(
             selectedQualityRes = selectedQualityRes,
             isMuted = isMuted,
             useZoom = useZoom,
+            showOverlay = showOverlay,
+            onShowOverlayChange = onShowOverlayChange,
             onToggleMute = { isMuted = !isMuted },
             onToggleZoom = { useZoom = !useZoom },
             onOpenQuality = { showQualitySheet = true },
@@ -1143,6 +1166,8 @@ private fun ShortsReelPage(
     selectedQualityRes: String?,
     isMuted: Boolean,
     useZoom: Boolean,
+    showOverlay: Boolean,
+    onShowOverlayChange: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onToggleZoom: () -> Unit,
     onOpenQuality: () -> Unit,
@@ -1262,6 +1287,13 @@ private fun ShortsReelPage(
     val animatedProgress by animateFloatAsState(progress, tween(200, easing = LinearEasing), label = "progress")
     val showSpinner = isActive && (player == null || !firstFrame || isBuffering)
 
+    LaunchedEffect(isActive, showOverlay, isPaused, isScrubbing, activeEp?.miniId) {
+        if (isActive && showOverlay && !isPaused && !isScrubbing) {
+            delay(3000L)
+            onShowOverlayChange(false)
+        }
+    }
+
     val epLabel = when {
         episodeCount > 0 -> "EP ${activeEp?.episode ?: 1} / $episodeCount"
         item.totalEpisode > 0 -> "${item.totalEpisode} EPISODES"
@@ -1272,11 +1304,16 @@ private fun ShortsReelPage(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(player) {
+            .pointerInput(player, showOverlay) {
                 detectTapGestures(
                     onTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        isPaused = !isPaused
+                        if (!showOverlay) {
+                            onShowOverlayChange(true)
+                        } else {
+                            isPaused = !isPaused
+                            onShowOverlayChange(true)
+                        }
                     },
                     onPress = {
                         val holdJob = playerScope.launch {
@@ -1337,15 +1374,19 @@ private fun ShortsReelPage(
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120))
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xBB000000))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 14.dp, vertical = 5.dp)
-            ) {
-                Text("2x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
+            Text(
+                "2x",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color(0xAA000000),
+                        offset = androidx.compose.ui.geometry.Offset(0f, 2f),
+                        blurRadius = 6f
+                    )
+                )
+            )
         }
 
         AnimatedVisibility(
@@ -1354,22 +1395,23 @@ private fun ShortsReelPage(
             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.7f),
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 1.2f)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(CircleShape)
-                    .background(ShortsTokens.Glass)
-                    .border(1.dp, ShortsTokens.Border, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(34.dp))
-            }
+            Icon(
+                Icons.Default.PlayArrow,
+                contentDescription = "Play",
+                tint = Color.White,
+                modifier = Modifier.size(48.dp)
+            )
         }
 
-        // Bottom gradient + info + rail
+        // Bottom gradient + info + rail (auto-hides after 3s)
+        AnimatedVisibility(
+            visible = showOverlay || isPaused || isScrubbing,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(280)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
@@ -1519,6 +1561,7 @@ private fun ShortsReelPage(
                     )
                 }
             }
+        }
         }
     }
 }
