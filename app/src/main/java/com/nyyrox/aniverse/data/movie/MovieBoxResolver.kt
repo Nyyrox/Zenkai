@@ -1676,16 +1676,17 @@ object MovieBoxResolver {
     suspend fun fetchCatalogList(
         subjectType: Int = 1,
         page: Int = 1,
-        perPage: Int = 24,
+        perPage: Int = 18,
         genre: String? = null,
         country: String? = null,
         year: String? = null,
         classify: String? = null,
         sort: String? = null
     ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
+        val safePerPage = perPage.coerceIn(1, 20)
         val body = JSONObject().apply {
             put("page", page)
-            put("perPage", perPage)
+            put("perPage", safePerPage)
             put("subjectType", subjectType)
             if (!genre.isNullOrBlank() && !genre.equals("All", true)) put("genre", genre)
             if (!country.isNullOrBlank() && !country.equals("All", true)) put("country", country)
@@ -1701,13 +1702,16 @@ object MovieBoxResolver {
 
     suspend fun fetchShortsReel(
         page: Int = 1,
-        perPage: Int = 15
+        perPage: Int = 10
     ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
-        val body = """{"page":$page,"perPage":$perPage}"""
+        val safePerPage = perPage.coerceIn(1, 10)
+        val body = """{"page":$page,"perPage":$safePerPage}"""
         val res = runCatching {
             apiRequest("POST", "/wefeed-mobile-bff/shorts/reel", body)
-        }.getOrNull() ?: return@withContext emptyList()
-        parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
+        }.getOrNull()
+        val parsed = parseCatalogItems(res?.optJSONObject("data")?.optJSONArray("items"))
+        if (parsed.isNotEmpty()) parsed
+        else fetchCatalogList(subjectType = 7, page = page, perPage = safePerPage)
     }
 
     suspend fun fetchShortEpisodes(

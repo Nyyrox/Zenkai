@@ -76,11 +76,14 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxCatalogItem
 import com.nyyrox.aniverse.data.movie.MovieBoxResolver.MovieBoxFilterGroup
@@ -986,13 +989,20 @@ private fun ShortsReelPage(
 
     val player = remember(streamUrl) {
         if (streamUrl.isNullOrBlank()) null
-        else ExoPlayer.Builder(context).build().apply {
-            setAudioAttributes(AudioAttributes.DEFAULT, true)
-            volume = if (isMuted) 0f else 1f
-            repeatMode = Player.REPEAT_MODE_OFF
-            setMediaItem(MediaItem.fromUri(streamUrl))
-            prepare()
-            playWhenReady = isActive && !isPaused
+        else {
+            val mediaSourceFactory = DefaultMediaSourceFactory(
+                OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient)
+            )
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .build().apply {
+                    setAudioAttributes(AudioAttributes.DEFAULT, true)
+                    volume = if (isMuted) 0f else 1f
+                    repeatMode = Player.REPEAT_MODE_OFF
+                    setMediaItem(MediaItem.fromUri(streamUrl))
+                    prepare()
+                    playWhenReady = isActive && !isPaused
+                }
         }
     }
 
