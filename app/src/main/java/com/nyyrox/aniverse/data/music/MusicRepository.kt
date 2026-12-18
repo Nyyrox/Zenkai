@@ -185,6 +185,7 @@ object MusicRepository {
     private var activeAudioCandidates: List<AudioCandidate> = emptyList()
     private var activeCandidateIndex: Int = 0
     private var activeSongId: String? = null
+    private val playSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun getExoPlayer(): ExoPlayer? = exoPlayer
 
@@ -396,6 +397,15 @@ object MusicRepository {
 
     fun playSong(song: SongItem, queue: List<SongItem> = listOf(song), slideDirection: Int = 1) {
         val ctx = appContext ?: return
+        val mySeq = playSeq.incrementAndGet()
+        playJob?.cancel()
+        activeSongId = song.id
+        activeAudioCandidates = emptyList()
+        activeCandidateIndex = 0
+        exoPlayer?.let { p ->
+            p.stop()
+            p.clearMediaItems()
+        }
         val normalizedQueue = if (queue.any { it.id == song.id }) queue else listOf(song) + queue
         val idx = normalizedQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
         recordSongPlay(song)
@@ -417,14 +427,16 @@ object MusicRepository {
                 syncedLyrics = emptyList(),
                 lyricsSource = null,
                 lyricsOptions = emptyList(),
+                activeSources = emptyList(),
+                currentAudioSource = null,
             )
         }
 
-        playJob?.cancel()
         playJob = scope.launch {
             // Downloaded? Play the local file: instant start, no network.
             if (_playerState.value.on(MusicFlag.SmartOfflinePlayback)) {
                 DownloadRepository.localUri(song.id)?.let { local ->
+                    if (mySeq != playSeq.get() || _playerState.value.currentSong?.id != song.id) return@launch
                     lastAudioUrl = local
                     lastVideoUrl = null
                     lastHeaders = emptyMap()
@@ -457,17 +469,20 @@ object MusicRepository {
                 client = okHttpBase,
                 sourcePriority = _playerState.value.sourcePriority,
             )
+            if (mySeq != playSeq.get() || _playerState.value.currentSong?.id != song.id) return@launch
 
             val first = candidates.firstOrNull()
             if (first == null) {
                 _playerState.update {
-                    it.copy(
-                        isLoading = false,
-                        isPlaying = false,
-                        activeSources = emptyList(),
-                        currentAudioSource = null,
-                        error = "This track is unavailable.",
-                    )
+                    if (it.currentSong?.id == song.id) {
+                        it.copy(
+                            isLoading = false,
+                            isPlaying = false,
+                            activeSources = emptyList(),
+                            currentAudioSource = null,
+                            error = "This track is unavailable.",
+                        )
+                    } else it
                 }
                 return@launch
             }

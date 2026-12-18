@@ -10,6 +10,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,7 +63,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -113,6 +118,7 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
 private val LyricsFontFamily = FontFamily.SansSerif
+private const val MORPH_DRAG_PX = 320f
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Shared bits for the mini players
@@ -199,14 +205,14 @@ private fun MiniProgressLine(accent: Color, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(2.5.dp)
             .background(Color(0x1FFFFFFF)),
     ) {
         Box(
             Modifier
                 .fillMaxWidth(animated)
                 .fillMaxHeight()
-                .background(Brush.horizontalGradient(listOf(accent, Color.White))),
+                .background(Color.White),
         )
     }
 }
@@ -548,9 +554,8 @@ internal fun MiniPlayer(onExpand: () -> Unit) {
                 alpha = 1f - away * 0.6f
                 rotationZ = offsetX.value / size.width.coerceAtLeast(1f) * 6f
             }
-            .shadow(14.dp, shape, ambientColor = tint, spotColor = tint)
             .clip(shape)
-            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.34f), Color(0xFF111113), Color(0xFF111113))))
+            .background(Color(0xFF0B0B0D))
             .border(1.dp, Color(0x22FFFFFF), shape)
             .pointerInput(Unit) {
                 var axis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
@@ -613,12 +618,10 @@ internal fun MiniPlayer(onExpand: () -> Unit) {
     ) {
         Column {
             Row(
-                Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 9.dp),
+                Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    // soft pulsing halo behind the art while playing
-                    if (isPlaying) PlayingHalo(tint)
                     val artScale by animateFloatAsState(
                         if (isPlaying) 1f else 0.92f,
                         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
@@ -687,7 +690,10 @@ internal fun MiniPlayer(onExpand: () -> Unit) {
                     filled = false,
                 ) { Icon(Icons.Default.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(24.dp)) }
             }
-            MiniProgressLine(accent = tint)
+            MiniProgressLine(
+                accent = Color.White,
+                modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 7.dp).clip(RoundedCornerShape(50)),
+            )
         }
     }
 }
@@ -698,6 +704,8 @@ internal fun NowPlayingScreen(
     onMinimize: () -> Unit,
     onOpenArtist: (ArtistItem) -> Unit = {},
     onOpenAlbum: (AlbumItem) -> Unit = {},
+    /** Distance from the window bottom to the centre of the mini-player art. Tune to your layout. */
+    miniArtBottomOffset: Dp = 96.dp,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -738,6 +746,29 @@ internal fun NowPlayingScreen(
 
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    // Poster <-> mini-player morph: 0 = full player, 1 = art sits in the mini player.
+    // Driven by the swipe-down distance, and by [enter] when the player opens.
+    val enter = remember { Animatable(1f) }
+    LaunchedEffect(Unit) { enter.animateTo(0f, tween(380, easing = FastOutSlowInEasing)) }
+    var rootBounds by remember { mutableStateOf(Rect.Zero) }
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+    val morph: () -> Float = {
+        if (showLyrics) 0f else ((dragY / MORPH_DRAG_PX) + enter.value).coerceIn(0f, 1f)
+    }
+    val chromeAlpha: () -> Float = { 1f - (morph() * 1.8f).coerceAtMost(1f) }
+    fun settleDrag(commit: Boolean) {
+        scope.launch {
+            if (commit) {
+                animate(dragY, MORPH_DRAG_PX, animationSpec = tween(200, easing = FastOutSlowInEasing)) { v, _ -> dragY = v }
+                onMinimize()
+                delay(400)
+                dragY = 0f
+            } else {
+                animate(dragY, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragY = v }
+            }
+        }
+    }
     var similarSongs by remember(song.id) { mutableStateOf<List<SongItem>>(emptyList()) }
     LaunchedEffect(song.id, state.queue) {
         val fromQueue = state.queue.filter { it.id != song.id }.take(8)
@@ -779,42 +810,6 @@ internal fun NowPlayingScreen(
         }
     }
 
-    val isHighEnergy = remember(song.title, song.artists) {
-        val label = "${song.title} ${song.artists.joinToString { it.name }}".lowercase()
-        listOf("rock", "phonk", "metal", "remix", "edm", "trap", "drill", "op", "opening", "battle", "ost", "bass")
-            .any { label.contains(it) }
-    }
-
-    val motionActive = state.extraMotionEffects && state.isPlaying
-    val beatCycleMs = if (isHighEnergy) 540 else 2400
-    // Driven by a coroutine instead of rememberInfiniteTransition: it stops completely when paused
-    // or when "extra motion effects" is off, so low-end phones aren't woken every frame for nothing.
-    val beat = remember { Animatable(0f) }
-    LaunchedEffect(motionActive, beatCycleMs, isHighEnergy) {
-        if (motionActive) {
-            val spec = tween<Float>(beatCycleMs, easing = if (isHighEnergy) FastOutSlowInEasing else LinearEasing)
-            while (true) {
-                beat.animateTo(1f, spec)
-                beat.animateTo(0f, spec)
-            }
-        } else {
-            beat.snapTo(0f)
-        }
-    }
-    // These are only ever called inside graphicsLayer / drawBehind lambdas, so the beat no longer
-    // recomposes the whole Now Playing screen 60 times a second.
-    val bgPulseScale: () -> Float = {
-        if (motionActive) {
-            if (isHighEnergy) 1.06f + beat.value * 0.05f else 1.03f + beat.value * 0.025f
-        } else 1.0f
-    }
-    val artBeatScale: () -> Float = { if (motionActive && isHighEnergy) 1f + beat.value * 0.018f else 1f }
-    val artShakeX: () -> Float = { if (motionActive && isHighEnergy) (beat.value - 0.5f) * 2.4f else 0f }
-    val glowAlpha: () -> Float = {
-        if (motionActive) {
-            if (isHighEnergy) 0.22f + beat.value * 0.16f else 0.16f + beat.value * 0.08f
-        } else 0.12f
-    }
     // Static elevation: an animated shadow re-rasterises every frame, which is slow on weak GPUs.
     val glowElevation = 16.dp
 
@@ -843,9 +838,15 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationY = dragY }
-                .background(Color(0xFF000000)),
+                .onGloballyPositioned { rootBounds = it.boundsInWindow() },
         ) {
+        // Solid backdrop fades out while the poster shrinks into the mini player.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 1f - morph() }
+                .background(Color(0xFF000000)),
+        )
         // Motion-blurred HD album artwork backdrop with smooth crossfade on song change
         Crossfade(
             targetState = hdThumb,
@@ -859,11 +860,7 @@ internal fun NowPlayingScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val p = bgPulseScale()
-                            scaleX = p
-                            scaleY = p
-                        }
+                        .graphicsLayer { alpha = 1f - morph() }
                         .blur(backdropBlur)
                         .alpha(backdropAlpha),
                 )
@@ -874,11 +871,12 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = 1f - morph() }
                 .drawBehind {
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                posterColors.first.copy(alpha = glowAlpha()),
+                                posterColors.first.copy(alpha = 0.14f),
                                 posterColors.second.copy(alpha = 0.45f),
                                 Color(0xCC0A0A0A),
                                 Color(0xF70A0A0A),
@@ -915,6 +913,7 @@ internal fun NowPlayingScreen(
                     alpha = 1f - fadeP * 0.35f
                     scaleX = 1f - fadeP * 0.03f
                     scaleY = 1f - fadeP * 0.03f
+                    if (showLyrics) translationY = dragY
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -922,21 +921,22 @@ internal fun NowPlayingScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = chromeAlpha() }
                     .pointerInput(showLyrics) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                            if (dragY > 110f) {
+                                if (dragY > 110f) {
                                     if (showLyrics) {
                                         showLyrics = false
-                                        dragY = 0f
+                                        settleDrag(false)
                                     } else {
-                                        onMinimize()
+                                        settleDrag(true)
                                     }
                                 } else {
-                                    dragY = 0f
+                                    settleDrag(false)
                                 }
                             },
-                            onDragCancel = { dragY = 0f },
+                            onDragCancel = { settleDrag(false) },
                         ) { _, dy ->
                             dragY = (dragY + dy).coerceAtLeast(0f)
                         }
@@ -1009,17 +1009,13 @@ internal fun NowPlayingScreen(
                                         when {
                                             totalDrag < -75f -> {
                                                 showLyrics = true
-                                                dragY = 0f
+                                                settleDrag(false)
                                             }
-                                            dragY > 140f -> {
-                                                onMinimize()
-                                            }
-                                            else -> {
-                                                dragY = 0f
-                                            }
+                                            dragY > 110f -> settleDrag(true)
+                                            else -> settleDrag(false)
                                         }
                                     },
-                                    onDragCancel = { dragY = 0f },
+                                    onDragCancel = { settleDrag(false) },
                                 ) { _, dy ->
                                     totalDrag += dy
                                     if (dy > 0 || dragY > 0f) {
@@ -1064,12 +1060,30 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth(0.80f)
                                     .aspectRatio(1f)
+                                    // measured BEFORE graphicsLayer so the bounds are the untransformed ones
+                                    .onGloballyPositioned { if (cardSong.id == song.id) cardBounds = it.boundsInWindow() }
                                     .graphicsLayer {
-                                        translationX = if (cardSong.id == song.id) animatedCardX else 0f
-                                        val s = artScale * pressScale * artBeatScale()
-                                        scaleX = s
-                                        scaleY = s
-                                        if (!state.isVideoMode && cardSong.id == song.id) translationX += artShakeX()
+                                        val isCur = cardSong.id == song.id
+                                        translationX = if (isCur) animatedCardX else 0f
+                                        val base = artScale * pressScale
+                                        val m = if (isCur && cardBounds.width > 1f) morph() else 0f
+                                        if (m > 0f) {
+                                            val target = Offset(rootBounds.left + 45.dp.toPx(), rootBounds.bottom - miniArtBottomOffset.toPx())
+                                            val miniScale = 46.dp.toPx() / cardBounds.width
+                                            translationX += m * (target.x - cardBounds.center.x)
+                                            translationY = m * (target.y - cardBounds.center.y)
+                                            val sc = base + (miniScale - base) * m
+                                            scaleX = sc
+                                            scaleY = sc
+                                            // end radius 13dp on screen (matches the mini art), whatever the scale
+                                            val r = 24.dp.toPx() + (13.dp.toPx() / miniScale - 24.dp.toPx()) * m
+                                            shape = RoundedCornerShape(r)
+                                            clip = true
+                                        } else {
+                                            translationY = 0f
+                                            scaleX = base
+                                            scaleY = base
+                                        }
                                     }
                                     .shadow(
                                         glowElevation,
@@ -1152,20 +1166,11 @@ internal fun NowPlayingScreen(
                             }
                         }
 
-                        if (!state.isVideoMode && state.extraMotionEffects) {
-                            Spacer(Modifier.height(18.dp))
-                            BeatVisualizer(
-                                active = state.isPlaying,
-                                highEnergy = isHighEnergy,
-                                color = lerp(posterColors.first, Color.White, 0.45f),
-                                modifier = Modifier.fillMaxWidth(0.80f),
-                            )
-                        }
-
                         if (state.videoAvailable) {
                             Spacer(Modifier.height(10.dp))
                             Box(
                                 modifier = Modifier
+                                    .graphicsLayer { alpha = chromeAlpha() }
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(Color(0x1EFFFFFF))
                                     .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
@@ -1191,16 +1196,22 @@ internal fun NowPlayingScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
 
-                        LivePlayingLyricPreview(
-                            state = state,
-                            onOpenFullLyrics = { showLyrics = true },
-                        )
+                        Box(Modifier.graphicsLayer { alpha = chromeAlpha() }) {
+                            LivePlayingLyricPreview(
+                                state = state,
+                                onOpenFullLyrics = { showLyrics = true },
+                            )
+                        }
                     }
                 }
             }
 
+            Column(
+                modifier = Modifier.graphicsLayer { alpha = chromeAlpha() },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
             if (showLyrics) {
                 Row(
                     modifier = Modifier
@@ -1364,6 +1375,7 @@ internal fun NowPlayingScreen(
                     Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp), tint = Color.White)
                     Text("Song info & similar", fontSize = 11.sp, color = Color.White)
                 }
+            }
             }
         }
 
@@ -2716,6 +2728,10 @@ private fun QueueControlTile(
     }
 }
 
+// "[Hook]", "(Chorus)", "[Verse 2]" style marker lines some lyric sources embed.
+private val SectionMarker = Regex("^\\s*[\\[(]\\s*([A-Za-z][A-Za-z0-9 \\-]{1,24}?)\\s*[\\])]\\s*$")
+
+/** Section chip (Hook / Verse / Chorus…) + current line + a dim peek at the next line. */
 @Composable
 private fun LivePlayingLyricPreview(
     state: MusicPlayerState,
@@ -2725,18 +2741,49 @@ private fun LivePlayingLyricPreview(
     val activeIdx = remember(lines, state.positionMs) {
         if (lines.isEmpty()) -1 else lines.indexOfLast { state.positionMs >= it.startMillis }.coerceAtLeast(0)
     }
-    val activeLine = lines.getOrNull(activeIdx)
+    val section = remember(lines, activeIdx) {
+        (activeIdx downTo 0).firstNotNullOfOrNull { SectionMarker.find(lines[it].text)?.groupValues?.get(1) }
+    }
+    // marker lines are labels, never sung: skip to the real line
+    val sungIdx = remember(lines, activeIdx) {
+        if (activeIdx < 0) -1 else (activeIdx until lines.size).firstOrNull { !SectionMarker.matches(lines[it].text) } ?: -1
+    }
+    val activeLine = lines.getOrNull(sungIdx)
+    val nextLine = remember(lines, sungIdx) {
+        if (sungIdx < 0) null else (sungIdx + 1 until lines.size).map { lines[it] }.firstOrNull { !SectionMarker.matches(it.text) }
+    }
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .fillMaxWidth(0.88f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0x14FFFFFF))
             .clickable(onClick = onOpenFullLyrics)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
             activeLine != null -> {
+                AnimatedContent(
+                    targetState = section,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+                    label = "lyricSection",
+                ) { tag ->
+                    if (tag != null) {
+                        Text(
+                            text = tag.uppercase(),
+                            color = Color(0xCCFFFFFF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp,
+                            modifier = Modifier
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x26FFFFFF))
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
                 AnimatedContent(
                     targetState = activeLine,
                     contentKey = { it.startMillis },
@@ -2763,24 +2810,27 @@ private fun LivePlayingLyricPreview(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (nextLine != null) {
+                    Text(
+                        text = nextLine.text,
+                        color = Color(0x55FFFFFF),
+                        fontFamily = LyricsFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
             }
             !state.lyrics.isNullOrBlank() -> {
-                Text(
-                    text = "Tap or swipe up for lyrics",
-                    color = Color(0x88FFFFFF),
-                    fontSize = 13.sp,
-                )
+                Text("Tap or swipe up for lyrics", color = Color(0x88FFFFFF), fontSize = 13.sp)
             }
             state.isLyricsLoading -> {
-                Text(
-                    text = "Loading lyrics...",
-                    color = Color(0x66FFFFFF),
-                    fontSize = 12.5.sp,
-                )
+                Text("Loading lyrics...", color = Color(0x66FFFFFF), fontSize = 12.5.sp)
             }
         }
-
-
     }
 }
 
@@ -2891,58 +2941,7 @@ internal fun formatDuration(ms: Long): String {
 //  Now Playing helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Centered, mirrored beat bars. All bars are driven by ONE looping clock read inside the
- * draw phase, so it never recomposes. Integer speeds make the loop seamless.
- * High-energy tracks run faster and taller than calm ones.
- */
-@Composable
-private fun BeatVisualizer(
-    active: Boolean,
-    highEnergy: Boolean,
-    color: Color,
-    modifier: Modifier = Modifier,
-    barCount: Int = 31,
-) {
-    val clock = remember { Animatable(0f) }
-    val cycleMs = if (highEnergy) 1100 else 2600
-    LaunchedEffect(active, cycleMs) {
-        if (active) {
-            while (true) {
-                clock.snapTo(0f)
-                clock.animateTo(1f, tween(cycleMs, easing = LinearEasing))
-            }
-        }
-    }
-    val amp by animateFloatAsState(
-        targetValue = if (active) (if (highEnergy) 1f else 0.72f) else 0.10f,
-        animationSpec = tween(if (active) 380 else 700, easing = FastOutSlowInEasing),
-        label = "beatAmp",
-    )
-    val speeds = remember(barCount) { IntArray(barCount) { 1 + (it * 7 % 4) } }
-    val phases = remember(barCount) { FloatArray(barCount) { (it * 0.381966f) % 1f } }
-
-    Canvas(modifier.fillMaxWidth().height(34.dp)) {
-        val t = clock.value
-        val gap = 4.dp.toPx()
-        val barW = (size.width - gap * (barCount - 1)) / barCount
-        val mid = (barCount - 1) / 2f
-        for (i in 0 until barCount) {
-            val wave = 0.5f + 0.5f * kotlin.math.sin(2.0 * Math.PI * (speeds[i] * t + phases[i])).toFloat()
-            val envelope = 1f - 0.55f * (kotlin.math.abs(i - mid) / mid)
-            val frac = (0.14f + 0.86f * wave * wave * envelope) * amp + 0.06f
-            val h = (size.height * frac).coerceAtLeast(barW)
-            drawRoundRect(
-                color = color.copy(alpha = 0.35f + 0.65f * frac.coerceIn(0f, 1f)),
-                topLeft = Offset(i * (barW + gap), (size.height - h) / 2f),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
-        }
-    }
-}
-
-/** Big play/pause that morphs circle ⇄ squircle, squishes on press and glows in the art colour. */
+/** Big play/pause: squircle when paused, circle when playing, squishes on press and glows in the art colour. */
 @Composable
 private fun PlayPauseHero(
     isPlaying: Boolean,
@@ -2958,7 +2957,7 @@ private fun PlayPauseHero(
         label = "heroScale",
     )
     val corner by animateDpAsState(
-        targetValue = if (isPlaying) 24.dp else 36.dp,
+        targetValue = if (isPlaying) 36.dp else 16.dp, // circle while playing, squarer when paused
         animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
         label = "heroCorner",
     )
@@ -2967,7 +2966,6 @@ private fun PlayPauseHero(
         modifier = Modifier
             .size(72.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .shadow(16.dp, shape, ambientColor = glow, spotColor = glow)
             .clip(shape)
             .background(Color.White)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
