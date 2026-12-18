@@ -223,6 +223,9 @@ private fun settingsFor(page: Page): List<Setting> = when (page) {
             val q = playerSlice { it.mobileQuality }
             QualityRow(Icons.Default.SignalCellularAlt, "On mobile data", q) { MusicRepository.setMobileQuality(it) }
         }),
+        Setting("Source priority", "Top source plays first with auto fallback", {
+            SourcePriorityCard()
+        }),
     )
 }
 
@@ -232,6 +235,65 @@ private fun flagSetting(icon: ImageVector, title: String, desc: String, flag: Mu
 }
 
 // ───────────────────────────── row widgets ─────────────────────────────
+
+@Composable
+private fun SourcePriorityCard() {
+    val priority = playerSlice { it.sourcePriority }
+    Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Source priority", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Top source plays first; falls back automatically on error",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = { MusicRepository.resetAudioSourcePriority() }) {
+                Text("Reset", fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        priority.forEachIndexed { idx, src ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${idx + 1}.",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.width(24.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(src.label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    Text(src.qualityTag, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(
+                    onClick = { MusicRepository.moveAudioSourcePriority(idx, idx - 1) },
+                    enabled = idx > 0,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, "Move up", Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = { MusicRepository.moveAudioSourcePriority(idx, idx + 1) },
+                    enabled = idx < priority.lastIndex,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Move down", Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {

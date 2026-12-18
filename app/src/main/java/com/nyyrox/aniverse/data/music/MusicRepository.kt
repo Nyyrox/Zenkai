@@ -108,6 +108,9 @@ data class MusicPlayerState(
     val isLyricsLoading: Boolean = false,
     val mobileQuality: AudioQuality = AudioQuality.AUTO,
     val flags: Map<MusicFlag, Boolean> = emptyMap(),
+    val sourcePriority: List<AudioSource> = AudioSource.defaultPriority,
+    val activeSources: List<AudioCandidate> = emptyList(),
+    val currentAudioSource: AudioCandidate? = null,
 )
 
 object MusicRepository {
@@ -121,6 +124,7 @@ object MusicRepository {
     private const val KEY_FAVORITES = "favorite_songs_json"
     private const val KEY_PLAYLISTS = "playlists_json"
     private const val KEY_SEARCH_HISTORY = "search_history_json"
+    private const val KEY_SOURCE_PRIORITY = "audio_source_priority"
     private const val FLAG_PREFIX = "flag_"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -206,11 +210,17 @@ object MusicRepository {
             ?.let { name -> runCatching { AudioQuality.valueOf(name) }.getOrNull() }
             ?: savedQuality
         val flags = MusicFlag.values().associateWith { f -> prefs.getBoolean(FLAG_PREFIX + f.key, f.default) }
+        val priorityIds = prefs.getString(KEY_SOURCE_PRIORITY, null)
+            ?.split(",")
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+        val savedPriority = AudioSource.fromIds(priorityIds)
         DownloadRepository.init(app)
         _playerState.update {
             it.copy(
                 mobileQuality = mobileQ,
                 flags = flags,
+                sourcePriority = savedPriority,
                 audioQuality = savedQuality,
                 extraMotionEffects = motion,
                 autoPlayRelated = autoQ,
@@ -238,6 +248,39 @@ object MusicRepository {
         _playerState.update { it.copy(mobileQuality = quality) }
         appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             ?.edit()?.putString(KEY_MOBILE_QUALITY, quality.name)?.apply()
+    }
+
+    fun moveAudioSourcePriority(fromIndex: Int, toIndex: Int) {
+        val list = _playerState.value.sourcePriority.toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
+        val item = list.removeAt(fromIndex)
+        list.add(toIndex, item)
+        _playerState.update { it.copy(sourcePriority = list) }
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(KEY_SOURCE_PRIORITY, list.joinToString(",") { it.id })
+            ?.apply()
+    }
+
+    fun resetAudioSourcePriority() {
+        val def = AudioSource.defaultPriority
+        _playerState.update { it.copy(sourcePriority = def) }
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.remove(KEY_SOURCE_PRIORITY)
+            ?.apply()
+    }
+
+    fun switchAudioSource(candidate: AudioCandidate) {
+        val ctx = appContext ?: return
+        val song = _playerState.value.currentSong ?: return
+        val idx = activeAudioCandidates.indexOfFirst { it.url == candidate.url }
+        if (idx >= 0) activeCandidateIndex = idx
+        val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playerState.value.positionMs
+        lastAudioUrl = candidate.url
+        lastHeaders = candidate.headers
+        _playerState.update { it.copy(isLoading = true, error = null, currentAudioSource = candidate) }
+        startExoPlayback(ctx, song, candidate.url, null, candidate.headers, useVideo = false, seekMs = pos)
     }
 
     fun setFlag(flag: MusicFlag, enabled: Boolean) {
@@ -269,6 +312,7 @@ object MusicRepository {
                     quality = effectiveQuality(),
                     innerTubeExtractor = extractor,
                     client = okHttpBase,
+                    sourcePriority = _playerState.value.sourcePriority,
                 )
                 candidates.firstOrNull { !it.mimeType.contains("mpegURL", ignoreCase = true) }
                     ?.let { it.url to it.headers }
@@ -411,6 +455,7 @@ object MusicRepository {
                 quality = quality,
                 innerTubeExtractor = extractor,
                 client = okHttpBase,
+                sourcePriority = _playerState.value.sourcePriority,
             )
 
             val first = candidates.firstOrNull()
@@ -419,6 +464,8 @@ object MusicRepository {
                     it.copy(
                         isLoading = false,
                         isPlaying = false,
+                        activeSources = emptyList(),
+                        currentAudioSource = null,
                         error = "This track is unavailable.",
                     )
                 }
@@ -431,6 +478,7 @@ object MusicRepository {
             lastAudioUrl = first.url
             lastVideoUrl = null
             lastHeaders = first.headers
+            _playerState.update { it.copy(activeSources = candidates, currentAudioSource = first) }
 
             startExoPlayback(ctx, song, first.url, null, first.headers, useVideo = false, seekMs = 0L)
             loadLyricsAsync(song)
@@ -691,7 +739,7 @@ object MusicRepository {
                             val next = activeAudioCandidates[nextIdx]
                             lastAudioUrl = next.url
                             lastHeaders = next.headers
-                            _playerState.update { it.copy(isLoading = true, error = null) }
+                            _playerState.update { it.copy(isLoading = true, error = null, currentAudioSource = next) }
                             startExoPlayback(context, currentSong, next.url, null, next.headers, useVideo = false, seekMs = 0L)
                             return
                         }

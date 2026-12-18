@@ -17,12 +17,34 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.math.abs
 
+enum class AudioSource(
+    val id: String,
+    val label: String,
+    val qualityTag: String,
+) {
+    JIOSAAVN("jiosaavn", "JioSaavn Hi-Quality", "320 kbps M4A"),
+    INNERTUBEX("innertubex", "YouTube Music (InnerTubeX)", "160 kbps Opus"),
+    YOUTUBE_IOS("youtube_ios", "YouTube iOS Direct", "143 kbps Opus / M4A"),
+    YOUTUBE_FALLBACK("youtube_fallback", "YouTube Fallback", "128 kbps M4A / HLS");
+
+    companion object {
+        val defaultPriority: List<AudioSource> = listOf(JIOSAAVN, INNERTUBEX, YOUTUBE_IOS, YOUTUBE_FALLBACK)
+
+        fun fromIds(ids: List<String>): List<AudioSource> {
+            val picked = ids.mapNotNull { id -> values().firstOrNull { it.id == id } }.distinct()
+            val missing = defaultPriority.filter { it !in picked }
+            return picked + missing
+        }
+    }
+}
+
 data class AudioCandidate(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val source: String,
     val bitrateKbps: Int,
     val mimeType: String,
+    val audioSource: AudioSource = AudioSource.INNERTUBEX,
 )
 
 /**
@@ -42,6 +64,7 @@ object AudioSourceResolver {
         quality: AudioQuality,
         innerTubeExtractor: InnerTubeExtractor,
         client: OkHttpClient,
+        sourcePriority: List<AudioSource> = AudioSource.defaultPriority,
         prewarmIfNeeded: Boolean = true,
     ): List<AudioCandidate> = withContext(Dispatchers.IO) {
         coroutineScope {
@@ -54,41 +77,48 @@ object AudioSourceResolver {
             val innerTubeDef = async {
                 fetchInnerTubeX(song, quality, innerTubeExtractor, prewarmIfNeeded)
             }
-
-            val combined = mutableListOf<AudioCandidate>()
-            combined += saavnDef.await()
-            combined += iosDef.await()
-            combined += innerTubeDef.await()
-
-            if (combined.isEmpty()) {
+            val fallbackDef = async {
                 val trailer = runCatching { YouTubeTrailerExtractor.extract(song.id) }.getOrNull()
                 val tUrl = trailer?.audioUrl?.takeIf { it.isNotBlank() }
                     ?: trailer?.streamUrl?.takeIf { it.isNotBlank() }
                 if (tUrl != null) {
                     val ua = trailer?.audioUserAgent ?: trailer?.userAgent.orEmpty()
                     val hdrs = if (ua.isNotBlank()) mapOf("User-Agent" to ua) else emptyMap()
-                    combined += AudioCandidate(
-                        url = tUrl,
-                        headers = hdrs,
-                        source = "YouTubeFallback",
-                        bitrateKbps = 128,
-                        mimeType = if (trailer?.isHls == true) "application/x-mpegURL" else "audio/mp4",
+                    listOf(
+                        AudioCandidate(
+                            url = tUrl,
+                            headers = hdrs,
+                            source = "YouTubeFallback",
+                            bitrateKbps = 128,
+                            mimeType = if (trailer?.isHls == true) "application/x-mpegURL" else "audio/mp4",
+                            audioSource = AudioSource.YOUTUBE_FALLBACK,
+                        )
                     )
-                }
+                } else emptyList()
             }
+
+            val combined = mutableListOf<AudioCandidate>()
+            combined += saavnDef.await()
+            combined += innerTubeDef.await()
+            combined += iosDef.await()
+            combined += fallbackDef.await()
 
             val deduped = combined
                 .filter { it.url.isNotBlank() }
                 .distinctBy { it.url }
 
-            when (quality) {
-                AudioQuality.LOW -> deduped.sortedBy { it.bitrateKbps }
-                AudioQuality.MP4 -> deduped.sortedWith(
-                    compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) }
-                        .thenByDescending { it.bitrateKbps }
-                )
-                else -> deduped.sortedByDescending { it.bitrateKbps }
+            val priorityOrder = AudioSource.fromIds(sourcePriority.map { it.id })
+            val comparator = when (quality) {
+                AudioQuality.LOW -> compareBy<AudioCandidate> { it.bitrateKbps }
+                    .thenBy { priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } }
+                AudioQuality.MP4 -> compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) }
+                    .thenBy { priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } }
+                    .thenByDescending { it.bitrateKbps }
+                else -> compareBy<AudioCandidate> {
+                    priorityOrder.indexOf(it.audioSource).let { idx -> if (idx < 0) Int.MAX_VALUE else idx }
+                }.thenByDescending { it.bitrateKbps }
             }
+            deduped.sortedWith(comparator)
         }
     }
 
@@ -117,6 +147,7 @@ object AudioSourceResolver {
                 source = "InnerTubeX(${first.clientName})",
                 bitrateKbps = 160,
                 mimeType = "audio/webm",
+                audioSource = AudioSource.INNERTUBEX,
             )
             return out
         }
@@ -141,6 +172,7 @@ object AudioSourceResolver {
                     source = "InnerTubeX(${retry.clientName})",
                     bitrateKbps = 144,
                     mimeType = "audio/webm",
+                    audioSource = AudioSource.INNERTUBEX,
                 )
             }
         }
@@ -204,6 +236,7 @@ object AudioSourceResolver {
                             source = "YouTube-IOS",
                             bitrateKbps = bitrateKbps,
                             mimeType = mime.substringBefore(";"),
+                            audioSource = AudioSource.YOUTUBE_IOS,
                         )
                     }
                 }
@@ -215,6 +248,7 @@ object AudioSourceResolver {
                         source = "YouTube-IOS-HLS",
                         bitrateKbps = 128,
                         mimeType = "application/x-mpegURL",
+                        audioSource = AudioSource.YOUTUBE_IOS,
                     )
                 }
                 if (quality == AudioQuality.LOW) list.sortedBy { it.bitrateKbps }
@@ -296,6 +330,7 @@ object AudioSourceResolver {
                             source = "JioSaavn-${kbps}k",
                             bitrateKbps = kbps,
                             mimeType = "audio/mp4",
+                            audioSource = AudioSource.JIOSAAVN,
                         )
                     }
                     if (candidates.isNotEmpty()) break

@@ -338,6 +338,7 @@ internal fun NowPlayingScreen(
     var showLyrics by remember(song.id) { mutableStateOf(false) }
     var lyricsFocusBlur by remember { mutableStateOf(true) }
     var showLyricsOptionsSheet by remember { mutableStateOf(false) }
+    var showAudioSourcesSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
@@ -1183,7 +1184,12 @@ internal fun NowPlayingScreen(
             song = song,
             isFavorite = isFavorite,
             showLyrics = showLyrics,
+            currentSourceLabel = state.currentAudioSource?.let { "${it.source} · ${it.bitrateKbps} kbps" },
             onDismiss = { showOptionsSheet = false },
+            onOpenAudioSources = {
+                showOptionsSheet = false
+                showAudioSourcesSheet = true
+            },
             onToggleFavorite = { triggerLikeToggle() },
             onOpenPlaylistPicker = {
                 showOptionsSheet = false
@@ -1218,10 +1224,62 @@ internal fun NowPlayingScreen(
             onDismiss = { showPlaylistSheet = false },
         )
     }
+    if (showAudioSourcesSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAudioSourcesSheet = false },
+            containerColor = Color(0xFF060608),
+            dragHandle = null,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text("Audio Sources", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(
+                    "Switch stream server or quality for this track",
+                    fontSize = 12.sp,
+                    color = Color(0x88FFFFFF),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                )
+                if (state.activeSources.isEmpty()) {
+                    Text("No alternate sources available.", color = Color(0x77FFFFFF), fontSize = 13.sp)
+                } else {
+                    state.activeSources.forEach { src ->
+                        val selected = src.url == state.currentAudioSource?.url
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    src.source,
+                                    color = if (selected) Color.White else Color(0xCCFFFFFF),
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    "${src.bitrateKbps} kbps · ${src.mimeType}",
+                                    color = Color(0x88FFFFFF),
+                                    fontSize = 12.sp,
+                                )
+                            },
+                            trailingContent = {
+                                if (selected) Icon(Icons.Default.Check, "Active", tint = Color.White)
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    MusicRepository.switchAudioSource(src)
+                                    showAudioSourcesSheet = false
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
     if (showLyricsOptionsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLyricsOptionsSheet = false },
-            containerColor = Color(0xFF0A0A0C),
+            containerColor = Color(0xFF060608),
+            dragHandle = null,
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text(
@@ -1530,8 +1588,12 @@ internal fun AddToPlaylistSheet(
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF060608),
+        dragHandle = null,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp).padding(bottom = 20.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1609,7 +1671,9 @@ private fun TrackOptionsSheet(
     song: com.metrolist.innertubex.pages.SongItem,
     isFavorite: Boolean,
     showLyrics: Boolean,
+    currentSourceLabel: String? = null,
     onDismiss: () -> Unit,
+    onOpenAudioSources: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onOpenPlaylistPicker: () -> Unit,
     onToggleLyrics: () -> Unit,
@@ -1619,25 +1683,34 @@ private fun TrackOptionsSheet(
     onGoToAlbum: (AlbumItem) -> Unit,
 ) {
     val dlState = downloadStateOf(song.id)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+    val itemColors = ListItemDefaults.colors(
+        containerColor = Color.Transparent,
+        headlineColor = Color.White,
+        supportingColor = Color(0x88FFFFFF),
+        leadingIconColor = Color(0xCCFFFFFF),
+    )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF060608),
+        dragHandle = null,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Art(song.thumbnail, Modifier.size(48.dp), RoundedCornerShape(8.dp))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(song.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         song.artists.joinToString { it.name }.ifBlank { "Music" },
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color(0x88FFFFFF),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
             ListItem(
                 headlineContent = {
                     Text(
@@ -1650,6 +1723,7 @@ private fun TrackOptionsSheet(
                     )
                 },
                 leadingContent = { DownloadButton(song = song, size = 28.dp) },
+                colors = itemColors,
                 modifier = Modifier.clickable {
                     when (dlState?.status) {
                         null, com.nyyrox.aniverse.data.music.DlStatus.FAILED -> com.nyyrox.aniverse.data.music.DownloadRepository.download(song)
@@ -1661,32 +1735,45 @@ private fun TrackOptionsSheet(
             ListItem(
                 headlineContent = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
                 leadingContent = { Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null) },
+                colors = itemColors,
                 modifier = Modifier.clickable { onToggleFavorite(); onDismiss() },
             )
             ListItem(
                 headlineContent = { Text("Add to playlist") },
                 leadingContent = { Icon(Icons.Default.PlaylistAdd, null) },
+                colors = itemColors,
                 modifier = Modifier.clickable(onClick = onOpenPlaylistPicker),
             )
             ListItem(
                 headlineContent = { Text(if (showLyrics) "Lyrics · On" else "Lyrics · Off") },
                 leadingContent = { Icon(Icons.Default.Lyrics, null) },
+                colors = itemColors,
                 modifier = Modifier.clickable(onClick = onToggleLyrics),
+            )
+            ListItem(
+                headlineContent = { Text("Switch Audio Source") },
+                supportingContent = currentSourceLabel?.let { lbl -> { Text(lbl, fontSize = 12.sp) } },
+                leadingContent = { Icon(Icons.Default.GraphicEq, null) },
+                colors = itemColors,
+                modifier = Modifier.clickable(onClick = onOpenAudioSources),
             )
             ListItem(
                 headlineContent = { Text("Go to Queue") },
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                colors = itemColors,
                 modifier = Modifier.clickable(onClick = onOpenQueue),
             )
             ListItem(
                 headlineContent = { Text("Sleep Timer") },
                 leadingContent = { Icon(Icons.Default.Bedtime, null) },
+                colors = itemColors,
                 modifier = Modifier.clickable(onClick = onOpenTimer),
             )
             song.artists.firstOrNull { !it.id.isNullOrBlank() }?.let { art ->
                 ListItem(
                     headlineContent = { Text("Go to artist · ${art.name}") },
                     leadingContent = { Icon(Icons.Default.Person, null) },
+                    colors = itemColors,
                     modifier = Modifier.clickable {
                         onGoToArtist(ArtistItem(id = art.id!!, title = art.name, thumbnail = song.thumbnail))
                     },
@@ -1696,6 +1783,7 @@ private fun TrackOptionsSheet(
                 ListItem(
                     headlineContent = { Text("Go to album · ${alb.name}") },
                     leadingContent = { Icon(Icons.Default.Album, null) },
+                    colors = itemColors,
                     modifier = Modifier.clickable {
                         onGoToAlbum(AlbumItem(id = alb.id, title = alb.name, thumbnail = song.thumbnail, artists = song.artists))
                     },
@@ -1775,7 +1863,7 @@ private fun SleepTimerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0A0A0C),
+        containerColor = Color(0xFF060608),
         dragHandle = null,
     ) {
         Column(
@@ -1813,8 +1901,6 @@ private fun SleepTimerSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = Color(0x14FFFFFF))
             Spacer(Modifier.height(16.dp))
 
             // Active Timer Card with live circular countdown
@@ -2047,7 +2133,8 @@ private fun QueueBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetGesturesEnabled = draggingKey == null,
-        containerColor = Color(0xFF0A0A0C),
+        containerColor = Color(0xFF060608),
+        dragHandle = null,
     ) {
         Column(
             modifier = Modifier
