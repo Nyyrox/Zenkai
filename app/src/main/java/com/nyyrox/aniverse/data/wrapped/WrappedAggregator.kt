@@ -89,7 +89,17 @@ object WrappedAggregator {
         val shares = mediumPairs.map { (label, sec) ->
             WrappedMediumShare(label, sec, (sec.toFloat() / denom).coerceIn(0f, 1f))
         }
-        val primaryMedium = shares.firstOrNull { it.label != "Exploring" }?.label
+        val mediaOnlyPairs = listOf(
+            "Anime" to allTime.animeSeconds,
+            "Movies & TV" to allTime.moviesSeconds,
+            "Manga" to allTime.mangaSeconds,
+            "Novels" to allTime.novelSeconds
+        ).filter { it.second > 0L }.sortedByDescending { it.second }
+        val mediaTotal = mediaOnlyPairs.sumOf { it.second }.coerceAtLeast(1L).toFloat()
+        val mediaOnlyShares = mediaOnlyPairs.map { (label, sec) ->
+            WrappedMediumShare(label, sec, (sec.toFloat() / mediaTotal).coerceIn(0f, 1f))
+        }
+        val primaryMedium = mediaOnlyShares.firstOrNull()?.label
             ?: shares.firstOrNull()?.label
             ?: "Anime"
         val primaryMediumTitle = when (primaryMedium) {
@@ -97,6 +107,7 @@ object WrappedAggregator {
             "Movies & TV" -> "Cinema Director"
             "Manga" -> "Panel Collector"
             "Novels" -> "Midnight Reader"
+            "Exploring" -> "Multiverse Explorer"
             else -> "Multiverse Explorer"
         }
         val totalHours = totalSec / 3600.0
@@ -223,6 +234,7 @@ object WrappedAggregator {
             novelSeconds = allTime.novelSeconds,
             appSeconds = allTime.appSeconds,
             mediumShares = shares,
+            mediaOnlyShares = mediaOnlyShares,
             primaryMedium = primaryMedium,
             primaryMediumTitle = primaryMediumTitle,
             timeComparison = timeComparison,
@@ -274,15 +286,15 @@ object WrappedAggregator {
     fun buildSlides(s: WrappedSnapshot): List<WrappedSlideType> {
         val slides = mutableListOf(WrappedSlideType.INTRO)
         if (s.totalSeconds > 0L) slides.add(WrappedSlideType.TOTAL_TIME)
-        slides.add(WrappedSlideType.TOP_MEDIUM)
+        if (s.mediaOnlyShares.isNotEmpty() || s.totalSeconds > 0L) slides.add(WrappedSlideType.TOP_MEDIUM)
         if (s.animeTitlesWatched > 0 || s.watchlistTotal > 0 || s.topAnimeTitle.isNotBlank()) {
             slides.add(WrappedSlideType.ANIME)
         }
-        if (s.topGenres.isNotEmpty()) slides.add(WrappedSlideType.GENRES)
+        if (s.topGenres.size >= 2) slides.add(WrappedSlideType.GENRES)
         if (s.moviesWatchedCount > 0 || s.seriesWatchedCount > 0 || s.shortsStartedCount > 0) {
             slides.add(WrappedSlideType.MOVIES_SHORTS)
         }
-        if (s.mangaReadCount > 0 || s.novelReadCount > 0 || s.mangaBookmarksCount > 0) {
+        if ((s.mangaSeconds + s.novelSeconds) > 0L) {
             slides.add(WrappedSlideType.READING)
         }
         if (s.music.hasData) slides.add(WrappedSlideType.MUSIC)
@@ -300,12 +312,14 @@ object WrappedAggregator {
         val quality = prefs.getString("audio_quality", "AUTO").orEmpty().ifBlank { "AUTO" }
         var topArtist = ""
         var topCount = 0
+        var totalPlays = 0
         runCatching {
             val raw = prefs.getString("artist_counts_json", null)
             if (!raw.isNullOrBlank()) {
                 val obj = JSONObject(raw)
                 for (k in obj.keys()) {
                     val c = obj.optInt(k, 0)
+                    totalPlays += c
                     if (c > topCount) {
                         topCount = c
                         topArtist = k
@@ -328,9 +342,11 @@ object WrappedAggregator {
                 if (a.isNotBlank()) arts.add(a)
             }
         }
+        val songsPlayed = if (totalPlays > 0) totalPlays else (recArr?.length() ?: 0)
         return WrappedMusicSummary(
             topArtist = topArtist,
             topArtistPlays = topCount,
+            totalPlaysLogged = songsPlayed,
             favoritesCount = favArr?.length() ?: 0,
             playlistsCount = plArr?.length() ?: 0,
             recentCount = recArr?.length() ?: 0,
@@ -352,10 +368,11 @@ object WrappedAggregator {
         val title = when {
             isOg && longestStreak >= 7 -> "Day-One Legend"
             longestStreak >= 30 -> "Inferno Streaker"
-            musicFavorites >= 15 -> "OST Connoisseur"
-            completedCount >= 10 -> "Series Completionist"
+            primaryMedium == "Anime" && topAnime.isNotBlank() -> "Main Character"
             primaryMedium == "Movies & TV" -> "Cinema Director"
             primaryMedium == "Manga" || primaryMedium == "Novels" -> "Quiet Archivist"
+            musicFavorites >= 15 -> "OST Connoisseur"
+            completedCount >= 10 -> "Series Completionist"
             else -> "$topGenre Tactician"
         }
         val anchor = if (topAnime.isNotBlank()) "$topAnime and $topGenre" else topGenre

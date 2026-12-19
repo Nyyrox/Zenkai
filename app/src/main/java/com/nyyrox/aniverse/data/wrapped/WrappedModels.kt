@@ -15,6 +15,7 @@ data class WrappedGenreItem(
 data class WrappedMusicSummary(
     val topArtist: String = "",
     val topArtistPlays: Int = 0,
+    val totalPlaysLogged: Int = 0,
     val favoritesCount: Int = 0,
     val playlistsCount: Int = 0,
     val recentCount: Int = 0,
@@ -23,7 +24,7 @@ data class WrappedMusicSummary(
     val topTrackArtUrls: List<String> = emptyList()
 ) {
     val hasData: Boolean
-        get() = topArtist.isNotBlank() || favoritesCount > 0 || playlistsCount > 0 || recentCount > 0
+        get() = topArtistPlays > 0 || totalPlaysLogged > 0 || favoritesCount > 0 || recentCount > 0
 }
 
 data class WrappedSnapshot(
@@ -43,6 +44,7 @@ data class WrappedSnapshot(
     val novelSeconds: Long,
     val appSeconds: Long,
     val mediumShares: List<WrappedMediumShare>,
+    val mediaOnlyShares: List<WrappedMediumShare>,
     val primaryMedium: String,
     val primaryMediumTitle: String,
     val timeComparison: String,
@@ -106,17 +108,21 @@ data class WrappedSnapshot(
     val personaSubtitle: String
 )
 
-enum class WrappedSlideType {
-    INTRO,
-    TOTAL_TIME,
-    TOP_MEDIUM,
-    ANIME,
-    GENRES,
-    MOVIES_SHORTS,
-    READING,
-    MUSIC,
-    ASCENSION,
-    COMMUNITY,
-    PERSONA,
-    SUMMARY
+enum class WrappedSlideType(
+    val durationMs: Int,
+    val sfx: String,
+    val kanji: String
+) {
+    INTRO(4200, "hit", "全"),
+    TOTAL_TIME(5000, "whoosh", "時"),
+    TOP_MEDIUM(4200, "whoosh", "世"),
+    ANIME(5800, "hit", "魂"),
+    GENRES(4400, "whoosh", "遊"),
+    MOVIES_SHORTS(5000, "whoosh", "映"),
+    READING(4400, "whoosh", "読"),
+    MUSIC(5200, "whoosh", "音"),
+    ASCENSION(4600, "chime", "昇"),
+    COMMUNITY(5000, "hit", "頂"),
+    PERSONA(5500, "hit", "運命"),
+    SUMMARY(6500, "hit", "運命")
 }
