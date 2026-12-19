@@ -98,6 +98,7 @@ internal enum class HomeCategory(val label: String) {
     MOVIES("Movies"),
     SERIES("Series"),
     SHORTS("Shorts"),
+    LIVE_TV("Live TV"),
     MANGA("Manga"),
     NOVEL("Novel")
 }
@@ -197,6 +198,7 @@ fun HomeScreen(
         var activeShortEpIndex by remember { mutableStateOf(0) }
         var activeShortPosMs by remember { mutableStateOf(0L) }
         var openShortsBrowse by remember { mutableStateOf(false) }
+        var activeLiveMatch by remember { mutableStateOf<MovieBoxResolver.MovieBoxLiveMatch?>(null) }
         val homeContext = LocalContext.current
         LaunchedEffect(Unit) {
             MovieBoxResolver.loadShortsHistory(homeContext)
@@ -242,6 +244,13 @@ fun HomeScreen(
                         activeShortPosMs = 0L
                         activeShortShow = show
                     }
+                )
+            }
+            item(key = "all_live_sports_row") {
+                LiveSportsHomeRow(
+                    p = p,
+                    onOpenAll = { category = HomeCategory.LIVE_TV },
+                    onOpenMatch = { match -> activeLiveMatch = match }
                 )
             }
             item(key = "all_moments_promo") {
@@ -314,6 +323,10 @@ fun HomeScreen(
                         onBrowseAll = { openShortsBrowse = true }
                     )
 
+                    HomeCategory.LIVE_TV -> LiveTvScreen(
+                        onBack = { category = HomeCategory.ALL }
+                    )
+
                     HomeCategory.MANGA -> MangaHomeScreen(
                         vm = vm,
                         onMangaClick = onMangaClick,
@@ -353,6 +366,12 @@ fun HomeScreen(
             ShortsTvScreen(
                 onBack = { openShortsBrowse = false },
                 initialBrowseMode = true
+            )
+        }
+        activeLiveMatch?.let { m ->
+            LiveTvScreen(
+                onBack = { activeLiveMatch = null },
+                initialMatch = m
             )
         }
     }
@@ -1087,6 +1106,142 @@ private fun ShortsContinueHomeRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSportsHomeRow(
+    p: HomePalette,
+    onOpenAll: () -> Unit,
+    onOpenMatch: (MovieBoxResolver.MovieBoxLiveMatch) -> Unit
+) {
+    var matches by remember { mutableStateOf<List<MovieBoxResolver.MovieBoxLiveMatch>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        matches = MovieBoxResolver.fetchLiveSportsHome().matches.take(10)
+    }
+    if (matches.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Live TV & Sports", color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Live matches, scorecards & highlights", color = p.textMuted, fontSize = 12.sp)
+            }
+            Text(
+                "View All",
+                color = p.rating,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onOpenAll() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(matches, key = { "home_live_${it.id}" }) { m ->
+                Column(
+                    modifier = Modifier
+                        .width(210.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.chipBg)
+                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                        .clickable { onOpenMatch(m) }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = m.league,
+                            color = p.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val badge = when {
+                            m.isLive -> "LIVE"
+                            m.isEnded -> "FT"
+                            else -> "UPCOMING"
+                        }
+                        Text(
+                            text = badge,
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (m.isLive) Color(0xFFE50914) else Color(0x33FFFFFF))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            coil3.compose.AsyncImage(
+                                model = m.team1.avatar,
+                                contentDescription = m.team1.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(22.dp).clip(CircleShape)
+                            )
+                            Text(
+                                text = m.team1.abbreviation,
+                                color = p.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = "${m.team1.score} : ${m.team2.score}",
+                            color = p.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = m.team2.abbreviation,
+                                color = p.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            coil3.compose.AsyncImage(
+                                model = m.team2.avatar,
+                                contentDescription = m.team2.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(22.dp).clip(CircleShape)
+                            )
+                        }
+                    }
                 }
             }
         }

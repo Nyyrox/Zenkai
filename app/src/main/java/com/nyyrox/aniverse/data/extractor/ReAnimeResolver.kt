@@ -20,8 +20,8 @@ object ReAnimeResolver {
 
     private val client: OkHttpClient by lazy {
         com.nyyrox.aniverse.player.ZenkaiPlayerEngine.sharedOkHttpClient.newBuilder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
             .build()
     }
 
@@ -55,7 +55,7 @@ object ReAnimeResolver {
 
         // Tier 1: Client-Side Re:Anime Flix API + EncDec Decryption (Genuine FlixCloud with native + english-2 audio)
         try {
-            val reanimeStream = withTimeoutOrNull(20_000L) {
+            val reanimeStream = withTimeoutOrNull(45_000L) {
                 resolveReanimeFlix(anilistId, episode, targetAudio, preferredServer)
             }
             if (reanimeStream != null && !reanimeStream.streamUrl.contains("slopnet")) {
@@ -135,6 +135,7 @@ object ReAnimeResolver {
                     )
                     if (primaryResult == null) {
                         primaryResult = res
+                        break
                     }
                 }
             }

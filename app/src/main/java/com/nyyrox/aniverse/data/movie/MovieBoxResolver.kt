@@ -1941,4 +1941,288 @@ object MovieBoxResolver {
         val current = if (shortsHistory.isEmpty()) loadShortsHistory(context) else shortsHistory
         persistShortsHistory(context, current.filterNot { it.subjectId == subjectId })
     }
+
+    // ─────────────────────────── Live TV & Sports ───────────────────────────
+
+    data class MovieBoxLiveTeam(
+        val id: String,
+        val name: String,
+        val abbreviation: String,
+        val score: String,
+        val regularScore: String,
+        val avatar: String,
+        val voteCount: Int,
+        val type: String,
+        val crtRunsScored: String = "",
+        val crtWicketsLost: String = "",
+        val crtOvers: String = "",
+        val scores: List<Int> = emptyList()
+    )
+
+    data class MovieBoxLiveSource(
+        val title: String,
+        val url: String,
+        val resolution: String = "",
+        val format: String = ""
+    )
+
+    data class MovieBoxLiveMatch(
+        val id: String,
+        val type: String,
+        val league: String,
+        val round: String,
+        val status: String,
+        val statusLive: String,
+        val startTimeMs: Long,
+        val endTimeMs: Long,
+        val timeDesc: String,
+        val team1: MovieBoxLiveTeam,
+        val team2: MovieBoxLiveTeam,
+        val imageUrl: String,
+        val playType: String,
+        val playPath: String,
+        val sources: List<MovieBoxLiveSource> = emptyList(),
+        val hasReplay: Boolean = false
+    ) {
+        val isLive: Boolean
+            get() = statusLive.equals("Live", ignoreCase = true) ||
+                status.equals("MatchIng", ignoreCase = true) ||
+                status.equals("InPlay", ignoreCase = true)
+        val isEnded: Boolean
+            get() = status.equals("MatchEnded", ignoreCase = true)
+    }
+
+    data class MovieBoxSportHighlight(
+        val subjectId: String,
+        val title: String,
+        val imageUrl: String,
+        val durationSec: Int = 0,
+        val category: String = ""
+    )
+
+    data class MovieBoxLiveHomeData(
+        val matches: List<MovieBoxLiveMatch>,
+        val highlights: List<MovieBoxSportHighlight>
+    )
+
+    private fun parseLiveTeam(
+        obj: JSONObject?,
+        info: JSONObject? = null
+    ): MovieBoxLiveTeam {
+        val scoresArr = info?.optJSONArray("scores")
+        val scoresList = mutableListOf<Int>()
+        if (scoresArr != null) {
+            for (i in 0 until scoresArr.length()) {
+                scoresList.add(scoresArr.optInt(i, 0))
+            }
+        }
+        val score = info?.optString("score")?.takeIf { it.isNotBlank() }
+            ?: obj?.optString("score")?.ifBlank { "0" }
+            ?: "0"
+        return MovieBoxLiveTeam(
+            id = obj?.optString("id").orEmpty(),
+            name = obj?.optString("name").orEmpty().ifBlank { "Team" },
+            abbreviation = obj?.optString("abbreviation").orEmpty().ifBlank {
+                obj?.optString("name").orEmpty().take(3).uppercase()
+            },
+            score = score,
+            regularScore = obj?.optString("regularScore").orEmpty().ifBlank { score },
+            avatar = obj?.optString("avatar").orEmpty(),
+            voteCount = obj?.optString("voteCount")?.toIntOrNull() ?: obj?.optInt("voteCount", 0) ?: 0,
+            type = obj?.optString("type").orEmpty().lowercase(),
+            crtRunsScored = info?.optString("crtRunsScored").orEmpty(),
+            crtWicketsLost = info?.optString("crtWicketsLost").orEmpty(),
+            crtOvers = info?.optString("crtOvers").orEmpty(),
+            scores = scoresList
+        )
+    }
+
+    private fun parseLiveMatchObject(obj: JSONObject): MovieBoxLiveMatch? {
+        val id = obj.optString("id").ifBlank { obj.optString("matchId") }
+        if (id.isBlank()) return null
+        val t1 = parseLiveTeam(obj.optJSONObject("team1"), obj.optJSONObject("teamMatchInfo1"))
+        val t2 = parseLiveTeam(obj.optJSONObject("team2"), obj.optJSONObject("teamMatchInfo2"))
+        val leagueObj = obj.optJSONObject("leagueItem")
+        val league = obj.optString("league").ifBlank {
+            leagueObj?.optString("name").orEmpty()
+        }.ifBlank { "Sports" }
+        val sources = mutableListOf<MovieBoxLiveSource>()
+        val seenUrls = mutableSetOf<String>()
+        val playPath = obj.optString("playPath").trim()
+        if (playPath.startsWith("http") && seenUrls.add(playPath)) {
+            sources.add(MovieBoxLiveSource("Live Stream", playPath, "Auto", "HLS"))
+        }
+        val playSourceArr = obj.optJSONArray("playSource")
+        if (playSourceArr != null) {
+            for (i in 0 until playSourceArr.length()) {
+                val s = playSourceArr.optJSONObject(i) ?: continue
+                val u = s.optString("url").ifBlank { s.optString("playPath") }.trim()
+                if (u.startsWith("http") && seenUrls.add(u)) {
+                    sources.add(
+                        MovieBoxLiveSource(
+                            title = s.optString("title").ifBlank { s.optString("name") }.ifBlank { "Stream ${sources.size + 1}" },
+                            url = u,
+                            resolution = s.optString("resolution").ifBlank { s.optString("quality") },
+                            format = s.optString("format")
+                        )
+                    )
+                }
+            }
+        }
+        for (arrName in listOf("replay", "highlights")) {
+            val arr = obj.optJSONArray(arrName) ?: continue
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                val u = r.optString("url").ifBlank { r.optString("playUrl") }.trim()
+                if (u.startsWith("http") && seenUrls.add(u)) {
+                    sources.add(
+                        MovieBoxLiveSource(
+                            title = r.optString("title").ifBlank { arrName.replaceFirstChar { it.uppercase() } },
+                            url = u,
+                            resolution = r.optString("resolution"),
+                            format = r.optString("format")
+                        )
+                    )
+                }
+            }
+        }
+        val img = obj.optJSONObject("image")?.optString("url").orEmpty()
+        return MovieBoxLiveMatch(
+            id = id,
+            type = obj.optString("type").ifBlank { t1.type }.ifBlank { "football" },
+            league = league,
+            round = obj.optString("matchRound"),
+            status = obj.optString("status"),
+            statusLive = obj.optString("statusLive"),
+            startTimeMs = obj.optString("startTime").toLongOrNull() ?: obj.optLong("startTime", 0L),
+            endTimeMs = obj.optString("endTime").toLongOrNull() ?: obj.optLong("endTime", 0L),
+            timeDesc = obj.optString("timeDesc"),
+            team1 = t1,
+            team2 = t2,
+            imageUrl = img,
+            playType = obj.optString("playType"),
+            playPath = playPath,
+            sources = sources,
+            hasReplay = obj.optBoolean("hasReplay", false)
+        )
+    }
+
+    suspend fun fetchLiveSportsHome(): MovieBoxLiveHomeData = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val tab33Def = async {
+                runCatching { apiRequest("GET", "/wefeed-mobile-bff/tab-operating?tabId=33") }.getOrNull()
+            }
+            val tab32Def = async {
+                runCatching { apiRequest("GET", "/wefeed-mobile-bff/tab-operating?tabId=32") }.getOrNull()
+            }
+            val list1Def = async {
+                runCatching { apiRequest("GET", "/wefeed-mobile-bff/live/match-list?page=1&perPage=20") }.getOrNull()
+            }
+            val list2Def = async {
+                runCatching { apiRequest("GET", "/wefeed-mobile-bff/live/match-list?page=2&perPage=20") }.getOrNull()
+            }
+
+            val matchesMap = linkedMapOf<String, MovieBoxLiveMatch>()
+            val highlightsMap = linkedMapOf<String, MovieBoxSportHighlight>()
+
+            fun extractTab(tabJson: JSONObject?, defaultCat: String) {
+                val items = tabJson?.optJSONObject("data")?.optJSONArray("items") ?: return
+                for (i in 0 until items.length()) {
+                    val block = items.optJSONObject(i) ?: continue
+                    val blockTitle = block.optString("title").ifBlank { defaultCat }
+                    val liveList = block.optJSONArray("liveList")
+                    if (liveList != null) {
+                        for (j in 0 until liveList.length()) {
+                            val m = parseLiveMatchObject(liveList.optJSONObject(j) ?: continue)
+                            if (m != null && !matchesMap.containsKey(m.id)) {
+                                matchesMap[m.id] = m
+                            }
+                        }
+                    }
+                    val customItems = block.optJSONObject("customData")?.optJSONArray("items")
+                    if (customItems != null) {
+                        for (j in 0 until customItems.length()) {
+                            val ci = customItems.optJSONObject(j) ?: continue
+                            val sub = ci.optJSONObject("subject")
+                            val sid = ci.optString("subjectId").ifBlank { sub?.optString("subjectId").orEmpty() }
+                            if (sid.isBlank() || sid == "0") continue
+                            val title = ci.optString("content").ifBlank { sub?.optString("title").orEmpty() }
+                            if (title.isBlank()) continue
+                            val img = ci.optJSONObject("image")?.optString("url")
+                                ?.ifBlank { sub?.optJSONObject("cover")?.optString("url").orEmpty() }
+                                .orEmpty()
+                            val dur = sub?.optInt("duration", 0) ?: 0
+                            if (!highlightsMap.containsKey(sid)) {
+                                highlightsMap[sid] = MovieBoxSportHighlight(
+                                    subjectId = sid,
+                                    title = title,
+                                    imageUrl = img,
+                                    durationSec = dur,
+                                    category = blockTitle
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            extractTab(tab33Def.await(), "Football")
+            extractTab(tab32Def.await(), "Cricket")
+
+            for (listRes in listOf(list1Def.await(), list2Def.await())) {
+                val arr = listRes?.optJSONObject("data")?.optJSONArray("list") ?: continue
+                for (i in 0 until arr.length()) {
+                    val m = parseLiveMatchObject(arr.optJSONObject(i) ?: continue)
+                    if (m != null && !matchesMap.containsKey(m.id)) {
+                        matchesMap[m.id] = m
+                    }
+                }
+            }
+
+            val sortedMatches = matchesMap.values.sortedWith(
+                compareByDescending<MovieBoxLiveMatch> { it.isLive }
+                    .thenBy { it.isEnded }
+                    .thenBy { it.startTimeMs }
+            )
+            MovieBoxLiveHomeData(sortedMatches, highlightsMap.values.toList())
+        }
+    }
+
+    suspend fun fetchLiveMatchDetail(matchId: String): MovieBoxLiveMatch? = withContext(Dispatchers.IO) {
+        val res = runCatching {
+            apiRequest("GET", "/wefeed-mobile-bff/live/match-detail?id=$matchId")
+        }.getOrNull()
+        val dataObj = res?.optJSONObject("data")
+        if (dataObj != null) {
+            return@withContext parseLiveMatchObject(dataObj)
+        }
+        val h5Res = runCatching {
+            val resp = executeHttp("GET", "$H5_API_BASE/wefeed-h5api-bff/live/match-detail?id=$matchId")
+            if (resp.code in 200..299) JSONObject(resp.body) else null
+        }.getOrNull()
+        h5Res?.optJSONObject("data")?.let { parseLiveMatchObject(it) }
+    }
+
+    suspend fun fetchSportVideoStreams(subjectId: String): List<MovieBoxLiveSource> = withContext(Dispatchers.IO) {
+        val res = runCatching {
+            apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=$subjectId&se=0&ep=0")
+        }.getOrNull() ?: return@withContext emptyList()
+        val streams = res.optJSONObject("data")?.optJSONArray("streams") ?: return@withContext emptyList()
+        val out = mutableListOf<MovieBoxLiveSource>()
+        for (i in 0 until streams.length()) {
+            val s = streams.optJSONObject(i) ?: continue
+            val u = s.optString("url").trim()
+            if (!u.startsWith("http")) continue
+            val r = s.optString("resolutions").ifBlank { "Auto" }
+            out.add(
+                MovieBoxLiveSource(
+                    title = if (r.all { it.isDigit() }) "${r}p" else r,
+                    url = u,
+                    resolution = r,
+                    format = s.optString("format").ifBlank { "MP4" }
+                )
+            )
+        }
+        out.sortedByDescending { it.resolution.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+    }
 }

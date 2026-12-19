@@ -2354,10 +2354,17 @@ object StreamProxyServer {
         val cs3IntKey = headerIgnoreCase(headers, "X-Cs3-Int") ?: cs3InterceptorByUrl[targetUrl]
         val cs3Interceptor = cs3IntKey?.let { cs3VideoInterceptors[it] }
         val isCs3Stream = headerIgnoreCase(headers, "X-Cs3-Stream") == "1" || cs3Interceptor != null
-        val http = when {
+        val baseHttp = when {
             cs3Interceptor != null -> permissiveProxyClient.newBuilder().addInterceptor(cs3Interceptor).build()
             isCs3Stream -> permissiveProxyClient
             else -> ZenkaiPlayerEngine.sharedOkHttpClient
+        }
+        val http = if (targetUrl.contains("parse-flixcloud", ignoreCase = true) ||
+            targetUrl.contains("enc-dec.app", ignoreCase = true)
+        ) {
+            baseHttp.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+        } else {
+            baseHttp
         }
         val primaryResp = try {
             http.newCall(buildUpstreamRequest(targetUrl, headers, rangeHeader, method)).execute()

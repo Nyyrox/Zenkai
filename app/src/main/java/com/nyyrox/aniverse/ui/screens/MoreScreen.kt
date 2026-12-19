@@ -81,6 +81,7 @@ fun MoreScreen(
 ) {
     val essentials = listOf(
         MoreFeatureItem("music", "Musics", "Songs, anime OSTs & albums", icon = Icons.Default.MusicNote, accentDot = true),
+        MoreFeatureItem("live_tv", "Live TV & Sports", "Live matches, scorecards & highlights", icon = Icons.Default.LiveTv),
         MoreFeatureItem("shorts_tv", "Shorts TV", "Mini dramas, vertical player & filters", icon = Icons.Default.Slideshow),
         MoreFeatureItem("moviebox_hub", "MovieBox Catalog", "Sorts, language dubs & posters", icon = Icons.Default.MovieFilter),
         MoreFeatureItem("airing", "Schedule", "Weekly airing calendar", icon = Icons.Default.Schedule),
