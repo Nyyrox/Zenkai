@@ -2,18 +2,9 @@ package com.nyyrox.aniverse.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color as AndroidColor
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,12 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -67,21 +58,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -93,6 +84,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.ActivityTimeStats
+import com.nyyrox.aniverse.data.community.HubRepository
+import com.nyyrox.aniverse.data.supabase.SupabaseRepository
 import com.nyyrox.aniverse.data.wrapped.WrappedAggregator
 import com.nyyrox.aniverse.data.wrapped.WrappedAudio
 import com.nyyrox.aniverse.data.wrapped.WrappedSlideType
@@ -126,9 +119,10 @@ fun WrappedScreen(
 
     var snapshot by remember { mutableStateOf<WrappedSnapshot?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadPercent by remember { mutableIntStateOf(0) }
+    var hasStarted by remember { mutableStateOf(false) }
     var isPaused by remember { mutableStateOf(false) }
-    var isMuted by remember { mutableStateOf(false) }
-    var pulseKey by remember { mutableIntStateOf(0) }
+    var isMuted by remember { mutableStateOf(audio.isMuted) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         audio.pause()
@@ -139,11 +133,26 @@ fun WrappedScreen(
 
     LaunchedEffect(Unit) {
         isLoading = true
-        snapshot = runCatching { WrappedAggregator.buildSnapshot(context, vm) }.getOrNull()
-        isLoading = false
-        if (snapshot != null && !isMuted) {
-            audio.start()
+        loadPercent = 4
+        val ticker = launch {
+            while (loadPercent < 92) {
+                delay(45L)
+                loadPercent = (loadPercent + (1..4).random()).coerceAtMost(92)
+            }
         }
+        val built = runCatching { WrappedAggregator.buildSnapshot(context, vm) }.getOrNull()
+        ticker.cancel()
+        while (loadPercent < 100) {
+            loadPercent = (loadPercent + 4).coerceAtMost(100)
+            delay(18L)
+        }
+        snapshot = built
+        delay(120L)
+        isLoading = false
+    }
+
+    fun exitWrapped() {
+        audio.fadeOutOnExit { onBack() }
     }
 
     val snap = snapshot
@@ -177,30 +186,149 @@ fun WrappedScreen(
                     contentDescription = "Close",
                     tint = WrappedPalette.Text,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(26.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) {
-                            audio.pause()
-                            onBack()
-                        }
-                        .padding(3.dp)
+                        ) { exitWrapped() }
                 )
             }
             Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 36.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                CircularProgressIndicator(
-                    color = WrappedPalette.Red,
-                    trackColor = WrappedPalette.Line,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(28.dp)
+                Text(
+                    text = "$loadPercent%",
+                    color = WrappedPalette.Text,
+                    fontSize = 54.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1.5).sp
                 )
-                Text("Preparing your Wrapped...", color = WrappedPalette.Muted, fontSize = 13.sp)
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 260.dp)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(WrappedPalette.Line)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((loadPercent / 100f).coerceIn(0.02f, 1f))
+                            .background(WrappedPalette.Red)
+                    )
+                }
+                Text(
+                    text = when {
+                        loadPercent < 30 -> "Reading local history..."
+                        loadPercent < 65 -> "Syncing server stats..."
+                        loadPercent < 95 -> "Building your story..."
+                        else -> "Ready"
+                    },
+                    color = WrappedPalette.Muted,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
             }
             Spacer(Modifier.height(40.dp))
+        }
+        return
+    }
+
+    // ── TAP TO BEGIN GATE (starts audio + audio focus cleanly) ──
+    if (!hasStarted) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WrappedPalette.Bg)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    hasStarted = true
+                    audio.start()
+                }
+        ) {
+            DuotoneCoverTop(
+                coverUrl = snap.topAnimeCover.ifBlank { snap.avatarUrl },
+                heightFraction = 0.62f
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ZENKAI ${snap.year}",
+                        color = WrappedPalette.Red,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 2.sp
+                    )
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = WrappedPalette.Text,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { exitWrapped() }
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Your ${snap.year}\nWrapped",
+                        color = WrappedPalette.Text,
+                        fontSize = 48.sp,
+                        fontWeight = FontWeight.Black,
+                        lineHeight = 50.sp
+                    )
+                    Text(
+                        text = "@${snap.username}",
+                        color = WrappedPalette.Muted,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(WrappedPalette.Red)
+                        )
+                        Text(
+                            text = "Tap to begin",
+                            color = WrappedPalette.Text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
         }
         return
     }
@@ -210,14 +338,16 @@ fun WrappedScreen(
     val settledPage = pagerState.settledPage
     val isLastSlide = settledPage == slides.lastIndex
     val prog = remember { Animatable(0f) }
+    val shareCardLayer = rememberGraphicsLayer()
+    var showShareMenu by remember { mutableStateOf(false) }
+    var shareStatusMsg by remember { mutableStateOf<String?>(null) }
+    var isSharingBusy by remember { mutableStateOf(false) }
 
-    // Reliable story timer: keyed on settledPage only so it never stalls mid-swipe
     LaunchedEffect(settledPage, slides.size) {
         val slide = slides[settledPage]
         prog.snapTo(0f)
-        audio.play(slide.sfx)
+        audio.onSlideChanged(slide, settledPage)
         if (slide.sfx == "hit") {
-            pulseKey++
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         } else {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -230,8 +360,7 @@ fun WrappedScreen(
         while (prog.value < 1f) {
             delay(stepMs)
             if (!isPaused && !pagerState.isScrollInProgress) {
-                val nextVal = (prog.value + stepMs.toFloat() / slide.durationMs.toFloat()).coerceAtMost(1f)
-                prog.snapTo(nextVal)
+                prog.snapTo((prog.value + stepMs.toFloat() / slide.durationMs.toFloat()).coerceAtMost(1f))
             }
         }
         if (!isPaused && !pagerState.isScrollInProgress && pagerState.settledPage == settledPage && settledPage < slides.lastIndex) {
@@ -253,10 +382,24 @@ fun WrappedScreen(
         }
     }
 
-    fun shareSummary() {
-        audio.pause()
+    suspend fun renderShareUri(): android.net.Uri? {
+        return runCatching {
+            val bmp = shareCardLayer.toImageBitmap().asAndroidBitmap()
+            withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "wrapped_share").apply { mkdirs() }
+                val out = File(dir, "zenkai_wrapped_${snap.year}.png")
+                FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", out)
+            }
+        }.getOrNull()
+    }
+
+    fun shareCard() {
+        audio.play("shutter")
+        audio.fadeOutOnExit()
+        showShareMenu = false
         scope.launch {
-            val uri = withContext(Dispatchers.IO) { createShareCardUri(context, snap) }
+            val uri = renderShareUri()
             if (uri != null) {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
@@ -272,18 +415,89 @@ fun WrappedScreen(
         }
     }
 
+    fun postWrappedToHub() {
+        if (isSharingBusy) return
+        val userId = vm.userProfile.id?.takeIf { it.isNotBlank() }
+        if (userId == null) {
+            shareStatusMsg = "Sign in to post to Community"
+            showShareMenu = false
+            return
+        }
+        isSharingBusy = true
+        shareStatusMsg = "Posting to Community..."
+        showShareMenu = false
+        scope.launch {
+            val uri = renderShareUri()
+            val token = SupabaseRepository().getValidAuthToken(false).orEmpty()
+            if (uri == null || token.isBlank()) {
+                shareStatusMsg = "Could not post right now"
+                isSharingBusy = false
+                return@launch
+            }
+            val uploaded = HubRepository.uploadMedia(context, uri, token).getOrNull()
+            val bodyText = buildString {
+                append("Check your Wrapped! My Zenkai ${snap.year} Wrapped:\n")
+                append("Persona: ${snap.personaTitle}\n")
+                append("Time Spent: ${ActivityTimeStats.formatDuration(snap.totalSeconds)}\n")
+                if (snap.topAnimeTitle.isNotBlank()) append("Top Anime: ${snap.topAnimeTitle}\n")
+                if (snap.music.topArtist.isNotBlank()) append("Top Artist: ${snap.music.topArtist}\n")
+                append("Level ${snap.level} · ${snap.rankTitle} · ${snap.longestStreak}d streak")
+            }
+            val created = HubRepository.createPostWithResult(
+                token = token,
+                tag = "Wrapped",
+                title = "My Zenkai ${snap.year} Wrapped — ${snap.personaTitle}",
+                body = bodyText,
+                mediaUrls = listOfNotNull(uploaded)
+            )
+            shareStatusMsg = if (created.isSuccess) "Posted to Community Hub" else "Post failed — try again"
+            isSharingBusy = false
+        }
+    }
+
+    fun shareWrappedToChat() {
+        if (isSharingBusy) return
+        val userId = vm.userProfile.id?.takeIf { it.isNotBlank() }
+        if (userId == null) {
+            shareStatusMsg = "Sign in to share in Chat"
+            showShareMenu = false
+            return
+        }
+        isSharingBusy = true
+        shareStatusMsg = "Sharing to Chat..."
+        showShareMenu = false
+        scope.launch {
+            val msg = buildString {
+                append("Check your Wrapped! Zenkai ${snap.year}: ")
+                append("${snap.personaTitle} | ${ActivityTimeStats.formatDuration(snap.totalSeconds)}")
+                if (snap.topAnimeTitle.isNotBlank()) append(" | Top: ${snap.topAnimeTitle}")
+                append(" | Lvl ${snap.level}")
+            }
+            val res = SupabaseRepository().sendCommunityMessage(
+                channel = "general",
+                messageText = msg,
+                profile = vm.userProfile
+            )
+            shareStatusMsg = if (res.isSuccess) "Shared in Community Chat" else "Could not send message"
+            isSharingBusy = false
+        }
+    }
+
     val activeSlide = slides[settledPage]
     val activeCover = remember(activeSlide, snap) {
         when (activeSlide) {
-            WrappedSlideType.TOP_MEDIUM, WrappedSlideType.ANIME, WrappedSlideType.SUMMARY ->
-                snap.topAnimeCover.takeIf { it.isNotBlank() }
-            WrappedSlideType.MOVIES_SHORTS ->
-                snap.topMoviePoster.ifBlank { snap.shortsTopPoster }.takeIf { it.isNotBlank() }
-            WrappedSlideType.READING ->
-                snap.topMangaCover.ifBlank { snap.topNovelCover }.takeIf { it.isNotBlank() }
-            WrappedSlideType.MUSIC ->
-                snap.music.topTrackArtUrls.firstOrNull()?.takeIf { it.isNotBlank() }
-            else -> null
+            WrappedSlideType.INTRO -> snap.avatarUrl.ifBlank { snap.topAnimeCover }
+            WrappedSlideType.TOTAL_TIME,
+            WrappedSlideType.TOP_MEDIUM,
+            WrappedSlideType.ANIME,
+            WrappedSlideType.GENRES,
+            WrappedSlideType.ASCENSION,
+            WrappedSlideType.COMMUNITY,
+            WrappedSlideType.PERSONA,
+            WrappedSlideType.SUMMARY -> snap.topAnimeCover
+            WrappedSlideType.MOVIES_SHORTS -> snap.topMoviePoster.ifBlank { snap.shortsTopPoster }
+            WrappedSlideType.READING -> snap.topMangaCover.ifBlank { snap.topNovelCover }
+            WrappedSlideType.MUSIC -> snap.music.topTrackArtUrls.firstOrNull().orEmpty()
         }
     }
 
@@ -292,11 +506,10 @@ fun WrappedScreen(
             .fillMaxSize()
             .background(WrappedPalette.Bg)
     ) {
-        // Subtle drifting crimson backdrop + ghost kanji + optional blurred monochrome cover
-        WrappedStoryBackdrop(
-            kanji = activeSlide.kanji,
+        // Clean duotone crimson top visual (no empty top half, no kanji outlines, no grey smoke)
+        DuotoneCoverTop(
             coverUrl = activeCover,
-            pulseKey = pulseKey
+            heightFraction = 0.50f
         )
 
         Column(
@@ -305,7 +518,7 @@ fun WrappedScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // ── TOP STORY PROGRESS + HEADER (dedicated space, never overlaps) ──
+            // ── TOP STORY PROGRESS + HEADER ──
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -326,7 +539,7 @@ fun WrappedScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(2.dp)
-                                .background(WrappedPalette.Line)
+                                .background(Color(0x33FFFFFF))
                         ) {
                             Box(
                                 modifier = Modifier
@@ -369,27 +582,22 @@ fun WrappedScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        if (audio.hasAnyAudio) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "Unmute" else "Mute",
-                                tint = WrappedPalette.Muted,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        isMuted = !isMuted
-                                        audio.setMuted(isMuted)
-                                    }
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            tint = WrappedPalette.Text.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { isMuted = audio.toggleMute() }
+                        )
                         if (!isLastSlide) {
                             Icon(
                                 imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                 contentDescription = if (isPaused) "Resume" else "Pause",
-                                tint = WrappedPalette.Muted,
+                                tint = WrappedPalette.Text.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .size(21.dp)
                                     .clickable(
@@ -410,10 +618,7 @@ fun WrappedScreen(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
-                                ) {
-                                    audio.pause()
-                                    onBack()
-                                }
+                                ) { exitWrapped() }
                         )
                     }
                 }
@@ -459,26 +664,133 @@ fun WrappedScreen(
                                 }
                             )
                         },
-                    contentAlignment = Alignment.BottomStart
+                    contentAlignment = Alignment.BottomCenter
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = 520.dp)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp, vertical = 22.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        WrappedSlideBody(
-                            slideType = slideType,
-                            s = snap,
-                            onReplay = { jumpTo(0) },
-                            onShare = { shareSummary() },
-                            onClose = {
-                                audio.pause()
-                                onBack()
+                    if (slideType == WrappedSlideType.SUMMARY) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(9f / 16f)
+                                    .drawWithContent {
+                                        shareCardLayer.record {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        drawLayer(shareCardLayer)
+                                    }
+                            ) {
+                                SharePosterCard9x16(s = snap)
                             }
-                        )
+                            Spacer(Modifier.height(18.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { jumpTo(0) }
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Replay", tint = WrappedPalette.Muted, modifier = Modifier.size(16.dp))
+                                    Text("Replay", color = WrappedPalette.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { showShareMenu = !showShareMenu }
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "Share", tint = WrappedPalette.Red, modifier = Modifier.size(16.dp))
+                                    Text("Share", color = WrappedPalette.Red, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "Done",
+                                    color = WrappedPalette.Text,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { exitWrapped() }
+                                )
+                            }
+                            if (showShareMenu) {
+                                Spacer(Modifier.height(14.dp))
+                                HorizontalDivider(color = WrappedPalette.Line)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Post to Hub",
+                                        color = WrappedPalette.Text,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { postWrappedToHub() }
+                                    )
+                                    Text(
+                                        text = "Send to Chat",
+                                        color = WrappedPalette.Text,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { shareWrappedToChat() }
+                                    )
+                                    Text(
+                                        text = "Export PNG",
+                                        color = WrappedPalette.Red,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { shareCard() }
+                                    )
+                                }
+                            }
+                            shareStatusMsg?.let { msg ->
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = msg,
+                                    color = WrappedPalette.Muted,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 520.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            WrappedSlideBody(slideType = slideType, s = snap)
+                        }
                     }
                 }
             }
@@ -487,105 +799,165 @@ fun WrappedScreen(
 }
 
 @Composable
-private fun WrappedStoryBackdrop(
-    kanji: String,
-    coverUrl: String?,
-    pulseKey: Int
+private fun DuotoneCoverTop(
+    coverUrl: String,
+    heightFraction: Float
 ) {
-    val drift by rememberInfiniteTransition(label = "drift").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "driftVal"
-    )
-    val flash = remember { Animatable(1f) }
-    LaunchedEffect(pulseKey) {
-        if (pulseKey > 0) {
-            flash.animateTo(2.4f, tween(80))
-            flash.animateTo(1f, tween(320))
-        }
-    }
-
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .background(WrappedPalette.Bg)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            WrappedPalette.Red.copy(alpha = (0.14f * flash.value).coerceAtMost(0.45f)),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * (0.82f - 0.12f * drift), size.height * (0.16f + 0.10f * drift)),
-                        radius = size.width * 0.85f
-                    )
-                )
-            }
+            .fillMaxWidth()
+            .fillMaxHeight(heightFraction)
     ) {
-        if (!coverUrl.isNullOrBlank()) {
+        if (coverUrl.isNotBlank()) {
+            val imgMod = Modifier
+                .fillMaxSize()
+                .alpha(0.32f)
+                .let { base ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) base.blur(18.dp) else base
+                }
             AsyncImage(
                 model = coverUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.52f)
-                    .alpha(0.18f)
-                    .blur(22.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.54f)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, WrappedPalette.Bg)
-                        )
-                    )
+                modifier = imgMod
             )
         }
-
-        Text(
-            text = kanji,
-            fontSize = 230.sp,
-            fontWeight = FontWeight.Black,
-            maxLines = 1,
-            style = TextStyle(
-                color = WrappedPalette.Red.copy(alpha = 0.22f),
-                drawStyle = Stroke(width = 2.5f)
-            ),
+        // Clean duotone crimson wash blending seamlessly into OLED black
+        Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = 28.dp, y = 70.dp)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to WrappedPalette.Red.copy(alpha = 0.28f),
+                        0.55f to WrappedPalette.Red.copy(alpha = 0.12f),
+                        1f to WrappedPalette.Bg
+                    )
+                )
         )
     }
 }
 
 @Composable
-private fun WrappedSlideBody(
-    slideType: WrappedSlideType,
-    s: WrappedSnapshot,
-    onReplay: () -> Unit,
-    onShare: () -> Unit,
-    onClose: () -> Unit
-) {
+private fun SharePosterCard9x16(s: WrappedSnapshot) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
+            .background(WrappedPalette.Bg)
+    ) {
+        if (s.topAnimeCover.isNotBlank()) {
+            AsyncImage(
+                model = s.topAnimeCover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.30f)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to WrappedPalette.Red.copy(alpha = 0.36f),
+                        0.45f to Color(0xCC050506),
+                        1f to WrappedPalette.Bg
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "ZENKAI ${s.year}",
+                color = WrappedPalette.Red,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (s.avatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = s.avatarUrl,
+                        contentDescription = s.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(WrappedPalette.Line)
+                    )
+                }
+                Text(
+                    text = s.personaTitle,
+                    color = WrappedPalette.Text,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Black,
+                    lineHeight = 36.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(Modifier.width(36.dp).height(3.dp).background(WrappedPalette.Red))
+                HorizontalDivider(color = WrappedPalette.Line)
+                val stat3Label = if (s.topAnimeTitle.isNotBlank()) "TOP ANIME" else "STREAK"
+                val stat3Value = if (s.topAnimeTitle.isNotBlank()) s.topAnimeTitle else "${s.longestStreak}d"
+                val stat2Label = if (s.leaderboardRank != null) "GLOBAL RANK" else "LEVEL"
+                val stat2Value = if (s.leaderboardRank != null) "#${s.leaderboardRank}" else "${s.level}"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MetricCol("TIME", ActivityTimeStats.formatDuration(s.totalSeconds), accent = true)
+                    MetricCol(stat2Label, stat2Value)
+                }
+                MetricCol(stat3Label, stat3Value)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "@${s.username}",
+                    color = WrappedPalette.Text,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "ZENKAI ${s.year}",
+                    color = WrappedPalette.Muted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 1.5.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WrappedSlideBody(slideType: WrappedSlideType, s: WrappedSnapshot) {
     when (slideType) {
         WrappedSlideType.INTRO -> {
             Eyebrow("YOUR YEAR IN REVIEW")
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             if (s.avatarUrl.isNotBlank()) {
                 AsyncImage(
                     model = s.avatarUrl,
                     contentDescription = s.displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(74.dp)
                         .clip(CircleShape)
                         .background(WrappedPalette.Line)
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
             }
             Text(
                 text = s.displayName,
@@ -596,30 +968,22 @@ private fun WrappedSlideBody(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "@${s.username}",
-                color = WrappedPalette.Muted,
-                fontSize = 14.sp,
-                fontFamily = FontFamily.Monospace
-            )
-            Spacer(Modifier.height(26.dp))
+            Text("@${s.username}", color = WrappedPalette.Muted, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+            Spacer(Modifier.height(22.dp))
             HorizontalDivider(color = WrappedPalette.Line)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol(
-                    if (s.isOgMember) "STATUS" else "ACCOUNT",
-                    if (s.isOgMember) "Day-One OG" else s.memberSinceLabel,
-                    accent = s.isOgMember
-                )
-                MetricCol("LEVEL", "${s.level}")
-                MetricCol("STREAK", "${s.longestStreak}d")
-            }
+            Spacer(Modifier.height(14.dp))
+            StatRow(
+                buildList {
+                    if (s.isOgMember) add(Triple("STATUS", "Day-One OG", true))
+                    if (s.level > 0) add(Triple("LEVEL", "${s.level}", !s.isOgMember))
+                    if (s.longestStreak > 0) add(Triple("STREAK", "${s.longestStreak}d", false))
+                }
+            )
         }
 
         WrappedSlideType.TOTAL_TIME -> {
             Eyebrow("TIME IN ZENKAI")
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             val hours = (s.totalSeconds / 3600L).toInt()
             val mins = ((s.totalSeconds % 3600L) / 60L).toInt()
             val anim = remember(s.totalSeconds) { Animatable(0f) }
@@ -638,7 +1002,7 @@ private fun WrappedSlideBody(
             }
             Spacer(Modifier.height(6.dp))
             Text(s.timeComparison, color = WrappedPalette.Muted, fontSize = 14.sp)
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 s.mediumShares.forEach { share ->
                     StatBarRow(
@@ -683,14 +1047,17 @@ private fun WrappedSlideBody(
                             modifier = Modifier
                                 .weight(ms.ratio.coerceAtLeast(0.05f))
                                 .fillMaxHeight()
-                                .background(if (idx == 0) WrappedPalette.Red else WrappedPalette.Text.copy(alpha = (0.75f - idx * 0.2f).coerceAtLeast(0.25f)))
+                                .background(
+                                    if (idx == 0) WrappedPalette.Red
+                                    else WrappedPalette.Text.copy(alpha = (0.75f - idx * 0.2f).coerceAtLeast(0.25f))
+                                )
                         )
                     }
                 }
                 Spacer(Modifier.height(14.dp))
             }
             Text(
-                text = "Most of your watched & read hours lived in ${s.primaryMedium}.",
+                text = "Most of your watched and read hours lived in ${s.primaryMedium}.",
                 color = WrappedPalette.Muted,
                 fontSize = 15.sp,
                 lineHeight = 22.sp
@@ -724,32 +1091,24 @@ private fun WrappedSlideBody(
             )
             if (s.topAnimeEpisodes > 0) {
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Ep ${s.topAnimeEpisodes}",
-                    color = WrappedPalette.Red,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Ep ${s.topAnimeEpisodes}", color = WrappedPalette.Red, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(22.dp))
             HorizontalDivider(color = WrappedPalette.Line)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("EPISODES TRACKED", "${s.animeEpisodesWatched}", accent = true)
-                MetricCol("COMPLETED", "${s.watchlistCompleted}")
-                MetricCol("WATCHLIST", "${s.watchlistTotal}")
-            }
+            StatRow(
+                buildList {
+                    if (s.animeEpisodesWatched > 0) add(Triple("EPISODES TRACKED", "${s.animeEpisodesWatched}", true))
+                    if (s.watchlistCompleted > 0) add(Triple("COMPLETED", "${s.watchlistCompleted}", false))
+                    if (s.watchlistTotal > 0) add(Triple("WATCHLIST", "${s.watchlistTotal}", false))
+                }
+            )
         }
 
         WrappedSlideType.GENRES -> {
             Eyebrow("GENRE DNA")
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = s.topGenres.firstOrNull()?.name ?: "Action",
-                color = WrappedPalette.Text,
-                fontSize = 42.sp,
-                fontWeight = FontWeight.Black
-            )
+            Text(s.topGenres.firstOrNull()?.name.orEmpty(), color = WrappedPalette.Text, fontSize = 42.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.height(4.dp))
             Text("Top genres across your library.", color = WrappedPalette.Muted, fontSize = 14.sp)
             Spacer(Modifier.height(26.dp))
@@ -768,11 +1127,13 @@ private fun WrappedSlideBody(
         WrappedSlideType.MOVIES_SHORTS -> {
             Eyebrow("MOVIES, SERIES & SHORTS")
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("MOVIES", "${s.moviesWatchedCount}", accent = s.moviesWatchedCount > 0)
-                MetricCol("SERIES", "${s.seriesWatchedCount}")
-                MetricCol("SHORTS", "${s.shortsStartedCount}")
-            }
+            StatRow(
+                buildList {
+                    if (s.moviesWatchedCount > 0) add(Triple("MOVIES", "${s.moviesWatchedCount}", true))
+                    if (s.seriesWatchedCount > 0) add(Triple("SERIES", "${s.seriesWatchedCount}", s.moviesWatchedCount == 0))
+                    if (s.shortsStartedCount > 0) add(Triple("SHORTS", "${s.shortsStartedCount}", false))
+                }
+            )
             if (s.topMovieTitle.isNotBlank()) {
                 Spacer(Modifier.height(24.dp))
                 HorizontalDivider(color = WrappedPalette.Line)
@@ -781,7 +1142,8 @@ private fun WrappedSlideBody(
             }
             if (s.shortsTopTitle.isNotBlank()) {
                 Spacer(Modifier.height(16.dp))
-                MediaMiniRow("TOP SHORT DRAMA", "${s.shortsTopTitle} (${s.shortsEpisodesSum} eps)", s.shortsTopPoster)
+                val label = if (s.shortsEpisodesSum > 0) "${s.shortsTopTitle} (${s.shortsEpisodesSum} eps)" else s.shortsTopTitle
+                MediaMiniRow("TOP SHORT DRAMA", label, s.shortsTopPoster)
             }
         }
 
@@ -796,11 +1158,14 @@ private fun WrappedSlideBody(
             )
             Text("spent across manga & novels", color = WrappedPalette.Muted, fontSize = 14.sp)
             Spacer(Modifier.height(22.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("TITLES", "${s.mangaReadCount + s.novelReadCount}", accent = true)
-                MetricCol("BOOKMARKS", "${s.mangaBookmarksCount}")
-                MetricCol("NOVELS", "${s.novelReadCount}")
-            }
+            StatRow(
+                buildList {
+                    val titles = s.mangaReadCount + s.novelReadCount
+                    if (titles > 0) add(Triple("TITLES", "$titles", true))
+                    if (s.mangaBookmarksCount > 0) add(Triple("BOOKMARKS", "${s.mangaBookmarksCount}", false))
+                    if (s.novelReadCount > 0) add(Triple("NOVELS", "${s.novelReadCount}", false))
+                }
+            )
             if (s.topMangaTitle.isNotBlank()) {
                 Spacer(Modifier.height(22.dp))
                 HorizontalDivider(color = WrappedPalette.Line)
@@ -850,11 +1215,13 @@ private fun WrappedSlideBody(
             }
             HorizontalDivider(color = WrappedPalette.Line)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("SONGS PLAYED", "${s.music.totalPlaysLogged}", accent = true)
-                MetricCol("LIKED", "${s.music.favoritesCount}")
-                MetricCol("PLAYLISTS", "${s.music.playlistsCount}")
-            }
+            StatRow(
+                buildList {
+                    if (s.music.totalPlaysLogged > 0) add(Triple("SONGS PLAYED", "${s.music.totalPlaysLogged}", true))
+                    if (s.music.favoritesCount > 0) add(Triple("LIKED", "${s.music.favoritesCount}", false))
+                    if (s.music.playlistsCount > 0) add(Triple("PLAYLISTS", "${s.music.playlistsCount}", false))
+                }
+            )
         }
 
         WrappedSlideType.ASCENSION -> {
@@ -878,11 +1245,13 @@ private fun WrappedSlideBody(
             Spacer(Modifier.height(26.dp))
             HorizontalDivider(color = WrappedPalette.Line)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("TOTAL XP", "${s.totalXp}", accent = true)
-                MetricCol("BEST STREAK", "${s.longestStreak}d")
-                MetricCol("TAGS", "${s.unlockedTagCount}")
-            }
+            StatRow(
+                buildList {
+                    if (s.totalXp > 0L) add(Triple("TOTAL XP", "${s.totalXp}", true))
+                    if (s.longestStreak > 0) add(Triple("BEST STREAK", "${s.longestStreak}d", false))
+                    if (s.unlockedTagCount > 0) add(Triple("TAGS", "${s.unlockedTagCount}", false))
+                }
+            )
         }
 
         WrappedSlideType.COMMUNITY -> {
@@ -893,29 +1262,22 @@ private fun WrappedSlideBody(
                 LaunchedEffect(s.leaderboardRank) {
                     rankAnim.animateTo(s.leaderboardRank.toFloat(), tween(900, easing = FastOutSlowInEasing))
                 }
-                Text(
-                    text = "#${rankAnim.value.toInt()}",
-                    color = WrappedPalette.Red,
-                    fontSize = 64.sp,
-                    fontWeight = FontWeight.Black
-                )
-                Text(
-                    text = "Global rank among top ${s.leaderboardSize} members",
-                    color = WrappedPalette.Muted,
-                    fontSize = 14.sp
-                )
+                Text("#${rankAnim.value.toInt()}", color = WrappedPalette.Red, fontSize = 64.sp, fontWeight = FontWeight.Black)
+                Text("Global rank among top ${s.leaderboardSize} members", color = WrappedPalette.Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(22.dp))
                 HorizontalDivider(color = WrappedPalette.Line)
                 Spacer(Modifier.height(16.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCol("BADGES OWNED", "${s.ownedBadgesCount}", accent = true)
-                MetricCol(
-                    "ACHIEVEMENTS",
-                    if (s.totalAchievementsCount > 0) "${s.claimedAchievementsCount}/${s.totalAchievementsCount}" else "${s.claimedAchievementsCount}"
-                )
-                MetricCol("COINS", "${s.coinBalance}")
-            }
+            StatRow(
+                buildList {
+                    if (s.ownedBadgesCount > 0) add(Triple("BADGES OWNED", "${s.ownedBadgesCount}", true))
+                    if (s.claimedAchievementsCount > 0) {
+                        val valTxt = if (s.totalAchievementsCount > 0) "${s.claimedAchievementsCount}/${s.totalAchievementsCount}" else "${s.claimedAchievementsCount}"
+                        add(Triple("ACHIEVEMENTS", valTxt, false))
+                    }
+                    if (s.coinBalance > 0) add(Triple("COINS", "${s.coinBalance}", false))
+                }
+            )
             if (s.rarestBadgeName.isNotBlank()) {
                 Spacer(Modifier.height(18.dp))
                 Text("RAREST BADGE", color = WrappedPalette.Muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace, letterSpacing = 1.4.sp)
@@ -937,82 +1299,19 @@ private fun WrappedSlideBody(
             Spacer(Modifier.height(12.dp))
             Box(Modifier.width(44.dp).height(3.dp).background(WrappedPalette.Red))
             Spacer(Modifier.height(16.dp))
-            Text(
-                text = s.personaSubtitle,
-                color = WrappedPalette.Muted,
-                fontSize = 16.sp,
-                lineHeight = 24.sp
-            )
+            Text(s.personaSubtitle, color = WrappedPalette.Muted, fontSize = 16.sp, lineHeight = 24.sp)
         }
 
-        WrappedSlideType.SUMMARY -> {
-            Eyebrow("ZENKAI ${s.year} WRAPPED")
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = s.personaTitle,
-                color = WrappedPalette.Text,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Black
-            )
-            Text(
-                text = "@${s.username} · Level ${s.level} · ${s.rankTitle}",
-                color = WrappedPalette.Red,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(20.dp))
-            HorizontalDivider(color = WrappedPalette.Line)
-            Spacer(Modifier.height(12.dp))
-            SummaryLine("TIME SPENT", ActivityTimeStats.formatDuration(s.totalSeconds))
-            SummaryLine("PRIMARY WORLD", s.primaryMedium)
-            if (s.topAnimeTitle.isNotBlank()) SummaryLine("TOP ANIME", s.topAnimeTitle)
-            if (s.music.topArtist.isNotBlank()) SummaryLine("TOP ARTIST", s.music.topArtist)
-            SummaryLine("BEST STREAK", "${s.longestStreak} days")
-            if (s.leaderboardRank != null) SummaryLine("GLOBAL RANK", "#${s.leaderboardRank}")
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = WrappedPalette.Line)
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onReplay() }
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Replay", tint = WrappedPalette.Muted, modifier = Modifier.size(16.dp))
-                    Text("Replay", color = WrappedPalette.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
+        WrappedSlideType.SUMMARY -> Unit
+    }
+}
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onShare() }
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = "Share", tint = WrappedPalette.Red, modifier = Modifier.size(16.dp))
-                    Text("Share 9:16 Card", color = WrappedPalette.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Text(
-                    text = "Done",
-                    color = WrappedPalette.Text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onClose() }
-                )
-            }
+@Composable
+private fun StatRow(items: List<Triple<String, String, Boolean>>) {
+    if (items.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        items.forEach { (label, value, accent) ->
+            MetricCol(label, value, accent)
         }
     }
 }
@@ -1117,102 +1416,3 @@ private fun MediaMiniRow(kicker: String, title: String, imageUrl: String) {
         }
     }
 }
-
-@Composable
-private fun SummaryLine(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = WrappedPalette.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            color = WrappedPalette.Text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-    }
-}
-
-private fun createShareCardUri(context: android.content.Context, s: WrappedSnapshot) = runCatching {
-    val w = 1080
-    val h = 1920
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
-    c.drawColor(AndroidColor.parseColor("#050506"))
-
-    val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#E50914") }
-    val white = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#F5F5F7")
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-    val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#8C8C93")
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-    }
-    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#232327")
-        strokeWidth = 2f
-    }
-    val kanjiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#33E50914")
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        textSize = 460f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-
-    c.drawText("運命", w - 580f, 520f, kanjiPaint)
-
-    c.drawRect(RectF(88f, 160f, 180f, 168f), red)
-    muted.textSize = 28f
-    c.drawText("ZENKAI ${s.year} WRAPPED", 88f, 232f, muted)
-
-    white.textSize = 96f
-    c.drawText(s.personaTitle.take(20), 88f, 760f, white)
-
-    val redText = Paint(muted).apply {
-        color = AndroidColor.parseColor("#E50914")
-        textSize = 32f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
-    c.drawText("@${s.username}  |  LVL ${s.level}  |  ${s.rankTitle.uppercase()}", 88f, 835f, redText)
-
-    c.drawLine(88f, 910f, w - 88f, 910f, line)
-
-    val rows = buildList {
-        add("TIME SPENT" to ActivityTimeStats.formatDuration(s.totalSeconds))
-        add("PRIMARY WORLD" to s.primaryMedium)
-        if (s.topAnimeTitle.isNotBlank()) add("TOP ANIME" to s.topAnimeTitle.take(26))
-        if (s.music.topArtist.isNotBlank()) add("TOP ARTIST" to s.music.topArtist.take(26))
-        add("BEST STREAK" to "${s.longestStreak} days")
-        if (s.leaderboardRank != null) add("GLOBAL RANK" to "#${s.leaderboardRank}")
-    }
-
-    var y = 1020f
-    rows.forEach { (k, v) ->
-        muted.textSize = 26f
-        c.drawText(k, 88f, y, muted)
-        white.textSize = 48f
-        c.drawText(v, 88f, y + 60f, white)
-        y += 132f
-    }
-
-    c.drawLine(88f, h - 180f, w - 88f, h - 180f, line)
-    muted.textSize = 26f
-    c.drawText("ZENKAI · @${s.username}", 88f, h - 110f, muted)
-
-    val dir = File(context.cacheDir, "wrapped_share").apply { mkdirs() }
-    val outFile = File(dir, "zenkai_wrapped_${s.year}.png")
-    FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
-    bmp.recycle()
-    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-}.getOrNull()

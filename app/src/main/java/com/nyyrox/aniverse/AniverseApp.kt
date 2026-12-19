@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.clip
@@ -1743,6 +1744,95 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             onOpenMusic = { push("music") },
                             modifier = Modifier.align(Alignment.CenterEnd),
                         )
+                    }
+
+                    // One-time "Check your Wrapped" prompt shown on Home after first open of this release
+                    val wrappedPromptPrefs = remember(context) {
+                        context.getSharedPreferences("zenkai_wrapped_prefs", android.content.Context.MODE_PRIVATE)
+                    }
+                    var showWrappedPrompt by remember { mutableStateOf(false) }
+                    LaunchedEffect(currentRoute) {
+                        if (currentRoute == "home" && !wrappedPromptPrefs.getBoolean("seen_wrapped_prompt_181", false)) {
+                            kotlinx.coroutines.delay(900L)
+                            showWrappedPrompt = true
+                        }
+                    }
+                    if (showWrappedPrompt && currentRoute == "home") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xB3000000))
+                                .clickable {
+                                    wrappedPromptPrefs.edit().putBoolean("seen_wrapped_prompt_181", true).apply()
+                                    showWrappedPrompt = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.foundation.layout.Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 28.dp)
+                                    .fillMaxWidth(0.90f)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF0A0A0C))
+                                    .border(1.dp, Color(0xFF232327), androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                    .clickable(enabled = false) {}
+                                    .padding(24.dp),
+                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "ZENKAI 2026 WRAPPED",
+                                    color = Color(0xFFE50914),
+                                    fontSize = 11.sp,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.8.sp
+                                )
+                                Text(
+                                    text = "Check your Wrapped",
+                                    color = Color(0xFFF5F5F7),
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    text = "Your anime, movies, shorts, music, streak and rank summary is ready.",
+                                    color = Color(0xFF8C8C93),
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Later",
+                                        color = Color(0xFF8C8C93),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .clickable {
+                                                wrappedPromptPrefs.edit().putBoolean("seen_wrapped_prompt_181", true).apply()
+                                                showWrappedPrompt = false
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    )
+                                    Text(
+                                        text = "Open Wrapped",
+                                        color = Color(0xFFE50914),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable {
+                                                wrappedPromptPrefs.edit().putBoolean("seen_wrapped_prompt_181", true).apply()
+                                                showWrappedPrompt = false
+                                                push("wrapped")
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (showGlobalPluginsSheet) {
                         com.nyyrox.aniverse.ui.components.PluginsSheet(
