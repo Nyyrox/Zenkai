@@ -43,7 +43,7 @@ object MovieBoxResolver {
 
     private const val SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
     private const val SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
-    private const val MODERN_USER_AGENT = "com.community.mbox.ng/50020133 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+    private const val MODERN_USER_AGENT = "com.community.mbox.in/50020142 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
     private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
     private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
     private const val MOBILE_CONFIG_URL = "$NATIVE_API_BASE/wefeed-mobile-bff/app/config"
@@ -284,7 +284,7 @@ object MovieBoxResolver {
     }
 
     private fun generateClientInfo(devId: String): String {
-        return """{"package_name":"com.community.mbox.ng","version_name":"4.0.03.1028.03","version_code":50020133,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
+        return """{"package_name":"com.community.mbox.in","version_name":"4.0.05.1217.03","version_code":50020142,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
     }
 
     private fun buildCanonicalString(
