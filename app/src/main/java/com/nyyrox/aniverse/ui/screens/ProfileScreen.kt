@@ -1060,6 +1060,42 @@ fun ProfileScreen(
                         }
                     }
 
+                    // Clean monochrome Wrapped link (no bg, red accent)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onNavigate?.invoke("wrapped") }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "WRAPPED",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFE50914),
+                                letterSpacing = 1.4.sp
+                            )
+                            Text(
+                                text = "Your year in review",
+                                fontSize = 12.sp,
+                                color = textMuted
+                            )
+                        }
+                        Text(
+                            text = "Open",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                    }
+
                     // 3 Stats Numbers Row (COMPLETED, WATCHING, PLANNING)
                     Spacer(Modifier.height(12.dp))
                     Row(
