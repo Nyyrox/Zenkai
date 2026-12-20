@@ -10,12 +10,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -44,8 +47,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +90,7 @@ fun MediaDetailScreen(
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var activeVideo by remember { mutableStateOf<DetailVideo?>(null) }
     var selectedChunk by remember(state.item.id, state.selectedSeason, state.units.size) { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
@@ -140,7 +148,8 @@ fun MediaDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(430.dp),
+                        .padding(top = statusBarTop)
+                        .height(360.dp),
                 ) {
                     val heroImg = state.backdropUrl ?: state.posterUrl
                     if (!heroImg.isNullOrBlank()) {
@@ -148,25 +157,25 @@ fun MediaDetailScreen(
                             model = heroImg,
                             contentDescription = state.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            0.12f to Color.Black,
+                                            0.62f to Color.Black,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                },
                         )
                     } else {
                         Box(Modifier.fillMaxSize().background(ZenkaiTokens.SurfaceVariant))
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Black,
-                                    0.14f to Color.Black.copy(alpha = 0.92f),
-                                    0.36f to Color.Transparent,
-                                    0.66f to ZenkaiTokens.Background.copy(alpha = 0.80f),
-                                    1f to Color.Transparent,
-                                ),
-                            ),
-                    )
 
                     Column(
                         modifier = Modifier

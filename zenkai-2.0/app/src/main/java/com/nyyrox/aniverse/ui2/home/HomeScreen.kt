@@ -56,8 +56,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -430,7 +433,7 @@ fun HomeContent(
                     painter = painterResource(R.drawable.zenkai_mark),
                     contentDescription = "Extensions",
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(44.dp)
                         .graphicsLayer { alpha = (1f - scrollProgress * 2f).coerceIn(0f, 1f) }
                         .clickable {
                             haptics?.play(HapticCue.TAP)
@@ -453,8 +456,6 @@ fun HomeContent(
             Box(
                 modifier = Modifier
                     .size(ZenkaiTokens.RoundIconButtonSize)
-                    .clip(CircleShape)
-                    .background(ZenkaiTokens.OverlayFillButton)
                     .clickable {
                         haptics?.play(HapticCue.TAP)
                         onOpenHub()
@@ -512,6 +513,7 @@ private fun HomeHeroCarousel(
     )
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
     val maxBlurPx = with(LocalDensity.current) { 18.dp.toPx() }
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     LaunchedEffect(pagerState, items) {
         snapshotFlow { pagerState.settledPage }.collectLatest { page ->
@@ -532,7 +534,8 @@ private fun HomeHeroCarousel(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(430.dp),
+            .padding(top = statusBarTop)
+            .height(380.dp),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -559,11 +562,24 @@ private fun HomeHeroCarousel(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
                                 val zoom = 1f + absOff * 0.07f
                                 scaleX = zoom
                                 scaleY = zoom
                                 translationX = -pageOffset * 36f
                                 renderEffect = if (!reduceMotion) HeroBlurCache.get(absOff * maxBlurPx) else null
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.12f to Color.Black,
+                                        0.62f to Color.Black,
+                                        1f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
                             },
                     )
                 } else {
@@ -579,11 +595,10 @@ private fun HomeHeroCarousel(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black,
-                                0.14f to Color.Black.copy(alpha = 0.92f),
-                                0.36f to Color.Transparent,
-                                0.66f to ZenkaiTokens.Background.copy(alpha = 0.80f),
-                                1f to ZenkaiTokens.Background,
+                                0f to Color.Transparent,
+                                0.55f to Color.Transparent,
+                                0.85f to ZenkaiTokens.Background.copy(alpha = 0.72f),
+                                1f to Color.Transparent,
                             ),
                         ),
                 )
