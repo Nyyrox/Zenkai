@@ -1,0 +1,99 @@
+package com.nyyrox.aniverse.ui2.home
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+enum class Media(val label: String) {
+    ANIME("Anime"),
+    MANGA("Manga"),
+    MOVIES("Movies"),
+    SERIES("Series"),
+    NOVELS("Novels"),
+    MUSIC("Music"),
+}
+
+@Serializable
+enum class SectionKind(val label: String) {
+    CONTINUE("Continue"),
+    TRENDING("Trending"),
+    NEW("New"),
+}
+
+@Serializable
+data class Section(
+    val id: String,
+    val kind: SectionKind,
+    val media: Media? = null,
+    val on: Boolean,
+) {
+    fun displayTitle(): String = when (kind) {
+        SectionKind.CONTINUE -> "Continue"
+        SectionKind.TRENDING -> "Trending ${media?.label.orEmpty()}".trim()
+        SectionKind.NEW -> "New ${media?.label.orEmpty()}".trim()
+    }
+}
+
+@Serializable
+data class HomeConfig(
+    val media: List<Media> = Media.entries,
+    val sections: List<Section> = defaultSections(),
+) {
+    fun activeSections(): List<Section> =
+        sections.filter { it.on && (it.media == null || it.media in media) }
+
+    companion object {
+        fun default(): HomeConfig = HomeConfig(
+            media = Media.entries,
+            sections = defaultSections(),
+        )
+
+        fun defaultSections(): List<Section> = buildList {
+            add(Section(id = "continue", kind = SectionKind.CONTINUE, media = null, on = true))
+            Media.entries.forEach { m ->
+                add(Section(id = "trending_${m.name.lowercase()}", kind = SectionKind.TRENDING, media = m, on = true))
+            }
+            Media.entries.forEach { m ->
+                add(Section(id = "new_${m.name.lowercase()}", kind = SectionKind.NEW, media = m, on = false))
+            }
+        }
+    }
+}
+
+private val Context.homeConfigDataStore: DataStore<Preferences> by preferencesDataStore(name = "zenkai_home_prefs")
+
+class HomeConfigStore(private val context: Context) {
+
+    // TODO: Sync HomeConfig to a jsonb column on Supabase profiles so web and app share it.
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private val key = stringPreferencesKey(KEY_HOME_CONFIG)
+
+    val config: Flow<HomeConfig> = context.homeConfigDataStore.data.map { prefs ->
+        val raw = prefs[key] ?: return@map HomeConfig.default()
+        runCatching { json.decodeFromString<HomeConfig>(raw) }.getOrElse { HomeConfig.default() }
+    }
+
+    suspend fun save(config: HomeConfig) {
+        val encoded = json.encodeToString(HomeConfig.serializer(), config)
+        context.homeConfigDataStore.edit { prefs ->
+            prefs[key] = encoded
+        }
+    }
+
+    companion object {
+        const val KEY_HOME_CONFIG = "home_config_v1"
+    }
+}
