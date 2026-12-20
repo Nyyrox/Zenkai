@@ -22,13 +22,14 @@ enum class AudioSource(
     val label: String,
     val qualityTag: String,
 ) {
+    MONOCHROME("monochrome", "Monochrome Lossless", "FLAC · 16/24-bit"),
     JIOSAAVN("jiosaavn", "JioSaavn Hi-Quality", "320 kbps M4A"),
     INNERTUBEX("innertubex", "YouTube Music (InnerTubeX)", "160 kbps Opus"),
     YOUTUBE_IOS("youtube_ios", "YouTube iOS Direct", "143 kbps Opus / M4A"),
     YOUTUBE_FALLBACK("youtube_fallback", "YouTube Fallback", "128 kbps M4A / HLS");
 
     companion object {
-        val defaultPriority: List<AudioSource> = listOf(JIOSAAVN, INNERTUBEX, YOUTUBE_IOS, YOUTUBE_FALLBACK)
+        val defaultPriority: List<AudioSource> = listOf(MONOCHROME, JIOSAAVN, INNERTUBEX, YOUTUBE_IOS, YOUTUBE_FALLBACK)
 
         fun fromIds(ids: List<String>): List<AudioSource> {
             val picked = ids.mapNotNull { id -> values().firstOrNull { it.id == id } }.distinct()
@@ -69,6 +70,13 @@ object AudioSourceResolver {
         prewarmIfNeeded: Boolean = true,
     ): List<AudioCandidate> = withContext(Dispatchers.IO) {
         coroutineScope {
+            val monochromeDef = async {
+                if (quality == AudioQuality.LOW || !MonochromeSessionManager.hasActiveSession()) {
+                    emptyList()
+                } else {
+                    listOfNotNull(MonochromeSessionManager.searchAndOpenFlac(song, client))
+                }
+            }
             val saavnDef = async {
                 if (quality == AudioQuality.LOW) emptyList() else fetchJioSaavnMatch(song, quality, client)
             }
@@ -99,6 +107,7 @@ object AudioSourceResolver {
             }
 
             val combined = mutableListOf<AudioCandidate>()
+            combined += monochromeDef.await()
             combined += saavnDef.await()
             combined += innerTubeDef.await()
             combined += iosDef.await()
@@ -110,7 +119,9 @@ object AudioSourceResolver {
 
             val priorityOrder = AudioSource.fromIds(sourcePriority.map { it.id })
             fun reliabilityTier(c: AudioCandidate): Int = when {
-                c.audioSource == AudioSource.JIOSAAVN || c.audioSource == AudioSource.INNERTUBEX -> 0
+                c.audioSource == AudioSource.MONOCHROME ||
+                    c.audioSource == AudioSource.JIOSAAVN ||
+                    c.audioSource == AudioSource.INNERTUBEX -> 0
                 c.mimeType.contains("mpegURL", ignoreCase = true) -> 0
                 else -> 1 // Raw YouTube iOS / Fallback adaptive URLs without PO-Token fail mid-stream
             }

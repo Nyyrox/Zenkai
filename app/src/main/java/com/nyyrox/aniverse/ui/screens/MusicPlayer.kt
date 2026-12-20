@@ -2,6 +2,7 @@ package com.nyyrox.aniverse.ui.screens
 
 import android.content.Context
 import android.view.ViewGroup
+import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -734,6 +735,7 @@ internal fun NowPlayingScreen(
     var lyricsFocusBlur by remember { mutableStateOf(true) }
     var showLyricsOptionsSheet by remember { mutableStateOf(false) }
     var showAudioSourcesSheet by remember { mutableStateOf(false) }
+    var showMonochromeVerifySheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
@@ -1580,7 +1582,14 @@ internal fun NowPlayingScreen(
             onDismiss = { showPlaylistSheet = false },
         )
     }
+    if (showMonochromeVerifySheet) {
+        MonochromeVerifySheet(
+            onDismiss = { showMonochromeVerifySheet = false },
+            onVerified = { showAudioSourcesSheet = false },
+        )
+    }
     if (showAudioSourcesSheet) {
+        val monoActive by MonochromeSessionManager.hasValidSession.collectAsState()
         ModalBottomSheet(
             onDismissRequest = { showAudioSourcesSheet = false },
             containerColor = Color(0xFF060608),
@@ -1593,6 +1602,35 @@ internal fun NowPlayingScreen(
                     fontSize = 12.sp,
                     color = Color(0x88FFFFFF),
                     modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                )
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = if (monoActive) "Monochrome Lossless (FLAC) Active" else "Unlock Monochrome Lossless (FLAC)",
+                            color = if (monoActive) Color(0xFF4ADE80) else Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = if (monoActive) "Tap to refresh verification" else "Verify once (~40 min) to stream lossless FLAC first",
+                            color = Color(0x88FFFFFF),
+                            fontSize = 12.sp,
+                        )
+                    },
+                    trailingContent = {
+                        if (!monoActive) {
+                            Text("Verify", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color(0x14FFFFFF)),
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            showAudioSourcesSheet = false
+                            showMonochromeVerifySheet = true
+                        },
                 )
                 if (state.activeSources.isEmpty()) {
                     Text("No alternate sources available.", color = Color(0x77FFFFFF), fontSize = 13.sp)

@@ -220,7 +220,15 @@ object MusicRepository {
             ?.split(",")
             ?.filter { it.isNotBlank() }
             ?: emptyList()
-        val savedPriority = AudioSource.fromIds(priorityIds)
+        var savedPriority = AudioSource.fromIds(priorityIds)
+        if (!prefs.getBoolean("monochrome_priority_migrated", false)) {
+            savedPriority = listOf(AudioSource.MONOCHROME) + savedPriority.filter { it != AudioSource.MONOCHROME }
+            prefs.edit()
+                .putString(KEY_SOURCE_PRIORITY, savedPriority.joinToString(",") { it.id })
+                .putBoolean("monochrome_priority_migrated", true)
+                .apply()
+        }
+        MonochromeSessionManager.init(app)
         DownloadRepository.init(app)
         YouTubeTrailerExtractor.innerTubeVideoResolver = { videoId ->
             extractTrailerStreamViaInnerTubeX(videoId)
@@ -278,6 +286,11 @@ object MusicRepository {
             ?.edit()
             ?.remove(KEY_SOURCE_PRIORITY)
             ?.apply()
+    }
+
+    fun refreshCurrentTrackSource() {
+        val song = _playerState.value.currentSong ?: return
+        playSong(song, _playerState.value.queue.ifEmpty { listOf(song) })
     }
 
     fun switchAudioSource(candidate: AudioCandidate) {

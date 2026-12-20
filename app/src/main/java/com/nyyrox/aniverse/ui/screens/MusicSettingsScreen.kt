@@ -46,6 +46,8 @@ import com.metrolist.innertubex.pages.SongItem
 import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.data.music.DlStatus
 import com.nyyrox.aniverse.data.music.DownloadRepository
+import com.nyyrox.aniverse.data.music.AudioSource
+import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.data.music.MusicFlag
 import com.nyyrox.aniverse.data.music.MusicRepository
 import com.nyyrox.aniverse.data.music.on
@@ -239,6 +241,13 @@ private fun flagSetting(icon: ImageVector, title: String, desc: String, flag: Mu
 @Composable
 private fun SourcePriorityCard() {
     val priority = playerSlice { it.sourcePriority }
+    val monoActive by MonochromeSessionManager.hasValidSession.collectAsState()
+    var showVerifySheet by remember { mutableStateOf(false) }
+
+    if (showVerifySheet) {
+        MonochromeVerifySheet(onDismiss = { showVerifySheet = false })
+    }
+
     Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -275,6 +284,18 @@ private fun SourcePriorityCard() {
                 Column(Modifier.weight(1f)) {
                     Text(src.label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                     Text(src.qualityTag, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (src == AudioSource.MONOCHROME) {
+                    TextButton(
+                        onClick = { showVerifySheet = true },
+                        modifier = Modifier.padding(end = 4.dp),
+                    ) {
+                        Text(
+                            text = if (monoActive) "Active" else "Verify",
+                            fontSize = 11.5.sp,
+                            color = if (monoActive) androidx.compose.ui.graphics.Color(0xFF4ADE80) else MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = { MusicRepository.moveAudioSourcePriority(idx, idx - 1) },
