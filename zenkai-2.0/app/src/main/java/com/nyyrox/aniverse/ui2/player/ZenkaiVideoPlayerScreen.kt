@@ -1,6 +1,5 @@
 package com.nyyrox.aniverse.ui2.player
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -11,11 +10,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -126,7 +120,8 @@ import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.data.AniListRepository
 import com.nyyrox.aniverse.data.extractor.DirectStreamResolver
-import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
+import com.nyyrox.aniverse.data.movie.MovieBoxResolver
+import com.nyyrox.aniverse.data.movie.MovieDub
 import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
 import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
 import com.nyyrox.aniverse.data.tmdb.TmdbRepository
@@ -149,18 +144,16 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-data class VideoServer(
+data class VideoSourceOption(
     val id: String,
     val name: String,
-    val tag: String,
-    val url: String,
-    val isDirectStream: Boolean = false,
+    val badge: String,
+    val streamUrl: String = "",
     val headers: Map<String, String> = emptyMap(),
 )
 
 data class PlayerAudioTrack(
     val id: String,
-    val groupIndex: Int,
     val trackIndex: Int,
     val label: String,
     val detail: String,
@@ -183,140 +176,6 @@ data class VideoPlayerRequest(
     val related: List<SearchItem> = emptyList(),
 )
 
-private fun buildPreinstalledServers(req: VideoPlayerRequest): List<VideoServer> = buildList {
-    if (!req.directStreamUrl.isNullOrBlank()) {
-        add(
-            VideoServer(
-                id = "direct",
-                name = "Direct Stream",
-                tag = detectStreamBadge(req.directStreamUrl),
-                url = req.directStreamUrl,
-                isDirectStream = true,
-            ),
-        )
-    }
-    when (req.media) {
-        Media.ANIME -> {
-            add(
-                VideoServer(
-                    id = "vidlink_sub",
-                    name = "VidLink Anime (Sub)",
-                    tag = "Sub · HD",
-                    url = "https://vidlink.pro/anime/${req.id}/${req.episode}/sub",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidlink_dub",
-                    name = "VidLink Anime (Dub)",
-                    tag = "Dub · HD",
-                    url = "https://vidlink.pro/anime/${req.id}/${req.episode}/dub",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidsrc_anime",
-                    name = "VidSrc Anime",
-                    tag = "Auto",
-                    url = "https://vidsrc.icu/embed/anime/${req.id}/${req.episode}/0",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "animesalt_acdn",
-                    name = "ACDN · AnimeSalt",
-                    tag = "Multi-Audio",
-                    url = "https://animesalt.cx",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "flixcloud_reanime",
-                    name = "FlixCloud · ReAnime",
-                    tag = "HD",
-                    url = "https://reanime.to",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "multiembed_anime",
-                    name = "MultiEmbed",
-                    tag = "Backup",
-                    url = "https://multiembed.mov/directstream.php?video_id=${req.id}&anilist=1&s=${req.season}&e=${req.episode}",
-                ),
-            )
-        }
-        Media.MOVIES -> {
-            add(
-                VideoServer(
-                    id = "vidlink_movie",
-                    name = "VidLink",
-                    tag = "HD",
-                    url = "https://vidlink.pro/movie/${req.id}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidsrc_movie",
-                    name = "VidSrc",
-                    tag = "Auto",
-                    url = "https://vidsrc.xyz/embed/movie?tmdb=${req.id}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidsrc_icu_movie",
-                    name = "VidSrc ICU",
-                    tag = "Fast",
-                    url = "https://vidsrc.icu/embed/movie/${req.id}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "multiembed_movie",
-                    name = "MultiEmbed",
-                    tag = "Backup",
-                    url = "https://multiembed.mov/?video_id=${req.id}&tmdb=1",
-                ),
-            )
-        }
-        else -> {
-            add(
-                VideoServer(
-                    id = "vidlink_tv",
-                    name = "VidLink",
-                    tag = "HD",
-                    url = "https://vidlink.pro/tv/${req.id}/${req.season}/${req.episode}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidsrc_tv",
-                    name = "VidSrc",
-                    tag = "Auto",
-                    url = "https://vidsrc.xyz/embed/tv?tmdb=${req.id}&season=${req.season}&episode=${req.episode}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "vidsrc_icu_tv",
-                    name = "VidSrc ICU",
-                    tag = "Fast",
-                    url = "https://vidsrc.icu/embed/tv/${req.id}/${req.season}/${req.episode}",
-                ),
-            )
-            add(
-                VideoServer(
-                    id = "multiembed_tv",
-                    name = "MultiEmbed",
-                    tag = "Backup",
-                    url = "https://multiembed.mov/?video_id=${req.id}&tmdb=1&s=${req.season}&e=${req.episode}",
-                ),
-            )
-        }
-    }
-}
-
 private fun detectMimeType(url: String): String? {
     val clean = url.substringBefore('?').substringBefore('#').lowercase()
     return when {
@@ -331,29 +190,15 @@ private fun detectMimeType(url: String): String? {
     }
 }
 
-private fun detectStreamBadge(url: String): String {
-    val clean = url.substringBefore('?').lowercase()
-    return when {
-        clean.endsWith(".m3u8") -> "HLS"
-        clean.endsWith(".mpd") -> "DASH"
-        clean.endsWith(".mkv") -> "MKV"
-        clean.endsWith(".webm") -> "WebM"
-        clean.endsWith(".mp4") -> "MP4"
-        else -> "Stream"
-    }
-}
-
 private fun parseEpisodeNum(unitId: String): Int =
     Regex("""_e(\d+)|ep_(\d+)""").find(unitId)?.groupValues
         ?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 1
 
 /**
- * Full monochrome Watch / Player Page:
- * - Portrait mode: clean status bar gap -> 16:9 player -> Show Info, Controls strip,
- *   Wrong Show search, Watch Order / Seasons, Episodes list, and Related shows.
- * - Fullscreen landscape mode: expands video player cleanly across the screen.
- * - Media3 ExoPlayer (MP4, HLS, DASH, MKV, WebM, TS) + Surface Native HDR toggle +
- *   Audio track switching + Source switching + Language-mapped subtitles.
+ * Full monochrome Watch / Player Page using ONLY the real Zenkai direct-stream resolvers:
+ * - Anime: DirectStreamResolver (FlixCloud, MegaPlay, Vidstream, and ACDN only if mapped in AnimeMappingRepository)
+ * - Movies / Series: MovieBoxResolver (direct MP4/HLS streams, dub switching, captions)
+ * - Zero embed WebView servers.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -371,18 +216,25 @@ fun ZenkaiVideoPlayerScreen(
     val scope = rememberCoroutineScope()
 
     var activeReq by remember(request.id, request.media) { mutableStateOf(request) }
-    var extractedServers by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
-        mutableStateOf<List<VideoServer>>(emptyList())
+    var isDub by remember(activeReq.id) { mutableStateOf(false) }
+    var movieDubs by remember(activeReq.id) { mutableStateOf<List<MovieDub>>(emptyList()) }
+    var selectedMovieDubId by remember(activeReq.id) { mutableStateOf<String?>(null) }
+
+    var sources by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+        mutableStateOf<List<VideoSourceOption>>(emptyList())
     }
-    var extractingStreams by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
-        mutableStateOf(activeReq.media == Media.ANIME)
+    var selectedSource by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+        mutableStateOf<VideoSourceOption?>(null)
     }
-    val servers = remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, activeReq.directStreamUrl, extractedServers) {
-        (extractedServers + buildPreinstalledServers(activeReq)).distinctBy { "${it.id}_${it.url}" }
+    var activeStreamUrl by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+        mutableStateOf(activeReq.directStreamUrl.orEmpty())
     }
-    var selectedServer by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
-        mutableStateOf(servers.first())
+    var activeHeaders by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+        mutableStateOf<Map<String, String>>(emptyMap())
     }
+    var resolving by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
     var subtitles by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         mutableStateOf<List<SubtitleTrack>>(emptyList())
     }
@@ -397,7 +249,7 @@ fun ZenkaiVideoPlayerScreen(
     var hdrSurfaceEnabled by remember { mutableStateOf(true) }
     var isFullscreen by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
-    var showServerSheet by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
     var showWrongShowSheet by remember { mutableStateOf(false) }
@@ -408,8 +260,7 @@ fun ZenkaiVideoPlayerScreen(
     var synopsisExpanded by remember(activeReq.id) { mutableStateOf(false) }
 
     var isPlaying by remember { mutableStateOf(false) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isBuffering by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var cueText by remember { mutableStateOf("") }
@@ -419,7 +270,7 @@ fun ZenkaiVideoPlayerScreen(
     BackHandler {
         when {
             showWrongShowSheet -> showWrongShowSheet = false
-            showServerSheet -> showServerSheet = false
+            showSourceSheet -> showSourceSheet = false
             showSubtitleSheet -> showSubtitleSheet = false
             showAudioSheet -> showAudioSheet = false
             isFullscreen -> isFullscreen = false
@@ -427,7 +278,6 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    // System bars & orientation management
     DisposableEffect(activity, view) {
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -458,104 +308,163 @@ fun ZenkaiVideoPlayerScreen(
 
     LaunchedEffect(hdrSurfaceEnabled, activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            activity?.window?.colorMode = if (hdrSurfaceEnabled) {
-                ActivityInfo.COLOR_MODE_HDR
-            } else {
-                ActivityInfo.COLOR_MODE_DEFAULT
-            }
+            activity?.window?.colorMode = if (hdrSurfaceEnabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
         }
     }
 
-    // Real Zenkai direct stream & subtitle extraction (FlixCloud / ReAnime + ACDN / AnimeSalt + YumeZone)
-    LaunchedEffect(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
-        if (activeReq.media == Media.ANIME) {
-            val aniId = activeReq.id.toIntOrNull() ?: 0
-            if (aniId > 0) {
-                extractingStreams = true
-                val foundServers = mutableListOf<VideoServer>()
-                val foundSubs = mutableListOf<SubtitleTrack>()
-
-                // 1) ReAnime / FlixCloud direct HLS stream + native captions
-                runCatching {
-                    val res = ReAnimeResolver.resolveStream(
-                        anilistId = aniId,
-                        episode = activeReq.episode,
-                        audio = "sub",
-                    )
-                    if (res != null && res.streamUrl.startsWith("http")) {
-                        foundServers.add(
-                            VideoServer(
-                                id = "reanime_sub",
-                                name = "FlixCloud · ${res.serverName}",
-                                tag = "ExoPlayer · Sub",
-                                url = res.streamUrl,
-                                isDirectStream = true,
-                                headers = res.headers,
-                            ),
-                        )
-                        res.availableServers.forEachIndexed { idx, opt ->
-                            if (opt.streamUrl.startsWith("http") && opt.streamUrl != res.streamUrl) {
-                                foundServers.add(
-                                    VideoServer(
-                                        id = "reanime_opt_$idx",
-                                        name = "FlixCloud · ${opt.serverName}",
-                                        tag = "ExoPlayer",
-                                        url = opt.streamUrl,
-                                        isDirectStream = true,
-                                        headers = opt.headers.ifEmpty { res.headers },
-                                    ),
-                                )
-                            }
-                        }
-                        foundSubs.addAll(res.subtitles)
-                    }
-                }
-
-                // 2) DirectStreamResolver (ACDN / AnimeSalt / YumeZone)
-                if (foundServers.isEmpty()) {
-                    runCatching {
-                        val direct = DirectStreamResolver.resolveDirectStream(
-                            anilistId = aniId,
-                            episode = activeReq.episode,
-                            providerId = "animesalt-direct-dub",
-                            isDub = false,
-                            animeTitle = activeReq.title,
-                        )
-                        if (direct != null && direct.streamUrl.startsWith("http")) {
-                            foundServers.add(
-                                VideoServer(
-                                    id = direct.serverId,
-                                    name = direct.serverName,
-                                    tag = "ExoPlayer · ${detectStreamBadge(direct.streamUrl)}",
-                                    url = direct.streamUrl,
-                                    isDirectStream = true,
-                                    headers = direct.headers,
-                                ),
-                            )
-                            foundSubs.addAll(direct.subtitles)
-                        }
-                    }
-                }
-
-                if (foundSubs.isNotEmpty()) {
-                    subtitles = (foundSubs + subtitles).distinctBy { "${it.language}:${it.url}" }
+    // Resolve real sources using the EXACT Zenkai workflow:
+    // Anime -> DirectStreamResolver.getAvailableDirectProviders (FlixCloud, MegaPlay, Vidstream, + ACDN ONLY if mapped)
+    // Movies/Series -> MovieBoxResolver.resolveStream
+    val resolveAnimeProvider: suspend (VideoSourceOption) -> Boolean = { option ->
+        val aniId = activeReq.id.toIntOrNull() ?: 0
+        if (aniId <= 0) {
+            false
+        } else {
+            val res = runCatching {
+                DirectStreamResolver.resolveDirectStream(
+                    anilistId = aniId,
+                    episode = activeReq.episode,
+                    providerId = option.id,
+                    isDub = isDub,
+                    animeTitle = activeReq.title,
+                )
+            }.getOrNull()
+            if (res != null && res.streamUrl.startsWith("http")) {
+                activeStreamUrl = res.streamUrl
+                activeHeaders = res.headers
+                if (res.subtitles.isNotEmpty()) {
+                    subtitles = (res.subtitles + subtitles).distinctBy { "${it.language}:${it.url}" }
                     if (selectedSubtitle == null) {
                         selectedSubtitle = subtitles.firstOrNull { it.isDefault } ?: subtitles.firstOrNull()
                     }
                 }
-                if (foundServers.isNotEmpty()) {
-                    extractedServers = foundServers
-                    selectedServer = foundServers.first()
-                }
-                extractingStreams = false
+                true
+            } else {
+                false
             }
-        } else {
-            extractedServers = emptyList()
-            extractingStreams = false
         }
     }
 
-    // Fetch language-mapped subtitles (MegaPlay + OpenSubtitles v3)
+    LaunchedEffect(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub, selectedMovieDubId) {
+        resolving = true
+        errorMessage = null
+        activeStreamUrl = ""
+        activeHeaders = emptyMap()
+
+        if (!activeReq.directStreamUrl.isNullOrBlank()) {
+            val direct = VideoSourceOption("direct", "Direct Stream", "Stream", activeReq.directStreamUrl!!)
+            sources = listOf(direct)
+            selectedSource = direct
+            activeStreamUrl = direct.streamUrl
+            resolving = false
+            return@LaunchedEffect
+        }
+
+        if (activeReq.media == Media.ANIME) {
+            val aniId = activeReq.id.toIntOrNull() ?: 0
+            val providers = runCatching {
+                DirectStreamResolver.getAvailableDirectProviders(
+                    anilistId = aniId,
+                    audioMode = if (isDub) "dub" else "sub",
+                    episode = activeReq.episode,
+                )
+            }.getOrDefault(emptyList())
+
+            val opts = providers.map { p ->
+                VideoSourceOption(
+                    id = p.id,
+                    name = p.name,
+                    badge = if (p.isMultiAudio) "Multi-Audio" else p.serverBadge,
+                )
+            }
+            sources = opts
+
+            var resolved = false
+            for (opt in opts) {
+                selectedSource = opt
+                if (resolveAnimeProvider(opt)) {
+                    resolved = true
+                    break
+                }
+            }
+            if (!resolved) {
+                errorMessage = "No direct stream found on ${opts.joinToString { it.name }.ifBlank { "servers" }}. Try another source or Wrong show?"
+            }
+        } else {
+            val tmdbId = activeReq.id.toIntOrNull() ?: 0
+            val typeStr = if (activeReq.media == Media.MOVIES) "movie" else "tv"
+            val mb = runCatching {
+                MovieBoxResolver.resolveStream(
+                    tmdbId = tmdbId,
+                    type = typeStr,
+                    season = activeReq.season,
+                    episode = activeReq.episode,
+                    title = activeReq.title,
+                    dubId = selectedMovieDubId,
+                )
+            }.getOrNull()
+
+            if (mb != null && mb.success && (mb.streamUrl.startsWith("http") || mb.streams.isNotEmpty())) {
+                movieDubs = mb.dubs
+                val opts = buildList {
+                    if (mb.streams.isNotEmpty()) {
+                        mb.streams.forEachIndexed { idx, s ->
+                            if (s.streamUrl.startsWith("http")) {
+                                add(
+                                    VideoSourceOption(
+                                        id = "mb_$idx",
+                                        name = "MovieBox · ${s.quality.ifBlank { "HD" }}",
+                                        badge = s.format.uppercase(),
+                                        streamUrl = s.streamUrl,
+                                        headers = s.headers.ifEmpty { mb.headers },
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    if (isEmpty() && mb.streamUrl.startsWith("http")) {
+                        add(
+                            VideoSourceOption(
+                                id = "mb_main",
+                                name = "MovieBox · ${mb.quality.ifBlank { "HD" }}",
+                                badge = mb.format.uppercase(),
+                                streamUrl = mb.streamUrl,
+                                headers = mb.headers,
+                            ),
+                        )
+                    }
+                }
+                sources = opts
+                selectedSource = opts.firstOrNull()
+                activeStreamUrl = selectedSource?.streamUrl.orEmpty()
+                activeHeaders = selectedSource?.headers.orEmpty()
+
+                if (mb.subtitles.isNotEmpty()) {
+                    val mbSubs = mb.subtitles.mapIndexed { idx, sub ->
+                        val lang = SubtitleRepository.normalizeLanguage(sub.language.ifBlank { sub.label })
+                        SubtitleTrack(
+                            id = "mb_sub_${idx}_${sub.url.hashCode()}",
+                            label = sub.label,
+                            language = lang,
+                            url = sub.url,
+                            isDefault = lang.equals("English", ignoreCase = true),
+                            source = sub.source ?: "MovieBox",
+                        )
+                    }
+                    subtitles = (mbSubs + subtitles).distinctBy { "${it.language}:${it.url}" }
+                    if (selectedSubtitle == null) {
+                        selectedSubtitle = subtitles.firstOrNull { it.isDefault } ?: subtitles.firstOrNull()
+                    }
+                }
+            } else {
+                sources = emptyList()
+                errorMessage = mb?.error ?: "MovieBox stream unavailable for this title. Try Wrong show?"
+            }
+        }
+        resolving = false
+    }
+
+    // Fetch OpenSubtitles v3 + MegaPlay captions in parallel
     LaunchedEffect(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         subtitlesLoading = true
         val fetched = runCatching {
@@ -568,10 +477,7 @@ fun ZenkaiVideoPlayerScreen(
                     season = activeReq.season,
                     episode = activeReq.episode,
                 )
-                Media.MOVIES -> SubtitleRepository.fetchSubtitlesForTmdb(
-                    tmdbId = numericId,
-                    isMovie = true,
-                )
+                Media.MOVIES -> SubtitleRepository.fetchSubtitlesForTmdb(tmdbId = numericId, isMovie = true)
                 else -> SubtitleRepository.fetchSubtitlesForTmdb(
                     tmdbId = numericId,
                     isMovie = false,
@@ -580,12 +486,16 @@ fun ZenkaiVideoPlayerScreen(
                 )
             }
         }.getOrDefault(emptyList())
-        subtitles = fetched
-        selectedSubtitle = fetched.firstOrNull { it.isDefault }
+        if (fetched.isNotEmpty()) {
+            subtitles = (subtitles + fetched).distinctBy { "${it.language}:${it.url}" }
+            if (selectedSubtitle == null) {
+                selectedSubtitle = subtitles.firstOrNull { it.isDefault } ?: subtitles.firstOrNull()
+            }
+        }
         subtitlesLoading = false
     }
 
-    // Shared OkHttp-backed ExoPlayer for MP4, HLS, DASH, MKV, WebM, TS
+    // OkHttp-backed ExoPlayer for MP4, HLS, DASH, MKV, WebM, TS
     val okDataSourceFactory = remember {
         val okClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -596,10 +506,8 @@ fun ZenkaiVideoPlayerScreen(
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) Zenkai/2.0")
     }
     val exoPlayer = remember(context) {
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
+        val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(okDataSourceFactory, extractorsFactory))
             .build()
@@ -608,10 +516,7 @@ fun ZenkaiVideoPlayerScreen(
 
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
@@ -619,27 +524,20 @@ fun ZenkaiVideoPlayerScreen(
                     errorMessage = null
                 }
             }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                audioTracks = extractAudioTracks(tracks)
-            }
-
+            override fun onTracksChanged(tracks: Tracks) { audioTracks = extractAudioTracks(tracks) }
             override fun onCues(cueGroup: CueGroup) {
                 cueText = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
             }
-
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 errorMessage = error.localizedMessage ?: "Stream playback error"
             }
         }
         exoPlayer.addListener(listener)
-
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) exoPlayer.pause()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
@@ -647,21 +545,16 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(selectedServer, selectedSubtitle) {
-        if (selectedServer.isDirectStream) {
+    LaunchedEffect(activeStreamUrl, activeHeaders, selectedSubtitle) {
+        if (activeStreamUrl.startsWith("http")) {
             errorMessage = null
             isBuffering = true
-            // Apply extractor Referer / Origin / User-Agent headers cleanly to OkHttpDataSource
-            okDataSourceFactory.setDefaultRequestProperties(selectedServer.headers)
+            okDataSourceFactory.setDefaultRequestProperties(activeHeaders)
             val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val builder = MediaItem.Builder().setUri(selectedServer.url)
-            detectMimeType(selectedServer.url)?.let(builder::setMimeType)
+            val builder = MediaItem.Builder().setUri(activeStreamUrl)
+            detectMimeType(activeStreamUrl)?.let(builder::setMimeType)
             selectedSubtitle?.let { sub ->
-                val mime = if (sub.url.contains(".vtt", ignoreCase = true)) {
-                    MimeTypes.TEXT_VTT
-                } else {
-                    MimeTypes.APPLICATION_SUBRIP
-                }
+                val mime = if (sub.url.contains(".vtt", ignoreCase = true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
                 val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                     .setMimeType(mime)
                     .setLanguage(sub.langCode)
@@ -674,16 +567,14 @@ fun ZenkaiVideoPlayerScreen(
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
         } else {
-            exoPlayer.pause()
-            isBuffering = false
-            errorMessage = null
+            exoPlayer.stop()
         }
     }
 
     LaunchedEffect(speedIndex) { exoPlayer.setPlaybackSpeed(speeds[speedIndex]) }
 
-    LaunchedEffect(selectedServer, isPlaying) {
-        while (selectedServer.isDirectStream) {
+    LaunchedEffect(activeStreamUrl, isPlaying) {
+        while (activeStreamUrl.startsWith("http")) {
             if (!isSeeking) {
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
@@ -692,10 +583,8 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, isPlaying, showServerSheet, showSubtitleSheet, showAudioSheet, showWrongShowSheet) {
-        if (showControls && selectedServer.isDirectStream && isPlaying &&
-            !showServerSheet && !showSubtitleSheet && !showAudioSheet && !showWrongShowSheet
-        ) {
+    LaunchedEffect(showControls, isPlaying, showSourceSheet, showSubtitleSheet, showAudioSheet, showWrongShowSheet) {
+        if (showControls && isPlaying && !showSourceSheet && !showSubtitleSheet && !showAudioSheet && !showWrongShowSheet) {
             delay(3500L)
             showControls = false
         }
@@ -703,7 +592,7 @@ fun ZenkaiVideoPlayerScreen(
 
     val playerViewport: @Composable (Modifier) -> Unit = { vpModifier ->
         Box(modifier = vpModifier.background(Color.Black)) {
-            if (selectedServer.isDirectStream) {
+            if (activeStreamUrl.startsWith("http")) {
                 key(hdrSurfaceEnabled) {
                     val layoutRes = if (hdrSurfaceEnabled) R.layout.zenkai_player_surface else R.layout.zenkai_player_texture
                     AndroidView(
@@ -725,10 +614,9 @@ fun ZenkaiVideoPlayerScreen(
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { showControls = !showControls },
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                showControls = !showControls
+                            },
                     )
                 }
 
@@ -748,31 +636,51 @@ fun ZenkaiVideoPlayerScreen(
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
-            } else if (extractingStreams) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Extracting direct stream...",
-                            color = ZenkaiTokens.TextSubtitle,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            } else {
-                EmbedServerWebView(url = selectedServer.url, modifier = Modifier.fillMaxSize())
             }
 
-            // Player overlay top bar (Back + Fullscreen toggle)
+            if (resolving) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = selectedSource?.let { "Resolving ${it.name}..." } ?: "Resolving stream...",
+                        color = ZenkaiTokens.TextSubtitle,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontSize = 12.sp,
+                    )
+                }
+            } else if (errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF141414))
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        color = Color.White,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sources.isNotEmpty()) {
+                            PlayerActionPill(icon = Icons.Rounded.Dns, label = "Switch Source", onClick = { showSourceSheet = true })
+                        }
+                        PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { showWrongShowSheet = true })
+                    }
+                }
+            }
+
+            // Overlay top bar
             AnimatedVisibility(
-                visible = showControls || !selectedServer.isDirectStream,
+                visible = showControls || resolving || errorMessage != null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -780,9 +688,7 @@ fun ZenkaiVideoPlayerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.72f), 1f to Color.Transparent),
-                        )
+                        .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.72f), 1f to Color.Transparent))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -798,12 +704,7 @@ fun ZenkaiVideoPlayerScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -826,18 +727,15 @@ fun ZenkaiVideoPlayerScreen(
                 }
             }
 
-            // Center transport controls for ExoPlayer
-            if (selectedServer.isDirectStream) {
+            // Center ExoPlayer transport controls
+            if (activeStreamUrl.startsWith("http") && !resolving && errorMessage == null) {
                 AnimatedVisibility(
-                    visible = showControls && errorMessage == null,
+                    visible = showControls,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.Center),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
@@ -880,8 +778,7 @@ fun ZenkaiVideoPlayerScreen(
                                 .background(Color.Black.copy(alpha = 0.55f))
                                 .clickable {
                                     haptics?.play(HapticCue.TAP)
-                                    val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
-                                    exoPlayer.seekTo(target)
+                                    exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L)))
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -899,9 +796,7 @@ fun ZenkaiVideoPlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)),
-                            )
+                            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         val frac = if (isSeeking) seekFraction else if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -923,76 +818,31 @@ fun ZenkaiVideoPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)}",
-                                color = ZenkaiTokens.TextPrimaryCard,
-                                fontFamily = ZenkaiInterFontFamily,
-                                fontSize = 11.sp,
-                            )
+                            Text("${formatDuration(positionMs)} / ${formatDuration(durationMs)}", color = ZenkaiTokens.TextPrimaryCard, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PlayerActionPill(
-                                    label = "${speeds[speedIndex]}x",
-                                    onClick = { speedIndex = (speedIndex + 1) % speeds.size },
-                                )
-                                PlayerActionPill(
-                                    icon = Icons.Rounded.AspectRatio,
-                                    label = if (isZoomed) "Fill" else "Fit",
-                                    onClick = { isZoomed = !isZoomed },
-                                )
+                                PlayerActionPill(label = "${speeds[speedIndex]}x", onClick = { speedIndex = (speedIndex + 1) % speeds.size })
+                                PlayerActionPill(icon = Icons.Rounded.AspectRatio, label = if (isZoomed) "Fill" else "Fit", onClick = { isZoomed = !isZoomed })
                             }
                         }
-                    }
-                }
-
-                if (errorMessage != null) {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF141414))
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(errorMessage ?: "Playback failed", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontSize = 13.sp)
-                        Spacer(Modifier.height(10.dp))
-                        PlayerActionPill(icon = Icons.Rounded.Dns, label = "Switch Source", onClick = { showServerSheet = true })
                     }
                 }
             }
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ZenkaiTokens.Background),
-    ) {
+    Box(modifier = modifier.fillMaxSize().background(ZenkaiTokens.Background)) {
         if (isFullscreen) {
             playerViewport(Modifier.fillMaxSize())
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-            ) {
-                // Player cleanly starts BELOW the status bar in 16:9 portrait frame
-                playerViewport(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
-                )
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                playerViewport(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
 
-                // Scrollable Watch Page content below the video player
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 36.dp),
                 ) {
                     item(key = "wp_info") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp)) {
                             Text(
                                 text = activeReq.title,
                                 color = Color.White,
@@ -1005,33 +855,19 @@ fun ZenkaiVideoPlayerScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             val epSummary = if (activeReq.media == Media.MOVIES) {
-                                activeReq.metaLine.ifBlank { "Movie · ${selectedServer.name}" }
+                                activeReq.metaLine.ifBlank { "Movie · ${selectedSource?.name ?: "MovieBox"}" }
                             } else {
                                 val epName = activeReq.episodeTitle?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                                 "S${activeReq.season} · E${activeReq.episode}$epName"
                             }
-                            Text(
-                                text = epSummary,
-                                color = ZenkaiTokens.TextPrimaryCard,
-                                fontFamily = ZenkaiInterFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(epSummary, color = ZenkaiTokens.TextPrimaryCard, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (activeReq.metaLine.isNotBlank() && activeReq.media != Media.MOVIES) {
                                 Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = activeReq.metaLine,
-                                    color = ZenkaiTokens.TextSubtitle,
-                                    fontFamily = ZenkaiInterFontFamily,
-                                    fontSize = 12.sp,
-                                )
+                                Text(activeReq.metaLine, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp)
                             }
                         }
                     }
 
-                    // Action strip: Source, Audio, CC, Wrong show?, HDR Surface
                     item(key = "wp_actions") {
                         Row(
                             modifier = Modifier
@@ -1042,46 +878,38 @@ fun ZenkaiVideoPlayerScreen(
                         ) {
                             PlayerActionPill(
                                 icon = Icons.Rounded.Dns,
-                                label = selectedServer.name.substringBefore(" · "),
-                                onClick = {
-                                    haptics?.play(HapticCue.TAP)
-                                    showServerSheet = true
-                                },
+                                label = selectedSource?.name ?: "Source",
+                                onClick = { haptics?.play(HapticCue.TAP); showSourceSheet = true },
                             )
+                            if (activeReq.media == Media.ANIME) {
+                                PlayerActionPill(
+                                    label = if (isDub) "DUB" else "SUB",
+                                    active = isDub,
+                                    onClick = { haptics?.play(HapticCue.TAP); isDub = !isDub },
+                                )
+                            }
                             PlayerActionPill(
                                 icon = Icons.Rounded.ClosedCaption,
                                 label = selectedSubtitle?.let { "CC: ${it.language}" } ?: "Subtitles",
-                                onClick = {
-                                    haptics?.play(HapticCue.TAP)
-                                    showSubtitleSheet = true
-                                },
+                                onClick = { haptics?.play(HapticCue.TAP); showSubtitleSheet = true },
                             )
-                            if (selectedServer.isDirectStream && audioTracks.isNotEmpty()) {
+                            if (audioTracks.isNotEmpty() || movieDubs.size > 1) {
                                 PlayerActionPill(
                                     icon = Icons.Rounded.Audiotrack,
                                     label = "Audio",
-                                    onClick = {
-                                        haptics?.play(HapticCue.TAP)
-                                        showAudioSheet = true
-                                    },
+                                    onClick = { haptics?.play(HapticCue.TAP); showAudioSheet = true },
                                 )
                             }
                             PlayerActionPill(
                                 icon = Icons.Rounded.Search,
                                 label = "Wrong show?",
-                                onClick = {
-                                    haptics?.play(HapticCue.TAP)
-                                    showWrongShowSheet = true
-                                },
+                                onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true },
                             )
                             PlayerActionPill(
                                 icon = Icons.Rounded.HdrOn,
                                 label = if (hdrSurfaceEnabled) "HDR ON" else "HDR OFF",
                                 active = hdrSurfaceEnabled,
-                                onClick = {
-                                    haptics?.play(HapticCue.TAP)
-                                    hdrSurfaceEnabled = !hdrSurfaceEnabled
-                                },
+                                onClick = { haptics?.play(HapticCue.TAP); hdrSurfaceEnabled = !hdrSurfaceEnabled },
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -1105,11 +933,8 @@ fun ZenkaiVideoPlayerScreen(
                         }
                     }
 
-                    // Watch Order / Seasons chips
                     if (activeReq.seasons.size > 1) {
-                        item(key = "wp_seasons_hdr") {
-                            SettingsGroupLabel("Watch Order · Seasons")
-                        }
+                        item(key = "wp_seasons_hdr") { SettingsGroupLabel("Watch Order · Seasons") }
                         item(key = "wp_seasons") {
                             Row(
                                 modifier = Modifier
@@ -1132,17 +957,14 @@ fun ZenkaiVideoPlayerScreen(
                         }
                     }
 
-                    // Episodes list right inside the watch page
                     if (activeReq.units.isNotEmpty()) {
                         val chunkSize = 25
                         val totalChunks = ((activeReq.units.size - 1) / chunkSize) + 1
                         val safeChunk = selectedChunk.coerceIn(0, (totalChunks - 1).coerceAtLeast(0))
                         val visibleUnits = if (activeReq.units.size > chunkSize) {
-                            val start = safeChunk * chunkSize
-                            activeReq.units.subList(start, minOf(start + chunkSize, activeReq.units.size))
-                        } else {
-                            activeReq.units
-                        }
+                            val s = safeChunk * chunkSize
+                            activeReq.units.subList(s, minOf(s + chunkSize, activeReq.units.size))
+                        } else activeReq.units
 
                         item(key = "wp_ep_hdr") {
                             Spacer(Modifier.height(8.dp))
@@ -1160,11 +982,7 @@ fun ZenkaiVideoPlayerScreen(
                                     repeat(totalChunks) { idx ->
                                         val s = idx * chunkSize + 1
                                         val e = minOf((idx + 1) * chunkSize, activeReq.units.size)
-                                        ZenkaiChip(
-                                            label = "$s–$e",
-                                            selected = idx == safeChunk,
-                                            onClick = { selectedChunk = idx },
-                                        )
+                                        ZenkaiChip(label = "$s–$e", selected = idx == safeChunk, onClick = { selectedChunk = idx })
                                     }
                                 }
                             }
@@ -1192,12 +1010,7 @@ fun ZenkaiVideoPlayerScreen(
                                         .background(ZenkaiTokens.SurfaceVariant),
                                 ) {
                                     if (!unit.thumbnailUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = unit.thumbnailUrl,
-                                            contentDescription = unit.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
+                                        AsyncImage(model = unit.thumbnailUrl, contentDescription = unit.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     }
                                 }
                                 Spacer(Modifier.width(12.dp))
@@ -1213,29 +1026,14 @@ fun ZenkaiVideoPlayerScreen(
                                     )
                                     if (!unit.subtitle.isNullOrBlank()) {
                                         Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            text = unit.subtitle,
-                                            color = ZenkaiTokens.TextSubtitle,
-                                            fontFamily = ZenkaiInterFontFamily,
-                                            fontSize = 11.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Text(unit.subtitle, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                if (isCurrent) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Playing",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                                if (isCurrent) Icon(Icons.Rounded.PlayArrow, "Playing", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
 
-                    // Related / More Like This
                     if (activeReq.related.isNotEmpty()) {
                         item(key = "wp_rel_hdr") {
                             Spacer(Modifier.height(14.dp))
@@ -1248,12 +1046,10 @@ fun ZenkaiVideoPlayerScreen(
                             ) {
                                 items(activeReq.related, key = { "${it.media.name}_${it.id}" }) { rel ->
                                     Column(
-                                        modifier = Modifier
-                                            .width(110.dp)
-                                            .clickable {
-                                                haptics?.play(HapticCue.TAP)
-                                                onSelectRelated(rel)
-                                            },
+                                        modifier = Modifier.width(110.dp).clickable {
+                                            haptics?.play(HapticCue.TAP)
+                                            onSelectRelated(rel)
+                                        },
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -1262,24 +1058,11 @@ fun ZenkaiVideoPlayerScreen(
                                                 .background(ZenkaiTokens.SurfaceVariant),
                                         ) {
                                             if (!rel.imageUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = rel.imageUrl,
-                                                    contentDescription = rel.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
+                                                AsyncImage(model = rel.imageUrl, contentDescription = rel.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                             }
                                         }
                                         Spacer(Modifier.height(5.dp))
-                                        Text(
-                                            text = rel.title,
-                                            color = ZenkaiTokens.TextPrimaryCard,
-                                            fontFamily = ZenkaiInterFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Text(rel.title, color = ZenkaiTokens.TextPrimaryCard, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -1289,14 +1072,11 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Source / Server Picker
-        if (showServerSheet) {
-            MonochromePickerOverlay(
-                title = "Sources & Servers",
-                onDismiss = { showServerSheet = false },
-            ) {
-                items(servers, key = { it.id }) { srv ->
-                    val active = srv.id == selectedServer.id
+        // Source Picker (ONLY real Zenkai sources: FlixCloud, MegaPlay, Vidstream, ACDN if mapped, or MovieBox)
+        if (showSourceSheet) {
+            MonochromePickerOverlay(title = "Sources (${sources.size})", onDismiss = { showSourceSheet = false }) {
+                items(sources, key = { it.id }) { src ->
+                    val active = src.id == selectedSource?.id
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1304,15 +1084,27 @@ fun ZenkaiVideoPlayerScreen(
                             .background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable {
                                 haptics?.play(HapticCue.TAP)
-                                selectedServer = srv
-                                showServerSheet = false
+                                selectedSource = src
+                                showSourceSheet = false
+                                if (src.streamUrl.startsWith("http")) {
+                                    activeStreamUrl = src.streamUrl
+                                    activeHeaders = src.headers
+                                } else {
+                                    resolving = true
+                                    errorMessage = null
+                                    scope.launch {
+                                        val ok = resolveAnimeProvider(src)
+                                        if (!ok) errorMessage = "${src.name} unavailable for this episode."
+                                        resolving = false
+                                    }
+                                }
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(srv.name, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text(srv.tag, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp)
+                            Text(src.name, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(src.badge, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp)
                         }
                         if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
@@ -1320,12 +1112,30 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Audio Track Picker
+        // Audio Track & MovieBox Dub Picker
         if (showAudioSheet) {
-            MonochromePickerOverlay(
-                title = "Audio Tracks (${audioTracks.size})",
-                onDismiss = { showAudioSheet = false },
-            ) {
+            MonochromePickerOverlay(title = "Audio", onDismiss = { showAudioSheet = false }) {
+                if (movieDubs.size > 1) {
+                    items(movieDubs, key = { "dub_${it.id}" }) { dub ->
+                        val active = selectedMovieDubId == dub.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    selectedMovieDubId = dub.id
+                                    showAudioSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(dub.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
                 items(audioTracks, key = { it.id }) { tr ->
                     Row(
                         modifier = Modifier
@@ -1335,10 +1145,7 @@ fun ZenkaiVideoPlayerScreen(
                             .clickable {
                                 haptics?.play(HapticCue.TAP)
                                 val override = TrackSelectionOverride(tr.group.mediaTrackGroup, listOf(tr.trackIndex))
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setOverrideForType(override)
-                                    .build()
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon().setOverrideForType(override).build()
                                 showAudioSheet = false
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1354,12 +1161,9 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Subtitles Picker
+        // Language-mapped Subtitles Picker
         if (showSubtitleSheet) {
-            MonochromePickerOverlay(
-                title = "Subtitles (${subtitles.size})",
-                onDismiss = { showSubtitleSheet = false },
-            ) {
+            MonochromePickerOverlay(title = "Subtitles (${subtitles.size})", onDismiss = { showSubtitleSheet = false }) {
                 item(key = "sub_off") {
                     val active = selectedSubtitle == null
                     Row(
@@ -1367,11 +1171,7 @@ fun ZenkaiVideoPlayerScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable {
-                                haptics?.play(HapticCue.TAP)
-                                selectedSubtitle = null
-                                showSubtitleSheet = false
-                            }
+                            .clickable { haptics?.play(HapticCue.TAP); selectedSubtitle = null; showSubtitleSheet = false }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1397,11 +1197,7 @@ fun ZenkaiVideoPlayerScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                                .clickable {
-                                    haptics?.play(HapticCue.TAP)
-                                    selectedSubtitle = track
-                                    showSubtitleSheet = false
-                                }
+                                .clickable { haptics?.play(HapticCue.TAP); selectedSubtitle = track; showSubtitleSheet = false }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1416,7 +1212,6 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Wrong Show? Search Modal
         if (showWrongShowSheet) {
             WrongShowSearchOverlay(
                 initialQuery = activeReq.title,
@@ -1424,12 +1219,7 @@ fun ZenkaiVideoPlayerScreen(
                 scope = scope,
                 onDismiss = { showWrongShowSheet = false },
                 onPick = { picked ->
-                    activeReq = activeReq.copy(
-                        id = picked.id,
-                        media = picked.media,
-                        title = picked.title,
-                        metaLine = picked.subtitle,
-                    )
+                    activeReq = activeReq.copy(id = picked.id, media = picked.media, title = picked.title, metaLine = picked.subtitle)
                     showWrongShowSheet = false
                 },
             )
@@ -1482,16 +1272,7 @@ private fun WrongShowSearchOverlay(
                                     val p = o.optString("poster_path").takeIf { it.isNotBlank() && it != "null" && it.startsWith("/") }
                                         ?.let { "https://image.tmdb.org/t/p/w185$it" }
                                     val yr = o.optString(if (mt == "tv") "first_air_date" else "release_date").take(4)
-                                    add(
-                                        SearchItem(
-                                            id = o.optInt("id").toString(),
-                                            media = mk,
-                                            title = t,
-                                            subtitle = listOfNotNull(if (mt == "tv") "Series" else "Movie", yr.takeIf { it.length == 4 }).joinToString(" · "),
-                                            imageUrl = p,
-                                            sourceKey = "tmdb",
-                                        ),
-                                    )
+                                    add(SearchItem(o.optInt("id").toString(), mk, t, listOfNotNull(if (mt == "tv") "Series" else "Movie", yr.takeIf { it.length == 4 }).joinToString(" · "), p, "tmdb"))
                                 }
                             }
                         }
@@ -1504,17 +1285,10 @@ private fun WrongShowSearchOverlay(
 
     LaunchedEffect(Unit) { runSearch() }
 
-    MonochromePickerOverlay(
-        title = "Wrong show? Search",
-        onDismiss = onDismiss,
-    ) {
+    MonochromePickerOverlay(title = "Wrong show? Search", onDismiss = onDismiss) {
         item(key = "ws_input") {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF1F1F1F))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1F1F1F)).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
@@ -1530,14 +1304,7 @@ private fun WrongShowSearchOverlay(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Go",
-                    color = Color.White,
-                    fontFamily = ZenkaiInterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    modifier = Modifier.clickable(onClick = runSearch),
-                )
+                Text("Go", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable(onClick = runSearch))
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -1550,22 +1317,11 @@ private fun WrongShowSearchOverlay(
         } else {
             items(results, key = { "${it.media.name}_${it.id}" }) { r ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onPick(r) }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(r) }.padding(vertical = 6.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 40.dp, height = 56.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(ZenkaiTokens.SurfaceVariant),
-                    ) {
-                        if (!r.imageUrl.isNullOrBlank()) {
-                            AsyncImage(model = r.imageUrl, contentDescription = r.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        }
+                    Box(modifier = Modifier.size(width = 40.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)).background(ZenkaiTokens.SurfaceVariant)) {
+                        if (!r.imageUrl.isNullOrBlank()) AsyncImage(model = r.imageUrl, contentDescription = r.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1587,10 +1343,7 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioTrack> {
                 val rawLang = fmt.language?.takeIf { it.isNotBlank() && it != "und" }
                 val langName = rawLang?.let(SubtitleRepository::normalizeLanguage) ?: "Track ${result.size + 1}"
                 val channels = when (fmt.channelCount) {
-                    1 -> "Mono"
-                    2 -> "Stereo"
-                    6 -> "5.1"
-                    8 -> "7.1"
+                    1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"
                     else -> if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
                 }
                 val codec = fmt.sampleMimeType?.substringAfter('/')?.uppercase().orEmpty()
@@ -1598,7 +1351,6 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioTrack> {
                 result.add(
                     PlayerAudioTrack(
                         id = "audio_${groupIdx}_$t",
-                        groupIndex = groupIdx,
                         trackIndex = t,
                         label = label,
                         detail = listOf(langName, channels, codec).filter { it.isNotBlank() }.distinct().joinToString(" · "),
@@ -1629,9 +1381,7 @@ private fun PlayerActionPill(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         val fg = if (active) Color.Black else Color.White
-        if (icon != null) {
-            Icon(icon, label, tint = fg, modifier = Modifier.size(15.dp))
-        }
+        if (icon != null) Icon(icon, label, tint = fg, modifier = Modifier.size(15.dp))
         Text(label, color = fg, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
     }
 }
@@ -1658,73 +1408,15 @@ private fun MonochromePickerOverlay(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(18.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = (-0.03).em)
                 Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(onClick = onDismiss),
+                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
+                ) { Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(16.dp)) }
             }
             Spacer(Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun EmbedServerWebView(
-    url: String,
-    modifier: Modifier = Modifier,
-) {
-    var loading by remember(url) { mutableStateOf(true) }
-    Box(modifier = modifier.background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
-                        cacheMode = WebSettings.LOAD_DEFAULT
-                    }
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            loading = false
-                        }
-                    }
-                    loadUrl(url)
-                }
-            },
-            update = { webView ->
-                if (webView.url != url) {
-                    loading = true
-                    webView.loadUrl(url)
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (loading) {
-            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.align(Alignment.Center).size(26.dp))
         }
     }
 }
