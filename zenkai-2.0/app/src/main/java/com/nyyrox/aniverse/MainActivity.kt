@@ -5,6 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,13 +32,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
+import com.nyyrox.aniverse.ui2.detail.MediaDetailScreen
+import com.nyyrox.aniverse.ui2.detail.MediaDetailViewModel
 import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
 import com.nyyrox.aniverse.ui2.home.HomeFeedViewModel
 import com.nyyrox.aniverse.ui2.home.HomeRoute
 import com.nyyrox.aniverse.ui2.motion.LocalAnimSpeed
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
+import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
+import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchRoute
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchViewModel
 import com.nyyrox.aniverse.ui2.settings.AppearanceViewModel
@@ -65,18 +76,26 @@ private fun ZenkaiAppShell(
     homeConfigViewModel: HomeConfigViewModel = viewModel(),
     homeFeedViewModel: HomeFeedViewModel = viewModel(),
     searchViewModel: UnifiedSearchViewModel = viewModel(),
+    detailViewModel: MediaDetailViewModel = viewModel(),
     appearanceViewModel: AppearanceViewModel = viewModel(),
     musicSettingsViewModel: MusicSettingsViewModel = viewModel(),
     extensionsViewModel: ExtensionsViewModel = viewModel(),
 ) {
     val appearance by appearanceViewModel.state.collectAsState()
     val homeConfig by homeConfigViewModel.config.collectAsState()
+    val detailState by detailViewModel.state.collectAsState()
     val haptics = rememberZenkaiHaptics(appearance.hapticStrength)
     val hazeState = remember { HazeState() }
 
     var selectedTab by rememberSaveable { mutableStateOf(ZenkaiNavTab.Home) }
     var searchFocusToken by rememberSaveable { mutableIntStateOf(0) }
     var settingsInitialPage by remember { mutableStateOf<SettingsPageId?>(null) }
+    var activeDetailItem by remember { mutableStateOf<SearchItem?>(null) }
+
+    val openDetail: (SearchItem) -> Unit = { item ->
+        activeDetailItem = item
+        detailViewModel.load(item)
+    }
 
     CompositionLocalProvider(
         LocalZenkaiHaptics provides haptics,
@@ -88,86 +107,119 @@ private fun ZenkaiAppShell(
                 .fillMaxSize()
                 .background(ZenkaiTokens.Background),
         ) {
-            when (selectedTab) {
-                ZenkaiNavTab.Home -> {
-                    HomeRoute(
-                        homeConfig = homeConfig,
-                        feedViewModel = homeFeedViewModel,
-                        hazeState = hazeState,
-                        onSearchClick = {
-                            selectedTab = ZenkaiNavTab.Search
-                            searchFocusToken++
-                        },
-                        onOpenExtensions = {
-                            settingsInitialPage = SettingsPageId.EXTENSIONS
-                            selectedTab = ZenkaiNavTab.Settings
-                        },
-                        onOpenSection = { section ->
-                            section.media?.let { m ->
-                                searchViewModel.selectChip(m)
-                            }
-                            selectedTab = ZenkaiNavTab.Search
-                        },
-                    )
-                }
-                ZenkaiNavTab.Search -> {
-                    UnifiedSearchRoute(
-                        viewModel = searchViewModel,
-                        homeConfig = homeConfig,
-                        trendingItems = homeFeedViewModel.trendingForSearch(),
-                        focusRequestToken = searchFocusToken,
-                        hazeState = hazeState,
-                        onAvatarClick = {
-                            settingsInitialPage = null
-                            selectedTab = ZenkaiNavTab.Settings
-                        },
-                    )
-                }
-                ZenkaiNavTab.Library -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(hazeState),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Library",
-                            color = ZenkaiTokens.TextIconMuted,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+            AnimatedContent(
+                targetState = activeDetailItem,
+                transitionSpec = {
+                    if (appearance.reduceMotion) {
+                        fadeIn(tween(ZenkaiMotion.DurationMicroFast)) togetherWith
+                            fadeOut(tween(ZenkaiMotion.DurationMicroFast))
+                    } else {
+                        val dur = ZenkaiMotion.scaledDuration(ZenkaiMotion.DurationPanel, appearance.animationSpeed)
+                        val easing = ZenkaiMotion.FastOutSlowIn
+                        if (targetState != null) {
+                            (slideInHorizontally(tween(dur, easing = easing)) { it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
+                                (slideOutHorizontally(tween(dur, easing = easing)) { -it / 4 } + fadeOut(tween(dur, easing = easing)))
+                        } else {
+                            (slideInHorizontally(tween(dur, easing = easing)) { -it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
+                                (slideOutHorizontally(tween(dur, easing = easing)) { it / 4 } + fadeOut(tween(dur, easing = easing)))
+                        }
                     }
-                }
-                ZenkaiNavTab.Settings -> {
-                    val recentQueries by searchViewModel.recentQueries.collectAsState()
-                    SettingsRoute(
-                        homeConfigViewModel = homeConfigViewModel,
-                        appearanceViewModel = appearanceViewModel,
-                        musicSettingsViewModel = musicSettingsViewModel,
-                        extensionsViewModel = extensionsViewModel,
-                        recentSearchCount = recentQueries.size,
-                        initialPage = settingsInitialPage,
-                        hazeState = hazeState,
+                },
+                label = "root_detail_nav",
+            ) { detailTarget ->
+                if (detailTarget != null && detailState != null) {
+                    MediaDetailScreen(
+                        state = detailState!!,
+                        onBack = { activeDetailItem = null },
+                        onSelectRelated = openDetail,
                     )
+                } else {
+                    when (selectedTab) {
+                        ZenkaiNavTab.Home -> {
+                            HomeRoute(
+                                homeConfig = homeConfig,
+                                feedViewModel = homeFeedViewModel,
+                                hazeState = hazeState,
+                                onSearchClick = {
+                                    selectedTab = ZenkaiNavTab.Search
+                                    searchFocusToken++
+                                },
+                                onOpenExtensions = {
+                                    settingsInitialPage = SettingsPageId.EXTENSIONS
+                                    selectedTab = ZenkaiNavTab.Settings
+                                },
+                                onOpenSection = { section ->
+                                    section.media?.let { m ->
+                                        searchViewModel.selectChip(m)
+                                    }
+                                    selectedTab = ZenkaiNavTab.Search
+                                },
+                                onOpenItem = openDetail,
+                            )
+                        }
+                        ZenkaiNavTab.Search -> {
+                            UnifiedSearchRoute(
+                                viewModel = searchViewModel,
+                                homeConfig = homeConfig,
+                                trendingItems = homeFeedViewModel.trendingForSearch(),
+                                focusRequestToken = searchFocusToken,
+                                hazeState = hazeState,
+                                onOpenResult = openDetail,
+                                onAvatarClick = {
+                                    settingsInitialPage = null
+                                    selectedTab = ZenkaiNavTab.Settings
+                                },
+                            )
+                        }
+                        ZenkaiNavTab.Library -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .hazeSource(hazeState),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Library",
+                                    color = ZenkaiTokens.TextIconMuted,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        ZenkaiNavTab.Settings -> {
+                            val recentQueries by searchViewModel.recentQueries.collectAsState()
+                            SettingsRoute(
+                                homeConfigViewModel = homeConfigViewModel,
+                                appearanceViewModel = appearanceViewModel,
+                                musicSettingsViewModel = musicSettingsViewModel,
+                                extensionsViewModel = extensionsViewModel,
+                                recentSearchCount = recentQueries.size,
+                                initialPage = settingsInitialPage,
+                                hazeState = hazeState,
+                            )
+                        }
+                    }
                 }
             }
 
-            FloatingNavBar(
-                selectedTab = selectedTab,
-                onTabSelected = { tab, _ ->
-                    if (tab == ZenkaiNavTab.Settings) {
-                        settingsInitialPage = null
-                    }
-                    selectedTab = tab
-                },
-                onSearchDoubleTap = {
-                    selectedTab = ZenkaiNavTab.Search
-                    searchFocusToken++
-                },
-                hazeState = hazeState,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            if (activeDetailItem == null) {
+                FloatingNavBar(
+                    selectedTab = selectedTab,
+                    onTabSelected = { tab, _ ->
+                        if (tab == ZenkaiNavTab.Settings) {
+                            settingsInitialPage = null
+                        }
+                        selectedTab = tab
+                    },
+                    onSearchDoubleTap = {
+                        selectedTab = ZenkaiNavTab.Search
+                        searchFocusToken++
+                    },
+                    hazeState = hazeState,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 }

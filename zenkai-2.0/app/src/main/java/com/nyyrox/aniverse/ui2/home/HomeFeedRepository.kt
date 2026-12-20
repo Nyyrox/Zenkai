@@ -18,6 +18,7 @@ data class HomeHeroItem(
     val title: String,
     val subtitle: String,
     val imageUrl: String?,
+    val logoUrl: String? = null,
     val sourceKey: String,
 )
 
@@ -120,6 +121,46 @@ class HomeFeedRepository(
                 }.orEmpty()
         }
         null -> emptyList()
+    }
+
+    suspend fun enrichHero(item: SearchItem): HomeHeroItem = withContext(Dispatchers.IO) {
+        var backdrop: String? = item.imageUrl
+        var logo: String? = null
+        when (item.media) {
+            Media.ANIME -> {
+                val aniId = item.id.toIntOrNull() ?: 0
+                val art = runCatching {
+                    TmdbRepository.getArtwork(anilistId = aniId, title = item.title)
+                }.getOrNull()
+                if (!art?.backdropUrl.isNullOrBlank()) backdrop = art?.backdropUrl
+                if (!art?.logoUrl.isNullOrBlank()) logo = art?.logoUrl
+            }
+            Media.MOVIES, Media.SERIES -> {
+                val type = if (item.media == Media.SERIES) "tv" else "movie"
+                val raw = runCatching {
+                    TmdbRepository.executeTmdbGet("/$type/${item.id}/images", "include_image_language=en,null")
+                }.getOrNull()
+                if (!raw.isNullOrBlank()) {
+                    val obj = JSONObject(raw)
+                    val bd = obj.optJSONArray("backdrops")?.optJSONObject(0)?.optString("file_path")
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    if (bd != null) backdrop = "https://image.tmdb.org/t/p/w1280$bd"
+                    val lg = obj.optJSONArray("logos")?.optJSONObject(0)?.optString("file_path")
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    if (lg != null) logo = "https://image.tmdb.org/t/p/w500$lg"
+                }
+            }
+            else -> Unit
+        }
+        HomeHeroItem(
+            id = item.id,
+            media = item.media,
+            title = item.title,
+            subtitle = item.subtitle,
+            imageUrl = backdrop,
+            logoUrl = logo,
+            sourceKey = item.sourceKey,
+        )
     }
 
     private suspend fun parseTmdbItems(endpoint: String, isTv: Boolean): List<SearchItem> {

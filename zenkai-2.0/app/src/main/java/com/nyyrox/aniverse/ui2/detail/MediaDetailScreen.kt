@@ -1,0 +1,376 @@
+package com.nyyrox.aniverse.ui2.detail
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui2.components.PillButton
+import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
+import com.nyyrox.aniverse.ui2.components.SettingsRow
+import com.nyyrox.aniverse.ui2.components.ZenkaiChip
+import com.nyyrox.aniverse.ui2.home.Media
+import com.nyyrox.aniverse.ui2.motion.HapticCue
+import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
+import com.nyyrox.aniverse.ui2.search.SearchItem
+import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
+import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
+import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+
+@Composable
+fun MediaDetailScreen(
+    state: MediaDetailUiState,
+    hasMiniPlayer: Boolean = false,
+    onBack: () -> Unit,
+    onPrimaryAction: (MediaDetailUiState) -> Unit = {},
+    onSelectRelated: (SearchItem) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalZenkaiHaptics.current
+    BackHandler(onBack = onBack)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ZenkaiTokens.Background),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 24.dp,
+            ),
+        ) {
+            item(key = "detail_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp),
+                ) {
+                    val heroImg = state.backdropUrl ?: state.posterUrl
+                    if (!heroImg.isNullOrBlank()) {
+                        AsyncImage(
+                            model = heroImg,
+                            contentDescription = state.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().background(ZenkaiTokens.SurfaceVariant))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to ZenkaiTokens.Background.copy(alpha = 0.55f),
+                                    0.45f to Color.Transparent,
+                                    0.78f to ZenkaiTokens.Background.copy(alpha = 0.85f),
+                                    1f to ZenkaiTokens.Background,
+                                ),
+                            ),
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
+                    ) {
+                        if (!state.logoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = state.logoUrl,
+                                contentDescription = state.title,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .widthIn(max = 240.dp)
+                                    .heightIn(max = 72.dp),
+                            )
+                        } else {
+                            Text(
+                                text = state.title,
+                                color = Color.White,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 28.sp,
+                                letterSpacing = (-0.05).em,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = state.metaLine,
+                            color = ZenkaiTokens.TextSubtitle,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (!state.tagline.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = state.tagline,
+                                color = ZenkaiTokens.TextPrimaryCard,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        PillButton(
+                            text = when (state.item.media) {
+                                Media.MANGA, Media.NOVELS -> "Read"
+                                Media.MUSIC -> "Play"
+                                else -> "Watch"
+                            },
+                            onClick = { onPrimaryAction(state) },
+                            trailingIcon = Icons.Rounded.PlayArrow,
+                        )
+                    }
+                }
+            }
+
+            if (state.isLoading) {
+                item(key = "detail_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+
+            if (state.genres.isNotEmpty()) {
+                item(key = "detail_genres") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.genres.forEach { g ->
+                            ZenkaiChip(label = g, selected = false, onClick = {})
+                        }
+                    }
+                }
+            }
+
+            if (state.synopsis.isNotBlank()) {
+                item(key = "detail_synopsis") {
+                    SettingsGroupLabel("Overview")
+                    Text(
+                        text = state.synopsis,
+                        color = ZenkaiTokens.TextPrimaryCard,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+
+            if (state.units.isNotEmpty()) {
+                item(key = "detail_units_hdr") {
+                    SettingsGroupLabel(state.unitsLabel)
+                }
+                items(state.units, key = { it.id }) { u ->
+                    SettingsRow(
+                        title = u.title,
+                        subtitle = u.subtitle,
+                        showChevron = true,
+                        onClick = { onPrimaryAction(state) },
+                    )
+                }
+            }
+
+            if (state.cast.isNotEmpty()) {
+                item(key = "detail_cast_hdr") {
+                    Spacer(Modifier.height(10.dp))
+                    SettingsGroupLabel(state.castLabel)
+                }
+                item(key = "detail_cast_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(state.cast, key = { "${it.id}_${it.title}" }) { c ->
+                            Column(
+                                modifier = Modifier.width(88.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(CircleShape)
+                                        .background(ZenkaiTokens.SurfaceVariant),
+                                ) {
+                                    if (!c.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = c.imageUrl,
+                                            contentDescription = c.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = c.title,
+                                    color = ZenkaiTokens.TextPrimaryCard,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.related.isNotEmpty()) {
+                item(key = "detail_rel_hdr") {
+                    Spacer(Modifier.height(12.dp))
+                    SettingsGroupLabel("More like this")
+                }
+                item(key = "detail_rel_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+                        horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
+                    ) {
+                        items(state.related, key = { "${it.media.name}_${it.id}" }) { rel ->
+                            Column(
+                                modifier = Modifier
+                                    .width(120.dp)
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        onSelectRelated(rel)
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 120.dp, height = ZenkaiTokens.GridThumbnailHeight)
+                                        .clip(RoundedCornerShape(ZenkaiTokens.HomeCardCornerRadius))
+                                        .background(ZenkaiTokens.SurfaceVariant),
+                                ) {
+                                    if (!rel.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = rel.imageUrl,
+                                            contentDescription = rel.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = rel.title,
+                                    color = ZenkaiTokens.TextPrimaryCard,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top-left frosted back button
+        Box(
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 12.dp)
+                .size(ZenkaiTokens.RoundIconButtonSize)
+                .clip(CircleShape)
+                .background(ZenkaiTokens.OverlayFillButton)
+                .clickable {
+                    haptics?.play(HapticCue.TAP)
+                    onBack()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF000000)
+@Composable
+private fun MediaDetailScreenPreview() {
+    ZenkaiTheme {
+        MediaDetailScreen(
+            state = MediaDetailUiState(
+                item = SearchItem("1", Media.ANIME, "Frieren", "Series · 2023 · 28 ep", null),
+                isLoading = false,
+                title = "Frieren: Beyond Journey's End",
+                metaLine = "Series · 2023 · Finished · ★ 9.1",
+                synopsis = "After a ten-year quest to defeat the Demon King, Frieren embarks on a quiet journey to understand humanity.",
+                genres = listOf("Adventure", "Drama", "Fantasy"),
+                units = listOf(
+                    DetailUnit("1", "Episode 1", "The Journey's End"),
+                    DetailUnit("2", "Episode 2", "It Didn't Have to Be Magic"),
+                ),
+            ),
+            onBack = {},
+        )
+    }
+}

@@ -11,10 +11,11 @@ import coil3.ImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
-import com.nyyrox.aniverse.data.tmdb.TmdbRepository
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,70 +34,53 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
     private val repository = HomeFeedRepository()
     private val imageLoader = ImageLoader(application.applicationContext)
     private val paletteCache = ConcurrentHashMap<String, HeroWashColors>()
+    private val enrichedHeroCache = ConcurrentHashMap<String, HomeHeroItem>()
 
     private val _sections = MutableStateFlow<Map<String, HomeSectionState>>(emptyMap())
     val sections: StateFlow<Map<String, HomeSectionState>> = _sections.asStateFlow()
 
-    private val _hero = MutableStateFlow<HomeHeroItem?>(null)
-    val hero: StateFlow<HomeHeroItem?> = _hero.asStateFlow()
+    private val _heroItems = MutableStateFlow<List<HomeHeroItem>>(emptyList())
+    val heroItems: StateFlow<List<HomeHeroItem>> = _heroItems.asStateFlow()
 
     private val _heroWash = MutableStateFlow(HeroWashColors())
     val heroWash: StateFlow<HeroWashColors> = _heroWash.asStateFlow()
 
     private val loadedKeys = mutableSetOf<String>()
+    private var lastHeroMediaKey: List<Media> = emptyList()
 
-    fun ensureLoaded(activeSections: List<Section>) {
+    fun ensureLoaded(followedMedia: List<Media>, activeSections: List<Section>) {
         val toLoad = activeSections.filter { sec ->
             sec.kind != SectionKind.CONTINUE && sec.kind != SectionKind.HUB && sec.id !in loadedKeys
         }
-        if (toLoad.isEmpty()) return
+        if (toLoad.isNotEmpty()) {
+            val initial = _sections.value.toMutableMap()
+            toLoad.forEach { sec ->
+                loadedKeys.add(sec.id)
+                initial[sec.id] = HomeSectionState.Loading
+            }
+            _sections.value = initial
 
-        val initial = _sections.value.toMutableMap()
-        toLoad.forEach { sec ->
-            loadedKeys.add(sec.id)
-            initial[sec.id] = HomeSectionState.Loading
-        }
-        _sections.value = initial
-
-        toLoad.forEach { sec ->
-            viewModelScope.launch {
-                val next = try {
-                    HomeSectionState.Data(repository.loadSection(sec))
-                } catch (_: Throwable) {
-                    HomeSectionState.Error
-                }
-                _sections.value = _sections.value + (sec.id to next)
-                if (next is HomeSectionState.Data && _hero.value == null && next.items.isNotEmpty()) {
-                    val first = next.items.firstOrNull { !it.imageUrl.isNullOrBlank() } ?: next.items.first()
-                    var heroItem = HomeHeroItem(
-                        id = first.id,
-                        media = first.media,
-                        title = first.title,
-                        subtitle = first.subtitle,
-                        imageUrl = first.imageUrl,
-                        sourceKey = first.sourceKey,
-                    )
-                    if (first.media == Media.ANIME) {
-                        val aniId = first.id.toIntOrNull() ?: 0
-                        val tmdbArt = runCatching {
-                            TmdbRepository.getArtwork(
-                                anilistId = aniId,
-                                title = first.title,
-                            )
-                        }.getOrNull()
-                        val tmdbBackdrop = tmdbArt?.backdropUrl?.takeIf { it.isNotBlank() }
-                        if (tmdbBackdrop != null) {
-                            heroItem = heroItem.copy(imageUrl = tmdbBackdrop)
-                        }
+            toLoad.forEach { sec ->
+                viewModelScope.launch {
+                    val next = try {
+                        HomeSectionState.Data(repository.loadSection(sec))
+                    } catch (_: Throwable) {
+                        HomeSectionState.Error
                     }
-                    _hero.value = heroItem
-                    heroItem.imageUrl?.let { extractWash(it) }
+                    _sections.value = _sections.value + (sec.id to next)
+                    rebuildHeroes(followedMedia)
                 }
             }
+        } else if (lastHeroMediaKey != followedMedia) {
+            rebuildHeroes(followedMedia)
         }
     }
 
-    fun retrySection(section: Section) {
+    fun onHeroPageSettled(hero: HomeHeroItem?) {
+        hero?.imageUrl?.let { extractWash(it) }
+    }
+
+    fun retrySection(followedMedia: List<Media>, section: Section) {
         _sections.value = _sections.value + (section.id to HomeSectionState.Loading)
         viewModelScope.launch {
             val next = try {
@@ -105,6 +89,7 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
                 HomeSectionState.Error
             }
             _sections.value = _sections.value + (section.id to next)
+            rebuildHeroes(followedMedia)
         }
     }
 
@@ -113,6 +98,48 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
             .filterIsInstance<HomeSectionState.Data>()
             .flatMap { it.items.take(4) }
             .take(10)
+
+    private fun rebuildHeroes(followedMedia: List<Media>) {
+        lastHeroMediaKey = followedMedia
+        val candidates = followedMedia.flatMap { media ->
+            val secId = "trending_${media.name.lowercase()}"
+            val data = (_sections.value[secId] as? HomeSectionState.Data)?.items.orEmpty()
+            data.take(2)
+        }.take(6)
+
+        if (candidates.isEmpty()) {
+            _heroItems.value = emptyList()
+            return
+        }
+
+        // Immediately publish quick items, then enrich with TMDB backdrop + PNG logo
+        _heroItems.value = candidates.map { item ->
+            enrichedHeroCache["${item.media.name}:${item.id}"] ?: HomeHeroItem(
+                id = item.id,
+                media = item.media,
+                title = item.title,
+                subtitle = item.subtitle,
+                imageUrl = item.imageUrl,
+                sourceKey = item.sourceKey,
+            )
+        }
+        _heroItems.value.firstOrNull()?.imageUrl?.let { extractWash(it) }
+
+        viewModelScope.launch {
+            val enriched = candidates.map { item ->
+                async {
+                    val key = "${item.media.name}:${item.id}"
+                    enrichedHeroCache[key] ?: repository.enrichHero(item).also {
+                        enrichedHeroCache[key] = it
+                    }
+                }
+            }.awaitAll()
+            if (lastHeroMediaKey == followedMedia) {
+                _heroItems.value = enriched
+                enriched.firstOrNull()?.imageUrl?.let { extractWash(it) }
+            }
+        }
+    }
 
     private fun extractWash(url: String) {
         paletteCache[url]?.let {

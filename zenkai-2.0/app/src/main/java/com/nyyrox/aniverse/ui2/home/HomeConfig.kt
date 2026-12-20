@@ -36,8 +36,18 @@ data class Section(
     val media: Media? = null,
     val on: Boolean,
 ) {
-    fun displayTitle(): String = when (kind) {
-        SectionKind.CONTINUE -> "Continue"
+    fun displayTitle(followedMedia: List<Media> = Media.entries): String = when (kind) {
+        SectionKind.CONTINUE -> {
+            val hasVideo = followedMedia.any { it == Media.ANIME || it == Media.MOVIES || it == Media.SERIES }
+            val hasAudio = Media.MUSIC in followedMedia
+            val hasRead = followedMedia.any { it == Media.MANGA || it == Media.NOVELS }
+            when {
+                hasVideo && hasAudio -> "Recently watched & played"
+                hasAudio && !hasVideo && !hasRead -> "Recently played"
+                hasRead && !hasVideo && !hasAudio -> "Recently read"
+                else -> "Recently watched"
+            }
+        }
         SectionKind.HUB -> "From the Hub"
         SectionKind.TRENDING -> "Trending ${media?.label.orEmpty()}".trim()
         SectionKind.NEW -> "New ${media?.label.orEmpty()}".trim()

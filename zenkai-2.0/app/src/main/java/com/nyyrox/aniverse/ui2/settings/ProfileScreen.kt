@@ -100,6 +100,17 @@ fun ProfileScreen(
     val haptics = LocalZenkaiHaptics.current
     var showUserSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
+    val greeting = remember(user.displayName) {
+        listOf(
+            "Hello, ${user.displayName}",
+            "Hey, ${user.displayName}",
+            "Konnichiwa, ${user.displayName}",
+            "Namaste, ${user.displayName}",
+            "Hola, ${user.displayName}",
+            "Bonjour, ${user.displayName}",
+            "What's up, ${user.displayName}!",
+        ).random()
+    }
 
     Box(
         modifier = modifier
@@ -130,6 +141,14 @@ fun ProfileScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                 ) {
+                    Text(
+                        text = greeting,
+                        color = ZenkaiTokens.TextSubtitle,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "What you want to do?",
                         color = Color.White,
