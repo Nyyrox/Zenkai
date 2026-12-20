@@ -85,13 +85,6 @@ object CricketRepository {
         val commentary: List<String> = emptyList()
     )
 
-    data class CricketLiveChannel(
-        val title: String,
-        val group: String,
-        val logoUrl: String,
-        val streamUrl: String
-    )
-
     private fun httpGet(url: String): String? {
         return runCatching {
             val req = Request.Builder()
@@ -434,78 +427,4 @@ object CricketRepository {
         out.distinctBy { "${it.url}|${it.audioUrl.orEmpty()}" }
     }
 
-    suspend fun fetchLiveSportsChannels(): List<CricketLiveChannel> = withContext(Dispatchers.IO) {
-        coroutineScope {
-            val fancodeDef = async {
-                httpGet("https://raw.githubusercontent.com/drmlive/fancode-live-events/main/fancode.json")
-            }
-            val freeTvInDef = async {
-                httpGet("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_india.m3u8")
-            }
-            val iptvSportsDef = async {
-                httpGet("https://iptv-org.github.io/iptv/categories/sports.m3u")
-            }
-
-            val out = mutableListOf<CricketLiveChannel>()
-            fancodeDef.await()?.takeIf { it.isNotBlank() }?.let { raw ->
-                runCatching {
-                    val arr = JSONObject(raw).optJSONArray("matches") ?: return@runCatching
-                    for (i in 0 until arr.length()) {
-                        val m = arr.optJSONObject(i) ?: continue
-                        val status = m.optString("status")
-                        if (!status.equals("LIVE", ignoreCase = true)) continue
-                        val streamUrl = m.optString("adfree_url")
-                            .ifBlank { m.optString("dai_url") }
-                            .ifBlank { m.optString("stream_url") }
-                            .trim()
-                        if (!streamUrl.startsWith("http")) continue
-                        val title = m.optString("title").ifBlank { m.optString("match_name") }.ifBlank { "Live Match" }
-                        val group = m.optString("event_name").ifBlank { m.optString("event_category") }.ifBlank { "FanCode Live" }
-                        val logo = m.optString("src").trim()
-                        out.add(CricketLiveChannel(title, group, logo, streamUrl))
-                    }
-                }
-            }
-            freeTvInDef.await()?.takeIf { it.isNotBlank() }?.let {
-                val indiaList = mutableListOf<CricketLiveChannel>()
-                parseM3u(it, indiaList, defaultGroup = "India Live TV")
-                out.addAll(indiaList.take(25))
-            }
-            iptvSportsDef.await()?.takeIf { it.isNotBlank() }?.let {
-                val sportsList = mutableListOf<CricketLiveChannel>()
-                parseM3u(it, sportsList, defaultGroup = "Sports Live")
-                val prioritized = sportsList.sortedByDescending { ch ->
-                    val low = ch.title.lowercase()
-                    low.contains("cricket") || low.contains("willow") || low.contains("star") ||
-                        low.contains("sony") || low.contains("ten") || low.contains("bein") ||
-                        low.contains("5stars") || low.contains("alkass")
-                }
-                out.addAll(prioritized.take(35))
-            }
-            out.distinctBy { it.streamUrl }
-        }
-    }
-
-    private fun parseM3u(raw: String, out: MutableList<CricketLiveChannel>, defaultGroup: String) {
-        val lines = raw.lines()
-        var pendingName = ""
-        var pendingGroup = defaultGroup
-        var pendingLogo = ""
-        for (line in lines) {
-            val t = line.trim()
-            if (t.startsWith("#EXTINF", ignoreCase = true)) {
-                pendingName = t.substringAfterLast(",").trim()
-                pendingGroup = Regex("""group-title="([^"]*)"""").find(t)?.groupValues?.get(1)?.ifBlank { defaultGroup } ?: defaultGroup
-                pendingLogo = Regex("""tvg-logo="([^"]*)"""").find(t)?.groupValues?.get(1).orEmpty()
-            } else if (t.startsWith("http") && pendingName.isNotBlank()) {
-                val low = t.lowercase()
-                val isWebPage = low.contains("youtube.com/") || low.contains("youtu.be/") ||
-                    low.contains("twitch.tv/") || low.contains("dailymotion.com/")
-                if (!isWebPage) {
-                    out.add(CricketLiveChannel(pendingName, pendingGroup, pendingLogo, t))
-                }
-                pendingName = ""
-            }
-        }
-    }
 }
