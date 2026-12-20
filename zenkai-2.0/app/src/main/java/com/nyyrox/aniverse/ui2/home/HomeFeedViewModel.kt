@@ -42,6 +42,9 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
     private val _heroItems = MutableStateFlow<List<HomeHeroItem>>(emptyList())
     val heroItems: StateFlow<List<HomeHeroItem>> = _heroItems.asStateFlow()
 
+    private val _showcaseItems = MutableStateFlow<List<SearchItem>>(emptyList())
+    val showcaseItems: StateFlow<List<SearchItem>> = _showcaseItems.asStateFlow()
+
     private val _heroWash = MutableStateFlow(HeroWashColors())
     val heroWash: StateFlow<HeroWashColors> = _heroWash.asStateFlow()
 
@@ -136,6 +139,16 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
             }.awaitAll()
             if (lastHeroMediaKey == followedMedia) {
                 _heroItems.value = enriched
+                _showcaseItems.value = enriched.map { h ->
+                    SearchItem(
+                        id = h.id,
+                        media = h.media,
+                        title = h.title,
+                        subtitle = h.subtitle,
+                        imageUrl = h.imageUrl,
+                        sourceKey = h.sourceKey,
+                    )
+                }
                 enriched.firstOrNull()?.imageUrl?.let { extractWash(it) }
             }
         }

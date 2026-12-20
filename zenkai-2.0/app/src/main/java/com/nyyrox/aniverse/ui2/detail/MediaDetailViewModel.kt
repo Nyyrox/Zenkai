@@ -1,9 +1,17 @@
 package com.nyyrox.aniverse.ui2.detail
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.palette.graphics.Palette
+import coil3.ImageLoader
+import coil3.asDrawable
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import com.nyyrox.aniverse.data.AniListRepository
 import com.nyyrox.aniverse.data.manga.MangaRepository
 import com.nyyrox.aniverse.data.novel.UnifiedNovelRepository
@@ -49,6 +57,8 @@ data class MediaDetailUiState(
     val backdropUrl: String? = null,
     val posterUrl: String? = null,
     val logoUrl: String? = null,
+    val washDominant: Color = Color(0xFF8E8E8E),
+    val washTop: Color = Color(0xFF595959),
     val title: String = item.title,
     val tagline: String? = null,
     val metaLine: String = item.subtitle,
@@ -68,6 +78,7 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
 
     private val aniList = AniListRepository()
     private val novels = UnifiedNovelRepository()
+    private val imageLoader = ImageLoader(application.applicationContext)
 
     private val _state = MutableStateFlow<MediaDetailUiState?>(null)
     val state: StateFlow<MediaDetailUiState?> = _state.asStateFlow()
@@ -97,6 +108,10 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }.onSuccess { loaded ->
                 _state.value = loaded
+                val img = loaded.backdropUrl ?: loaded.posterUrl
+                if (!img.isNullOrBlank()) {
+                    extractWash(img)
+                }
             }.onFailure { err ->
                 _state.value = MediaDetailUiState(
                     item = item,
@@ -161,12 +176,16 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         val logo = art?.logoUrl?.takeIf { it.isNotBlank() }
             ?: tmdb?.logoUrl?.takeIf { it.isNotBlank() }
 
-        val epCount = maxOf(
-            anime?.episodes ?: 0,
-            tmdb?.seasons?.sumOf { it.episodeCount } ?: 0,
-            mappedEpisodes.keys.maxOrNull() ?: 0,
-        )
-        val units = (1..minOf(epCount.coerceAtLeast(0), 60)).map { ep ->
+        val maxMapped = mappedEpisodes.keys.maxOrNull() ?: 0
+        val airedByAniList = anime?.nextEpisode?.let { (it - 1).coerceAtLeast(0) }
+        val availableEpCount = when {
+            airedByAniList != null && airedByAniList > 0 -> airedByAniList
+            maxMapped > 0 && anime?.status.equals("RELEASING", ignoreCase = true) -> maxMapped
+            (anime?.episodes ?: 0) > 0 -> anime!!.episodes!!
+            maxMapped > 0 -> maxMapped
+            else -> tmdb?.seasons?.sumOf { it.episodeCount } ?: 0
+        }
+        val units = (1..availableEpCount.coerceAtLeast(0)).map { ep ->
             val mapped = mappedEpisodes[ep]
             DetailUnit(
                 id = "ep_$ep",
@@ -423,9 +442,30 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
             synopsis = detail?.synopsis.orEmpty(),
             genres = detail?.genres.orEmpty(),
             unitsLabel = "Chapters (${chapters.size})",
-            units = chapters.take(50).map { ch ->
+            units = chapters.map { ch ->
                 DetailUnit(id = ch.slug, title = ch.title, subtitle = ch.releaseTime)
             },
         )
+    }
+
+    private fun extractWash(url: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val req = ImageRequest.Builder(getApplication())
+                    .data(url)
+                    .allowHardware(false)
+                    .size(160)
+                    .build()
+                val res = imageLoader.execute(req)
+                val drawable = res.image?.asDrawable(getApplication<Application>().resources)
+                val bitmap: Bitmap? = (drawable as? BitmapDrawable)?.bitmap
+                if (bitmap != null) {
+                    val p = Palette.from(bitmap).generate()
+                    val dom = Color(p.getDominantColor(0xFF8E8E8E.toInt()))
+                    val top = Color(p.getDarkMutedColor(0xFF595959.toInt()))
+                    _state.value = _state.value?.copy(washDominant = dom, washTop = top)
+                }
+            }
+        }
     }
 }

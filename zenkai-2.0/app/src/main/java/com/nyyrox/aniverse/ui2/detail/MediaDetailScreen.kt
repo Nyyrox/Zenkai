@@ -33,7 +33,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,6 +82,15 @@ fun MediaDetailScreen(
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
     var activeVideo by remember { mutableStateOf<DetailVideo?>(null) }
+    var selectedChunk by remember(state.item.id, state.selectedSeason, state.units.size) { mutableIntStateOf(0) }
+    var isGridView by remember { mutableStateOf(false) }
+
+    val washAlpha by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 0f
+            else (1f - listState.firstVisibleItemScrollOffset / 340f).coerceIn(0f, 1f)
+        }
+    }
 
     BindTopScrollBlur(listState)
     BackHandler(onBack = onBack)
@@ -89,6 +100,21 @@ fun MediaDetailScreen(
             .fillMaxSize()
             .background(ZenkaiTokens.Background),
     ) {
+        if (washAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(380.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to state.washDominant.copy(alpha = 0.28f * washAlpha),
+                            0.55f to state.washTop.copy(alpha = 0.14f * washAlpha),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -102,7 +128,8 @@ fun MediaDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp),
+                        .statusBarsPadding()
+                        .height(340.dp),
                 ) {
                     val heroImg = state.backdropUrl ?: state.posterUrl
                     if (!heroImg.isNullOrBlank()) {
@@ -121,9 +148,9 @@ fun MediaDetailScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to ZenkaiTokens.Background.copy(alpha = 0.55f),
-                                    0.45f to Color.Transparent,
-                                    0.78f to ZenkaiTokens.Background.copy(alpha = 0.85f),
+                                    0f to ZenkaiTokens.Background.copy(alpha = 0.72f),
+                                    0.36f to Color.Transparent,
+                                    0.70f to ZenkaiTokens.Background.copy(alpha = 0.84f),
                                     1f to ZenkaiTokens.Background,
                                 ),
                             ),
@@ -223,6 +250,8 @@ fun MediaDetailScreen(
 
             if (state.synopsis.isNotBlank()) {
                 item(key = "detail_synopsis") {
+                    var expanded by remember(state.item.id) { mutableStateOf(false) }
+                    var canExpand by remember(state.item.id) { mutableStateOf(false) }
                     SettingsGroupLabel("Overview")
                     Text(
                         text = state.synopsis,
@@ -230,8 +259,32 @@ fun MediaDetailScreen(
                         fontFamily = ZenkaiInterFontFamily,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
+                        maxLines = if (expanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { res ->
+                            if (!expanded && res.hasVisualOverflow) {
+                                canExpand = true
+                            }
+                        },
                         modifier = Modifier.padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),
                     )
+                    if (canExpand || expanded) {
+                        Text(
+                            text = if (expanded) "Show less" else "Show more",
+                            color = Color.White,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    expanded = !expanded
+                                }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                 }
             }
@@ -326,25 +379,117 @@ fun MediaDetailScreen(
             }
 
             if (state.units.isNotEmpty()) {
-                item(key = "detail_units_hdr") {
-                    SettingsGroupLabel(state.unitsLabel)
+                val chunkSize = 25
+                val totalChunks = ((state.units.size - 1) / chunkSize) + 1
+                val safeChunk = selectedChunk.coerceIn(0, (totalChunks - 1).coerceAtLeast(0))
+                val visibleUnits = if (state.units.size > chunkSize) {
+                    val start = safeChunk * chunkSize
+                    val end = minOf(start + chunkSize, state.units.size)
+                    state.units.subList(start, end)
+                } else {
+                    state.units
                 }
-                items(state.units, key = { it.id }) { u ->
-                    if (!u.thumbnailUrl.isNullOrBlank()) {
-                        EpisodeThumbnailRow(
-                            unit = u,
-                            onClick = {
-                                haptics?.play(HapticCue.TAP)
-                                onPrimaryAction(state)
-                            },
-                        )
-                    } else {
-                        SettingsRow(
-                            title = u.title,
-                            subtitle = u.subtitle,
-                            showChevron = true,
-                            onClick = { onPrimaryAction(state) },
-                        )
+
+                item(key = "detail_units_hdr") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = ZenkaiTokens.ScreenSidePadding),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SettingsGroupLabel("${state.unitsLabel} (${state.units.size})")
+                        }
+                        if (state.units.size > 12) {
+                            ZenkaiChip(
+                                label = if (isGridView) "List" else "Grid",
+                                selected = isGridView,
+                                onClick = { isGridView = !isGridView },
+                            )
+                        }
+                    }
+                }
+
+                if (state.units.size > chunkSize) {
+                    item(key = "detail_units_chunks") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            repeat(totalChunks) { idx ->
+                                val startNum = idx * chunkSize + 1
+                                val endNum = minOf((idx + 1) * chunkSize, state.units.size)
+                                ZenkaiChip(
+                                    label = "$startNum–$endNum",
+                                    selected = idx == safeChunk,
+                                    onClick = { selectedChunk = idx },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isGridView) {
+                    val gridRows = visibleUnits.chunked(3)
+                    items(gridRows.size, key = { "grid_${safeChunk}_$it" }) { rowIdx ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            gridRows[rowIdx].forEach { u ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ZenkaiTokens.SettingsBubbleColor)
+                                        .clickable {
+                                            haptics?.play(HapticCue.TAP)
+                                            onPrimaryAction(state)
+                                        }
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = u.title,
+                                        color = Color.White,
+                                        fontFamily = ZenkaiInterFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            repeat(3 - gridRows[rowIdx].size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    items(visibleUnits, key = { it.id }) { u ->
+                        if (!u.thumbnailUrl.isNullOrBlank()) {
+                            EpisodeThumbnailRow(
+                                unit = u,
+                                onClick = {
+                                    haptics?.play(HapticCue.TAP)
+                                    onPrimaryAction(state)
+                                },
+                            )
+                        } else {
+                            SettingsRow(
+                                title = u.title,
+                                subtitle = u.subtitle,
+                                showChevron = true,
+                                onClick = { onPrimaryAction(state) },
+                            )
+                        }
                     }
                 }
             }

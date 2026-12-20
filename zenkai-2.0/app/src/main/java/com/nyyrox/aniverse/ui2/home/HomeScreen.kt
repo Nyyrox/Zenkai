@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,7 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
-import com.nyyrox.aniverse.ui2.components.BindTopScrollBlur
+import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.PillButton
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
@@ -80,7 +84,11 @@ import com.nyyrox.aniverse.ui2.search.navigate
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -117,6 +125,7 @@ fun HomeRoute(
     val activeSections = remember(homeConfig) { homeConfig.activeSections() }
     val sectionStates by feedViewModel.sections.collectAsState()
     val heroItems by feedViewModel.heroItems.collectAsState()
+    val showcaseItems by feedViewModel.showcaseItems.collectAsState()
     val heroWash by feedViewModel.heroWash.collectAsState()
 
     LaunchedEffect(homeConfig.media, activeSections) {
@@ -126,6 +135,7 @@ fun HomeRoute(
     HomeContent(
         followedMedia = homeConfig.media,
         heroItems = heroItems,
+        showcaseItems = showcaseItems,
         heroWash = heroWash,
         activeSections = activeSections,
         sectionStates = sectionStates,
@@ -146,6 +156,7 @@ fun HomeRoute(
 fun HomeContent(
     followedMedia: List<Media>,
     heroItems: List<HomeHeroItem>,
+    showcaseItems: List<SearchItem> = emptyList(),
     heroWash: HeroWashColors,
     activeSections: List<Section>,
     sectionStates: Map<String, HomeSectionState>,
@@ -162,7 +173,7 @@ fun HomeContent(
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
-    BindTopScrollBlur(listState, thresholdPx = 340f)
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -172,12 +183,14 @@ fun HomeContent(
     }
     val washAlpha = 1f - scrollProgress
 
-    val showcaseItems = remember(sectionStates) {
-        sectionStates.values
-            .filterIsInstance<HomeSectionState.Data>()
-            .flatMap { it.items.take(2) }
-            .filter { !it.imageUrl.isNullOrBlank() }
-            .take(8)
+    val showcaseList = remember(showcaseItems, sectionStates) {
+        showcaseItems.ifEmpty {
+            sectionStates.values
+                .filterIsInstance<HomeSectionState.Data>()
+                .flatMap { it.items.take(2) }
+                .filter { !it.imageUrl.isNullOrBlank() }
+                .take(8)
+        }
     }
 
     val mostTitle = remember(followedMedia) {
@@ -297,10 +310,10 @@ fun HomeContent(
                                 )
                                 Spacer(Modifier.height(10.dp))
                             }
-                            if (showcaseItems.isNotEmpty()) {
+                            if (showcaseList.isNotEmpty()) {
                                 item(key = "most_showcase") {
                                     HomeBigShowcaseCarousel(
-                                        items = showcaseItems,
+                                        items = showcaseList,
                                         onItemClick = { item ->
                                             haptics?.play(HapticCue.TAP)
                                             onOpenItem(item)
@@ -370,6 +383,36 @@ fun HomeContent(
                     }
                 }
             }
+        }
+
+        // Top scroll blur sits at zIndex(1f) BELOW the top bar (zIndex(2f)) so Z mark & "Home" stay crisp
+        if (scrollProgress > 0.01f && hazeState != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(statusBarTop + 68.dp)
+                    .zIndex(1f)
+                    .graphicsLayer { alpha = scrollProgress }
+                    .hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = ZenkaiTokens.Background,
+                            tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.45f)),
+                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
+                        ),
+                    ) {
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 1f,
+                            endIntensity = 0f,
+                        )
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to ZenkaiTokens.Background.copy(alpha = 0.85f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
         }
 
         // Top bar: crossfades borderless Z mark into "Home" when scrolled (Mochy Screenshot 3)
@@ -460,13 +503,20 @@ private fun HomeHeroCarousel(
         return
     }
 
-    val pagerState = rememberPagerState(pageCount = { items.size })
+    val startPage = remember(items.size) {
+        if (items.size <= 1) 0 else (Int.MAX_VALUE / 2) - ((Int.MAX_VALUE / 2) % items.size)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = startPage,
+        pageCount = { if (items.size <= 1) items.size else Int.MAX_VALUE },
+    )
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
     val maxBlurPx = with(LocalDensity.current) { 18.dp.toPx() }
 
     LaunchedEffect(pagerState, items) {
         snapshotFlow { pagerState.settledPage }.collectLatest { page ->
-            onHeroSettled(items.getOrNull(page))
+            val realIdx = if (items.isEmpty()) 0 else page.mod(items.size)
+            onHeroSettled(items.getOrNull(realIdx))
         }
     }
 
@@ -474,8 +524,7 @@ private fun HomeHeroCarousel(
         if (items.size > 1 && !isDragged && !reduceMotion) {
             while (true) {
                 delay(6_000L)
-                val next = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(next)
+                pagerState.animateScrollToPage(pagerState.currentPage + 1)
             }
         }
     }
@@ -483,13 +532,14 @@ private fun HomeHeroCarousel(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(380.dp),
+            .statusBarsPadding()
+            .height(360.dp),
     ) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            val item = items[page]
+            val item = items[page.mod(items.size)]
             val pageOffset = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
             val absOff = abs(pageOffset).coerceIn(0f, 1f)
 
@@ -530,9 +580,9 @@ private fun HomeHeroCarousel(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to ZenkaiTokens.Background.copy(alpha = 0.50f),
-                                0.42f to Color.Transparent,
-                                0.76f to ZenkaiTokens.Background.copy(alpha = 0.80f),
+                                0f to ZenkaiTokens.Background.copy(alpha = 0.72f),
+                                0.35f to Color.Transparent,
+                                0.68f to ZenkaiTokens.Background.copy(alpha = 0.78f),
                                 1f to ZenkaiTokens.Background,
                             ),
                         ),
@@ -580,11 +630,18 @@ private fun HomeHeroCarousel(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    PillButton(
-                        text = "View",
-                        onClick = { onViewHero(item) },
-                        trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PillButton(
+                            text = "Play",
+                            onClick = { onViewHero(item) },
+                            trailingIcon = Icons.Rounded.PlayArrow,
+                        )
+                        PillButton(
+                            text = "View",
+                            onClick = { onViewHero(item) },
+                            trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        )
+                    }
                 }
             }
         }
