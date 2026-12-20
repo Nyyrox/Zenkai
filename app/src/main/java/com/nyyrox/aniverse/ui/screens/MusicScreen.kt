@@ -2,9 +2,14 @@ package com.nyyrox.aniverse.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -14,16 +19,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import com.metrolist.innertubex.pages.*
 import com.nyyrox.aniverse.data.music.MusicPlayerState
 import com.nyyrox.aniverse.data.music.MusicRepository
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val MusicColors = darkColorScheme(
     primary = Color(0xFFF5F5F5),
@@ -52,14 +65,46 @@ private data class Dest(val key: String, val depth: Int, val tab: Int, val item:
 fun MusicScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var miniArtCenterWindow by remember { mutableStateOf<Offset?>(null) }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var rootOffset by remember { mutableStateOf(Offset.Zero) }
+    var miniArtBounds by remember { mutableStateOf(Rect.Zero) }
+    var fullArtBounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(Unit) { MusicRepository.init(context) }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val morphAnim = remember { Animatable(if (playerOpen) 0f else 1f) }
     val stack = remember { mutableStateListOf<YTItem>() }
     val saved = rememberSaveableStateHolder()
-    val hasSong = playerValue { it.currentSong != null }
+    val currentSong = playerValue { it.currentSong }
+    val hasSong = currentSong != null
+
+    LaunchedEffect(playerOpen, hasSong) {
+        if (!hasSong) {
+            playerOpen = false
+            morphAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val target = if (playerOpen) 0f else 1f
+        if (morphAnim.value != target) {
+            morphAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = if (playerOpen) 340 else 280,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        }
+    }
+
+    val morphValue = morphAnim.value.coerceIn(0f, 1f)
+    val isPlayerMounted = hasSong && (playerOpen || morphValue < 0.999f)
+    val isSharedMorphing = isPlayerMounted &&
+        morphValue > 0.001f &&
+        morphValue < 0.999f &&
+        miniArtBounds.width > 1f &&
+        fullArtBounds.width > 1f
 
     val open: (YTItem, List<SongItem>) -> Unit = { item, queue ->
         if (item is SongItem) MusicRepository.playSong(item, queue.ifEmpty { listOf(item) })
@@ -77,7 +122,7 @@ fun MusicScreen(onBack: () -> Unit) {
 
     MaterialTheme(colorScheme = MusicColors) {
         Surface(Modifier.fillMaxSize()) {
-            Box {
+            Box(Modifier.onGloballyPositioned { rootOffset = it.positionInRoot() }) {
                 Column(Modifier.fillMaxSize()) {
                     val item = stack.lastOrNull()
                     val dest = Dest(
@@ -117,7 +162,8 @@ fun MusicScreen(onBack: () -> Unit) {
                     AnimatedVisibility(hasSong) {
                         MiniPlayer(
                             onExpand = { playerOpen = true },
-                            onArtPositioned = { miniArtCenterWindow = it },
+                            onArtBoundsPositioned = { miniArtBounds = it },
+                            hideArt = isSharedMorphing,
                         )
                     }
 
@@ -159,14 +205,27 @@ fun MusicScreen(onBack: () -> Unit) {
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = playerOpen && hasSong,
-                    enter = slideInVertically(tween(300)) { it },
-                    exit = slideOutVertically(tween(250)) { it },
-                ) {
+                if (isPlayerMounted) {
                     NowPlayingScreen(
                         onMinimize = { playerOpen = false },
-                        miniArtCenterWindow = miniArtCenterWindow,
+                        morph = morphValue,
+                        hideArt = isSharedMorphing,
+                        onFullArtPositioned = { fullArtBounds = it },
+                        onDragMorph = { m ->
+                            scope.launch { morphAnim.snapTo(m.coerceIn(0f, 1f)) }
+                        },
+                        onDragSettle = { commit ->
+                            if (commit) {
+                                playerOpen = false
+                            } else {
+                                scope.launch {
+                                    morphAnim.animateTo(
+                                        0f,
+                                        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+                                    )
+                                }
+                            }
+                        },
                         onOpenArtist = { artist ->
                             playerOpen = false
                             stack.add(artist)
@@ -176,6 +235,24 @@ fun MusicScreen(onBack: () -> Unit) {
                             stack.add(album)
                         },
                     )
+                }
+
+                if (isSharedMorphing && currentSong != null) {
+                    val t = morphValue
+                    val left = fullArtBounds.left + (miniArtBounds.left - fullArtBounds.left) * t - rootOffset.x
+                    val top = fullArtBounds.top + (miniArtBounds.top - fullArtBounds.top) * t - rootOffset.y
+                    val widthPx = fullArtBounds.width + (miniArtBounds.width - fullArtBounds.width) * t
+                    val heightPx = fullArtBounds.height + (miniArtBounds.height - fullArtBounds.height) * t
+                    val corner = lerp(24.dp, 13.dp, t)
+                    with(density) {
+                        Art(
+                            url = currentSong.thumbnail,
+                            modifier = Modifier
+                                .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                                .size(width = widthPx.toDp(), height = heightPx.toDp()),
+                            shape = RoundedCornerShape(corner),
+                        )
+                    }
                 }
             }
         }

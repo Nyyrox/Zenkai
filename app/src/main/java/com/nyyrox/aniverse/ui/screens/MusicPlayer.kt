@@ -63,6 +63,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -533,7 +534,8 @@ fun MusicEdgeMiniOverlay(
 @Composable
 internal fun MiniPlayer(
     onExpand: () -> Unit,
-    onArtPositioned: (Offset) -> Unit = {},
+    onArtBoundsPositioned: (Rect) -> Unit = {},
+    hideArt: Boolean = false,
 ) {
     val song = playerValue { it.currentSong } ?: return
     val isPlaying = playerValue { it.isPlaying }
@@ -635,9 +637,13 @@ internal fun MiniPlayer(
                         Modifier
                             .size(46.dp)
                             .onGloballyPositioned { coords ->
-                                onArtPositioned(coords.boundsInWindow().center)
+                                onArtBoundsPositioned(coords.boundsInRoot())
                             }
-                            .graphicsLayer { scaleX = artScale; scaleY = artScale },
+                            .graphicsLayer {
+                                scaleX = artScale
+                                scaleY = artScale
+                                alpha = if (hideArt) 0f else 1f
+                            },
                         RoundedCornerShape(13.dp),
                     )
                 }
@@ -710,9 +716,11 @@ internal fun NowPlayingScreen(
     onMinimize: () -> Unit,
     onOpenArtist: (ArtistItem) -> Unit = {},
     onOpenAlbum: (AlbumItem) -> Unit = {},
-    miniArtCenterWindow: Offset? = null,
-    /** Fallback distance from the window bottom to the centre of the mini-player art. */
-    miniArtBottomOffset: Dp = 96.dp,
+    morph: Float = 0f,
+    hideArt: Boolean = false,
+    onFullArtPositioned: (Rect) -> Unit = {},
+    onDragMorph: (Float) -> Unit = {},
+    onDragSettle: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -756,26 +764,17 @@ internal fun NowPlayingScreen(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    // Poster <-> mini-player morph: 0 = full player, 1 = art sits in the mini player.
-    // Driven by the swipe-down distance, and by [enter] when the player opens.
-    val enter = remember { Animatable(1f) }
-    LaunchedEffect(Unit) { enter.animateTo(0f, tween(380, easing = FastOutSlowInEasing)) }
-    var rootBounds by remember { mutableStateOf(Rect.Zero) }
-    var cardBounds by remember { mutableStateOf(Rect.Zero) }
-    val morph: () -> Float = {
-        if (showLyrics) 0f else ((dragY / MORPH_DRAG_PX) + enter.value).coerceIn(0f, 1f)
-    }
-    val chromeAlpha: () -> Float = { 1f - (morph() * 1.8f).coerceAtMost(1f) }
+    // Shared-element morph is owned by MusicScreen (0 = full player, 1 = mini player).
+    val effectiveMorph: () -> Float = { if (showLyrics) 0f else morph.coerceIn(0f, 1f) }
+    val chromeAlpha: () -> Float = { 1f - (effectiveMorph() * 1.8f).coerceAtMost(1f) }
     fun settleDrag(commit: Boolean) {
-        scope.launch {
-            if (commit) {
-                animate(dragY, MORPH_DRAG_PX, animationSpec = tween(200, easing = FastOutSlowInEasing)) { v, _ -> dragY = v }
-                onMinimize()
-                delay(400)
-                dragY = 0f
-            } else {
+        if (showLyrics) {
+            scope.launch {
                 animate(dragY, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragY = v }
             }
+        } else {
+            dragY = 0f
+            onDragSettle(commit)
         }
     }
     var similarSongs by remember(song.id) { mutableStateOf<List<SongItem>>(emptyList()) }
@@ -845,15 +844,13 @@ internal fun NowPlayingScreen(
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onGloballyPositioned { rootBounds = it.boundsInWindow() },
+            modifier = Modifier.fillMaxSize(),
         ) {
-        // Solid backdrop fades out while the poster shrinks into the mini player.
+        // Solid backdrop fades out while the shared poster morphs into the mini player.
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f - morph() }
+                .graphicsLayer { alpha = 1f - effectiveMorph() }
                 .background(Color(0xFF000000)),
         )
         // Motion-blurred HD album artwork backdrop with smooth crossfade on song change
@@ -869,7 +866,7 @@ internal fun NowPlayingScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 1f - morph() }
+                        .graphicsLayer { alpha = 1f - effectiveMorph() }
                         .blur(backdropBlur)
                         .alpha(backdropAlpha),
                 )
@@ -880,7 +877,7 @@ internal fun NowPlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f - morph() }
+                .graphicsLayer { alpha = 1f - effectiveMorph() }
                 .drawBehind {
                     drawRect(
                         Brush.verticalGradient(
@@ -948,6 +945,9 @@ internal fun NowPlayingScreen(
                             onDragCancel = { settleDrag(false) },
                         ) { _, dy ->
                             dragY = (dragY + dy).coerceAtLeast(0f)
+                            if (!showLyrics) {
+                                onDragMorph((dragY / MORPH_DRAG_PX).coerceIn(0f, 1f))
+                            }
                         }
                     },
                 verticalAlignment = Alignment.CenterVertically,
@@ -1029,6 +1029,7 @@ internal fun NowPlayingScreen(
                                     totalDrag += dy
                                     if (dy > 0 || dragY > 0f) {
                                         dragY = (dragY + dy).coerceAtLeast(0f)
+                                        onDragMorph((dragY / MORPH_DRAG_PX).coerceIn(0f, 1f))
                                     }
                                 }
                             },
@@ -1069,31 +1070,20 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth(0.80f)
                                     .aspectRatio(1f)
-                                    // measured BEFORE graphicsLayer so the bounds are the untransformed ones
-                                    .onGloballyPositioned { if (cardSong.id == song.id) cardBounds = it.boundsInWindow() }
+                                    // measured BEFORE graphicsLayer so the bounds are the untransformed slot
+                                    .onGloballyPositioned {
+                                        if (cardSong.id == song.id) {
+                                            onFullArtPositioned(it.boundsInRoot())
+                                        }
+                                    }
                                     .graphicsLayer {
                                         val isCur = cardSong.id == song.id
                                         translationX = if (isCur) animatedCardX else 0f
+                                        translationY = 0f
                                         val base = artScale * pressScale
-                                        val m = if (isCur && cardBounds.width > 1f) morph() else 0f
-                                        if (m > 0f) {
-                                            val target = miniArtCenterWindow
-                                                ?: Offset(rootBounds.left + 45.dp.toPx(), rootBounds.bottom - miniArtBottomOffset.toPx())
-                                            val miniScale = 46.dp.toPx() / cardBounds.width
-                                            translationX += m * (target.x - cardBounds.center.x)
-                                            translationY = m * (target.y - cardBounds.center.y)
-                                            val sc = base + (miniScale - base) * m
-                                            scaleX = sc
-                                            scaleY = sc
-                                            // end radius 13dp on screen (matches the mini art), whatever the scale
-                                            val r = 24.dp.toPx() + (13.dp.toPx() / miniScale - 24.dp.toPx()) * m
-                                            shape = RoundedCornerShape(r)
-                                            clip = true
-                                        } else {
-                                            translationY = 0f
-                                            scaleX = base
-                                            scaleY = base
-                                        }
+                                        scaleX = base
+                                        scaleY = base
+                                        alpha = if (isCur && hideArt) 0f else 1f
                                     }
                                     .clip(RoundedCornerShape(24.dp))
                                     .pointerInput(cardSong.id, isFavorite) {

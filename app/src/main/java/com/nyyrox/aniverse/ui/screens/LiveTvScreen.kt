@@ -90,10 +90,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory
+import com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor
 import com.nyyrox.aniverse.data.movie.CricketRepository
 import com.nyyrox.aniverse.data.movie.CricketRepository.CricketLiveChannel
 import com.nyyrox.aniverse.data.movie.CricketRepository.CricketMatchDetail
@@ -1674,7 +1678,12 @@ private fun LiveHighlightPlayerPage(
     LaunchedEffect(highlight.subjectId) {
         isLoading = true
         try {
-            sources = MovieBoxResolver.fetchSportVideoStreams(highlight.subjectId)
+            val mbStreams = MovieBoxResolver.fetchSportVideoStreams(highlight.subjectId)
+            sources = if (mbStreams.isNotEmpty()) {
+                mbStreams
+            } else {
+                CricketRepository.fetchYouTubeHighlightSources(highlight.title)
+            }
         } finally {
             isLoading = false
         }
@@ -1859,23 +1868,89 @@ private fun CineLivePlayerHost(
     var useZoom by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
+    var streamError by remember(url) { mutableStateOf<String?>(null) }
     var durationMs by remember(url) { mutableLongStateOf(0L) }
     var positionMs by remember(url) { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFrac by remember { mutableFloatStateOf(0f) }
 
-    val player = remember(url) {
-        val dataSourceFactory = OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient)
-            .setDefaultRequestProperties(MovieBoxResolver.LIVE_STREAM_HEADERS)
-        val factory = DefaultMediaSourceFactory(dataSourceFactory)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(factory)
-            .build().apply {
-                setAudioAttributes(AudioAttributes.DEFAULT, true)
-                setMediaItem(MediaItem.fromUri(url))
-                prepare()
-                playWhenReady = true
+    val activeMeta = sources.getOrNull(selectedSourceIdx)
+    var effectiveUrl by remember(url) { mutableStateOf(url) }
+    var effectiveAudioUrl by remember(url, activeMeta?.audioUrl) { mutableStateOf(activeMeta?.audioUrl) }
+    var effectiveUa by remember(url, activeMeta?.userAgent) { mutableStateOf(activeMeta?.userAgent.orEmpty()) }
+    var effectiveAudioUa by remember(url, activeMeta?.audioUserAgent) { mutableStateOf(activeMeta?.audioUserAgent.orEmpty()) }
+    var retryCount by remember(url) { mutableIntStateOf(0) }
+    var resumePositionMs by remember(url) { mutableLongStateOf(0L) }
+    var isRecovering by remember(url) { mutableStateOf(false) }
+
+    val player = remember(effectiveUrl, effectiveAudioUrl) {
+        val isYtVideo = effectiveUrl.contains("googlevideo.com", ignoreCase = true)
+        val headers = if (isYtVideo) {
+            mapOf("User-Agent" to effectiveUa.ifBlank { "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip" })
+        } else {
+            MovieBoxResolver.LIVE_STREAM_HEADERS
+        }
+        val baseVideoFactory = OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient)
+            .setDefaultRequestProperties(headers)
+        val videoDataFactory = if (isYtVideo && !effectiveUrl.contains(".m3u8")) {
+            YouTubeChunkedDataSourceFactory(baseVideoFactory)
+        } else {
+            baseVideoFactory
+        }
+        val mediaSource = if (!effectiveAudioUrl.isNullOrBlank() && !effectiveUrl.contains(".m3u8")) {
+            val aUrl = effectiveAudioUrl!!
+            val isYtAudio = aUrl.contains("googlevideo.com", ignoreCase = true)
+            val audioHeaders = if (isYtAudio) {
+                mapOf("User-Agent" to effectiveAudioUa.ifBlank { headers.getValue("User-Agent") })
+            } else {
+                MovieBoxResolver.LIVE_STREAM_HEADERS
             }
+            val baseAudioFactory = OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient)
+                .setDefaultRequestProperties(audioHeaders)
+            val audioDataFactory = if (isYtAudio) {
+                YouTubeChunkedDataSourceFactory(baseAudioFactory, YouTubeChunkedDataSourceFactory.AUDIO_CHUNK_SIZE_BYTES)
+            } else {
+                baseAudioFactory
+            }
+            val vSource = ProgressiveMediaSource.Factory(videoDataFactory).createMediaSource(MediaItem.fromUri(effectiveUrl))
+            val aSource = ProgressiveMediaSource.Factory(audioDataFactory).createMediaSource(MediaItem.fromUri(aUrl))
+            MergingMediaSource(false, false, vSource, aSource)
+        } else {
+            DefaultMediaSourceFactory(videoDataFactory).createMediaSource(MediaItem.fromUri(effectiveUrl))
+        }
+        ExoPlayer.Builder(context).build().apply {
+            setAudioAttributes(AudioAttributes.DEFAULT, true)
+            setMediaSource(mediaSource)
+            if (resumePositionMs > 0L) seekTo(resumePositionMs)
+            prepare()
+            playWhenReady = true
+        }
+    }
+
+    LaunchedEffect(isRecovering) {
+        if (!isRecovering) return@LaunchedEffect
+        val ytId = activeMeta?.youtubeVideoId
+        if (!ytId.isNullOrBlank() && retryCount < 2) {
+            val fresh = YouTubeTrailerExtractor.extract(ytId)
+            val targetH = activeMeta.resolution.toIntOrNull()
+            val pick = fresh?.variants?.firstOrNull { targetH != null && it.height == targetH }
+                ?: fresh?.variants?.firstOrNull { it.isAdaptiveVideoOnly && !it.audioUrl.isNullOrBlank() }
+                ?: fresh?.progressiveFallback
+            if (pick != null) {
+                retryCount++
+                effectiveUrl = pick.streamUrl
+                effectiveAudioUrl = pick.audioUrl?.takeIf { pick.isAdaptiveVideoOnly && !pick.isHls }
+                effectiveUa = pick.userAgent
+                effectiveAudioUa = pick.audioUserAgent.orEmpty()
+                streamError = null
+                isBuffering = true
+                isRecovering = false
+                return@LaunchedEffect
+            }
+        }
+        isRecovering = false
+        isBuffering = false
+        streamError = "Stream unavailable — try another source"
     }
 
     LaunchedEffect(player, isPaused, isMuted) {
@@ -1894,6 +1969,21 @@ private fun CineLivePlayerHost(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    streamError = null
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val ytId = activeMeta?.youtubeVideoId
+                if (!ytId.isNullOrBlank() && retryCount < 2 && !isRecovering) {
+                    resumePositionMs = player.currentPosition.coerceAtLeast(0L)
+                    isBuffering = true
+                    isRecovering = true
+                } else {
+                    isBuffering = false
+                    streamError = "Stream unavailable — try another source"
+                }
             }
         }
         player.addListener(listener)
@@ -1942,6 +2032,7 @@ private fun CineLivePlayerHost(
             useZoom = useZoom,
             showControls = showControls,
             isBuffering = isBuffering,
+            streamError = streamError,
             durationMs = durationMs,
             positionMs = positionMs,
             isScrubbing = isScrubbing,
@@ -1993,6 +2084,7 @@ private fun CineLivePlayerHost(
                 useZoom = useZoom,
                 showControls = showControls,
                 isBuffering = isBuffering,
+                streamError = streamError,
                 durationMs = durationMs,
                 positionMs = positionMs,
                 isScrubbing = isScrubbing,
@@ -2039,6 +2131,7 @@ private fun CineLivePlayerSurface(
     useZoom: Boolean,
     showControls: Boolean,
     isBuffering: Boolean,
+    streamError: String? = null,
     durationMs: Long,
     positionMs: Long,
     isScrubbing: Boolean,
@@ -2087,7 +2180,15 @@ private fun CineLivePlayerSurface(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (isBuffering) {
+        if (streamError != null) {
+            Text(
+                text = streamError,
+                color = Color(0xFFD0D3DC),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp)
+            )
+        } else if (isBuffering) {
             CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 2.5.dp,

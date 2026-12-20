@@ -1,12 +1,15 @@
 package com.nyyrox.aniverse.data.movie
 
+import com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor
 import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -355,10 +358,86 @@ object CricketRepository {
         )
     }
 
+    suspend fun fetchYouTubeHighlightSources(query: String): List<MovieBoxResolver.MovieBoxLiveSource> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        val body = JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20250101.00.00")
+                    put("hl", "en")
+                    put("gl", "US")
+                })
+            })
+            put("query", clean)
+        }.toString()
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .header("User-Agent", UA)
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val raw = runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body.string() else null
+            }
+        }.getOrNull() ?: return@withContext emptyList()
+        val videoIds = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""")
+            .findAll(raw)
+            .map { it.groupValues[1] }
+            .distinct()
+            .take(3)
+            .toList()
+        if (videoIds.isEmpty()) return@withContext emptyList()
+        val extracted = YouTubeTrailerExtractor.extractFirstPlayable(videoIds) ?: return@withContext emptyList()
+        val out = mutableListOf<MovieBoxResolver.MovieBoxLiveSource>()
+        if (extracted.variants.isNotEmpty()) {
+            extracted.variants
+                .filter { !it.isAdaptiveVideoOnly || !it.audioUrl.isNullOrBlank() || it.isHls }
+                .sortedByDescending { it.height }
+                .forEach { v ->
+                    out.add(
+                        MovieBoxResolver.MovieBoxLiveSource(
+                            title = v.label.ifBlank { if (v.height > 0) "${v.height}p" else "Auto" },
+                            url = v.streamUrl,
+                            resolution = if (v.height > 0) "${v.height}" else "Auto",
+                            format = if (v.isHls) "HLS" else "MP4",
+                            audioUrl = v.audioUrl?.takeIf { it.isNotBlank() && v.isAdaptiveVideoOnly && !v.isHls },
+                            userAgent = v.userAgent,
+                            audioUserAgent = v.audioUserAgent.orEmpty(),
+                            youtubeVideoId = extracted.videoId
+                        )
+                    )
+                }
+        }
+        if (out.isEmpty()) {
+            val fallback = extracted.progressiveFallback
+            val url = fallback?.streamUrl ?: extracted.hlsUrl ?: extracted.streamUrl
+            if (url.startsWith("http")) {
+                val isAdaptive = fallback?.isAdaptiveVideoOnly ?: extracted.isAdaptiveVideoOnly
+                val isHls = url.contains(".m3u8")
+                out.add(
+                    MovieBoxResolver.MovieBoxLiveSource(
+                        title = fallback?.label ?: extracted.qualityLabel ?: "Auto",
+                        url = url,
+                        resolution = fallback?.height?.takeIf { it > 0 }?.toString() ?: "Auto",
+                        format = if (isHls) "HLS" else "MP4",
+                        audioUrl = (fallback?.audioUrl ?: extracted.audioUrl)?.takeIf { it.isNotBlank() && isAdaptive && !isHls },
+                        userAgent = fallback?.userAgent ?: extracted.userAgent,
+                        audioUserAgent = (fallback?.audioUserAgent ?: extracted.audioUserAgent).orEmpty(),
+                        youtubeVideoId = extracted.videoId
+                    )
+                )
+            }
+        }
+        out.distinctBy { "${it.url}|${it.audioUrl.orEmpty()}" }
+    }
+
     suspend fun fetchLiveSportsChannels(): List<CricketLiveChannel> = withContext(Dispatchers.IO) {
         coroutineScope {
             val fancodeDef = async {
-                httpGet("https://raw.githubusercontent.com/byte-capsule/FanCode-Hls-Fetcher/main/Fancode_Live.m3u")
+                httpGet("https://raw.githubusercontent.com/drmlive/fancode-live-events/main/fancode.json")
             }
             val freeTvInDef = async {
                 httpGet("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_india.m3u8")
@@ -368,8 +447,24 @@ object CricketRepository {
             }
 
             val out = mutableListOf<CricketLiveChannel>()
-            fancodeDef.await()?.takeIf { it.isNotBlank() }?.let {
-                parseM3u(it, out, defaultGroup = "FanCode Cricket")
+            fancodeDef.await()?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching {
+                    val arr = JSONObject(raw).optJSONArray("matches") ?: return@runCatching
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optJSONObject(i) ?: continue
+                        val status = m.optString("status")
+                        if (!status.equals("LIVE", ignoreCase = true)) continue
+                        val streamUrl = m.optString("adfree_url")
+                            .ifBlank { m.optString("dai_url") }
+                            .ifBlank { m.optString("stream_url") }
+                            .trim()
+                        if (!streamUrl.startsWith("http")) continue
+                        val title = m.optString("title").ifBlank { m.optString("match_name") }.ifBlank { "Live Match" }
+                        val group = m.optString("event_name").ifBlank { m.optString("event_category") }.ifBlank { "FanCode Live" }
+                        val logo = m.optString("src").trim()
+                        out.add(CricketLiveChannel(title, group, logo, streamUrl))
+                    }
+                }
             }
             freeTvInDef.await()?.takeIf { it.isNotBlank() }?.let {
                 val indiaList = mutableListOf<CricketLiveChannel>()
@@ -403,7 +498,12 @@ object CricketRepository {
                 pendingGroup = Regex("""group-title="([^"]*)"""").find(t)?.groupValues?.get(1)?.ifBlank { defaultGroup } ?: defaultGroup
                 pendingLogo = Regex("""tvg-logo="([^"]*)"""").find(t)?.groupValues?.get(1).orEmpty()
             } else if (t.startsWith("http") && pendingName.isNotBlank()) {
-                out.add(CricketLiveChannel(pendingName, pendingGroup, pendingLogo, t))
+                val low = t.lowercase()
+                val isWebPage = low.contains("youtube.com/") || low.contains("youtu.be/") ||
+                    low.contains("twitch.tv/") || low.contains("dailymotion.com/")
+                if (!isWebPage) {
+                    out.add(CricketLiveChannel(pendingName, pendingGroup, pendingLogo, t))
+                }
                 pendingName = ""
             }
         }

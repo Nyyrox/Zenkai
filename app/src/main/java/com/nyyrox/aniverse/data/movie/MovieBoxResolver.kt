@@ -1980,7 +1980,11 @@ object MovieBoxResolver {
         val title: String,
         val url: String,
         val resolution: String = "",
-        val format: String = ""
+        val format: String = "",
+        val audioUrl: String? = null,
+        val userAgent: String = "",
+        val audioUserAgent: String = "",
+        val youtubeVideoId: String? = null
     )
 
     data class MovieBoxLiveMatch(
