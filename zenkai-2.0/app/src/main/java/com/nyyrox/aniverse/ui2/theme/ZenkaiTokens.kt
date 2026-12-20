@@ -37,8 +37,8 @@ object ZenkaiTokens {
     val DefaultCoverColor = Color(0xFF8E8E8E)    // Theme.kt:34
     val GradientFallbackTop = Color(0xFF595959)    // Theme.kt:137
     val GradientFallbackBottom = Color(0xFF0D0D0D) // Theme.kt:137
-    // Existing Zenkai crimson (c:\zenkai\app\...\ThemeEngine.kt:175, Theme.kt:54) — small badges/dots/labels only
-    val CrimsonBadge = Color(0xFFFF1E27)
+    // Pure monochrome: no accent color. Unread dots = Primary (#FFFFFF) with OnPrimary (#000000) count;
+    // small labels/verified = TextPrimaryCard (0.92f) or OverlayFillMedium (0.12f) pill. Cover color only on Home hero wash.
 
     // Floating chrome — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/component/FrostedGlass.kt:36-47
     // GlassKit.kt:286 uses 48f shader units; tuned to 24.dp for Haze backdrop blur with solid #131313 fallback.
