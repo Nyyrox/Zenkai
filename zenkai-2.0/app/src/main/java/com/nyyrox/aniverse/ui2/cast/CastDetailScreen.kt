@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -54,8 +55,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
-import com.nyyrox.aniverse.ui2.components.TopScrollBlurLayer
 import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -63,7 +64,11 @@ import com.nyyrox.aniverse.ui2.motion.press3D
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
 @Composable
@@ -395,11 +400,37 @@ fun CastDetailScreen(
         }
         }
 
-        // Seamless progressive blur underneath the back button (isolated HazeState)
-        TopScrollBlurLayer(
-            hazeState = localHazeState,
-            progress = scrollProgress,
-        )
+        // Cast-specific compact blur: stays within the status bar area only (isolated HazeState)
+        if (scrollProgress > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarTop + 14.dp)
+                    .zIndex(1f)
+                    .graphicsLayer { alpha = scrollProgress }
+                    .hazeEffect(
+                        state = localHazeState,
+                        style = HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(Color.Black.copy(alpha = 0.08f)),
+                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
+                        ),
+                    ) {
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 0.72f,
+                            endIntensity = 0f,
+                        )
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.28f),
+                            0.65f to Color.Black.copy(alpha = 0.08f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
 
         // Top-left back button with readable frosted dark fill
         Box(

@@ -81,7 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
-import com.nyyrox.aniverse.ui2.components.TopScrollBlurLayer
+import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.PillButton
 import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
 import com.nyyrox.aniverse.ui2.motion.HapticCue
@@ -93,7 +93,11 @@ import com.nyyrox.aniverse.ui2.search.navigate
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -395,11 +399,37 @@ fun HomeContent(
             }
         }
 
-        // Top scroll blur sits at zIndex(1f) BELOW the top bar (zIndex(2f)) so Z mark & "Home" stay crisp
-        TopScrollBlurLayer(
-            hazeState = hazeState,
-            progress = scrollProgress,
-        )
+        // Home-specific compact blur: stays within the status bar area only
+        if (scrollProgress > 0.01f && hazeState != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarTop + 16.dp)
+                    .zIndex(1f)
+                    .graphicsLayer { alpha = scrollProgress }
+                    .hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(Color.Black.copy(alpha = 0.08f)),
+                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
+                        ),
+                    ) {
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 0.75f,
+                            endIntensity = 0f,
+                        )
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.28f),
+                            0.65f to Color.Black.copy(alpha = 0.08f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
 
         // Top bar: crossfades borderless Z mark into "Home" when scrolled (Mochy Screenshot 3)
         Row(
