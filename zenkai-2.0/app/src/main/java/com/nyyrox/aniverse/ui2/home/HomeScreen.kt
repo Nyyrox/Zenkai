@@ -51,12 +51,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,6 +67,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +81,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
-import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
+import com.nyyrox.aniverse.ui2.components.TopScrollBlurLayer
 import com.nyyrox.aniverse.ui2.components.PillButton
+import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -87,11 +93,7 @@ import com.nyyrox.aniverse.ui2.search.navigate
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
-import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -123,6 +125,7 @@ fun HomeRoute(
     onOpenExtensions: () -> Unit = {},
     onOpenSection: (Section) -> Unit = {},
     onOpenItem: (SearchItem) -> Unit = ::navigate,
+    onOpenItemWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, _, _ -> onOpenItem(item) },
     modifier: Modifier = Modifier,
 ) {
     val activeSections = remember(homeConfig) { homeConfig.activeSections() }
@@ -151,6 +154,7 @@ fun HomeRoute(
         onOpenSection = onOpenSection,
         onRetrySection = { sec -> feedViewModel.retrySection(homeConfig.media, sec) },
         onOpenItem = onOpenItem,
+        onOpenItemWithOrigin = onOpenItemWithOrigin,
         modifier = modifier,
     )
 }
@@ -172,6 +176,7 @@ fun HomeContent(
     onOpenSection: (Section) -> Unit,
     onRetrySection: (Section) -> Unit,
     onOpenItem: (SearchItem) -> Unit,
+    onOpenItemWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, _, _ -> onOpenItem(item) },
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -241,8 +246,8 @@ fun HomeContent(
                 HomeHeroCarousel(
                     items = heroItems,
                     onHeroSettled = onHeroSettled,
-                    onViewHero = { h ->
-                        onOpenItem(
+                    onViewHero = { h, bounds ->
+                        onOpenItemWithOrigin(
                             SearchItem(
                                 id = h.id,
                                 media = h.media,
@@ -251,6 +256,8 @@ fun HomeContent(
                                 imageUrl = h.imageUrl,
                                 sourceKey = h.sourceKey,
                             ),
+                            CardTransitionKind.HERO,
+                            bounds,
                         )
                     },
                 )
@@ -317,9 +324,9 @@ fun HomeContent(
                                 item(key = "most_showcase") {
                                     HomeBigShowcaseCarousel(
                                         items = showcaseList,
-                                        onItemClick = { item ->
+                                        onItemClick = { item, bounds ->
                                             haptics?.play(HapticCue.TAP)
-                                            onOpenItem(item)
+                                            onOpenItemWithOrigin(item, CardTransitionKind.RECTANGLE, bounds)
                                         },
                                     )
                                     Spacer(Modifier.height(ZenkaiTokens.SectionGap))
@@ -374,9 +381,9 @@ fun HomeContent(
                                 item(key = "row_${section.id}") {
                                     HomeSectionCarousel(
                                         items = state.items,
-                                        onItemClick = { item ->
+                                        onItemClick = { item, bounds ->
                                             haptics?.play(HapticCue.TAP)
-                                            onOpenItem(item)
+                                            onOpenItemWithOrigin(item, CardTransitionKind.MEDIA_CARD, bounds)
                                         },
                                     )
                                     Spacer(Modifier.height(ZenkaiTokens.SectionGap))
@@ -389,34 +396,10 @@ fun HomeContent(
         }
 
         // Top scroll blur sits at zIndex(1f) BELOW the top bar (zIndex(2f)) so Z mark & "Home" stay crisp
-        if (scrollProgress > 0.01f && hazeState != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(statusBarTop + 68.dp)
-                    .zIndex(1f)
-                    .graphicsLayer { alpha = scrollProgress }
-                    .hazeEffect(
-                        state = hazeState,
-                        style = HazeStyle(
-                            backgroundColor = ZenkaiTokens.Background,
-                            tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.45f)),
-                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
-                        ),
-                    ) {
-                        progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 1f,
-                            endIntensity = 0f,
-                        )
-                    }
-                    .background(
-                        Brush.verticalGradient(
-                            0f to ZenkaiTokens.Background.copy(alpha = 0.85f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
+        TopScrollBlurLayer(
+            hazeState = hazeState,
+            progress = scrollProgress,
+        )
 
         // Top bar: crossfades borderless Z mark into "Home" when scrolled (Mochy Screenshot 3)
         Row(
@@ -491,7 +474,7 @@ fun HomeContent(
 private fun HomeHeroCarousel(
     items: List<HomeHeroItem>,
     onHeroSettled: (HomeHeroItem?) -> Unit,
-    onViewHero: (HomeHeroItem) -> Unit,
+    onViewHero: (HomeHeroItem, Rect?) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
     if (items.isEmpty()) {
@@ -531,11 +514,14 @@ private fun HomeHeroCarousel(
         }
     }
 
+    var heroBounds by remember { mutableStateOf<Rect?>(null) }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = statusBarTop)
-            .height(380.dp),
+            .height(380.dp)
+            .onGloballyPositioned { heroBounds = it.boundsInRoot() },
     ) {
         HorizontalPager(
             state = pagerState,
@@ -648,12 +634,12 @@ private fun HomeHeroCarousel(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PillButton(
                             text = "Play",
-                            onClick = { onViewHero(item) },
+                            onClick = { onViewHero(item, heroBounds) },
                             trailingIcon = Icons.Rounded.PlayArrow,
                         )
                         PillButton(
                             text = "View",
-                            onClick = { onViewHero(item) },
+                            onClick = { onViewHero(item, heroBounds) },
                             trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                         )
                     }
@@ -666,20 +652,22 @@ private fun HomeHeroCarousel(
 @Composable
 private fun HomeBigShowcaseCarousel(
     items: List<SearchItem>,
-    onItemClick: (SearchItem) -> Unit,
+    onItemClick: (SearchItem, Rect?) -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(items, key = { "big_${it.media.name}_${it.id}" }) { item ->
+            var cardBounds by remember { mutableStateOf<Rect?>(null) }
             Box(
                 modifier = Modifier
                     .size(width = 276.dp, height = 186.dp)
+                    .onGloballyPositioned { cardBounds = it.boundsInRoot() }
                     .press3D(maxTilt = 5f, pressedScale = 0.97f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(ZenkaiTokens.SurfaceVariant)
-                    .clickable { onItemClick(item) },
+                    .clickable { onItemClick(item, cardBounds) },
             ) {
                 AsyncImage(
                     model = item.imageUrl,
@@ -761,18 +749,20 @@ private fun HomeSectionHeader(
 @Composable
 private fun HomeSectionCarousel(
     items: List<SearchItem>,
-    onItemClick: (SearchItem) -> Unit,
+    onItemClick: (SearchItem, Rect?) -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
         horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
     ) {
         items(items, key = { "${it.media.name}_${it.id}" }) { item ->
+            var cardBounds by remember { mutableStateOf<Rect?>(null) }
             Column(
                 modifier = Modifier
                     .width(124.dp)
+                    .onGloballyPositioned { cardBounds = it.boundsInRoot() }
                     .press3D(maxTilt = 5f, pressedScale = 0.97f)
-                    .clickable { onItemClick(item) },
+                    .clickable { onItemClick(item, cardBounds) },
             ) {
                 Box(
                     modifier = Modifier

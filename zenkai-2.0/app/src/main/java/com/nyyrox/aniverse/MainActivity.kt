@@ -31,10 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.geometry.Rect
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
-import com.nyyrox.aniverse.ui2.components.UniversalTopScrollBlurOverlay
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
+import com.nyyrox.aniverse.ui2.detail.CardToDetailTransitionOverlay
+import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
+import com.nyyrox.aniverse.ui2.detail.CardTransitionRequest
 import com.nyyrox.aniverse.ui2.detail.MediaDetailScreen
 import com.nyyrox.aniverse.ui2.detail.MediaDetailViewModel
 import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
@@ -95,10 +98,15 @@ private fun ZenkaiAppShell(
     var searchFocusToken by rememberSaveable { mutableIntStateOf(0) }
     var settingsInitialPage by remember { mutableStateOf<SettingsPageId?>(null) }
     var activeDetailItem by remember { mutableStateOf<SearchItem?>(null) }
+    var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
+
+    val openDetailWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, kind, bounds ->
+        activeTransition = CardTransitionRequest(item = item, kind = kind, sourceBounds = bounds)
+        detailViewModel.load(item)
+    }
 
     val openDetail: (SearchItem) -> Unit = { item ->
-        activeDetailItem = item
-        detailViewModel.load(item)
+        openDetailWithOrigin(item, CardTransitionKind.MEDIA_CARD, null)
     }
 
     CompositionLocalProvider(
@@ -115,9 +123,8 @@ private fun ZenkaiAppShell(
             AnimatedContent(
                 targetState = activeDetailItem,
                 transitionSpec = {
-                    if (appearance.reduceMotion) {
-                        fadeIn(tween(ZenkaiMotion.DurationMicroFast)) togetherWith
-                            fadeOut(tween(ZenkaiMotion.DurationMicroFast))
+                    if (appearance.reduceMotion || activeTransition != null) {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(180))
                     } else {
                         val dur = ZenkaiMotion.scaledDuration(ZenkaiMotion.DurationPanel, appearance.animationSpeed)
                         val easing = ZenkaiMotion.FastOutSlowIn
@@ -162,6 +169,7 @@ private fun ZenkaiAppShell(
                                     selectedTab = ZenkaiNavTab.Search
                                 },
                                 onOpenItem = openDetail,
+                                onOpenItemWithOrigin = openDetailWithOrigin,
                             )
                         }
                         ZenkaiNavTab.Search -> {
@@ -210,9 +218,20 @@ private fun ZenkaiAppShell(
                 }
             }
 
-            UniversalTopScrollBlurOverlay(hazeState = hazeState)
+            activeTransition?.let { req ->
+                CardToDetailTransitionOverlay(
+                    request = req,
+                    detailState = detailState,
+                    onDetailReadyToReveal = {
+                        activeDetailItem = req.item
+                    },
+                    onFinished = {
+                        activeTransition = null
+                    },
+                )
+            }
 
-            if (activeDetailItem == null) {
+            if (activeDetailItem == null && activeTransition == null) {
                 FloatingNavBar(
                     selectedTab = selectedTab,
                     onTabSelected = { tab, _ ->

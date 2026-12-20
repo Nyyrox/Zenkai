@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
-import com.nyyrox.aniverse.ui2.components.BindTopScrollBlur
+import com.nyyrox.aniverse.ui2.components.TopScrollBlurLayer
 import com.nyyrox.aniverse.ui2.components.PillButton
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
 import com.nyyrox.aniverse.ui2.components.SettingsRow
@@ -95,14 +95,14 @@ fun MediaDetailScreen(
     var selectedChunk by remember(state.item.id, state.selectedSeason, state.units.size) { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
 
-    val washAlpha by remember {
+    val scrollProgress by remember {
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 0f
-            else (1f - listState.firstVisibleItemScrollOffset / 340f).coerceIn(0f, 1f)
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 280f).coerceIn(0f, 1f)
         }
     }
+    val washAlpha = 1f - scrollProgress
 
-    BindTopScrollBlur(listState)
     BackHandler(onBack = onBack)
 
     Box(
@@ -611,6 +611,12 @@ fun MediaDetailScreen(
                 }
             }
         }
+
+        // Subtle progressive blur sits at zIndex(1f) BELOW the Back button (zIndex(2f))
+        TopScrollBlurLayer(
+            hazeState = hazeState,
+            progress = scrollProgress,
+        )
 
         // Top-left frosted back button
         Box(

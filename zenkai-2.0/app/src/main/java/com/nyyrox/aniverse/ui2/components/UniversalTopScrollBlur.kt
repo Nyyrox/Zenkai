@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.collectLatest
 val LocalTopScrollProgress = compositionLocalOf<MutableFloatState> { mutableFloatStateOf(0f) }
 
 /**
- * Binds any screen's [LazyListState] to the universal top scroll blur overlay.
+ * Binds any screen's [LazyListState] to the universal top scroll blur progress.
  */
 @Composable
 fun BindTopScrollBlur(listState: LazyListState, thresholdPx: Float = 260f) {
@@ -49,41 +49,64 @@ fun BindTopScrollBlur(listState: LazyListState, thresholdPx: Float = 260f) {
 }
 
 /**
- * Universal progressive Haze blur + scrim overlay across the status bar area on scroll.
+ * Place directly inside a screen at zIndex(1f), BELOW its zIndex(2f) header / back button,
+ * so the blur softens scrolling content behind the header without covering interactive controls.
  */
 @Composable
-fun UniversalTopScrollBlurOverlay(
-    hazeState: HazeState,
+fun TopScrollBlurLayer(
+    hazeState: HazeState?,
+    progress: Float,
     modifier: Modifier = Modifier,
 ) {
-    val progress = LocalTopScrollProgress.current.floatValue
     if (progress <= 0.01f) return
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(statusBar + 56.dp)
-            .zIndex(1.5f)
+            .height(statusBar + 64.dp)
+            .zIndex(1f)
             .graphicsLayer { alpha = progress }
-            .hazeEffect(
-                state = hazeState,
-                style = HazeStyle(
-                    backgroundColor = ZenkaiTokens.Background,
-                    tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.45f)),
-                    blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
-                ),
-            ) {
-                progressive = HazeProgressive.verticalGradient(
-                    startIntensity = 1f,
-                    endIntensity = 0f,
-                )
+            .let { base ->
+                if (hazeState != null) {
+                    base.hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = ZenkaiTokens.Background,
+                            tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.28f)),
+                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
+                        ),
+                    ) {
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 1f,
+                            endIntensity = 0f,
+                        )
+                    }
+                } else {
+                    base
+                }
             }
             .background(
                 Brush.verticalGradient(
-                    0f to ZenkaiTokens.Background.copy(alpha = 0.85f),
+                    0f to ZenkaiTokens.Background.copy(alpha = 0.48f),
+                    0.65f to ZenkaiTokens.Background.copy(alpha = 0.16f),
                     1f to Color.Transparent,
                 ),
             ),
+    )
+}
+
+/**
+ * Kept for compatibility with any caller; uses the same softer translucent fade.
+ */
+@Composable
+fun UniversalTopScrollBlurOverlay(
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+) {
+    TopScrollBlurLayer(
+        hazeState = hazeState,
+        progress = LocalTopScrollProgress.current.floatValue,
+        modifier = modifier,
     )
 }
