@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -68,6 +70,7 @@ import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
 import com.nyyrox.aniverse.ui2.components.SettingsRow
 import com.nyyrox.aniverse.ui2.components.ZenkaiChip
 import com.nyyrox.aniverse.ui2.home.Media
+import com.nyyrox.aniverse.ui2.library.WatchStatus
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.search.SearchItem
@@ -92,12 +95,15 @@ fun MediaDetailScreen(
     onSelectUnit: (MediaDetailUiState, DetailUnit) -> Unit = { st, _ -> onPrimaryAction(st) },
     onSelectRelated: (SearchItem) -> Unit = {},
     onSelectCast: (SearchItem) -> Unit = {},
+    currentWatchStatus: WatchStatus? = null,
+    onSetWatchStatus: (WatchStatus?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var activeVideo by remember { mutableStateOf<DetailVideo?>(null) }
+    var showWatchlistSheet by remember { mutableStateOf(false) }
     var selectedChunk by remember(state.item.id, state.selectedSeason, state.units.size) { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
 
@@ -228,15 +234,25 @@ fun MediaDetailScreen(
                             )
                         }
                         Spacer(Modifier.height(14.dp))
-                        PillButton(
-                            text = when (state.item.media) {
-                                Media.MANGA, Media.NOVELS -> "Read"
-                                Media.MUSIC -> "Play"
-                                else -> "Watch"
-                            },
-                            onClick = { onPrimaryAction(state) },
-                            trailingIcon = Icons.Rounded.PlayArrow,
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            PillButton(
+                                text = when (state.item.media) {
+                                    Media.MANGA, Media.NOVELS -> "Read"
+                                    Media.MUSIC -> "Play"
+                                    else -> "Watch"
+                                },
+                                onClick = { onPrimaryAction(state) },
+                                trailingIcon = Icons.Rounded.PlayArrow,
+                            )
+                            PillButton(
+                                text = currentWatchStatus?.label ?: "Add to List",
+                                onClick = {
+                                    haptics?.play(HapticCue.TAP)
+                                    showWatchlistSheet = true
+                                },
+                                trailingIcon = if (currentWatchStatus != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            )
+                        }
                     }
                 }
             }
@@ -693,6 +709,63 @@ fun MediaDetailScreen(
                 tint = Color.White,
                 modifier = Modifier.size(20.dp),
             )
+        }
+    }
+
+    if (showWatchlistSheet) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .clickable { showWatchlistSheet = false },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF141414))
+                    .clickable(enabled = false) {}
+                    .padding(18.dp),
+            ) {
+                Text("Add to Library", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Spacer(Modifier.height(12.dp))
+                WatchStatus.entries.forEach { st ->
+                    val selected = currentWatchStatus == st
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                onSetWatchStatus(st)
+                                showWatchlistSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(st.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        if (selected) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (currentWatchStatus != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                onSetWatchStatus(null)
+                                showWatchlistSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text("Remove from Library", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    }
+                }
+            }
         }
     }
 

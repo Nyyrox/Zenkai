@@ -1,0 +1,298 @@
+package com.nyyrox.aniverse.ui2.library
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
+import com.nyyrox.aniverse.ui2.components.ZenkaiChip
+import com.nyyrox.aniverse.ui2.home.Media
+import com.nyyrox.aniverse.ui2.motion.HapticCue
+import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
+import com.nyyrox.aniverse.ui2.motion.press3D
+import com.nyyrox.aniverse.ui2.player.WatchHistoryItem
+import com.nyyrox.aniverse.ui2.search.SearchItem
+import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
+import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+
+@Composable
+fun LibraryScreen(
+    watchlist: List<WatchlistEntry>,
+    continueItems: List<WatchHistoryItem>,
+    hazeState: HazeState? = null,
+    onOpenItem: (SearchItem) -> Unit,
+    onResumeHistory: (WatchHistoryItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalZenkaiHaptics.current
+    var selectedStatus by remember { mutableStateOf<WatchStatus?>(null) } // null = All
+
+    val filtered = remember(watchlist, selectedStatus) {
+        if (selectedStatus == null) watchlist else watchlist.filter { it.status == selectedStatus }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ZenkaiTokens.Background)
+            .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+        contentPadding = PaddingValues(bottom = ZenkaiTokens.bottomChromeHeight(false) + 24.dp),
+    ) {
+        item(key = "lib_title") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
+            ) {
+                Text(
+                    text = "Library",
+                    color = Color.White,
+                    fontFamily = ZenkaiInterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 32.sp,
+                    letterSpacing = (-0.05).em,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${watchlist.size} saved · ${continueItems.size} recent",
+                    color = ZenkaiTokens.TextSubtitle,
+                    fontFamily = ZenkaiInterFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+
+        if (continueItems.isNotEmpty()) {
+            item(key = "lib_cw_hdr") {
+                SettingsGroupLabel("Continue Watching")
+            }
+            item(key = "lib_cw_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+                    horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
+                ) {
+                    items(continueItems, key = { "lib_cw_${it.mediaName}_${it.id}_s${it.season}_e${it.episode}" }) { cw ->
+                        Column(
+                            modifier = Modifier
+                                .width(168.dp)
+                                .press3D(maxTilt = 4f, pressedScale = 0.97f)
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    onResumeHistory(cw)
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 168.dp, height = 98.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(ZenkaiTokens.SurfaceVariant),
+                            ) {
+                                if (!cw.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = cw.imageUrl,
+                                        contentDescription = cw.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .background(Color.White.copy(alpha = 0.25f)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(cw.progressFraction.coerceAtLeast(0.05f))
+                                            .height(3.dp)
+                                            .background(Color.White),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = cw.title,
+                                color = ZenkaiTokens.TextPrimaryCard,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (cw.media == Media.MOVIES) "Resume" else "S${cw.season} · E${cw.episode}",
+                                color = ZenkaiTokens.TextSubtitle,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+
+        item(key = "lib_chips") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ZenkaiChip(
+                    label = "All",
+                    selected = selectedStatus == null,
+                    onClick = { haptics?.play(HapticCue.TAP); selectedStatus = null },
+                )
+                WatchStatus.entries.forEach { st ->
+                    val count = watchlist.count { it.status == st }
+                    ZenkaiChip(
+                        label = if (count > 0) "${st.label} ($count)" else st.label,
+                        selected = selectedStatus == st,
+                        onClick = { haptics?.play(HapticCue.TAP); selectedStatus = st },
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "lib_empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 56.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (selectedStatus == null) {
+                            "Your Watchlist is empty.\nOpen any show or movie to add it here."
+                        } else {
+                            "Nothing in ${selectedStatus?.label} yet."
+                        },
+                        color = ZenkaiTokens.TextIconMuted,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp,
+                    )
+                }
+            }
+        } else {
+            val rows = filtered.chunked(3)
+            items(rows.size, key = { "lib_row_${selectedStatus?.name ?: "all"}_$it" }) { rowIdx ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rows[rowIdx].forEach { entry ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .press3D(maxTilt = 4f, pressedScale = 0.96f)
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    onOpenItem(
+                                        SearchItem(
+                                            id = entry.id,
+                                            media = entry.media,
+                                            title = entry.title,
+                                            subtitle = entry.subtitle.ifBlank { entry.status.label },
+                                            imageUrl = entry.imageUrl,
+                                        ),
+                                    )
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(148.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(ZenkaiTokens.SurfaceVariant),
+                            ) {
+                                if (!entry.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = entry.imageUrl,
+                                        contentDescription = entry.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Text(
+                                    text = entry.status.label,
+                                    color = Color.Black,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.92f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = entry.title,
+                                color = ZenkaiTokens.TextPrimaryCard,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    repeat(3 - rows[rowIdx].size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}

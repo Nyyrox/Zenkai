@@ -57,6 +57,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -77,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -145,6 +148,8 @@ import com.nyyrox.aniverse.ui2.components.ZenkaiChip
 import com.nyyrox.aniverse.ui2.detail.DetailSeason
 import com.nyyrox.aniverse.ui2.detail.DetailUnit
 import com.nyyrox.aniverse.ui2.home.Media
+import com.nyyrox.aniverse.ui2.library.WatchStatus
+import com.nyyrox.aniverse.ui2.library.WatchlistStore
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.search.SearchItem
@@ -314,6 +319,10 @@ fun ZenkaiVideoPlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showWrongShowSheet by remember { mutableStateOf(false) }
+    var showWatchlistSheet by remember { mutableStateOf(false) }
+    var showEpisodeSwitchSheet by remember { mutableStateOf(false) }
+    val watchlistEntries by remember(context) { WatchlistStore.observe(context) }.collectAsState(initial = emptyList())
+    val curWatchStatus = watchlistEntries.firstOrNull { it.id == activeReq.id && it.mediaName == activeReq.media.name }?.status
     var selectedChunk by remember(activeReq.id, activeReq.season) { mutableIntStateOf(0) }
     var synopsisExpanded by remember(activeReq.id) { mutableStateOf(false) }
     var watchOrderItems by remember(activeReq.id, activeReq.media) { mutableStateOf<List<Pair<String, SearchItem>>>(emptyList()) }
@@ -751,6 +760,13 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
+    LaunchedEffect(activeReq.title, activeReq.season, activeReq.episode, isPlaying, activeStreamUrl) {
+        if (activeStreamUrl.startsWith("http")) {
+            val sub = if (activeReq.media == Media.MOVIES) "Movie" else "S${activeReq.season} · E${activeReq.episode}"
+            PlaybackNotificationHelper.show(context, activeReq.title, sub, isPlaying)
+        }
+    }
+
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
@@ -782,6 +798,7 @@ fun ZenkaiVideoPlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             saveProgressNow()
+            PlaybackNotificationHelper.dismiss(context)
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -884,7 +901,8 @@ fun ZenkaiVideoPlayerScreen(
                     detectTapGestures(
                         onTap = { showControls = !showControls },
                         onDoubleTap = { offset ->
-                            if (!prefs.gestureDoubleTap || !activeStreamUrl.startsWith("http")) return@detectTapGestures
+                            // Gestures disabled in portrait mode
+                            if (!isFullscreen || !prefs.gestureDoubleTap || !activeStreamUrl.startsWith("http")) return@detectTapGestures
                             if (offset.x < vpWidth / 2f) {
                                 exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                                 flashHud("-10s", Icons.Rounded.SkipPrevious)
@@ -896,7 +914,7 @@ fun ZenkaiVideoPlayerScreen(
                             haptics?.play(HapticCue.TAP)
                         },
                         onLongPress = {
-                            if (prefs.gestureLongPress2x && activeStreamUrl.startsWith("http")) {
+                            if (isFullscreen && prefs.gestureLongPress2x && activeStreamUrl.startsWith("http")) {
                                 tempBoost2x = true
                                 flashHud("2.0x Speed", null)
                                 haptics?.play(HapticCue.TAP)
@@ -937,7 +955,8 @@ fun ZenkaiVideoPlayerScreen(
                         },
                         onDragCancel = { dragMode = null },
                         onDrag = { change, dragAmount ->
-                            if (!activeStreamUrl.startsWith("http")) return@detectDragGestures
+                            // Gestures disabled in portrait mode
+                            if (!isFullscreen || !activeStreamUrl.startsWith("http")) return@detectDragGestures
                             totalX += dragAmount.x
                             totalY += dragAmount.y
 
@@ -1086,11 +1105,47 @@ fun ZenkaiVideoPlayerScreen(
                 }
             }
 
+            // Netflix-style monochrome Opening Overlay (while resolving the stream)
             if (resolving) {
-                Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(selectedSource?.let { "Resolving ${it.name}..." } ?: "Resolving stream...", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.90f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = activeReq.title,
+                            color = Color.White,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isFullscreen) 30.sp else 20.sp,
+                            letterSpacing = (-0.05).em,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val openSub = if (activeReq.media == Media.MOVIES) {
+                            selectedSource?.name ?: "Loading stream"
+                        } else {
+                            val epN = activeReq.episodeTitle?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+                            "S${activeReq.season} · E${activeReq.episode}$epN"
+                        }
+                        Text(
+                            text = openSub,
+                            color = ZenkaiTokens.TextSubtitle,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    }
                 }
             } else if (errorMessage != null) {
                 Column(
@@ -1107,6 +1162,54 @@ fun ZenkaiVideoPlayerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (sources.isNotEmpty()) PlayerActionPill(icon = Icons.Rounded.Dns, label = "Switch Source", onClick = { showSourceSheet = true })
                         PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { showWrongShowSheet = true })
+                    }
+                }
+            }
+
+            // Netflix-style monochrome Pause Overlay (Show info + Episode/Season switcher in fullscreen)
+            if (isFullscreen && !isPlaying && !isBuffering && !resolving && errorMessage == null && activeStreamUrl.startsWith("http") && !showEpisodeSwitchSheet && !showSettingsSheet && !showSourceSheet && !showSubtitleSheet && !showAudioSheet) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            showControls = !showControls
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(horizontal = 36.dp)
+                            .fillMaxWidth(0.68f),
+                    ) {
+                        Text("You're watching", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = activeReq.title,
+                            color = Color.White,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 26.sp,
+                            letterSpacing = (-0.05).em,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (activeReq.media != Media.MOVIES) {
+                            Spacer(Modifier.height(4.dp))
+                            val epN = activeReq.episodeTitle?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+                            Text("S${activeReq.season} · E${activeReq.episode}$epN", color = ZenkaiTokens.TextPrimaryCard, fontFamily = ZenkaiInterFontFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (activeReq.synopsis.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(activeReq.synopsis, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerActionPill(icon = Icons.Rounded.PlayArrow, label = "Resume", active = true, onClick = { exoPlayer.play() })
+                            if (activeReq.units.isNotEmpty() || activeReq.seasons.size > 1) {
+                                PlayerActionPill(label = "Episodes & Seasons", onClick = { showEpisodeSwitchSheet = true })
+                            }
+                        }
                     }
                 }
             }
@@ -1320,6 +1423,12 @@ fun ZenkaiVideoPlayerScreen(
                             if (audioTracks.isNotEmpty() || movieDubs.size > 1) {
                                 PlayerActionPill(icon = Icons.Rounded.Audiotrack, label = "Audio", onClick = { haptics?.play(HapticCue.TAP); showAudioSheet = true })
                             }
+                            PlayerActionPill(
+                                icon = if (curWatchStatus != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                label = curWatchStatus?.label ?: "Add to List",
+                                active = curWatchStatus != null,
+                                onClick = { haptics?.play(HapticCue.TAP); showWatchlistSheet = true },
+                            )
                             PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
                             PlayerActionPill(icon = Icons.Rounded.Tune, label = "Settings", onClick = { haptics?.play(HapticCue.TAP); showSettingsSheet = true })
                         }
@@ -1742,6 +1851,103 @@ fun ZenkaiVideoPlayerScreen(
                                     if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // In-player Episodes & Seasons Switcher (Netflix-style monochrome)
+        if (showEpisodeSwitchSheet) {
+            MonochromePickerOverlay(title = "Episodes & Seasons", onDismiss = { showEpisodeSwitchSheet = false }) {
+                if (activeReq.seasons.size > 1) {
+                    item(key = "ep_sw_seasons") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            activeReq.seasons.forEach { season ->
+                                ZenkaiChip(
+                                    label = season.name,
+                                    selected = season.seasonNumber == activeReq.season,
+                                    onClick = {
+                                        haptics?.play(HapticCue.TAP)
+                                        saveProgressNow()
+                                        activeReq = activeReq.copy(season = season.seasonNumber, episode = 1, initialPositionMs = 0L)
+                                        resumePendingMs = 0L
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                items(activeReq.units, key = { "sw_${it.id}" }) { unit ->
+                    val epNum = parseEpisodeNum(unit.id)
+                    val active = epNum == activeReq.episode
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                saveProgressNow()
+                                goToEpisode(epNum)
+                                showEpisodeSwitchSheet = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(unit.title, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!unit.subtitle.isNullOrBlank()) Text(unit.subtitle, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (active) Icon(Icons.Rounded.PlayArrow, "Current", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        if (showWatchlistSheet) {
+            MonochromePickerOverlay(title = "Add to Library", onDismiss = { showWatchlistSheet = false }) {
+                items(WatchStatus.entries, key = { it.name }) { st ->
+                    val active = curWatchStatus == st
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                scope.launch {
+                                    WatchlistStore.setStatus(
+                                        context = context,
+                                        id = activeReq.id,
+                                        media = activeReq.media,
+                                        title = activeReq.title,
+                                        subtitle = activeReq.metaLine,
+                                        imageUrl = activeReq.posterUrl,
+                                        status = st,
+                                    )
+                                }
+                                showWatchlistSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(st.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (curWatchStatus != null) {
+                    item(key = "wl_remove") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    scope.launch { WatchlistStore.remove(context, activeReq.id, activeReq.media) }
+                                    showWatchlistSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Text("Remove from Library", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 13.sp)
                         }
                     }
                 }

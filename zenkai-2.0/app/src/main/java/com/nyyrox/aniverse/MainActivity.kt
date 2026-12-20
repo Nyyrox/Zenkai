@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse
 
+import android.app.PictureInPictureParams
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -47,14 +50,19 @@ import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
 import com.nyyrox.aniverse.ui2.home.HomeFeedViewModel
 import com.nyyrox.aniverse.ui2.home.HomeRoute
 import com.nyyrox.aniverse.ui2.home.Media
+import com.nyyrox.aniverse.ui2.library.LibraryScreen
+import com.nyyrox.aniverse.ui2.library.WatchStatus
+import com.nyyrox.aniverse.ui2.library.WatchlistStore
 import com.nyyrox.aniverse.ui2.motion.LocalAnimSpeed
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
+import com.nyyrox.aniverse.ui2.player.PlaybackNotificationHelper
 import com.nyyrox.aniverse.ui2.player.VideoPlayerRequest
 import com.nyyrox.aniverse.ui2.player.WatchHistoryStore
 import com.nyyrox.aniverse.ui2.player.ZenkaiVideoPlayerScreen
+import kotlinx.coroutines.launch
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchRoute
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchViewModel
@@ -70,6 +78,11 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        var isVideoPlayerActive: Boolean = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -77,9 +90,22 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         AnimeMappingRepository.init(applicationContext)
+        PlaybackNotificationHelper.ensureChannel(applicationContext)
         setContent {
             ZenkaiTheme {
                 ZenkaiAppShell()
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isVideoPlayerActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
             }
         }
     }
@@ -101,7 +127,9 @@ private fun ZenkaiAppShell(
     val detailState by detailViewModel.state.collectAsState()
     val castDetailState by castDetailViewModel.state.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val watchHistory by remember(context) { WatchHistoryStore.observe(context) }.collectAsState(initial = emptyList())
+    val watchlist by remember(context) { WatchlistStore.observe(context) }.collectAsState(initial = emptyList())
     val haptics = rememberZenkaiHaptics(appearance.hapticStrength)
     val hazeState = remember { HazeState() }
     val topScrollProgress = remember { mutableFloatStateOf(0f) }
@@ -145,6 +173,13 @@ private fun ZenkaiAppShell(
                 .fillMaxSize()
                 .background(ZenkaiTokens.Background),
         ) {
+            androidx.compose.runtime.LaunchedEffect(activePlayerRequest) {
+                MainActivity.isVideoPlayerActive = activePlayerRequest != null
+                if (activePlayerRequest == null) {
+                    PlaybackNotificationHelper.dismiss(context)
+                }
+            }
+
             AnimatedContent(
                 targetState = activeDetailItem,
                 transitionSpec = {
@@ -169,11 +204,33 @@ private fun ZenkaiAppShell(
                 label = "root_detail_nav",
             ) { detailTarget ->
                 if (detailTarget != null && detailState != null) {
+                    val curDetail = detailState!!
+                    val savedStatus = watchlist.firstOrNull {
+                        it.id == curDetail.item.id && it.mediaName == curDetail.item.media.name
+                    }?.status
                     MediaDetailScreen(
-                        state = detailState!!,
+                        state = curDetail,
                         hazeState = hazeState,
                         onBack = { activeDetailItem = null },
                         onSelectSeason = detailViewModel::selectSeason,
+                        currentWatchStatus = savedStatus,
+                        onSetWatchStatus = { status ->
+                            scope.launch {
+                                if (status == null) {
+                                    WatchlistStore.remove(context, curDetail.item.id, curDetail.item.media)
+                                } else {
+                                    WatchlistStore.setStatus(
+                                        context = context,
+                                        id = curDetail.item.id,
+                                        media = curDetail.item.media,
+                                        title = curDetail.title,
+                                        subtitle = curDetail.metaLine,
+                                        imageUrl = curDetail.posterUrl ?: curDetail.backdropUrl,
+                                        status = status,
+                                    )
+                                }
+                            }
+                        },
                         onPrimaryAction = { st ->
                             if (st.item.media == Media.ANIME || st.item.media == Media.MOVIES || st.item.media == Media.SERIES) {
                                 val firstEp = st.units.firstOrNull()
@@ -215,7 +272,14 @@ private fun ZenkaiAppShell(
                         onSelectCast = openCast,
                     )
                 } else {
-                    AnimatedContent(
+                    androidx.compose.runtime.LaunchedEffect(activePlayerRequest) {
+                MainActivity.isVideoPlayerActive = activePlayerRequest != null
+                if (activePlayerRequest == null) {
+                    PlaybackNotificationHelper.dismiss(context)
+                }
+            }
+
+            AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
                             val d = if (appearance.reduceMotion) 120 else 260
@@ -291,20 +355,24 @@ private fun ZenkaiAppShell(
                                 )
                             }
                             ZenkaiNavTab.Library -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .hazeSource(hazeState),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Library",
-                                        color = ZenkaiTokens.TextIconMuted,
-                                        fontFamily = ZenkaiInterFontFamily,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
+                                LibraryScreen(
+                                    watchlist = watchlist,
+                                    continueItems = watchHistory,
+                                    hazeState = hazeState,
+                                    onOpenItem = openDetail,
+                                    onResumeHistory = { cw ->
+                                        activePlayerRequest = VideoPlayerRequest(
+                                            id = cw.id,
+                                            media = cw.media,
+                                            title = cw.title,
+                                            posterUrl = cw.imageUrl,
+                                            season = cw.season,
+                                            episode = cw.episode,
+                                            episodeTitle = cw.episodeTitle,
+                                            initialPositionMs = cw.positionMs,
+                                        )
+                                    },
+                                )
                             }
                             ZenkaiNavTab.Settings -> {
                                 val recentQueries by searchViewModel.recentQueries.collectAsState()
@@ -320,6 +388,13 @@ private fun ZenkaiAppShell(
                             }
                         }
                     }
+                }
+            }
+
+            androidx.compose.runtime.LaunchedEffect(activePlayerRequest) {
+                MainActivity.isVideoPlayerActive = activePlayerRequest != null
+                if (activePlayerRequest == null) {
+                    PlaybackNotificationHelper.dismiss(context)
                 }
             }
 
@@ -362,6 +437,13 @@ private fun ZenkaiAppShell(
                         activeTransition = null
                     },
                 )
+            }
+
+            androidx.compose.runtime.LaunchedEffect(activePlayerRequest) {
+                MainActivity.isVideoPlayerActive = activePlayerRequest != null
+                if (activePlayerRequest == null) {
+                    PlaybackNotificationHelper.dismiss(context)
+                }
             }
 
             AnimatedContent(
