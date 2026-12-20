@@ -222,20 +222,19 @@ fun HomeContent(
             .fillMaxSize()
             .background(ZenkaiTokens.Background),
     ) {
-        if (washAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(380.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to heroWash.dominant.copy(alpha = 0.30f * washAlpha),
-                            0.55f to heroWash.gradientTop.copy(alpha = 0.14f * washAlpha),
-                            1f to Color.Transparent,
-                        ),
+        // Keep top status bar area consistently pure dark black (never shifts color per hero item)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(statusBarTop + 120.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to ZenkaiTokens.Background,
+                        0.45f to ZenkaiTokens.Background.copy(alpha = 0.65f),
+                        1f to Color.Transparent,
                     ),
-            )
-        }
+                ),
+        )
 
         LazyColumn(
             state = listState,
@@ -523,13 +522,9 @@ private fun HomeHeroCarousel(
     onViewHero: (HomeHeroItem, Rect?) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     if (items.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(380.dp)
-                .background(ZenkaiTokens.SurfaceVariant),
-        )
+        HomeHeroSkeleton(statusBarTop = statusBarTop)
         return
     }
 
@@ -542,7 +537,6 @@ private fun HomeHeroCarousel(
     )
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
     val maxBlurPx = with(LocalDensity.current) { 18.dp.toPx() }
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     LaunchedEffect(pagerState, items) {
         snapshotFlow { pagerState.settledPage }.collectLatest { page ->
@@ -852,6 +846,68 @@ private fun HomeSectionCarousel(
 }
 
 @Composable
+private fun HomeHeroSkeleton(statusBarTop: androidx.compose.ui.unit.Dp) {
+    val reduceMotion = LocalReduceMotion.current
+    val alpha = if (reduceMotion) {
+        0.10f
+    } else {
+        val transition = rememberInfiniteTransition(label = "hero_shimmer")
+        val a by transition.animateFloat(
+            initialValue = 0.05f,
+            targetValue = 0.13f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "hero_shimmer_alpha",
+        )
+        a
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = statusBarTop)
+            .height(380.dp)
+            .background(Color.White.copy(alpha = alpha * 0.55f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 18.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 110.dp, height = 12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = alpha)),
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(width = 220.dp, height = 28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = alpha * 1.15f)),
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 88.dp, height = 36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = alpha)),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 88.dp, height = 36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = alpha)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeShimmerRow() {
     val reduceMotion = LocalReduceMotion.current
     val alpha = if (reduceMotion) {
@@ -874,12 +930,28 @@ private fun HomeShimmerRow() {
         horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
     ) {
         items(4) {
-            Box(
-                modifier = Modifier
-                    .size(width = 124.dp, height = ZenkaiTokens.GridThumbnailHeight)
-                    .clip(RoundedCornerShape(ZenkaiTokens.HomeCardCornerRadius))
-                    .background(Color.White.copy(alpha = alpha)),
-            )
+            Column(modifier = Modifier.width(124.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 124.dp, height = ZenkaiTokens.GridThumbnailHeight)
+                        .clip(RoundedCornerShape(ZenkaiTokens.HomeCardCornerRadius))
+                        .background(Color.White.copy(alpha = alpha)),
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(width = 92.dp, height = 12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = alpha * 0.9f)),
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .size(width = 64.dp, height = 10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = alpha * 0.65f)),
+                )
+            }
         }
     }
 }

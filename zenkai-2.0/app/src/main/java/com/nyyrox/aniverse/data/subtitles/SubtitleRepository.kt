@@ -15,10 +15,10 @@ data class SubtitleTrack(
     val id: String,
     val label: String,
     val language: String,
-    val langCode: String,
     val url: String,
     val isDefault: Boolean = false,
     val source: String = "OpenSubtitles",
+    val langCode: String = SubtitleRepository.isoCodeForLanguage(language),
 )
 
 object SubtitleRepository {
@@ -172,6 +172,54 @@ object SubtitleRepository {
         val tracks = fetchOpenSubtitlesByImdb(imdb, isMovie, season, episode)
         subCache[cacheKey] = tracks
         tracks
+    }
+
+    suspend fun fetchAcdnSubtitles(
+        anilistId: Int,
+        episode: Int,
+        title: String = "",
+    ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
+        if (anilistId <= 0) return@withContext emptyList()
+        fetchMegaPlayDirectCaptions(anilistId, episode)
+    }
+
+    suspend fun fetchAcdnSubtitles(
+        playerUrl: String,
+        episode: Int = 1,
+    ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
+        if (!playerUrl.startsWith("http")) return@withContext emptyList()
+        runCatching {
+            val html = client.newCall(
+                Request.Builder()
+                    .url(playerUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Referer", "https://animesalt.cx/")
+                    .build(),
+            ).execute().use { if (it.isSuccessful) it.body.string() else "" }
+            if (html.isBlank()) return@runCatching emptyList()
+
+            val list = mutableListOf<SubtitleTrack>()
+            val domain = Regex("""https?://([^/]+)""").find(playerUrl)?.groupValues?.get(1) ?: "animesalt.cx"
+            val trackRegex = Regex("""<track[^>]+>""", RegexOption.IGNORE_CASE)
+            for (m in trackRegex.findAll(html)) {
+                val tag = m.value
+                val src = Regex("""src=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1) ?: continue
+                val label = Regex("""label=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1) ?: "English"
+                val fullUrl = if (src.startsWith("http")) src else "https://$domain${if (src.startsWith("/")) "" else "/"}$src"
+                val lang = normalizeLanguage(label)
+                list.add(
+                    SubtitleTrack(
+                        id = "acdn_${episode}_${list.size}",
+                        label = label,
+                        language = lang,
+                        url = fullUrl,
+                        isDefault = lang.equals("English", ignoreCase = true),
+                        source = "ACDN",
+                    ),
+                )
+            }
+            list.distinctBy { it.url }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchSubtitlesForAnime(

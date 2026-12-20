@@ -125,6 +125,8 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.data.AniListRepository
+import com.nyyrox.aniverse.data.extractor.DirectStreamResolver
+import com.nyyrox.aniverse.data.extractor.ReAnimeResolver
 import com.nyyrox.aniverse.data.subtitles.SubtitleRepository
 import com.nyyrox.aniverse.data.subtitles.SubtitleTrack
 import com.nyyrox.aniverse.data.tmdb.TmdbRepository
@@ -153,6 +155,7 @@ data class VideoServer(
     val tag: String,
     val url: String,
     val isDirectStream: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
 )
 
 data class PlayerAudioTrack(
@@ -368,10 +371,18 @@ fun ZenkaiVideoPlayerScreen(
     val scope = rememberCoroutineScope()
 
     var activeReq by remember(request.id, request.media) { mutableStateOf(request) }
-    val servers = remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, activeReq.directStreamUrl) {
-        buildPreinstalledServers(activeReq)
+    var extractedServers by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
+        mutableStateOf<List<VideoServer>>(emptyList())
     }
-    var selectedServer by remember(servers) { mutableStateOf(servers.first()) }
+    var extractingStreams by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
+        mutableStateOf(activeReq.media == Media.ANIME)
+    }
+    val servers = remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, activeReq.directStreamUrl, extractedServers) {
+        (extractedServers + buildPreinstalledServers(activeReq)).distinctBy { "${it.id}_${it.url}" }
+    }
+    var selectedServer by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
+        mutableStateOf(servers.first())
+    }
     var subtitles by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         mutableStateOf<List<SubtitleTrack>>(emptyList())
     }
@@ -455,7 +466,96 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    // Fetch language-mapped subtitles
+    // Real Zenkai direct stream & subtitle extraction (FlixCloud / ReAnime + ACDN / AnimeSalt + YumeZone)
+    LaunchedEffect(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
+        if (activeReq.media == Media.ANIME) {
+            val aniId = activeReq.id.toIntOrNull() ?: 0
+            if (aniId > 0) {
+                extractingStreams = true
+                val foundServers = mutableListOf<VideoServer>()
+                val foundSubs = mutableListOf<SubtitleTrack>()
+
+                // 1) ReAnime / FlixCloud direct HLS stream + native captions
+                runCatching {
+                    val res = ReAnimeResolver.resolveStream(
+                        anilistId = aniId,
+                        episode = activeReq.episode,
+                        audio = "sub",
+                    )
+                    if (res != null && res.streamUrl.startsWith("http")) {
+                        foundServers.add(
+                            VideoServer(
+                                id = "reanime_sub",
+                                name = "FlixCloud · ${res.serverName}",
+                                tag = "ExoPlayer · Sub",
+                                url = res.streamUrl,
+                                isDirectStream = true,
+                                headers = res.headers,
+                            ),
+                        )
+                        res.availableServers.forEachIndexed { idx, opt ->
+                            if (opt.streamUrl.startsWith("http") && opt.streamUrl != res.streamUrl) {
+                                foundServers.add(
+                                    VideoServer(
+                                        id = "reanime_opt_$idx",
+                                        name = "FlixCloud · ${opt.serverName}",
+                                        tag = "ExoPlayer",
+                                        url = opt.streamUrl,
+                                        isDirectStream = true,
+                                        headers = opt.headers.ifEmpty { res.headers },
+                                    ),
+                                )
+                            }
+                        }
+                        foundSubs.addAll(res.subtitles)
+                    }
+                }
+
+                // 2) DirectStreamResolver (ACDN / AnimeSalt / YumeZone)
+                if (foundServers.isEmpty()) {
+                    runCatching {
+                        val direct = DirectStreamResolver.resolveDirectStream(
+                            anilistId = aniId,
+                            episode = activeReq.episode,
+                            providerId = "animesalt-direct-dub",
+                            isDub = false,
+                            animeTitle = activeReq.title,
+                        )
+                        if (direct != null && direct.streamUrl.startsWith("http")) {
+                            foundServers.add(
+                                VideoServer(
+                                    id = direct.serverId,
+                                    name = direct.serverName,
+                                    tag = "ExoPlayer · ${detectStreamBadge(direct.streamUrl)}",
+                                    url = direct.streamUrl,
+                                    isDirectStream = true,
+                                    headers = direct.headers,
+                                ),
+                            )
+                            foundSubs.addAll(direct.subtitles)
+                        }
+                    }
+                }
+
+                if (foundSubs.isNotEmpty()) {
+                    subtitles = (foundSubs + subtitles).distinctBy { "${it.language}:${it.url}" }
+                    if (selectedSubtitle == null) {
+                        selectedSubtitle = subtitles.firstOrNull { it.isDefault } ?: subtitles.firstOrNull()
+                    }
+                }
+                if (foundServers.isNotEmpty()) {
+                    extractedServers = foundServers
+                    selectedServer = foundServers.first()
+                }
+                extractingStreams = false
+            }
+        } else {
+            extractedServers = emptyList()
+            extractingStreams = false
+        }
+    }
+
+    // Fetch language-mapped subtitles (MegaPlay + OpenSubtitles v3)
     LaunchedEffect(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         subtitlesLoading = true
         val fetched = runCatching {
@@ -486,20 +586,22 @@ fun ZenkaiVideoPlayerScreen(
     }
 
     // Shared OkHttp-backed ExoPlayer for MP4, HLS, DASH, MKV, WebM, TS
-    val exoPlayer = remember(context) {
+    val okDataSourceFactory = remember {
         val okClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
-        val dataSourceFactory = OkHttpDataSource.Factory(okClient)
+        OkHttpDataSource.Factory(okClient)
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) Zenkai/2.0")
+    }
+    val exoPlayer = remember(context) {
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
         ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(okDataSourceFactory, extractorsFactory))
             .build()
             .apply { playWhenReady = true }
     }
@@ -549,6 +651,8 @@ fun ZenkaiVideoPlayerScreen(
         if (selectedServer.isDirectStream) {
             errorMessage = null
             isBuffering = true
+            // Apply extractor Referer / Origin / User-Agent headers cleanly to OkHttpDataSource
+            okDataSourceFactory.setDefaultRequestProperties(selectedServer.headers)
             val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
             val builder = MediaItem.Builder().setUri(selectedServer.url)
             detectMimeType(selectedServer.url)?.let(builder::setMimeType)
@@ -643,6 +747,24 @@ fun ZenkaiVideoPlayerScreen(
                             .background(Color.Black.copy(alpha = 0.62f))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
+                }
+            } else if (extractingStreams) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Extracting direct stream...",
+                            color = ZenkaiTokens.TextSubtitle,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             } else {
                 EmbedServerWebView(url = selectedServer.url, modifier = Modifier.fillMaxSize())
