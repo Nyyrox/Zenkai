@@ -184,10 +184,84 @@ object SubtitleRepository {
         val cacheKey = "ani:$anilistId:$isMovie:$season:$episode"
         subCache[cacheKey]?.let { return@withContext it }
 
-        val imdb = resolveImdbIdForAnime(anilistId, title, isMovie) ?: return@withContext emptyList()
-        val tracks = fetchOpenSubtitlesByImdb(imdb, isMovie, season, episode)
-        subCache[cacheKey] = tracks
-        tracks
+        val merged = mutableListOf<SubtitleTrack>()
+        // 1. Direct anime captions from MegaPlay (fast, episode-accurate)
+        if (anilistId > 0) {
+            merged.addAll(fetchMegaPlayDirectCaptions(anilistId, episode))
+        }
+        // 2. OpenSubtitles v3 via AniBridge / TMDB -> IMDb mapping
+        val imdb = resolveImdbIdForAnime(anilistId, title, isMovie)
+        if (!imdb.isNullOrBlank()) {
+            merged.addAll(fetchOpenSubtitlesByImdb(imdb, isMovie, season, episode))
+        }
+
+        val finalList = merged
+            .distinctBy { "${it.language}:${it.url}" }
+            .sortedWith(
+                compareByDescending<SubtitleTrack> { it.language.equals("English", ignoreCase = true) }
+                    .thenBy { it.language },
+            )
+        subCache[cacheKey] = finalList
+        finalList
+    }
+
+    private fun fetchMegaPlayDirectCaptions(
+        anilistId: Int,
+        episode: Int,
+    ): List<SubtitleTrack> {
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        for (aud in listOf("sub", "dub")) {
+            for (server in listOf("vidcloud", "megacloud")) {
+                val found = runCatching {
+                    val pageUrl = "https://megaplay.buzz/stream/ani/$anilistId/$episode/$aud?s=$server"
+                    val html = client.newCall(
+                        Request.Builder().url(pageUrl)
+                            .addHeader("User-Agent", ua)
+                            .addHeader("Referer", "https://megaplay.buzz/")
+                            .build(),
+                    ).execute().use { if (it.isSuccessful) it.body.string() else null } ?: return@runCatching emptyList()
+
+                    val fileId = Regex("""data-id=["']([^"']+)["']""").find(html)?.groupValues?.get(1)
+                        ?: return@runCatching emptyList()
+
+                    val arr = client.newCall(
+                        Request.Builder().url("https://megaplay.buzz/stream/getSources?id=$fileId&s=$server")
+                            .addHeader("User-Agent", ua)
+                            .addHeader("Referer", pageUrl)
+                            .addHeader("X-Requested-With", "XMLHttpRequest")
+                            .build(),
+                    ).execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else JSONObject(resp.body.string()).optJSONArray("tracks")
+                    } ?: return@runCatching emptyList()
+
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val t = arr.optJSONObject(i) ?: continue
+                            val file = t.optString("file").takeIf { it.isNotBlank() && it != "null" }
+                                ?: t.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                                ?: continue
+                            if (!file.startsWith("http")) continue
+                            val label = t.optString("label", "English").trim().ifBlank { "English" }
+                            val langName = normalizeLanguage(label)
+                            add(
+                                SubtitleTrack(
+                                    id = "mp_${server}_${i}_${file.hashCode()}",
+                                    label = label,
+                                    language = langName,
+                                    langCode = isoCodeForLanguage(langName),
+                                    url = file,
+                                    isDefault = t.optBoolean("default", langName.equals("English", ignoreCase = true)),
+                                    source = "MegaPlay",
+                                ),
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                if (found.isNotEmpty()) return found
+            }
+        }
+        return emptyList()
     }
 
     private fun fetchOpenSubtitlesByImdb(

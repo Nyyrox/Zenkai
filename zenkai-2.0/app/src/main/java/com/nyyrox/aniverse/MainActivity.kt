@@ -176,9 +176,14 @@ private fun ZenkaiAppShell(
                                     id = st.item.id,
                                     media = st.item.media,
                                     title = st.title,
+                                    metaLine = st.metaLine,
+                                    synopsis = st.synopsis,
                                     season = st.selectedSeason,
                                     episode = firstEp?.let { parseEpisodeNumber(it.id) } ?: 1,
                                     episodeTitle = firstEp?.title,
+                                    seasons = st.seasons,
+                                    units = st.units,
+                                    related = st.related,
                                 )
                             }
                         },
@@ -188,9 +193,14 @@ private fun ZenkaiAppShell(
                                     id = st.item.id,
                                     media = st.item.media,
                                     title = st.title,
+                                    metaLine = st.metaLine,
+                                    synopsis = st.synopsis,
                                     season = st.selectedSeason,
                                     episode = parseEpisodeNumber(unit.id),
                                     episodeTitle = unit.title,
+                                    seasons = st.seasons,
+                                    units = st.units,
+                                    related = st.related,
                                 )
                             }
                         },
@@ -330,6 +340,10 @@ private fun ZenkaiAppShell(
                     ZenkaiVideoPlayerScreen(
                         request = playerReq,
                         onBack = { activePlayerRequest = null },
+                        onSelectRelated = { rel ->
+                            activePlayerRequest = null
+                            openDetail(rel)
+                        },
                     )
                 }
             }
