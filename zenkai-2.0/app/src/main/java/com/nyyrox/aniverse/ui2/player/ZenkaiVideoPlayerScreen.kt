@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,14 +36,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -96,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -109,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -154,6 +162,7 @@ import com.nyyrox.aniverse.ui2.library.WatchStatus
 import com.nyyrox.aniverse.ui2.library.WatchlistStore
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
+import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
@@ -246,6 +255,8 @@ fun ZenkaiVideoPlayerScreen(
     request: VideoPlayerRequest,
     onBack: () -> Unit,
     onMinimize: (VideoPlayerRequest) -> Unit = { onBack() },
+    isMinimized: Boolean = false,
+    onMinimizedChange: (Boolean) -> Unit = { min -> if (min) onMinimize(request) },
     onSelectRelated: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -332,6 +343,13 @@ fun ZenkaiVideoPlayerScreen(
     var tempBoost2x by remember { mutableStateOf(false) }
 
     var isFullscreen by remember { mutableStateOf(false) }
+    var portraitDragFraction by remember { mutableFloatStateOf(0f) }
+    var dragThresholdCrossed by remember { mutableStateOf(false) }
+    val collapseProgress by animateFloatAsState(
+        targetValue = if (isMinimized) 1f else portraitDragFraction.coerceIn(0f, 1f),
+        animationSpec = ZenkaiMotion.Morph,
+        label = "videoCollapseProgress",
+    )
     var showControls by remember { mutableStateOf(true) }
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
@@ -578,7 +596,7 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !isMinimized) {
         when {
             showWrongShowSheet -> showWrongShowSheet = false
             showSettingsSheet -> showSettingsSheet = false
@@ -586,7 +604,10 @@ fun ZenkaiVideoPlayerScreen(
             showSubtitleSheet -> showSubtitleSheet = false
             showAudioSheet -> showAudioSheet = false
             isFullscreen -> isFullscreen = false
-            else -> onBack()
+            else -> {
+                haptics?.play(HapticCue.SHEET_CLOSE)
+                onMinimizedChange(true)
+            }
         }
     }
 
@@ -1072,12 +1093,19 @@ fun ZenkaiVideoPlayerScreen(
             modifier = vpModifier
                 .background(Color.Black)
                 .onSizeChanged { vpWidth = it.width.coerceAtLeast(1); vpHeight = it.height.coerceAtLeast(1) }
-                .pointerInput(exoPlayer, activeStreamUrl, isFullscreen) {
+                .pointerInput(exoPlayer, activeStreamUrl, isFullscreen, isMinimized) {
                     detectTapGestures(
-                        onTap = { showControls = !showControls },
+                        onTap = {
+                            if (isMinimized) {
+                                haptics?.play(HapticCue.SHEET_OPEN)
+                                onMinimizedChange(false)
+                            } else {
+                                showControls = !showControls
+                            }
+                        },
                         onDoubleTap = { offset ->
                             // Gestures disabled in portrait mode
-                            if (!isFullscreen || !prefs.gestureDoubleTap || !activeStreamUrl.startsWith("http")) return@detectTapGestures
+                            if (isMinimized || !isFullscreen || !prefs.gestureDoubleTap || !activeStreamUrl.startsWith("http")) return@detectTapGestures
                             if (offset.x < vpWidth / 2f) {
                                 exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                                 flashHud("-10s", Icons.Rounded.SkipPrevious)
@@ -1104,7 +1132,7 @@ fun ZenkaiVideoPlayerScreen(
                         },
                     )
                 }
-                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs, isFullscreen) {
+                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs, isFullscreen, isMinimized) {
                     var startX = 0f
                     var totalX = 0f
                     var totalY = 0f
@@ -1113,6 +1141,7 @@ fun ZenkaiVideoPlayerScreen(
                         onDragStart = { startOffset ->
                             // Reset axis lock for each new gesture
                             dragMode = null
+                            dragThresholdCrossed = false
                             startX = startOffset.x
                             totalX = 0f
                             totalY = 0f
@@ -1121,15 +1150,25 @@ fun ZenkaiVideoPlayerScreen(
                             dragStartPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         },
                         onDragEnd = {
-                            if (!isFullscreen) {
-                                // Portrait swipe UP -> fullscreen, swipe DOWN -> in-app Mini Player
+                            if (isMinimized) {
+                                if (totalY < -60f) {
+                                    haptics?.play(HapticCue.SHEET_OPEN)
+                                    onMinimizedChange(false)
+                                }
+                                portraitDragFraction = 0f
+                            } else if (!isFullscreen) {
+                                // Portrait swipe UP -> fullscreen, swipe DOWN -> seamless Mini Player (no reload!)
                                 if (totalY < -95f && abs(totalY) > abs(totalX) * 1.2f) {
                                     haptics?.play(HapticCue.TAP)
+                                    portraitDragFraction = 0f
                                     isFullscreen = true
                                 } else if (totalY > 95f && abs(totalY) > abs(totalX) * 1.2f) {
-                                    haptics?.play(HapticCue.TAP)
+                                    haptics?.play(HapticCue.SHEET_CLOSE)
                                     saveProgressNow()
-                                    onMinimize(activeReq.copy(initialPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)))
+                                    portraitDragFraction = 0f
+                                    onMinimizedChange(true)
+                                } else {
+                                    portraitDragFraction = 0f
                                 }
                             } else if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
                                 val deltaMs = (accumDragX / vpWidth * 90_000f).toLong()
@@ -1137,14 +1176,34 @@ fun ZenkaiVideoPlayerScreen(
                                 exoPlayer.seekTo(target)
                             }
                             dragMode = null
+                            dragThresholdCrossed = false
                         },
-                        onDragCancel = { dragMode = null },
+                        onDragCancel = {
+                            dragMode = null
+                            portraitDragFraction = 0f
+                            dragThresholdCrossed = false
+                        },
                         onDrag = { change, dragAmount ->
                             totalX += dragAmount.x
                             totalY += dragAmount.y
-                            // Portrait mode handles only swipe up (fullscreen) / swipe down (mini player)
+                            if (isMinimized) {
+                                if (totalY < -16f) change.consume()
+                                return@detectDragGestures
+                            }
+                            // Portrait mode handles finger-following swipe down (mini player) & swipe up (fullscreen)
                             if (!isFullscreen) {
-                                if (abs(totalY) > 20f && abs(totalY) > abs(totalX)) change.consume()
+                                if (totalY > 0f && abs(totalY) > abs(totalX)) {
+                                    val nextFrac = (totalY / 420f).coerceIn(0f, 0.85f)
+                                    portraitDragFraction = nextFrac
+                                    val crossed = totalY > 95f
+                                    if (crossed != dragThresholdCrossed) {
+                                        dragThresholdCrossed = crossed
+                                        haptics?.play(HapticCue.TICK)
+                                    }
+                                    change.consume()
+                                } else if (abs(totalY) > 20f && abs(totalY) > abs(totalX)) {
+                                    change.consume()
+                                }
                                 return@detectDragGestures
                             }
                             if (!activeStreamUrl.startsWith("http")) return@detectDragGestures
@@ -1406,7 +1465,7 @@ fun ZenkaiVideoPlayerScreen(
 
             // Overlay top bar
             AnimatedVisibility(
-                visible = showControls || resolving || isBuffering || errorMessage != null,
+                visible = (showControls || resolving || isBuffering || errorMessage != null) && collapseProgress < 0.18f,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -1480,7 +1539,7 @@ fun ZenkaiVideoPlayerScreen(
             // Center transport controls: Prev Episode | Play/Pause | Next Episode
             if (activeStreamUrl.startsWith("http") && !resolving && errorMessage == null) {
                 AnimatedVisibility(
-                    visible = showControls,
+                    visible = showControls && collapseProgress < 0.18f,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.Center),
@@ -1555,7 +1614,7 @@ fun ZenkaiVideoPlayerScreen(
 
                 // Seamless borderless bottom timeline bar (no box/outline covering the timeline)
                 AnimatedVisibility(
-                    visible = showControls,
+                    visible = showControls && collapseProgress < 0.18f,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -1591,13 +1650,52 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(ZenkaiTokens.Background)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val miniBarHeight = 76.dp
+        val miniBarHorizontalMargin = ZenkaiTokens.NavBarMarginH
+        val miniBarBottomGap = ZenkaiTokens.NavBarHeight + (ZenkaiTokens.NavBarMarginV * 2) + ZenkaiTokens.MiniPlayerBottomSpacing + navBarBottom
+        val miniBarTopY = maxHeight - miniBarBottomGap - miniBarHeight
+
+        val fullVideoHeight = maxWidth * (9f / 16f)
+        val miniVideoWidth = 112.dp
+        val miniVideoHeight = 63.dp
+
+        val p = collapseProgress.coerceIn(0f, 1f)
+        val currentBgAlpha = if (isFullscreen) 1f else (1f - p * 1.15f).coerceIn(0f, 1f)
+        val detailsAlpha = (1f - p * 1.85f).coerceIn(0f, 1f)
+        val miniChromeAlpha = ((p - 0.42f) / 0.48f).coerceIn(0f, 1f)
+
+        val videoX = lerp(0.dp, miniBarHorizontalMargin + 7.dp, p)
+        val videoY = lerp(statusBarTop, miniBarTopY + (miniBarHeight - miniVideoHeight) / 2f, p)
+        val videoW = lerp(maxWidth, miniVideoWidth, p)
+        val videoH = lerp(fullVideoHeight, miniVideoHeight, p)
+        val videoCorner = lerp(0.dp, 10.dp, p)
+
+        // Seamless fading black background (keeps underlying screen visible as you swipe down!)
+        if (currentBgAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ZenkaiTokens.Background.copy(alpha = currentBgAlpha)),
+            )
+        }
+
         if (isFullscreen) {
             playerViewport(Modifier.fillMaxSize())
         } else {
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                playerViewport(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-
+            // Portrait details list fades & slides down as the video shrinks into mini player
+            if (detailsAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = statusBarTop + fullVideoHeight)
+                        .graphicsLayer {
+                            alpha = detailsAlpha
+                            translationY = p * 140.dp.toPx()
+                        },
+                ) {
                 LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp)) {
                     item(key = "wp_info") {
                         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp)) {
@@ -1843,7 +1941,121 @@ fun ZenkaiVideoPlayerScreen(
                         }
                     }
                 }
+                }
             }
+
+            // Floating mini player chrome card (sits behind the live shrinking video thumbnail)
+            if (miniChromeAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = miniBarHorizontalMargin, y = miniBarTopY)
+                        .width(maxWidth - miniBarHorizontalMargin * 2)
+                        .height(miniBarHeight)
+                        .graphicsLayer { alpha = miniChromeAlpha }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xE8131313))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            haptics?.play(HapticCue.SHEET_OPEN)
+                            onMinimizedChange(false)
+                        }
+                        .pointerInput(Unit) {
+                            var dyAccum = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dyAccum = 0f },
+                                onDragEnd = {
+                                    if (dyAccum < -60f) {
+                                        haptics?.play(HapticCue.SHEET_OPEN)
+                                        onMinimizedChange(false)
+                                    } else if (dyAccum > 70f) {
+                                        haptics?.play(HapticCue.SHEET_CLOSE)
+                                        saveProgressNow()
+                                        onBack()
+                                    }
+                                    dyAccum = 0f
+                                },
+                                onDragCancel = { dyAccum = 0f },
+                            ) { _, dy -> dyAccum += dy }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = miniVideoWidth + 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeReq.title,
+                                color = Color.White,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (activeReq.media == Media.MOVIES) {
+                                    if (isPlaying) "Playing · Movie" else "Paused · Movie"
+                                } else {
+                                    "S${activeReq.season} · E${activeReq.episode}" + if (isPlaying) " · Playing" else " · Paused"
+                                },
+                                color = ZenkaiTokens.TextSubtitle,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics?.play(if (isPlaying) HapticCue.PAUSE else HapticCue.PLAY)
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics?.play(HapticCue.SHEET_CLOSE)
+                                    saveProgressNow()
+                                    onBack()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close mini player",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // LIVE video surface — NEVER unmounts, smoothly shrinks & shifts into mini player!
+            playerViewport(
+                Modifier
+                    .offset(x = videoX, y = videoY)
+                    .width(videoW)
+                    .height(videoH)
+                    .clip(RoundedCornerShape(videoCorner)),
+            )
         }
 
         // Source Picker

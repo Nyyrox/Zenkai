@@ -1,6 +1,9 @@
 package com.nyyrox.aniverse.data.music
 
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.cipher.YouTubeCipherService
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.pages.BrowsePage
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SearchPage
@@ -12,10 +15,23 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 object MusicRepository {
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
     private val ktorClient: HttpClient by lazy {
         HttpClient(OkHttp) {
+            engine {
+                preconfigured = okHttpClient
+            }
             install(HttpTimeout) {
                 requestTimeoutMillis = 20_000
                 connectTimeoutMillis = 10_000
@@ -24,8 +40,28 @@ object MusicRepository {
         }
     }
 
-    private val innerTube: InnerTube by lazy {
+    val innerTube: InnerTube by lazy {
         InnerTube(httpClient = ktorClient)
+    }
+
+    val cipherService: YouTubeCipherService by lazy {
+        YouTubeCipherService(httpClient = ktorClient)
+    }
+
+    private val configParser: YtConfigParserImpl by lazy {
+        YtConfigParserImpl(
+            httpClient = ktorClient,
+            innerTube = innerTube,
+            cipherService = cipherService,
+        )
+    }
+
+    val innerTubeExtractor: InnerTubeExtractor by lazy {
+        InnerTubeExtractor(
+            configParser = configParser,
+            cipherService = cipherService,
+            innerTube = innerTube,
+        )
     }
 
     suspend fun getHome(params: String? = null): Result<BrowsePage> =

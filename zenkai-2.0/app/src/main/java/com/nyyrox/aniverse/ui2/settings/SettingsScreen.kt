@@ -304,9 +304,37 @@ fun SettingsContent(
                                 )
                             }
                         }
+                        SettingsPageId.MUSIC,
                         SettingsPageId.PLAYBACK -> SettingsMusicScreen(
                             state = musicSettings,
                             onUpdate = onUpdateMusic,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.ANIME -> SettingsMediaSourcesPage(
+                            header = "Anime Sources",
+                            sources = listOf(
+                                "FlixCloud" to "Direct HLS master playlists (primary)",
+                                "MegaPlay" to "Direct stream with synced captions",
+                                "Vidstream" to "Multi-quality anime fallback stream",
+                                "ACDN (Mapped)" to "Enabled only when AniBridge mapping exists",
+                                "AniList / MAL / Kitsu" to "Metadata, watch order & TMDB mapping",
+                            ),
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.MOVIES_SERIES -> SettingsMediaSourcesPage(
+                            header = "Movies & Series Sources",
+                            sources = listOf(
+                                "MovieBox" to "Direct movie & TV streams with Wrong Show search",
+                                "TMDB" to "Posters, episode stills, logos & cast credits",
+                            ),
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.MANGA_NOVELS -> SettingsMediaSourcesPage(
+                            header = "Manga & Novel Sources",
+                            sources = listOf(
+                                "Manga Repository" to "Search & chapter browsing via Zenkai data layer",
+                                "Unified Novel Repository" to "Light novels & web novels via Zenkai data layer",
+                            ),
                             hasMiniPlayer = hasMiniPlayer,
                         )
                         SettingsPageId.EXTENSIONS -> SettingsExtensionsScreen(
@@ -572,6 +600,33 @@ private fun SettingsPlaceholderSubPage(
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+@Composable
+private fun SettingsMediaSourcesPage(
+    header: String,
+    sources: List<Pair<String, String>>,
+    hasMiniPlayer: Boolean,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ZenkaiTokens.Background),
+        contentPadding = PaddingValues(
+            top = 8.dp,
+            bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 16.dp,
+        ),
+    ) {
+        item { SettingsGroupLabel(header) }
+        items(sources) { (title, subtitle) ->
+            SettingsRow(
+                title = title,
+                subtitle = subtitle,
+                icon = Icons.Outlined.Info,
+                onClick = {},
+            )
+        }
     }
 }
 

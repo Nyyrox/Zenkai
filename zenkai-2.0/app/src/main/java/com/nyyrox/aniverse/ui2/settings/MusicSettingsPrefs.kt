@@ -47,6 +47,7 @@ data class MusicSettingsState(
     val floatingLyrics: Boolean = false,
     val animatedCanvas: Boolean = true,
     val canvasWifiOnly: Boolean = false,
+    val sourcePriority: List<String> = listOf("monochrome", "jiosaavn", "innertubex", "youtube_ios", "youtube_fallback"),
 )
 
 private val Context.musicSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "zenkai_music_settings_prefs")

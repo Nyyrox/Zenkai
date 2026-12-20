@@ -26,15 +26,25 @@ import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.nyyrox.aniverse.data.music.AudioSource
+import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
+import com.nyyrox.aniverse.ui2.components.SettingsRow
 import com.nyyrox.aniverse.ui2.components.SettingsSwitch
 import com.nyyrox.aniverse.ui2.components.ZenkaiChip
+import com.nyyrox.aniverse.ui2.music.MonochromeVerifyDialog
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 
@@ -45,6 +55,16 @@ fun SettingsMusicScreen(
     hasMiniPlayer: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val monochromeActive by MonochromeSessionManager.hasValidSession.collectAsState()
+    var showVerifyDialog by remember { mutableStateOf(false) }
+
+    if (showVerifyDialog) {
+        MonochromeVerifyDialog(
+            onDismiss = { showVerifyDialog = false },
+            onVerified = { showVerifyDialog = false },
+        )
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -54,7 +74,45 @@ fun SettingsMusicScreen(
             bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 16.dp,
         ),
     ) {
+        item(key = "sources_header") {
+            SettingsGroupLabel("Sources & Lossless")
+        }
+        item(key = "monochrome_verify") {
+            SettingsRow(
+                title = "Monochrome Lossless",
+                subtitle = if (monochromeActive) "FLAC · Verified & active (tap to re-verify)" else "FLAC · Tap to verify Turnstile session",
+                icon = Icons.Outlined.VerifiedUser,
+                onClick = { showVerifyDialog = true },
+            )
+        }
+        item(key = "source_priority_chips") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val primarySources = listOf(AudioSource.MONOCHROME, AudioSource.JIOSAAVN, AudioSource.INNERTUBEX)
+                val firstId = state.sourcePriority.firstOrNull() ?: AudioSource.MONOCHROME.id
+                primarySources.forEach { src ->
+                    ZenkaiChip(
+                        label = when (src) {
+                            AudioSource.MONOCHROME -> "Monochrome FLAC"
+                            AudioSource.JIOSAAVN -> "JioSaavn 320k"
+                            else -> "InnerTubeX"
+                        },
+                        selected = firstId == src.id,
+                        onClick = {
+                            val rest = AudioSource.defaultPriority.map { it.id }.filter { it != src.id }
+                            onUpdate { it.copy(sourcePriority = listOf(src.id) + rest) }
+                        },
+                    )
+                }
+            }
+        }
         item(key = "quality_header") {
+            Spacer(Modifier.height(8.dp))
             SettingsGroupLabel("Audio quality")
         }
         item(key = "quality_chips") {
