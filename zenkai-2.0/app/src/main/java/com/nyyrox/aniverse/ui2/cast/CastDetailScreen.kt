@@ -41,9 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -400,32 +403,48 @@ fun CastDetailScreen(
         }
         }
 
-        // Cast-specific compact blur: stays within the status bar area only (isolated HazeState)
+        // Cast-specific compact blur: DstIn alpha mask forces 0% before the bottom pixel (zero line)
         if (scrollProgress > 0.01f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(statusBarTop + 14.dp)
+                    .height(statusBarTop + 44.dp)
                     .zIndex(1f)
-                    .graphicsLayer { alpha = scrollProgress }
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = scrollProgress
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                0.30f to Color.Black,
+                                0.82f to Color.Transparent,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
                     .hazeEffect(
                         state = localHazeState,
                         style = HazeStyle(
                             backgroundColor = Color.Transparent,
-                            tint = HazeTint(Color.Black.copy(alpha = 0.08f)),
+                            tint = HazeTint(Color.Black.copy(alpha = 0.05f)),
                             blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
                         ),
                     ) {
                         progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 0.72f,
+                            startIntensity = 0.68f,
                             endIntensity = 0f,
                         )
                     }
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.28f),
-                            0.65f to Color.Black.copy(alpha = 0.08f),
+                            0.45f to Color.Black.copy(alpha = 0.10f),
+                            0.85f to Color.Transparent,
                             1f to Color.Transparent,
                         ),
                     ),

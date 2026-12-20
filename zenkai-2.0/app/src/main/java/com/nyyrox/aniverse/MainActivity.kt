@@ -45,11 +45,14 @@ import com.nyyrox.aniverse.ui2.detail.MediaDetailViewModel
 import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
 import com.nyyrox.aniverse.ui2.home.HomeFeedViewModel
 import com.nyyrox.aniverse.ui2.home.HomeRoute
+import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.motion.LocalAnimSpeed
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
+import com.nyyrox.aniverse.ui2.player.VideoPlayerRequest
+import com.nyyrox.aniverse.ui2.player.ZenkaiVideoPlayerScreen
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchRoute
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchViewModel
@@ -103,7 +106,13 @@ private fun ZenkaiAppShell(
     var settingsInitialPage by remember { mutableStateOf<SettingsPageId?>(null) }
     var activeDetailItem by remember { mutableStateOf<SearchItem?>(null) }
     var activeCastItem by remember { mutableStateOf<SearchItem?>(null) }
+    var activePlayerRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
+
+    val parseEpisodeNumber: (String) -> Int = { unitId ->
+        Regex("""_e(\d+)|ep_(\d+)""").find(unitId)?.groupValues
+            ?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 1
+    }
 
     val openCast: (SearchItem) -> Unit = { cast ->
         activeCastItem = cast
@@ -160,6 +169,31 @@ private fun ZenkaiAppShell(
                         hazeState = hazeState,
                         onBack = { activeDetailItem = null },
                         onSelectSeason = detailViewModel::selectSeason,
+                        onPrimaryAction = { st ->
+                            if (st.item.media == Media.ANIME || st.item.media == Media.MOVIES || st.item.media == Media.SERIES) {
+                                val firstEp = st.units.firstOrNull()
+                                activePlayerRequest = VideoPlayerRequest(
+                                    id = st.item.id,
+                                    media = st.item.media,
+                                    title = st.title,
+                                    season = st.selectedSeason,
+                                    episode = firstEp?.let { parseEpisodeNumber(it.id) } ?: 1,
+                                    episodeTitle = firstEp?.title,
+                                )
+                            }
+                        },
+                        onSelectUnit = { st, unit ->
+                            if (st.item.media == Media.ANIME || st.item.media == Media.MOVIES || st.item.media == Media.SERIES) {
+                                activePlayerRequest = VideoPlayerRequest(
+                                    id = st.item.id,
+                                    media = st.item.media,
+                                    title = st.title,
+                                    season = st.selectedSeason,
+                                    episode = parseEpisodeNumber(unit.id),
+                                    episodeTitle = unit.title,
+                                )
+                            }
+                        },
                         onSelectRelated = openDetail,
                         onSelectCast = openCast,
                     )
@@ -285,7 +319,22 @@ private fun ZenkaiAppShell(
                 )
             }
 
-            if (activeDetailItem == null && activeTransition == null) {
+            AnimatedContent(
+                targetState = activePlayerRequest,
+                transitionSpec = {
+                    fadeIn(tween(260)) togetherWith fadeOut(tween(260))
+                },
+                label = "video_player_overlay",
+            ) { playerReq ->
+                if (playerReq != null) {
+                    ZenkaiVideoPlayerScreen(
+                        request = playerReq,
+                        onBack = { activePlayerRequest = null },
+                    )
+                }
+            }
+
+            if (activeDetailItem == null && activeTransition == null && activePlayerRequest == null) {
                 FloatingNavBar(
                     selectedTab = selectedTab,
                     onTabSelected = { tab, _ ->

@@ -89,6 +89,7 @@ fun MediaDetailScreen(
     onBack: () -> Unit,
     onSelectSeason: (Int) -> Unit = {},
     onPrimaryAction: (MediaDetailUiState) -> Unit = {},
+    onSelectUnit: (MediaDetailUiState, DetailUnit) -> Unit = { st, _ -> onPrimaryAction(st) },
     onSelectRelated: (SearchItem) -> Unit = {},
     onSelectCast: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -476,7 +477,7 @@ fun MediaDetailScreen(
                                         .background(ZenkaiTokens.SettingsBubbleColor)
                                         .clickable {
                                             haptics?.play(HapticCue.TAP)
-                                            onPrimaryAction(state)
+                                            onSelectUnit(state, u)
                                         }
                                         .padding(horizontal = 8.dp),
                                     contentAlignment = Alignment.Center,
@@ -504,7 +505,7 @@ fun MediaDetailScreen(
                                 unit = u,
                                 onClick = {
                                     haptics?.play(HapticCue.TAP)
-                                    onPrimaryAction(state)
+                                    onSelectUnit(state, u)
                                 },
                             )
                         } else {
@@ -512,7 +513,7 @@ fun MediaDetailScreen(
                                 title = u.title,
                                 subtitle = u.subtitle,
                                 showChevron = true,
-                                onClick = { onPrimaryAction(state) },
+                                onClick = { onSelectUnit(state, u) },
                             )
                         }
                     }
@@ -623,32 +624,48 @@ fun MediaDetailScreen(
             }
         }
 
-        // Details-specific compact blur: stays within the status bar area only
+        // Details-specific compact blur: DstIn alpha mask forces 0% before the bottom pixel (zero line)
         if (scrollProgress > 0.01f && hazeState != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(statusBarTop + 14.dp)
+                    .height(statusBarTop + 44.dp)
                     .zIndex(1f)
-                    .graphicsLayer { alpha = scrollProgress }
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = scrollProgress
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                0.30f to Color.Black,
+                                0.82f to Color.Transparent,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
                     .hazeEffect(
                         state = hazeState,
                         style = HazeStyle(
                             backgroundColor = Color.Transparent,
-                            tint = HazeTint(Color.Black.copy(alpha = 0.08f)),
+                            tint = HazeTint(Color.Black.copy(alpha = 0.05f)),
                             blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
                         ),
                     ) {
                         progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 0.72f,
+                            startIntensity = 0.68f,
                             endIntensity = 0f,
                         )
                     }
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.28f),
-                            0.65f to Color.Black.copy(alpha = 0.08f),
+                            0.45f to Color.Black.copy(alpha = 0.10f),
+                            0.85f to Color.Transparent,
                             1f to Color.Transparent,
                         ),
                     ),

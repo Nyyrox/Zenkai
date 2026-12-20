@@ -118,5 +118,10 @@ dependencies {
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
     implementation("sh.calvin.reorderable:reorderable:2.4.3")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
     testImplementation("junit:junit:4.13.2")
 }
