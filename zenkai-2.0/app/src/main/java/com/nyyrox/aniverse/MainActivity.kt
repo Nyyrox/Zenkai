@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
+import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
+import com.nyyrox.aniverse.ui2.components.UniversalTopScrollBlurOverlay
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
 import com.nyyrox.aniverse.ui2.detail.MediaDetailScreen
 import com.nyyrox.aniverse.ui2.detail.MediaDetailViewModel
@@ -86,6 +89,7 @@ private fun ZenkaiAppShell(
     val detailState by detailViewModel.state.collectAsState()
     val haptics = rememberZenkaiHaptics(appearance.hapticStrength)
     val hazeState = remember { HazeState() }
+    val topScrollProgress = remember { mutableFloatStateOf(0f) }
 
     var selectedTab by rememberSaveable { mutableStateOf(ZenkaiNavTab.Home) }
     var searchFocusToken by rememberSaveable { mutableIntStateOf(0) }
@@ -101,6 +105,7 @@ private fun ZenkaiAppShell(
         LocalZenkaiHaptics provides haptics,
         LocalReduceMotion provides appearance.reduceMotion,
         LocalAnimSpeed provides appearance.animationSpeed,
+        LocalTopScrollProgress provides topScrollProgress,
     ) {
         Box(
             modifier = Modifier
@@ -130,7 +135,9 @@ private fun ZenkaiAppShell(
                 if (detailTarget != null && detailState != null) {
                     MediaDetailScreen(
                         state = detailState!!,
+                        hazeState = hazeState,
                         onBack = { activeDetailItem = null },
+                        onSelectSeason = detailViewModel::selectSeason,
                         onSelectRelated = openDetail,
                     )
                 } else {
@@ -202,6 +209,8 @@ private fun ZenkaiAppShell(
                     }
                 }
             }
+
+            UniversalTopScrollBlurOverlay(hazeState = hazeState)
 
             if (activeDetailItem == null) {
                 FloatingNavBar(

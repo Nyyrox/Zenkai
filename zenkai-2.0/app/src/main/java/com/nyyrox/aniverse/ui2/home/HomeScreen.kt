@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
-import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
+import com.nyyrox.aniverse.ui2.components.BindTopScrollBlur
 import com.nyyrox.aniverse.ui2.components.PillButton
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
@@ -153,7 +153,7 @@ fun HomeContent(
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
-    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    BindTopScrollBlur(listState, thresholdPx = 340f)
     val scrollProgress by remember {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f
@@ -329,36 +329,6 @@ fun HomeContent(
                     }
                 }
             }
-        }
-
-        // Progressive top Haze blur + scrim on scroll
-        if (scrollProgress > 0.01f && hazeState != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(statusBar + 68.dp)
-                    .zIndex(1f)
-                    .graphicsLayer { alpha = scrollProgress }
-                    .hazeEffect(
-                        state = hazeState,
-                        style = HazeStyle(
-                            backgroundColor = ZenkaiTokens.Background,
-                            tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.45f)),
-                            blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
-                        ),
-                    ) {
-                        progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 1f,
-                            endIntensity = 0f,
-                        )
-                    }
-                    .background(
-                        Brush.verticalGradient(
-                            0f to ZenkaiTokens.Background.copy(alpha = 0.85f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
         }
 
         // Top bar: transparent Z mark (no circular border) on left, clean Hub button on right

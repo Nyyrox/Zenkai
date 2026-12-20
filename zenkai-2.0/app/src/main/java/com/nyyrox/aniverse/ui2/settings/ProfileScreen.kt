@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.ui2.components.BindTopScrollBlur
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
 import com.nyyrox.aniverse.ui2.components.SettingsRow
 import com.nyyrox.aniverse.ui2.home.HomeConfig
@@ -98,6 +100,8 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
+    val listState = rememberLazyListState()
+    BindTopScrollBlur(listState)
     var showUserSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     val greeting = remember(user.displayName) {
@@ -118,6 +122,7 @@ fun ProfileScreen(
             .background(ZenkaiTokens.Background),
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .let { if (hazeState != null) it.hazeSource(hazeState) else it },

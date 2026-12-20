@@ -28,6 +28,20 @@ data class DetailUnit(
 )
 
 @Immutable
+data class DetailVideo(
+    val key: String,
+    val name: String,
+    val type: String,
+)
+
+@Immutable
+data class DetailSeason(
+    val seasonNumber: Int,
+    val name: String,
+    val episodeCount: Int,
+)
+
+@Immutable
 data class MediaDetailUiState(
     val item: SearchItem,
     val isLoading: Boolean = true,
@@ -40,6 +54,9 @@ data class MediaDetailUiState(
     val metaLine: String = item.subtitle,
     val synopsis: String = "",
     val genres: List<String> = emptyList(),
+    val videos: List<DetailVideo> = emptyList(),
+    val seasons: List<DetailSeason> = emptyList(),
+    val selectedSeason: Int = 1,
     val unitsLabel: String = "Episodes",
     val units: List<DetailUnit> = emptyList(),
     val castLabel: String = "Characters",
@@ -92,6 +109,20 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun selectSeason(seasonNumber: Int) {
+        val current = _state.value ?: return
+        if (current.item.media != Media.SERIES || current.selectedSeason == seasonNumber) return
+        _state.value = current.copy(selectedSeason = seasonNumber, isLoading = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val episodes = fetchTmdbSeasonEpisodes(current.item.id, seasonNumber, current.backdropUrl)
+            _state.value = _state.value?.copy(
+                selectedSeason = seasonNumber,
+                units = episodes,
+                isLoading = false,
+            )
+        }
+    }
+
     private suspend fun loadAnime(item: SearchItem): MediaDetailUiState = coroutineScope {
         val aniId = item.id.toIntOrNull() ?: 0
         val detailDef = async {
@@ -108,8 +139,17 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         val art = artworkDef.await()
         val tmdb = tmdbDetailsDef.await()
 
+        val mappedEpisodes = runCatching {
+            TmdbRepository.fetchEpisodesMapped(
+                anilistId = aniId,
+                title = anime?.displayTitle ?: item.title,
+                romajiTitle = anime?.romajiTitle,
+                totalEpisodes = anime?.episodes,
+                format = anime?.format,
+            )
+        }.getOrDefault(emptyMap())
+
         val title = anime?.displayTitle ?: item.title
-        // Always prioritize TMDB artwork over AniList when available
         val backdrop = art?.backdropUrl?.takeIf { it.isNotBlank() }
             ?: tmdb?.backdropUrl?.takeIf { it.isNotBlank() }
             ?: anime?.banner?.takeIf { it.isNotBlank() }
@@ -121,15 +161,31 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         val logo = art?.logoUrl?.takeIf { it.isNotBlank() }
             ?: tmdb?.logoUrl?.takeIf { it.isNotBlank() }
 
-        val epCount = anime?.episodes ?: tmdb?.seasons?.sumOf { it.episodeCount } ?: 0
-        val units = (1..minOf(epCount.coerceAtLeast(0), 50)).map { ep ->
+        val epCount = maxOf(
+            anime?.episodes ?: 0,
+            tmdb?.seasons?.sumOf { it.episodeCount } ?: 0,
+            mappedEpisodes.keys.maxOrNull() ?: 0,
+        )
+        val units = (1..minOf(epCount.coerceAtLeast(0), 60)).map { ep ->
+            val mapped = mappedEpisodes[ep]
             DetailUnit(
                 id = "ep_$ep",
-                title = "Episode $ep",
-                subtitle = title,
-                thumbnailUrl = backdrop,
+                title = if (!mapped?.name.isNullOrBlank()) "$ep. ${mapped?.name}" else "Episode $ep",
+                subtitle = mapped?.overview?.takeIf { it.isNotBlank() } ?: title,
+                thumbnailUrl = mapped?.stillUrl?.takeIf { it.isNotBlank() } ?: backdrop,
             )
         }
+
+        val videos = buildList {
+            tmdb?.videos.orEmpty()
+                .filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
+                .forEach { v -> add(DetailVideo(v.key, v.name, v.type)) }
+            val aniTrailer = anime?.trailerId?.takeIf { it.isNotBlank() }
+            if (aniTrailer != null && none { it.key == aniTrailer }) {
+                add(DetailVideo(aniTrailer, "$title — Official Trailer", "Trailer"))
+            }
+        }
+
         val chars = anime?.characters.orEmpty().take(12).map { ch ->
             SearchItem(
                 id = ch.id.toString(),
@@ -166,6 +222,7 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
             ).joinToString(" · ").ifBlank { item.subtitle },
             synopsis = anime?.cleanDescription ?: tmdb?.overview.orEmpty(),
             genres = anime?.genres?.takeIf { it.isNotEmpty() } ?: tmdb?.genres.orEmpty(),
+            videos = videos,
             unitsLabel = "Episodes",
             units = units,
             castLabel = "Characters",
@@ -179,7 +236,7 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         val type = if (isTv) "tv" else "movie"
         val raw = TmdbRepository.executeTmdbGet(
             "/$type/${item.id}",
-            "append_to_response=images,credits,recommendations&include_image_language=en,null",
+            "append_to_response=images,credits,recommendations,videos&include_image_language=en,null",
         ) ?: return MediaDetailUiState(item = item, isLoading = false, posterUrl = item.imageUrl, backdropUrl = item.imageUrl)
 
         val obj = JSONObject(raw)
@@ -202,6 +259,9 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
+        val videos = TmdbRepository.parseSortedYouTubeVideos(obj.optJSONObject("videos"))
+            .map { DetailVideo(it.key, it.name, it.type) }
+
         val seasons = if (isTv) {
             val sArr = obj.optJSONArray("seasons")
             buildList {
@@ -210,20 +270,23 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
                         val s = sArr.optJSONObject(i) ?: continue
                         val sNum = s.optInt("season_number", -1)
                         if (sNum <= 0) continue
-                        val epCount = s.optInt("episode_count", 0)
                         add(
-                            DetailUnit(
-                                id = "season_$sNum",
-                                title = s.optString("name").ifBlank { "Season $sNum" },
-                                subtitle = "$epCount episodes",
-                                thumbnailUrl = s.optString("poster_path")
-                                    .takeIf { it.isNotBlank() && it != "null" }
-                                    ?.let { "https://image.tmdb.org/t/p/w342$it" } ?: poster,
+                            DetailSeason(
+                                seasonNumber = sNum,
+                                name = s.optString("name").ifBlank { "Season $sNum" },
+                                episodeCount = s.optInt("episode_count", 0),
                             ),
                         )
                     }
                 }
             }
+        } else {
+            emptyList()
+        }
+
+        val firstSeasonNum = seasons.firstOrNull()?.seasonNumber ?: 1
+        val units = if (isTv) {
+            fetchTmdbSeasonEpisodes(item.id, firstSeasonNum, backdrop)
         } else {
             emptyList()
         }
@@ -284,12 +347,42 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
             ).joinToString(" · "),
             synopsis = obj.optString("overview").takeIf { it != "null" }.orEmpty(),
             genres = genres,
-            unitsLabel = if (isTv) "Seasons" else "Playback",
-            units = seasons,
+            videos = videos,
+            seasons = seasons,
+            selectedSeason = firstSeasonNum,
+            unitsLabel = "Episodes",
+            units = units,
             castLabel = "Cast",
             cast = cast,
             related = recs,
         )
+    }
+
+    private suspend fun fetchTmdbSeasonEpisodes(
+        tvId: String,
+        seasonNumber: Int,
+        fallbackBackdrop: String?,
+    ): List<DetailUnit> {
+        val raw = TmdbRepository.executeTmdbGet("/tv/$tvId/season/$seasonNumber") ?: return emptyList()
+        val arr = JSONObject(raw).optJSONArray("episodes") ?: return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val ep = arr.optJSONObject(i) ?: continue
+                val num = ep.optInt("episode_number", i + 1)
+                val name = ep.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: "Episode $num"
+                val still = ep.optString("still_path").takeIf { it.isNotBlank() && it != "null" }
+                    ?.let { "https://image.tmdb.org/t/p/w500$it" } ?: fallbackBackdrop
+                val overview = ep.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                add(
+                    DetailUnit(
+                        id = "s${seasonNumber}_e$num",
+                        title = "$num. $name",
+                        subtitle = overview,
+                        thumbnailUrl = still,
+                    ),
+                )
+            }
+        }
     }
 
     private suspend fun loadManga(item: SearchItem): MediaDetailUiState {
