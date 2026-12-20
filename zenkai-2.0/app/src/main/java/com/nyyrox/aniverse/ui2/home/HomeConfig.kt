@@ -24,6 +24,7 @@ enum class Media(val label: String) {
 @Serializable
 enum class SectionKind(val label: String) {
     CONTINUE("Continue"),
+    HUB("From the Hub"),
     TRENDING("Trending"),
     NEW("New"),
 }
@@ -37,6 +38,7 @@ data class Section(
 ) {
     fun displayTitle(): String = when (kind) {
         SectionKind.CONTINUE -> "Continue"
+        SectionKind.HUB -> "From the Hub"
         SectionKind.TRENDING -> "Trending ${media?.label.orEmpty()}".trim()
         SectionKind.NEW -> "New ${media?.label.orEmpty()}".trim()
     }
@@ -50,6 +52,24 @@ data class HomeConfig(
     fun activeSections(): List<Section> =
         sections.filter { it.on && (it.media == null || it.media in media) }
 
+    fun mergeWithDefaults(): HomeConfig {
+        val defaults = default()
+        val existingSectionIds = sections.mapTo(HashSet()) { it.id }
+        val mergedSections = sections + defaults.sections.filter { it.id !in existingSectionIds }
+        val existingMedia = media.toSet()
+        val mergedMedia = media + defaults.media.filter { it !in existingMedia }
+        return copy(media = mergedMedia, sections = mergedSections)
+    }
+
+    fun withReorderedSections(fromIndex: Int, toIndex: Int): HomeConfig {
+        if (fromIndex == toIndex) return this
+        if (fromIndex !in sections.indices || toIndex !in sections.indices) return this
+        val mutable = sections.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        return copy(sections = mutable)
+    }
+
     companion object {
         fun default(): HomeConfig = HomeConfig(
             media = Media.entries,
@@ -58,6 +78,7 @@ data class HomeConfig(
 
         fun defaultSections(): List<Section> = buildList {
             add(Section(id = "continue", kind = SectionKind.CONTINUE, media = null, on = true))
+            add(Section(id = "hub", kind = SectionKind.HUB, media = null, on = true))
             Media.entries.forEach { m ->
                 add(Section(id = "trending_${m.name.lowercase()}", kind = SectionKind.TRENDING, media = m, on = true))
             }
@@ -83,7 +104,8 @@ class HomeConfigStore(private val context: Context) {
 
     val config: Flow<HomeConfig> = context.homeConfigDataStore.data.map { prefs ->
         val raw = prefs[key] ?: return@map HomeConfig.default()
-        runCatching { json.decodeFromString<HomeConfig>(raw) }.getOrElse { HomeConfig.default() }
+        runCatching { json.decodeFromString<HomeConfig>(raw).mergeWithDefaults() }
+            .getOrElse { HomeConfig.default() }
     }
 
     suspend fun save(config: HomeConfig) {

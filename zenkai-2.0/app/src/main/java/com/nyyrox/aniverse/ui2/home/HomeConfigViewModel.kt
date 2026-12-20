@@ -38,12 +38,8 @@ class HomeConfigViewModel(application: Application) : AndroidViewModel(applicati
 
     fun reorderSections(fromIndex: Int, toIndex: Int) {
         val current = config.value
-        if (fromIndex == toIndex) return
-        if (fromIndex !in current.sections.indices || toIndex !in current.sections.indices) return
-        val mutable = current.sections.toMutableList()
-        val moved = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, moved)
-        persist(current.copy(sections = mutable))
+        val next = current.withReorderedSections(fromIndex, toIndex)
+        if (next != current) persist(next)
     }
 
     fun resetDefaults() {
