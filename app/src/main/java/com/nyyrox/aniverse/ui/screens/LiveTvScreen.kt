@@ -1287,7 +1287,7 @@ private fun LiveMatchDetailPage(
             val updated = MovieBoxResolver.fetchLiveMatchDetail(initialMatch.id)
             if (updated != null) match = updated
             isRefreshing = false
-            delay(20_000L)
+            delay(15_000L)
         }
     }
 
@@ -1371,7 +1371,7 @@ private fun LiveMatchDetailPage(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isRefreshing) "Syncing live feed..." else "Auto-refreshes every 20s",
+                        text = if (isRefreshing) "Syncing live feed..." else "Auto-refreshes every 15s",
                         color = LiveTokens.Muted,
                         fontSize = 11.sp
                     )
@@ -1421,11 +1421,60 @@ private fun LiveMatchDetailPage(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(match.league, color = LiveTokens.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        if (match.round.isNotBlank()) {
-                            Text(match.round, color = LiveTokens.Muted, fontSize = 12.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (match.leagueAvatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = match.leagueAvatarUrl,
+                                    contentDescription = match.league,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(LiveTokens.Chip)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = match.league,
+                                    color = LiveTokens.Text,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = listOf(match.season, match.stageMode, match.round)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Text(
+                                        text = meta,
+                                        color = LiveTokens.Muted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (match.ftStatus.isNotBlank()) {
+                            Text(
+                                text = match.ftStatus,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(LiveTokens.Chip)
+                                    .border(1.dp, LiveTokens.Border, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
                     }
 
@@ -1449,11 +1498,51 @@ private fun LiveMatchDetailPage(
                                         else -> formatKickoffTime(match.startTimeMs)
                                     }
                                 },
-                                color = LiveTokens.Muted,
-                                fontSize = 11.sp
+                                color = if (match.isLive) LiveTokens.LiveRed else LiveTokens.Muted,
+                                fontSize = 11.sp,
+                                fontWeight = if (match.isLive) FontWeight.Bold else FontWeight.Normal
                             )
                         }
                         TeamColumn(match.team2, Modifier.weight(1f))
+                    }
+
+                    val oh = match.oddsHome
+                    val od = match.oddsDraw
+                    val oa = match.oddsAway
+                    if (oh != null || od != null || oa != null) {
+                        HorizontalDivider(color = LiveTokens.Border)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Match Odds", color = LiveTokens.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    "1 (${match.team1.abbreviation})" to oh,
+                                    "X (Draw)" to od,
+                                    "2 (${match.team2.abbreviation})" to oa
+                                ).forEach { (label, value) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LiveTokens.Chip)
+                                            .border(1.dp, LiveTokens.Border, RoundedCornerShape(10.dp))
+                                            .padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(label, color = LiveTokens.Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = value?.let { String.format(Locale.US, "%.2f", it) } ?: "-",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     val v1 = match.team1.voteCount.coerceAtLeast(0)
@@ -1461,6 +1550,7 @@ private fun LiveMatchDetailPage(
                     val totalVotes = (v1 + v2).coerceAtLeast(1)
                     if (v1 + v2 > 0) {
                         val f1 = v1.toFloat() / totalVotes.toFloat()
+                        HorizontalDivider(color = LiveTokens.Border)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1491,19 +1581,62 @@ private fun LiveMatchDetailPage(
                     val s2 = match.team2.scores
                     if (s1.isNotEmpty() && s2.isNotEmpty() && (s1.any { it > 0 } || s2.any { it > 0 })) {
                         val statLabels = listOf("Goals", "Half Time", "Corners", "Yellow Cards", "Shots", "On Target", "Fouls")
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(color = LiveTokens.Border)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Match Stats", color = LiveTokens.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             val count = minOf(s1.size, s2.size, statLabels.size)
                             for (idx in 0 until count) {
-                                if (s1[idx] == 0 && s2[idx] == 0 && idx > 0) continue
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("${s1[idx]}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text(statLabels[idx], color = LiveTokens.Muted, fontSize = 12.sp)
-                                    Text("${s2[idx]}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                val a = s1[idx].coerceAtLeast(0)
+                                val b = s2[idx].coerceAtLeast(0)
+                                if (a == 0 && b == 0 && idx > 0) continue
+                                val total = (a + b).coerceAtLeast(1)
+                                val fracA = a.toFloat() / total.toFloat()
+                                val fracB = b.toFloat() / total.toFloat()
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("$a", color = if (a >= b) Color.White else LiveTokens.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(statLabels[idx], color = LiveTokens.Muted, fontSize = 11.sp)
+                                        Text("$b", color = if (b >= a) Color.White else LiveTokens.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF232630)),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxHeight()
+                                                    .fillMaxWidth(fracA)
+                                                    .background(if (a >= b) Color.White else Color(0xFF5D6270))
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF232630)),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxHeight()
+                                                    .fillMaxWidth(fracB)
+                                                    .background(if (b >= a) Color.White else Color(0xFF5D6270))
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1611,7 +1744,13 @@ private fun LiveHighlightPlayerPage(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Stream unavailable", color = LiveTokens.Muted, fontSize = 13.sp)
+                Text(
+                    text = "Highlight unavailable on MovieBox right now",
+                    color = LiveTokens.Muted,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
             }
         }
 
@@ -1726,7 +1865,9 @@ private fun CineLivePlayerHost(
     var scrubFrac by remember { mutableFloatStateOf(0f) }
 
     val player = remember(url) {
-        val factory = DefaultMediaSourceFactory(OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient))
+        val dataSourceFactory = OkHttpDataSource.Factory(ZenkaiPlayerEngine.sharedOkHttpClient)
+            .setDefaultRequestProperties(MovieBoxResolver.LIVE_STREAM_HEADERS)
+        val factory = DefaultMediaSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(factory)
             .build().apply {

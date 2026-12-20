@@ -1889,6 +1889,8 @@ fun MovieBoxCatalogScreen(
     var selectedGenre by remember { mutableStateOf("All") }
     var selectedCountry by remember { mutableStateOf("All") }
     var selectedYear by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
+    var submittedSearch by remember { mutableStateOf("") }
 
     var items by remember { mutableStateOf<List<MovieBoxCatalogItem>>(emptyList()) }
     var page by remember { mutableIntStateOf(1) }
@@ -1905,23 +1907,32 @@ fun MovieBoxCatalogScreen(
         filterGroups = MovieBoxResolver.fetchFilterItems()
     }
 
-    LaunchedEffect(subjectType, selectedSort, selectedLang, selectedGenre, selectedCountry, selectedYear, reload) {
+    LaunchedEffect(subjectType, selectedSort, selectedLang, selectedGenre, selectedCountry, selectedYear, submittedSearch, reload) {
         generation++
         endReached = false
         page = 1
         items = emptyList()
         isLoading = true
         try {
-            items = MovieBoxResolver.fetchCatalogList(
-                subjectType = subjectType,
-                page = 1,
-                perPage = 24,
-                genre = selectedGenre,
-                country = selectedCountry,
-                year = selectedYear,
-                classify = selectedLang,
-                sort = selectedSort
-            )
+            items = if (submittedSearch.isNotBlank()) {
+                MovieBoxResolver.searchCatalog(
+                    query = submittedSearch,
+                    subjectType = subjectType,
+                    page = 1,
+                    perPage = 20
+                )
+            } else {
+                MovieBoxResolver.fetchCatalogList(
+                    subjectType = subjectType,
+                    page = 1,
+                    perPage = 24,
+                    genre = selectedGenre,
+                    country = selectedCountry,
+                    year = selectedYear,
+                    classify = selectedLang,
+                    sort = selectedSort
+                )
+            }
             gridState.scrollToItem(0)
         } finally {
             isLoading = false
@@ -1935,16 +1946,25 @@ fun MovieBoxCatalogScreen(
             isLoadingMore = true
             try {
                 val next = page + 1
-                val more = MovieBoxResolver.fetchCatalogList(
-                    subjectType = subjectType,
-                    page = next,
-                    perPage = 24,
-                    genre = selectedGenre,
-                    country = selectedCountry,
-                    year = selectedYear,
-                    classify = selectedLang,
-                    sort = selectedSort
-                )
+                val more = if (submittedSearch.isNotBlank()) {
+                    MovieBoxResolver.searchCatalog(
+                        query = submittedSearch,
+                        subjectType = subjectType,
+                        page = next,
+                        perPage = 20
+                    )
+                } else {
+                    MovieBoxResolver.fetchCatalogList(
+                        subjectType = subjectType,
+                        page = next,
+                        perPage = 24,
+                        genre = selectedGenre,
+                        country = selectedCountry,
+                        year = selectedYear,
+                        classify = selectedLang,
+                        sort = selectedSort
+                    )
+                }
                 if (gen == generation) {
                     val merged = (items + more).distinctBy { it.subjectId }
                     if (more.isEmpty() || merged.size == items.size) {
@@ -1992,6 +2012,57 @@ fun MovieBoxCatalogScreen(
             Text("Catalog", color = ShortsTokens.Text, style = ShortsType.Title)
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ShortsTokens.ChipBg)
+                .border(1.dp, ShortsTokens.Border, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = ShortsTokens.Muted, modifier = Modifier.size(18.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    val hint = when (subjectType) {
+                        1 -> "Search movies..."
+                        2 -> "Search series..."
+                        else -> "Search Shorts dramas..."
+                    }
+                    Text(hint, color = ShortsTokens.Muted, fontSize = 13.sp)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                    cursorBrush = SolidColor(ShortsTokens.Crimson),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        submittedSearch = searchQuery.trim()
+                    }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Clear",
+                    tint = ShortsTokens.Muted,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable {
+                            searchQuery = ""
+                            if (submittedSearch.isNotEmpty()) {
+                                submittedSearch = ""
+                            }
+                        }
+                )
+            }
+        }
+
         SegmentedControl(
             labels = listOf("Movies", "Series", "Shorts TV"),
             selected = when (subjectType) {
@@ -2005,27 +2076,29 @@ fun MovieBoxCatalogScreen(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
         )
 
-        MovieBoxFilterPanel(
-            filterGroups = filterGroups,
-            selectedSort = selectedSort,
-            selectedLang = selectedLang,
-            selectedGenre = selectedGenre,
-            selectedCountry = selectedCountry,
-            selectedYear = selectedYear,
-            showYear = subjectType != 7,
-            onSortChange = { selectedSort = it },
-            onLangChange = { selectedLang = it },
-            onGenreChange = { selectedGenre = it },
-            onCountryChange = { selectedCountry = it },
-            onYearChange = { selectedYear = it },
-            onReset = {
-                selectedSort = "ForYou"
-                selectedLang = "All"
-                selectedGenre = "All"
-                selectedCountry = "All"
-                selectedYear = "All"
-            }
-        )
+        AnimatedVisibility(visible = submittedSearch.isBlank()) {
+            MovieBoxFilterPanel(
+                filterGroups = filterGroups,
+                selectedSort = selectedSort,
+                selectedLang = selectedLang,
+                selectedGenre = selectedGenre,
+                selectedCountry = selectedCountry,
+                selectedYear = selectedYear,
+                showYear = subjectType != 7,
+                onSortChange = { selectedSort = it },
+                onLangChange = { selectedLang = it },
+                onGenreChange = { selectedGenre = it },
+                onCountryChange = { selectedCountry = it },
+                onYearChange = { selectedYear = it },
+                onReset = {
+                    selectedSort = "ForYou"
+                    selectedLang = "All"
+                    selectedGenre = "All"
+                    selectedCountry = "All"
+                    selectedYear = "All"
+                }
+            )
+        }
 
         PosterGrid(
             items = items,

@@ -54,6 +54,14 @@ object MovieBoxResolver {
     private const val H5_WEB_BASE = "https://h5.aoneroom.com"
     private const val H5_WEB_MIRROR_BASE = "https://123moviesfree.club"
 
+    val LIVE_STREAM_HEADERS: Map<String, String> = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Referer" to "https://moviebox.ph/",
+        "Origin" to "https://moviebox.ph"
+    )
+
+    private const val HIGHLIGHT_PLACEHOLDER_TOKEN = "80da52722ee7de7a4303290af6783424.mp4"
+
     private val okHttpClient: OkHttpClient by lazy {
         val builder = OkHttpClient.Builder()
             .dns(com.nyyrox.aniverse.player.ZenkaiPlayerEngine.dohDns)
@@ -1715,19 +1723,28 @@ object MovieBoxResolver {
         page: Int = 1,
         perPage: Int = 20
     ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
+        searchCatalog(query = query, subjectType = 7, page = page, perPage = perPage)
+            .filter { it.subjectType == 7 }
+    }
+
+    suspend fun searchCatalog(
+        query: String,
+        subjectType: Int = 1,
+        page: Int = 1,
+        perPage: Int = 20
+    ): List<MovieBoxCatalogItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isBlank()) return@withContext emptyList()
         val body = JSONObject().apply {
             put("keyword", clean)
             put("page", page)
             put("perPage", perPage.coerceIn(1, 20))
-            put("subjectType", 7)
+            put("subjectType", subjectType)
         }.toString()
         val res = runCatching {
             apiRequest("POST", "/wefeed-mobile-bff/subject-api/search", body)
         }.getOrNull() ?: return@withContext emptyList()
         parseCatalogItems(res.optJSONObject("data")?.optJSONArray("items"))
-            .filter { it.subjectType == 7 }
     }
 
     suspend fun fetchShortsReel(
@@ -1982,10 +1999,18 @@ object MovieBoxResolver {
         val playType: String,
         val playPath: String,
         val sources: List<MovieBoxLiveSource> = emptyList(),
-        val hasReplay: Boolean = false
+        val hasReplay: Boolean = false,
+        val season: String = "",
+        val ftStatus: String = "",
+        val stageMode: String = "",
+        val leagueAvatarUrl: String = "",
+        val oddsHome: Double? = null,
+        val oddsDraw: Double? = null,
+        val oddsAway: Double? = null
     ) {
         val isLive: Boolean
             get() = statusLive.equals("Live", ignoreCase = true) ||
+                statusLive.equals("Living", ignoreCase = true) ||
                 status.equals("MatchIng", ignoreCase = true) ||
                 status.equals("InPlay", ignoreCase = true)
         val isEnded: Boolean
@@ -2046,11 +2071,36 @@ object MovieBoxResolver {
         val league = obj.optString("league").ifBlank {
             leagueObj?.optString("name").orEmpty()
         }.ifBlank { "Sports" }
+        val leagueAvatarUrl = leagueObj?.optString("avatar").orEmpty()
         val sources = mutableListOf<MovieBoxLiveSource>()
         val seenUrls = mutableSetOf<String>()
+
+        val liveLinesArr = obj.optJSONArray("liveLines")
+        if (liveLinesArr != null) {
+            for (i in 0 until liveLinesArr.length()) {
+                val line = liveLinesArr.optJSONObject(i) ?: continue
+                val u = line.optString("playUrl").ifBlank { line.optString("url") }.trim()
+                if (u.startsWith("http") && seenUrls.add(u)) {
+                    val lineName = line.optString("lineName").ifBlank { "Line ${sources.size + 1}" }
+                    val lineType = when (line.optString("type").uppercase()) {
+                        "LT_DEVICE" -> "Direct"
+                        "LT_RELAY" -> "Relay"
+                        else -> ""
+                    }
+                    val label = if (lineType.isNotBlank()) "$lineName ($lineType)" else lineName
+                    sources.add(MovieBoxLiveSource(label, u, "Auto", "HLS"))
+                }
+            }
+        }
+
+        val liveSourceUrl = obj.optString("liveSourceUrl").trim()
+        if (liveSourceUrl.startsWith("http") && seenUrls.add(liveSourceUrl)) {
+            sources.add(MovieBoxLiveSource("Main Feed", liveSourceUrl, "Auto", "HLS"))
+        }
+
         val playPath = obj.optString("playPath").trim()
         if (playPath.startsWith("http") && seenUrls.add(playPath)) {
-            sources.add(MovieBoxLiveSource("Live Stream", playPath, "Auto", "HLS"))
+            sources.add(MovieBoxLiveSource(if (sources.isEmpty()) "Live Stream" else "Backup", playPath, "Auto", "HLS"))
         }
         val playSourceArr = obj.optJSONArray("playSource")
         if (playSourceArr != null) {
@@ -2086,6 +2136,25 @@ object MovieBoxResolver {
                 }
             }
         }
+
+        var oddsHome: Double? = null
+        var oddsDraw: Double? = null
+        var oddsAway: Double? = null
+        val oddsArr = obj.optJSONObject("oddsInfo")?.optJSONArray("oddsList")
+        if (oddsArr != null) {
+            for (i in 0 until oddsArr.length()) {
+                val o = oddsArr.optJSONObject(i) ?: continue
+                val valStr = o.optString("odds").trim()
+                val parsed = valStr.toDoubleOrNull() ?: o.optDouble("odds", Double.NaN).takeIf { !it.isNaN() }
+                if (parsed == null || parsed <= 0.0) continue
+                when (o.optInt("type", -1)) {
+                    1 -> oddsHome = parsed
+                    2 -> oddsDraw = parsed
+                    3 -> oddsAway = parsed
+                }
+            }
+        }
+
         val img = obj.optJSONObject("image")?.optString("url").orEmpty()
         return MovieBoxLiveMatch(
             id = id,
@@ -2103,7 +2172,14 @@ object MovieBoxResolver {
             playType = obj.optString("playType"),
             playPath = playPath,
             sources = sources,
-            hasReplay = obj.optBoolean("hasReplay", false)
+            hasReplay = obj.optBoolean("hasReplay", false),
+            season = obj.optString("season"),
+            ftStatus = obj.optString("ftStatus"),
+            stageMode = obj.optString("stageMode"),
+            leagueAvatarUrl = leagueAvatarUrl,
+            oddsHome = oddsHome,
+            oddsDraw = oddsDraw,
+            oddsAway = oddsAway
         )
     }
 
@@ -2213,6 +2289,12 @@ object MovieBoxResolver {
             val s = streams.optJSONObject(i) ?: continue
             val u = s.optString("url").trim()
             if (!u.startsWith("http")) continue
+            val size = s.optLong("size", 0L)
+            val duration = s.optInt("duration", 0)
+            if (u.contains(HIGHLIGHT_PLACEHOLDER_TOKEN) || (size == 824720L && duration == 23)) {
+                Log.w(TAG, "Skipping MovieBox update-placeholder highlight stream for $subjectId")
+                continue
+            }
             val r = s.optString("resolutions").ifBlank { "Auto" }
             out.add(
                 MovieBoxLiveSource(
