@@ -62,6 +62,16 @@ object WatchHistoryStore {
         }
     }
 
+    suspend fun removeShow(context: Context, id: String, mediaName: String) {
+        context.watchHistoryDataStore.edit { prefs ->
+            val current = prefs[KEY_HISTORY]
+                ?.let { runCatching { json.decodeFromString<List<WatchHistoryItem>>(it) }.getOrDefault(emptyList()) }
+                .orEmpty()
+                .filterNot { it.id == id && it.mediaName == mediaName }
+            prefs[KEY_HISTORY] = json.encodeToString(current)
+        }
+    }
+
     suspend fun getSavedPosition(
         context: Context,
         id: String,

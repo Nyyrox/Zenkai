@@ -9,9 +9,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -134,6 +137,7 @@ fun HomeRoute(
     onPlayHeroDirect: (HomeHeroItem) -> Unit = {},
     continueItems: List<WatchHistoryItem> = emptyList(),
     onResumeHistory: (WatchHistoryItem) -> Unit = {},
+    onRequestRemoveHistory: (WatchHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeSections = remember(homeConfig) { homeConfig.activeSections() }
@@ -166,10 +170,12 @@ fun HomeRoute(
         onPlayHeroDirect = onPlayHeroDirect,
         continueItems = continueItems,
         onResumeHistory = onResumeHistory,
+        onRequestRemoveHistory = onRequestRemoveHistory,
         modifier = modifier,
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeContent(
     followedMedia: List<Media>,
@@ -191,6 +197,7 @@ fun HomeContent(
     onPlayHeroDirect: (HomeHeroItem) -> Unit = {},
     continueItems: List<WatchHistoryItem> = emptyList(),
     onResumeHistory: (WatchHistoryItem) -> Unit = {},
+    onRequestRemoveHistory: (WatchHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -320,10 +327,16 @@ fun HomeContent(
                                             modifier = Modifier
                                                 .width(168.dp)
                                                 .press3D(maxTilt = 4f, pressedScale = 0.97f)
-                                                .clickable {
-                                                    haptics?.play(HapticCue.TAP)
-                                                    onResumeHistory(cw)
-                                                },
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        haptics?.play(HapticCue.TAP)
+                                                        onResumeHistory(cw)
+                                                    },
+                                                    onLongClick = {
+                                                        haptics?.play(HapticCue.TAP)
+                                                        onRequestRemoveHistory(cw)
+                                                    },
+                                                ),
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -338,6 +351,21 @@ fun HomeContent(
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.Black.copy(alpha = 0.62f))
+                                                        .clickable {
+                                                            haptics?.play(HapticCue.TAP)
+                                                            onRequestRemoveHistory(cw)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
                                                 }
                                                 Box(
                                                     modifier = Modifier

@@ -40,6 +40,7 @@ import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
 import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
+import com.nyyrox.aniverse.ui2.components.ZenkaiConfirmDialog
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
 import com.nyyrox.aniverse.ui2.detail.CardToDetailTransitionOverlay
 import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
@@ -60,6 +61,7 @@ import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
 import com.nyyrox.aniverse.ui2.player.PlaybackNotificationHelper
 import com.nyyrox.aniverse.ui2.player.VideoPlayerRequest
+import com.nyyrox.aniverse.ui2.player.WatchHistoryItem
 import com.nyyrox.aniverse.ui2.player.WatchHistoryStore
 import com.nyyrox.aniverse.ui2.player.ZenkaiVideoPlayerScreen
 import kotlinx.coroutines.launch
@@ -141,6 +143,7 @@ private fun ZenkaiAppShell(
     var activeCastItem by remember { mutableStateOf<SearchItem?>(null) }
     var activePlayerRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
+    var pendingRemoveHistory by remember { mutableStateOf<WatchHistoryItem?>(null) }
 
     val parseEpisodeNumber: (String) -> Int = { unitId ->
         Regex("""_e(\d+)|ep_(\d+)""").find(unitId)?.groupValues
@@ -338,6 +341,7 @@ private fun ZenkaiAppShell(
                                             initialPositionMs = cw.positionMs,
                                         )
                                     },
+                                    onRequestRemoveHistory = { cw -> pendingRemoveHistory = cw },
                                 )
                             }
                             ZenkaiNavTab.Search -> {
@@ -372,6 +376,7 @@ private fun ZenkaiAppShell(
                                             initialPositionMs = cw.positionMs,
                                         )
                                     },
+                                    onRequestRemoveHistory = { cw -> pendingRemoveHistory = cw },
                                 )
                             }
                             ZenkaiNavTab.Settings -> {
@@ -464,6 +469,24 @@ private fun ZenkaiAppShell(
                     )
                 }
             }
+
+            ZenkaiConfirmDialog(
+                visible = pendingRemoveHistory != null,
+                title = "Remove from Continue Watching?",
+                message = pendingRemoveHistory?.let { "Remove \"${it.title}\" from your Continue Watching history?" }.orEmpty(),
+                confirmLabel = "Remove",
+                cancelLabel = "Cancel",
+                onConfirm = {
+                    val target = pendingRemoveHistory
+                    pendingRemoveHistory = null
+                    if (target != null) {
+                        scope.launch {
+                            WatchHistoryStore.removeShow(context, target.id, target.mediaName)
+                        }
+                    }
+                },
+                onDismiss = { pendingRemoveHistory = null },
+            )
 
             if (activeDetailItem == null && activeTransition == null && activePlayerRequest == null) {
                 FloatingNavBar(

@@ -1,7 +1,9 @@
 package com.nyyrox.aniverse.ui2.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +58,7 @@ import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     watchlist: List<WatchlistEntry>,
@@ -59,6 +66,7 @@ fun LibraryScreen(
     hazeState: HazeState? = null,
     onOpenItem: (SearchItem) -> Unit,
     onResumeHistory: (WatchHistoryItem) -> Unit,
+    onRequestRemoveHistory: (WatchHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -116,10 +124,16 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .width(168.dp)
                                 .press3D(maxTilt = 4f, pressedScale = 0.97f)
-                                .clickable {
-                                    haptics?.play(HapticCue.TAP)
-                                    onResumeHistory(cw)
-                                },
+                                .combinedClickable(
+                                    onClick = {
+                                        haptics?.play(HapticCue.TAP)
+                                        onResumeHistory(cw)
+                                    },
+                                    onLongClick = {
+                                        haptics?.play(HapticCue.TAP)
+                                        onRequestRemoveHistory(cw)
+                                    },
+                                ),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -134,6 +148,21 @@ fun LibraryScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.62f))
+                                        .clickable {
+                                            haptics?.play(HapticCue.TAP)
+                                            onRequestRemoveHistory(cw)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
                                 Box(
                                     modifier = Modifier
