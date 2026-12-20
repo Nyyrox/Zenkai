@@ -51,9 +51,33 @@ object WatchHistoryStore {
             val current = prefs[KEY_HISTORY]
                 ?.let { runCatching { json.decodeFromString<List<WatchHistoryItem>>(it) }.getOrDefault(emptyList()) }
                 .orEmpty()
-                .filterNot { it.id == entry.id && it.mediaName == entry.mediaName }
-            val updated = (listOf(entry.copy(updatedAtMs = System.currentTimeMillis())) + current).take(25)
+                .filterNot {
+                    it.id == entry.id &&
+                        it.mediaName == entry.mediaName &&
+                        it.season == entry.season &&
+                        it.episode == entry.episode
+                }
+            val updated = (listOf(entry.copy(updatedAtMs = System.currentTimeMillis())) + current).take(40)
             prefs[KEY_HISTORY] = json.encodeToString(updated)
         }
+    }
+
+    suspend fun getSavedPosition(
+        context: Context,
+        id: String,
+        mediaName: String,
+        season: Int,
+        episode: Int,
+    ): Long {
+        var found = 0L
+        context.watchHistoryDataStore.edit { prefs ->
+            val list = prefs[KEY_HISTORY]
+                ?.let { runCatching { json.decodeFromString<List<WatchHistoryItem>>(it) }.getOrDefault(emptyList()) }
+                .orEmpty()
+            found = list.firstOrNull {
+                it.id == id && it.mediaName == mediaName && it.season == season && it.episode == episode
+            }?.positionMs ?: 0L
+        }
+        return found
     }
 }

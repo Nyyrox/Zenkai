@@ -788,12 +788,39 @@ fun ZenkaiVideoPlayerScreen(
         }
     }
 
+    // Track which episode is currently loaded in ExoPlayer so switching episodes NEVER carries over the previous timestamp
+    var loadedEpisodeKey by remember { mutableStateOf("") }
+    val currentEpisodeKey = "${activeReq.id}_${activeReq.media.name}_s${activeReq.season}_e${activeReq.episode}"
+
+    // Load this specific episode's saved timestamp when changing episodes
+    LaunchedEffect(currentEpisodeKey) {
+        val saved = if (activeReq.initialPositionMs > 0L) {
+            activeReq.initialPositionMs
+        } else {
+            WatchHistoryStore.getSavedPosition(
+                context = context,
+                id = activeReq.id,
+                mediaName = activeReq.media.name,
+                season = activeReq.season,
+                episode = activeReq.episode,
+            )
+        }
+        resumePendingMs = saved
+        positionMs = saved
+    }
+
     LaunchedEffect(activeStreamUrl, activeHeaders, selectedSubtitle) {
         if (activeStreamUrl.startsWith("http")) {
             errorMessage = null
             isBuffering = true
             okDataSourceFactory.setDefaultRequestProperties(activeHeaders)
-            val startAt = if (resumePendingMs > 0L) resumePendingMs else exoPlayer.currentPosition.coerceAtLeast(0L)
+            val isSameEpisode = loadedEpisodeKey == currentEpisodeKey
+            val startAt = when {
+                !isSameEpisode -> resumePendingMs.coerceAtLeast(0L) // Fresh episode or its own saved time
+                resumePendingMs > 0L -> resumePendingMs
+                else -> exoPlayer.currentPosition.coerceAtLeast(0L) // Server/subtitle switch on same episode
+            }
+            loadedEpisodeKey = currentEpisodeKey
             resumePendingMs = 0L
             val builder = MediaItem.Builder().setUri(activeStreamUrl)
             detectMimeType(activeStreamUrl)?.let(builder::setMimeType)

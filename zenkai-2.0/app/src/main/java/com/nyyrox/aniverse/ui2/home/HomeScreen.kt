@@ -314,7 +314,7 @@ fun HomeContent(
                                     contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                                     horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
                                 ) {
-                                    items(continueItems, key = { "cw_${it.mediaName}_${it.id}" }) { cw ->
+                                    items(continueItems, key = { "cw_${it.mediaName}_${it.id}_s${it.season}_e${it.episode}" }) { cw ->
                                         Column(
                                             modifier = Modifier
                                                 .width(168.dp)
