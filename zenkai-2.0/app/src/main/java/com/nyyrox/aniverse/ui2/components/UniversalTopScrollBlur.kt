@@ -64,7 +64,7 @@ fun TopScrollBlurLayer(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(statusBar + 64.dp)
+            .height(statusBar + 76.dp)
             .zIndex(1f)
             .graphicsLayer { alpha = progress }
             .let { base ->
@@ -72,8 +72,8 @@ fun TopScrollBlurLayer(
                     base.hazeEffect(
                         state = hazeState,
                         style = HazeStyle(
-                            backgroundColor = ZenkaiTokens.Background,
-                            tint = HazeTint(ZenkaiTokens.Background.copy(alpha = 0.28f)),
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(Color.Black.copy(alpha = 0.14f)),
                             blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
                         ),
                     ) {
@@ -88,8 +88,8 @@ fun TopScrollBlurLayer(
             }
             .background(
                 Brush.verticalGradient(
-                    0f to ZenkaiTokens.Background.copy(alpha = 0.48f),
-                    0.65f to ZenkaiTokens.Background.copy(alpha = 0.16f),
+                    0f to Color.Black.copy(alpha = 0.34f),
+                    0.5f to Color.Black.copy(alpha = 0.10f),
                     1f to Color.Transparent,
                 ),
             ),

@@ -9,8 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -123,17 +123,21 @@ private fun ZenkaiAppShell(
             AnimatedContent(
                 targetState = activeDetailItem,
                 transitionSpec = {
-                    if (appearance.reduceMotion || activeTransition != null) {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(180))
+                    if (appearance.reduceMotion) {
+                        fadeIn(tween(140)) togetherWith fadeOut(tween(140))
+                    } else if (activeTransition != null) {
+                        fadeIn(tween(420, easing = ZenkaiMotion.FastOutSlowIn)) togetherWith
+                            fadeOut(tween(420, easing = ZenkaiMotion.FastOutSlowIn))
                     } else {
-                        val dur = ZenkaiMotion.scaledDuration(ZenkaiMotion.DurationPanel, appearance.animationSpeed)
                         val easing = ZenkaiMotion.FastOutSlowIn
                         if (targetState != null) {
-                            (slideInHorizontally(tween(dur, easing = easing)) { it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
-                                (slideOutHorizontally(tween(dur, easing = easing)) { -it / 4 } + fadeOut(tween(dur, easing = easing)))
+                            (fadeIn(tween(380, easing = easing)) + scaleIn(tween(380, easing = easing), initialScale = 0.97f)) togetherWith
+                                (fadeOut(tween(320, easing = easing)) + scaleOut(tween(320, easing = easing), targetScale = 1.02f))
                         } else {
-                            (slideInHorizontally(tween(dur, easing = easing)) { -it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
-                                (slideOutHorizontally(tween(dur, easing = easing)) { it / 4 } + fadeOut(tween(dur, easing = easing)))
+                            // Smooth fade + gentle scale exit when returning to the previous page
+                            val backDur = ZenkaiMotion.scaledDuration(420, appearance.animationSpeed)
+                            (fadeIn(tween(backDur, easing = easing)) + scaleIn(tween(backDur, easing = easing), initialScale = 1.02f)) togetherWith
+                                (fadeOut(tween(backDur, easing = easing)) + scaleOut(tween(backDur, easing = easing), targetScale = 0.95f))
                         }
                     }
                 },
@@ -148,71 +152,81 @@ private fun ZenkaiAppShell(
                         onSelectRelated = openDetail,
                     )
                 } else {
-                    when (selectedTab) {
-                        ZenkaiNavTab.Home -> {
-                            HomeRoute(
-                                homeConfig = homeConfig,
-                                feedViewModel = homeFeedViewModel,
-                                hazeState = hazeState,
-                                onSearchClick = {
-                                    selectedTab = ZenkaiNavTab.Search
-                                    searchFocusToken++
-                                },
-                                onOpenExtensions = {
-                                    settingsInitialPage = SettingsPageId.EXTENSIONS
-                                    selectedTab = ZenkaiNavTab.Settings
-                                },
-                                onOpenSection = { section ->
-                                    section.media?.let { m ->
-                                        searchViewModel.selectChip(m)
-                                    }
-                                    selectedTab = ZenkaiNavTab.Search
-                                },
-                                onOpenItem = openDetail,
-                                onOpenItemWithOrigin = openDetailWithOrigin,
-                            )
-                        }
-                        ZenkaiNavTab.Search -> {
-                            UnifiedSearchRoute(
-                                viewModel = searchViewModel,
-                                homeConfig = homeConfig,
-                                trendingItems = homeFeedViewModel.trendingForSearch(),
-                                focusRequestToken = searchFocusToken,
-                                hazeState = hazeState,
-                                onOpenResult = openDetail,
-                                onAvatarClick = {
-                                    settingsInitialPage = null
-                                    selectedTab = ZenkaiNavTab.Settings
-                                },
-                            )
-                        }
-                        ZenkaiNavTab.Library -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .hazeSource(hazeState),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Library",
-                                    color = ZenkaiTokens.TextIconMuted,
-                                    fontFamily = ZenkaiInterFontFamily,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val d = if (appearance.reduceMotion) 120 else 260
+                            fadeIn(tween(d, easing = ZenkaiMotion.FastOutSlowIn)) togetherWith
+                                fadeOut(tween((d * 0.85f).toInt(), easing = ZenkaiMotion.FastOutSlowIn))
+                        },
+                        label = "tab_fade_nav",
+                    ) { tab ->
+                        when (tab) {
+                            ZenkaiNavTab.Home -> {
+                                HomeRoute(
+                                    homeConfig = homeConfig,
+                                    feedViewModel = homeFeedViewModel,
+                                    hazeState = hazeState,
+                                    onSearchClick = {
+                                        selectedTab = ZenkaiNavTab.Search
+                                        searchFocusToken++
+                                    },
+                                    onOpenExtensions = {
+                                        settingsInitialPage = SettingsPageId.EXTENSIONS
+                                        selectedTab = ZenkaiNavTab.Settings
+                                    },
+                                    onOpenSection = { section ->
+                                        section.media?.let { m ->
+                                            searchViewModel.selectChip(m)
+                                        }
+                                        selectedTab = ZenkaiNavTab.Search
+                                    },
+                                    onOpenItem = openDetail,
+                                    onOpenItemWithOrigin = openDetailWithOrigin,
                                 )
                             }
-                        }
-                        ZenkaiNavTab.Settings -> {
-                            val recentQueries by searchViewModel.recentQueries.collectAsState()
-                            SettingsRoute(
-                                homeConfigViewModel = homeConfigViewModel,
-                                appearanceViewModel = appearanceViewModel,
-                                musicSettingsViewModel = musicSettingsViewModel,
-                                extensionsViewModel = extensionsViewModel,
-                                recentSearchCount = recentQueries.size,
-                                initialPage = settingsInitialPage,
-                                hazeState = hazeState,
-                            )
+                            ZenkaiNavTab.Search -> {
+                                UnifiedSearchRoute(
+                                    viewModel = searchViewModel,
+                                    homeConfig = homeConfig,
+                                    trendingItems = homeFeedViewModel.trendingForSearch(),
+                                    focusRequestToken = searchFocusToken,
+                                    hazeState = hazeState,
+                                    onOpenResult = openDetail,
+                                    onAvatarClick = {
+                                        settingsInitialPage = null
+                                        selectedTab = ZenkaiNavTab.Settings
+                                    },
+                                )
+                            }
+                            ZenkaiNavTab.Library -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .hazeSource(hazeState),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Library",
+                                        color = ZenkaiTokens.TextIconMuted,
+                                        fontFamily = ZenkaiInterFontFamily,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            ZenkaiNavTab.Settings -> {
+                                val recentQueries by searchViewModel.recentQueries.collectAsState()
+                                SettingsRoute(
+                                    homeConfigViewModel = homeConfigViewModel,
+                                    appearanceViewModel = appearanceViewModel,
+                                    musicSettingsViewModel = musicSettingsViewModel,
+                                    extensionsViewModel = extensionsViewModel,
+                                    recentSearchCount = recentQueries.size,
+                                    initialPage = settingsInitialPage,
+                                    hazeState = hazeState,
+                                )
+                            }
                         }
                     }
                 }

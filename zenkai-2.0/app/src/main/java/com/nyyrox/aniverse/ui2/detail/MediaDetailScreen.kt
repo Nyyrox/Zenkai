@@ -148,8 +148,7 @@ fun MediaDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = statusBarTop)
-                        .height(360.dp),
+                        .height(360.dp + statusBarTop),
                 ) {
                     val heroImg = state.backdropUrl ?: state.posterUrl
                     if (!heroImg.isNullOrBlank()) {
@@ -165,7 +164,7 @@ fun MediaDetailScreen(
                                     drawRect(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Transparent,
-                                            0.12f to Color.Black,
+                                            0.20f to Color.Black,
                                             0.62f to Color.Black,
                                             1f to Color.Transparent,
                                         ),

@@ -85,7 +85,7 @@ fun CardToDetailTransitionOverlay(
     val density = LocalDensity.current
 
     val morphProgress = remember(request) { Animatable(0f) }
-    val overlayAlpha = remember(request) { Animatable(1f) }
+    val exitProgress = remember(request) { Animatable(0f) }
     val contentAlpha = remember(request) { Animatable(0f) }
 
     val isDetailLoaded = detailState != null &&
@@ -99,21 +99,21 @@ fun CardToDetailTransitionOverlay(
             morphProgress.snapTo(1f)
             contentAlpha.snapTo(1f)
         } else {
-            val morphMs = ZenkaiMotion.scaledDuration(620, animSpeed)
+            val morphMs = ZenkaiMotion.scaledDuration(680, animSpeed)
             morphProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = morphMs, easing = ZenkaiMotion.FastOutSlowIn),
             )
             contentAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 220, easing = ZenkaiMotion.FastOutSlowIn),
+                animationSpec = tween(durationMillis = 260, easing = ZenkaiMotion.FastOutSlowIn),
             )
         }
     }
 
-    // Phase 2: Once morph completed AND detail loaded (or after safety timeout), reveal detail & fade out.
+    // Phase 2: Once morph completed AND detail loaded (or after safety timeout), hold briefly then smoothly dissolve out.
     LaunchedEffect(request, isDetailLoaded) {
-        val minWait = if (reduceMotion) 120L else ZenkaiMotion.scaledDuration(720, animSpeed).toLong()
+        val minWait = if (reduceMotion) 140L else ZenkaiMotion.scaledDuration(900, animSpeed).toLong()
         val startMs = System.currentTimeMillis()
         if (!isDetailLoaded) {
             // Wait up to 2.2s for network details so slow networks never trap the user.
@@ -123,13 +123,17 @@ fun CardToDetailTransitionOverlay(
             if (elapsed < minWait) delay(minWait - elapsed)
         }
         if (morphProgress.value < 0.99f && !reduceMotion) {
-            delay(250L)
+            delay(320L)
         }
+        // Reveal MediaDetailScreen underneath first so the overlay dissolves smoothly onto it.
         onDetailReadyToReveal()
-        overlayAlpha.animateTo(
-            targetValue = 0f,
+        if (!reduceMotion) {
+            delay(90L)
+        }
+        exitProgress.animateTo(
+            targetValue = 1f,
             animationSpec = tween(
-                durationMillis = if (reduceMotion) 120 else 320,
+                durationMillis = if (reduceMotion) 140 else ZenkaiMotion.scaledDuration(520, animSpeed),
                 easing = ZenkaiMotion.FastOutSlowIn,
             ),
         )
@@ -137,6 +141,7 @@ fun CardToDetailTransitionOverlay(
     }
 
     val p = morphProgress.value
+    val e = exitProgress.value
     val tintDominant = if (detailState != null && detailState.item.id == request.item.id) {
         detailState.washDominant
     } else {
@@ -147,7 +152,7 @@ fun CardToDetailTransitionOverlay(
         modifier = modifier
             .fillMaxSize()
             .zIndex(10f)
-            .graphicsLayer { alpha = overlayAlpha.value },
+            .graphicsLayer { alpha = (1f - e).coerceIn(0f, 1f) },
     ) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
@@ -232,7 +237,9 @@ fun CardToDetailTransitionOverlay(
             )
         }
 
-        // Morphing poster card.
+        // Morphing poster card: scales slightly larger & lifts smoothly on exit fade.
+        val exitCardScale = 1f + e * 0.08f
+        val exitCardLiftPx = with(density) { (-26).dp.toPx() } * e
         Box(
             modifier = Modifier
                 .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
@@ -240,6 +247,12 @@ fun CardToDetailTransitionOverlay(
                     width = with(density) { curW.toDp() },
                     height = with(density) { curH.toDp() },
                 )
+                .graphicsLayer {
+                    scaleX = exitCardScale
+                    scaleY = exitCardScale
+                    translationY = exitCardLiftPx
+                    alpha = (1f - e * 1.1f).coerceIn(0f, 1f)
+                }
                 .clip(RoundedCornerShape(curCornerDp))
                 .background(ZenkaiTokens.SurfaceVariant),
         ) {
@@ -262,9 +275,10 @@ fun CardToDetailTransitionOverlay(
                 .width(maxWidth)
                 .padding(horizontal = 32.dp)
                 .graphicsLayer {
-                    val a = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                    alpha = a
-                    translationY = (1f - a) * 18f
+                    val enterAlpha = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                    val exitTextFade = (1f - e * 1.6f).coerceIn(0f, 1f)
+                    alpha = enterAlpha * exitTextFade
+                    translationY = (1f - enterAlpha) * 18f - e * 12f
                 },
         ) {
             Text(

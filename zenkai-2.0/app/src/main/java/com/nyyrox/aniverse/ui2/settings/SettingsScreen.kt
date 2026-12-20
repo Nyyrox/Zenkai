@@ -5,8 +5,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -183,16 +183,16 @@ fun SettingsContent(
                 fadeIn(tween(ZenkaiMotion.DurationMicroFast)) togetherWith
                     fadeOut(tween(ZenkaiMotion.DurationMicroFast))
             } else {
-                val dur = ZenkaiMotion.DurationPanel
+                val dur = 380
                 val easing = ZenkaiMotion.FastOutSlowIn
                 val forward = targetState !is SettingsRouteTarget.Profile &&
                     !(initialState is SettingsRouteTarget.SubPage && targetState is SettingsRouteTarget.AllSettings)
                 if (forward) {
-                    (slideInHorizontally(tween(dur, easing = easing)) { it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
-                        (slideOutHorizontally(tween(dur, easing = easing)) { -it / 4 } + fadeOut(tween(dur, easing = easing)))
+                    (fadeIn(tween(dur, easing = easing)) + scaleIn(tween(dur, easing = easing), initialScale = 0.97f)) togetherWith
+                        (fadeOut(tween(dur, easing = easing)) + scaleOut(tween(dur, easing = easing), targetScale = 1.02f))
                 } else {
-                    (slideInHorizontally(tween(dur, easing = easing)) { -it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
-                        (slideOutHorizontally(tween(dur, easing = easing)) { it / 4 } + fadeOut(tween(dur, easing = easing)))
+                    (fadeIn(tween(dur, easing = easing)) + scaleIn(tween(dur, easing = easing), initialScale = 1.02f)) togetherWith
+                        (fadeOut(tween(dur, easing = easing)) + scaleOut(tween(dur, easing = easing), targetScale = 0.95f))
                 }
             }
         },
