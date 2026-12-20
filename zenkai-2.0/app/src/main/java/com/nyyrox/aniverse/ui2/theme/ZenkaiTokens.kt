@@ -37,13 +37,11 @@ object ZenkaiTokens {
     val GradientFallbackTop = Color(0xFF595959)    // Theme.kt:137
     val GradientFallbackBottom = Color(0xFF0D0D0D) // Theme.kt:137
 
-    // Zenkai small badge/label accent only (5-10% usage rule)
-    val CrimsonBadge = Color(0xFFE50914)
-
     // Floating chrome — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/component/FrostedGlass.kt:36-47
+    // GlassKit.kt:286 uses 48f shader units; tuned to 24.dp for Haze backdrop blur with solid #131313 fallback.
     val ChromeGlassColor = Color(0xFF131313)     // FrostedGlass.kt:36
     const val ChromeFrostAlpha = 0.78f           // FrostedGlass.kt:39
-    val ChromeBlurRadius = 48.dp                 // FrostedGlass.kt (GlassChromeBlurRadius)
+    val ChromeHazeBlurRadius = 24.dp             // Tuned for Haze (GlassKit.kt:286 = 48f shader units)
     const val ChromeOutlineWidthPx = 2f          // FrostedGlass.kt:42 (2 real device px)
     val ChromeOutlineColor = Color.White.copy(alpha = 0.05f)   // FrostedGlass.kt:43
     val ChromePillHighlight = Color.White.copy(alpha = 0.10f)  // FrostedGlass.kt (ChromeHighlightColor)
@@ -96,7 +94,9 @@ object ZenkaiTokens {
     val GridThumbnailCornerRadius = 12.dp        // Dimensions.kt:37
     val HomeRowCornerRadius = 14.dp              // HomeCards.kt:92
     val CardCornerRadius = 18.dp                 // tokens.md [freq]
-    val CoverCornerRadius = 20.dp                // components.md (20-24dp)
+    val HomeCardCornerRadius = 25.dp             // GestureScreen.kt:314,324 (DefaultCoverRadius = 25f)
+    val ChipUnselectedCorner = 8.dp              // ChipsRow.kt:84
+    val ChipSelectedCorner = 20.dp               // ChipsRow.kt:84
     val TrackHighlightCornerRadius = 22.dp       // tokens.md
 }
 
