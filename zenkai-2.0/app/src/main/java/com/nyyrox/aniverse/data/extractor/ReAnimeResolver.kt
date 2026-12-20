@@ -36,7 +36,7 @@ object ReAnimeResolver {
         OkHttpClient.Builder()
             .apply { if (doh != null) dns(doh) }
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
+            .readTimeout(50, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -211,6 +211,30 @@ object ReAnimeResolver {
         return scriptText.substring(from, end + 1)
     }
 
+    private fun postJsonWithRetry(
+        url: String,
+        body: String,
+        jsonMedia: okhttp3.MediaType,
+        attempts: Int = 2,
+    ): JSONObject? {
+        repeat(attempts) { attempt ->
+            val res = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("User-Agent", USER_AGENT)
+                    .post(body.toRequestBody(jsonMedia))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    JSONObject(resp.body?.string().orEmpty())
+                }
+            }.getOrNull()
+            if (res != null) return res
+            if (attempt < attempts - 1) Thread.sleep(450L)
+        }
+        return null
+    }
+
     private suspend fun resolveSingleFlixServer(
         serverObj: JSONObject,
         audio: String,
@@ -250,19 +274,14 @@ object ReAnimeResolver {
             val subtitlesArray = dataObj.optJSONArray("subtitles")
             dataObj.remove("subtitles")
 
-            // Decrypt Token via enc-dec.app
+            // Decrypt Token via enc-dec.app (with 1x retry on transient timeout)
             val jsonMedia = "application/json; charset=utf-8".toMediaType()
             val tokenPayload = JSONObject().apply { put("data", dataObj) }.toString()
-            val tokenReq = Request.Builder()
-                .url("https://enc-dec.app/api/dec-flixcloud?type=token")
-                .addHeader("User-Agent", USER_AGENT)
-                .post(tokenPayload.toRequestBody(jsonMedia))
-                .build()
-
-            val tokenRespJson = client.newCall(tokenReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                JSONObject(resp.body?.string().orEmpty())
-            }
+            val tokenRespJson = postJsonWithRetry(
+                url = "https://enc-dec.app/api/dec-flixcloud?type=token",
+                body = tokenPayload,
+                jsonMedia = jsonMedia,
+            ) ?: return@withContext null
 
             if (tokenRespJson.optInt("status") != 200) return@withContext null
             val tokenResult = tokenRespJson.optJSONObject("result") ?: return@withContext null
@@ -283,7 +302,7 @@ object ReAnimeResolver {
                 JSONObject(resp.body?.string().orEmpty())
             }
 
-            // Decrypt Stream URL via enc-dec.app
+            // Decrypt Stream URL via enc-dec.app (with 1x retry on transient timeout)
             val streamPayload = JSONObject().apply {
                 val d = JSONObject().apply {
                     put("context", context)
@@ -292,16 +311,11 @@ object ReAnimeResolver {
                 put("data", d)
             }.toString()
 
-            val streamDecReq = Request.Builder()
-                .url("https://enc-dec.app/api/dec-flixcloud?type=stream")
-                .addHeader("User-Agent", USER_AGENT)
-                .post(streamPayload.toRequestBody(jsonMedia))
-                .build()
-
-            val streamDecResp = client.newCall(streamDecReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                JSONObject(resp.body?.string().orEmpty())
-            }
+            val streamDecResp = postJsonWithRetry(
+                url = "https://enc-dec.app/api/dec-flixcloud?type=stream",
+                body = streamPayload,
+                jsonMedia = jsonMedia,
+            ) ?: return@withContext null
 
             if (streamDecResp.optInt("status") != 200) return@withContext null
             val decResult = streamDecResp.optJSONObject("result") ?: return@withContext null

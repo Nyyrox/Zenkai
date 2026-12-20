@@ -22,7 +22,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -214,6 +213,16 @@ private fun parseEpisodeNum(unitId: String): Int =
     Regex("""_e(\d+)|ep_(\d+)""").find(unitId)?.groupValues
         ?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 1
 
+private fun serverFamily(id: String): String {
+    val n = id.lowercase()
+    return when {
+        n.contains("animesalt") || n.contains("acdn") -> "animesalt"
+        n.contains("vidstream") -> "vidstream"
+        n.contains("megaplay") || n.contains("anikoto") -> "megaplay"
+        else -> "flixcloud"
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun ZenkaiVideoPlayerScreen(
@@ -281,19 +290,19 @@ fun ZenkaiVideoPlayerScreen(
     }
     var audioTracks by remember { mutableStateOf<List<PlayerAudioTrack>>(emptyList()) }
 
-    // CinePlayer-style Playback Settings
-    var hdrSurfaceEnabled by remember { mutableStateOf(true) }
-    var autoPlayNext by remember { mutableStateOf(true) }
+    // Persisted 100% Player & Caption Customisation
+    var prefs by remember(context) { mutableStateOf(PlayerPrefs.load(context)) }
+    val updatePrefs: (PlayerCustomizationState.() -> PlayerCustomizationState) -> Unit = { fn ->
+        val next = prefs.fn()
+        prefs = next
+        PlayerPrefs.save(context, next)
+    }
+    val hdrSurfaceEnabled = prefs.hdrSurfaceEnabled
+    val autoPlayNext = prefs.autoPlayNext
+    val subPresetIdx = prefs.subPresetIdx
+    val subPresets = remember { listOf("Classic", "Minimal", "High Contrast", "Cinema") }
     var aspectMode by remember { mutableIntStateOf(0) } // 0=Fit, 1=Zoom, 2=Fill
     val aspectModes = remember { listOf("Fit", "Zoom", "Fill") }
-    var subSizeIdx by remember { mutableIntStateOf(1) } // 0=Small, 1=Normal, 2=Large, 3=XL
-    val subSizes = remember { listOf(12f, 15f, 19f, 23f) }
-    val subSizeLabels = remember { listOf("Small", "Normal", "Large", "XL") }
-    var subPresetIdx by remember { mutableIntStateOf(0) } // 0=Classic, 1=Minimal, 2=High Contrast, 3=Cinema
-    val subPresets = remember { listOf("Classic", "Minimal", "High Contrast", "Cinema") }
-    var subOffsetIdx by remember { mutableIntStateOf(1) } // 0=Low, 1=Normal, 2=High
-    val subOffsets = remember { listOf(8f, 16f, 34f) }
-    val subOffsetLabels = remember { listOf("Low", "Normal", "High") }
     var speedIndex by remember { mutableIntStateOf(1) }
     val speeds = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
     var tempBoost2x by remember { mutableStateOf(false) }
@@ -567,18 +576,18 @@ fun ZenkaiVideoPlayerScreen(
                         badge = if (p.isMultiAudio) "Multi-Audio" else p.serverBadge,
                     )
                 }
+                .sortedByDescending { serverFamily(it.id) == prefs.lastAnimeServerFamily }
             sources = opts
 
-            var resolved = false
-            for (opt in opts) {
-                selectedSource = opt
-                if (resolveAnimeProvider(opt)) {
-                    resolved = true
-                    break
+            // Respect the user's last selected server — do NOT auto-switch to a different server!
+            val preferred = opts.firstOrNull { serverFamily(it.id) == prefs.lastAnimeServerFamily } ?: opts.firstOrNull()
+            if (preferred != null) {
+                selectedSource = preferred
+                if (!resolveAnimeProvider(preferred)) {
+                    errorMessage = "${preferred.name} unavailable for this episode. Tap Switch Source to try another."
                 }
-            }
-            if (!resolved) {
-                errorMessage = "No direct stream found on ${opts.joinToString { it.name }.ifBlank { "servers" }}."
+            } else {
+                errorMessage = "No direct servers available for this episode."
             }
         } else {
             val tmdbId = activeReq.id.toIntOrNull() ?: 0
@@ -848,7 +857,7 @@ fun ZenkaiVideoPlayerScreen(
                     detectTapGestures(
                         onTap = { showControls = !showControls },
                         onDoubleTap = { offset ->
-                            if (!activeStreamUrl.startsWith("http")) return@detectTapGestures
+                            if (!prefs.gestureDoubleTap || !activeStreamUrl.startsWith("http")) return@detectTapGestures
                             if (offset.x < vpWidth / 2f) {
                                 exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                                 flashHud("-10s", Icons.Rounded.SkipPrevious)
@@ -860,7 +869,7 @@ fun ZenkaiVideoPlayerScreen(
                             haptics?.play(HapticCue.TAP)
                         },
                         onLongPress = {
-                            if (activeStreamUrl.startsWith("http")) {
+                            if (prefs.gestureLongPress2x && activeStreamUrl.startsWith("http")) {
                                 tempBoost2x = true
                                 flashHud("2.0x Speed", null)
                                 haptics?.play(HapticCue.TAP)
@@ -875,17 +884,24 @@ fun ZenkaiVideoPlayerScreen(
                         },
                     )
                 }
-                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight) {
+                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs) {
+                    var startX = 0f
+                    var totalX = 0f
+                    var totalY = 0f
+                    var volAccum = 0f
                     detectDragGestures(
                         onDragStart = { startOffset ->
+                            // Reset axis lock for each new gesture
                             dragMode = null
+                            startX = startOffset.x
+                            totalX = 0f
+                            totalY = 0f
                             accumDragX = 0f
+                            volAccum = 0f
                             dragStartPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            if (startOffset.x < vpWidth * 0.4f) dragMode = "bright"
-                            else if (startOffset.x > vpWidth * 0.6f) dragMode = "vol"
                         },
                         onDragEnd = {
-                            if (dragMode == "horiz" && exoPlayer.duration > 0L) {
+                            if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
                                 val deltaMs = (accumDragX / vpWidth * 90_000f).toLong()
                                 val target = (dragStartPosMs + deltaMs).coerceIn(0L, exoPlayer.duration)
                                 exoPlayer.seekTo(target)
@@ -895,30 +911,53 @@ fun ZenkaiVideoPlayerScreen(
                         onDragCancel = { dragMode = null },
                         onDrag = { change, dragAmount ->
                             if (!activeStreamUrl.startsWith("http")) return@detectDragGestures
-                            change.consume()
-                            if (abs(dragAmount.x) > abs(dragAmount.y) * 1.4f || dragMode == "horiz") {
-                                dragMode = "horiz"
-                                accumDragX += dragAmount.x
-                                val deltaSec = ((accumDragX / vpWidth) * 90f).roundToInt()
-                                val sign = if (deltaSec >= 0) "+" else ""
-                                flashHud("${sign}${deltaSec}s", null)
-                            } else if (dragMode == "bright") {
-                                val delta = -dragAmount.y / (vpHeight * 0.8f)
-                                brightness = (brightness + delta).coerceIn(0.02f, 1f)
-                                activity?.window?.let { w ->
-                                    val lp = w.attributes
-                                    lp.screenBrightness = brightness
-                                    w.attributes = lp
+                            totalX += dragAmount.x
+                            totalY += dragAmount.y
+
+                            // Lock axis ONCE after a 16px deadzone so vertical swipes never drift into Seek!
+                            if (dragMode == null) {
+                                if (abs(totalX) < 16f && abs(totalY) < 16f) return@detectDragGestures
+                                dragMode = if (abs(totalX) > abs(totalY) * 1.25f) {
+                                    if (prefs.gestureSeek) "horiz" else "none"
+                                } else if (startX < vpWidth * 0.44f) {
+                                    if (prefs.gestureBrightness) "bright" else "none"
+                                } else if (startX > vpWidth * 0.56f) {
+                                    if (prefs.gestureVolume) "vol" else "none"
+                                } else {
+                                    "none"
                                 }
-                                flashHud("${(brightness * 100).roundToInt()}%", Icons.Rounded.BrightnessMedium)
-                            } else if (dragMode == "vol") {
-                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                val step = if (dragAmount.y < -12f) 1 else if (dragAmount.y > 12f) -1 else 0
-                                if (step != 0) {
-                                    val next = (curVol + step).coerceIn(0, maxVol)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                    flashHud("${(next * 100 / maxVol)}%", Icons.AutoMirrored.Rounded.VolumeUp)
+                            }
+                            if (dragMode == "none") return@detectDragGestures
+                            change.consume()
+
+                            when (dragMode) {
+                                "horiz" -> {
+                                    accumDragX += dragAmount.x
+                                    val deltaSec = ((accumDragX / vpWidth) * 90f).roundToInt()
+                                    val sign = if (deltaSec >= 0) "+" else ""
+                                    flashHud("${sign}${deltaSec}s", null)
+                                }
+                                "bright" -> {
+                                    val delta = -dragAmount.y / (vpHeight * 0.75f)
+                                    brightness = (brightness + delta).coerceIn(0.02f, 1f)
+                                    activity?.window?.let { w ->
+                                        val lp = w.attributes
+                                        lp.screenBrightness = brightness
+                                        w.attributes = lp
+                                    }
+                                    flashHud("${(brightness * 100).roundToInt()}%", Icons.Rounded.BrightnessMedium)
+                                }
+                                "vol" -> {
+                                    volAccum += -dragAmount.y
+                                    if (abs(volAccum) >= 22f) {
+                                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        val step = if (volAccum > 0f) 1 else -1
+                                        val next = (curVol + step).coerceIn(0, maxVol)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                        flashHud("${(next * 100 / maxVol)}%", Icons.AutoMirrored.Rounded.VolumeUp)
+                                        volAccum = 0f
+                                    }
                                 }
                             }
                         },
@@ -953,14 +992,10 @@ fun ZenkaiVideoPlayerScreen(
                     )
                 }
 
-                val subSp = subSizes[subSizeIdx]
-                val baseBottomPad = if (showControls) 66.dp else subOffsets[subOffsetIdx].dp
-                val (subColor, subBgAlpha) = when (subPresetIdx) {
-                    1 -> Color.White to 0f                    // Minimal (shadow only, no box)
-                    2 -> Color.White to 0.90f                 // High Contrast
-                    3 -> Color(0xFFF5F2E9) to 0.0f            // Cinema warm ivory
-                    else -> Color.White to 0.62f              // Classic
-                }
+                val subSp = 15f * (prefs.subSizePercent / 100f)
+                val baseBottomPad = if (showControls) 66.dp else (4f + prefs.subOffsetPercent * 0.56f).dp
+                val subColor = if (subPresetIdx == 3) Color(0xFFF5F2E9) else Color.White
+                val subBgAlpha = prefs.subBgOpacityPercent / 100f
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -979,11 +1014,11 @@ fun ZenkaiVideoPlayerScreen(
                                 text = text,
                                 color = subColor,
                                 fontFamily = ZenkaiInterFontFamily,
-                                fontWeight = if (subPresetIdx == 2) FontWeight.Bold else FontWeight.SemiBold,
+                                fontWeight = if (prefs.subBold || subPresetIdx == 2) FontWeight.Bold else FontWeight.SemiBold,
                                 fontSize = (if (isFullscreen) subSp + 1f else subSp - 1.5f).sp,
                                 lineHeight = (subSp + 4f).sp,
                                 style = TextStyle(
-                                    shadow = if (subBgAlpha == 0f) {
+                                    shadow = if (prefs.subShadow) {
                                         androidx.compose.ui.graphics.Shadow(
                                             color = Color.Black,
                                             offset = androidx.compose.ui.geometry.Offset(0f, 2f),
@@ -993,7 +1028,7 @@ fun ZenkaiVideoPlayerScreen(
                                 ),
                                 modifier = Modifier
                                     .let { mod ->
-                                        if (subBgAlpha > 0f) {
+                                        if (subBgAlpha > 0.01f) {
                                             mod.clip(RoundedCornerShape(8.dp))
                                                 .background(Color.Black.copy(alpha = subBgAlpha))
                                                 .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1066,8 +1101,7 @@ fun ZenkaiVideoPlayerScreen(
                 ) {
                     Box(
                         modifier = Modifier.size(34.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .background(Color.Black.copy(alpha = 0.48f))
                             .clickable {
                             haptics?.play(HapticCue.TAP)
                             saveProgressNow()
@@ -1079,8 +1113,7 @@ fun ZenkaiVideoPlayerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier.size(34.dp).clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.42f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .background(Color.Black.copy(alpha = 0.48f))
                                 .clickable {
                                 haptics?.play(HapticCue.TAP)
                                 showSettingsSheet = true
@@ -1089,8 +1122,7 @@ fun ZenkaiVideoPlayerScreen(
                         ) { Icon(Icons.Rounded.Tune, "Settings", tint = Color.White, modifier = Modifier.size(18.dp)) }
                         Box(
                             modifier = Modifier.size(34.dp).clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.42f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .background(Color.Black.copy(alpha = 0.48f))
                                 .clickable {
                                 haptics?.play(HapticCue.TAP)
                                 isFullscreen = !isFullscreen
@@ -1116,8 +1148,7 @@ fun ZenkaiVideoPlayerScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = if (hasPrevEp) 0.42f else 0.18f))
-                                .border(0.8.dp, Color.White.copy(alpha = if (hasPrevEp) 0.18f else 0.06f), CircleShape)
+                                .background(Color.Black.copy(alpha = if (hasPrevEp) 0.48f else 0.20f))
                                 .clickable(enabled = hasPrevEp) {
                                     haptics?.play(HapticCue.TAP)
                                     saveProgressNow()
@@ -1148,8 +1179,7 @@ fun ZenkaiVideoPlayerScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = if (hasNextEp) 0.42f else 0.18f))
-                                .border(0.8.dp, Color.White.copy(alpha = if (hasNextEp) 0.18f else 0.06f), CircleShape)
+                                .background(Color.Black.copy(alpha = if (hasNextEp) 0.48f else 0.20f))
                                 .clickable(enabled = hasNextEp) {
                                     haptics?.play(HapticCue.TAP)
                                     saveProgressNow()
@@ -1193,8 +1223,7 @@ fun ZenkaiVideoPlayerScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Color.Black.copy(alpha = 0.46f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(22.dp))
+                            .background(Color.Black.copy(alpha = 0.52f))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         val frac = if (isSeeking) seekFraction else if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -1446,6 +1475,9 @@ fun ZenkaiVideoPlayerScreen(
                                 haptics?.play(HapticCue.TAP)
                                 selectedSource = src
                                 showSourceSheet = false
+                                if (activeReq.media == Media.ANIME) {
+                                    updatePrefs { copy(lastAnimeServerFamily = serverFamily(src.id)) }
+                                }
                                 if (src.streamUrl.startsWith("http")) {
                                     activeStreamUrl = src.streamUrl
                                     activeHeaders = src.headers
@@ -1472,57 +1504,89 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Playback Settings Sheet (Speed, Aspect, Surface Native HDR, Subtitle Size, Auto-Play Next)
+        // 100% Player, Caption & Gesture Customisation Sheet (borderless monochrome)
         if (showSettingsSheet) {
-            MonochromePickerOverlay(title = "Playback Settings", onDismiss = { showSettingsSheet = false }) {
+            MonochromePickerOverlay(title = "Player & Caption Settings", onDismiss = { showSettingsSheet = false }) {
+                item(key = "hdr_section") { SettingsGroupLabel("Playback") }
                 item(key = "set_hdr") {
-                    SettingRowItem(
-                        title = "Surface Native HDR",
-                        value = if (hdrSurfaceEnabled) "ON" else "OFF",
-                        onClick = { hdrSurfaceEnabled = !hdrSurfaceEnabled },
-                    )
-                }
-                item(key = "set_speed") {
-                    SettingRowItem(
-                        title = "Playback Speed",
-                        value = "${speeds[speedIndex]}x",
-                        onClick = { speedIndex = (speedIndex + 1) % speeds.size },
-                    )
-                }
-                item(key = "set_aspect") {
-                    SettingRowItem(
-                        title = "Aspect Ratio",
-                        value = aspectModes[aspectMode],
-                        onClick = { aspectMode = (aspectMode + 1) % aspectModes.size },
-                    )
-                }
-                item(key = "set_subpreset") {
-                    SettingRowItem(
-                        title = "Subtitle Preset",
-                        value = subPresets[subPresetIdx],
-                        onClick = { subPresetIdx = (subPresetIdx + 1) % subPresets.size },
-                    )
-                }
-                item(key = "set_subsize") {
-                    SettingRowItem(
-                        title = "Subtitle Size",
-                        value = subSizeLabels[subSizeIdx],
-                        onClick = { subSizeIdx = (subSizeIdx + 1) % subSizes.size },
-                    )
-                }
-                item(key = "set_suboffset") {
-                    SettingRowItem(
-                        title = "Subtitle Position",
-                        value = subOffsetLabels[subOffsetIdx],
-                        onClick = { subOffsetIdx = (subOffsetIdx + 1) % subOffsets.size },
-                    )
+                    SettingToggleItem("Surface Native HDR", prefs.hdrSurfaceEnabled) { on -> updatePrefs { copy(hdrSurfaceEnabled = on) } }
                 }
                 item(key = "set_autoplay") {
-                    SettingRowItem(
-                        title = "Auto-Play Next Episode",
-                        value = if (autoPlayNext) "ON" else "OFF",
-                        onClick = { autoPlayNext = !autoPlayNext },
-                    )
+                    SettingToggleItem("Auto-Play Next Episode", prefs.autoPlayNext) { on -> updatePrefs { copy(autoPlayNext = on) } }
+                }
+                item(key = "set_speed") {
+                    SettingRowItem("Playback Speed", "${speeds[speedIndex]}x") { speedIndex = (speedIndex + 1) % speeds.size }
+                }
+                item(key = "set_aspect") {
+                    SettingRowItem("Aspect Ratio", aspectModes[aspectMode]) { aspectMode = (aspectMode + 1) % aspectModes.size }
+                }
+
+                item(key = "cap_section") { Spacer(Modifier.height(6.dp)); SettingsGroupLabel("Captions & Subtitles") }
+                item(key = "cap_preview") {
+                    val prevSp = (13f * (prefs.subSizePercent / 100f)).coerceIn(9f, 20f)
+                    val prevColor = if (prefs.subPresetIdx == 3) Color(0xFFF5F2E9) else Color.White
+                    val prevBg = prefs.subBgOpacityPercent / 100f
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1F1F1F)).padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Sample subtitle preview",
+                            color = prevColor,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = if (prefs.subBold || prefs.subPresetIdx == 2) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = prevSp.sp,
+                            style = TextStyle(
+                                shadow = if (prefs.subShadow) androidx.compose.ui.graphics.Shadow(Color.Black, androidx.compose.ui.geometry.Offset(0f, 2f), 6f) else null,
+                            ),
+                            modifier = Modifier.let { m ->
+                                if (prevBg > 0.01f) m.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = prevBg)).padding(horizontal = 10.dp, vertical = 3.dp)
+                                else m
+                            },
+                        )
+                    }
+                }
+                item(key = "set_subpreset") {
+                    SettingRowItem("Caption Preset", subPresets[prefs.subPresetIdx]) {
+                        val nextIdx = (prefs.subPresetIdx + 1) % subPresets.size
+                        val nextBg = when (nextIdx) { 1 -> 0; 2 -> 90; 3 -> 0; else -> 62 }
+                        val nextBold = nextIdx == 2
+                        val nextShadow = nextIdx != 2
+                        updatePrefs { copy(subPresetIdx = nextIdx, subBgOpacityPercent = nextBg, subBold = nextBold, subShadow = nextShadow) }
+                    }
+                }
+                item(key = "set_subsize_pct") {
+                    SettingPercentSliderItem("Font Size", prefs.subSizePercent, 60..180) { pct -> updatePrefs { copy(subSizePercent = pct) } }
+                }
+                item(key = "set_subbg_pct") {
+                    SettingPercentSliderItem("Background Opacity", prefs.subBgOpacityPercent, 0..100) { pct -> updatePrefs { copy(subBgOpacityPercent = pct) } }
+                }
+                item(key = "set_suboff_pct") {
+                    SettingPercentSliderItem("Bottom Position", prefs.subOffsetPercent, 0..100) { pct -> updatePrefs { copy(subOffsetPercent = pct) } }
+                }
+                item(key = "set_subbold") {
+                    SettingToggleItem("Bold Captions", prefs.subBold) { on -> updatePrefs { copy(subBold = on) } }
+                }
+                item(key = "set_subshadow") {
+                    SettingToggleItem("Caption Drop Shadow", prefs.subShadow) { on -> updatePrefs { copy(subShadow = on) } }
+                }
+
+                item(key = "gest_section") { Spacer(Modifier.height(6.dp)); SettingsGroupLabel("Gestures") }
+                item(key = "g_dtap") {
+                    SettingToggleItem("Double-Tap Seek (±10s)", prefs.gestureDoubleTap) { on -> updatePrefs { copy(gestureDoubleTap = on) } }
+                }
+                item(key = "g_bright") {
+                    SettingToggleItem("Vertical Swipe · Brightness", prefs.gestureBrightness) { on -> updatePrefs { copy(gestureBrightness = on) } }
+                }
+                item(key = "g_vol") {
+                    SettingToggleItem("Vertical Swipe · Volume", prefs.gestureVolume) { on -> updatePrefs { copy(gestureVolume = on) } }
+                }
+                item(key = "g_seek") {
+                    SettingToggleItem("Horizontal Swipe · Seek", prefs.gestureSeek) { on -> updatePrefs { copy(gestureSeek = on) } }
+                }
+                item(key = "g_2x") {
+                    SettingToggleItem("Long-Press · 2x Speed", prefs.gestureLongPress2x) { on -> updatePrefs { copy(gestureLongPress2x = on) } }
                 }
             }
         }
@@ -1735,6 +1799,58 @@ private fun SlimSeekBar(
 }
 
 @Composable
+private fun SettingToggleItem(
+    title: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onToggle(!checked) }.padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 24.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (checked) Color.White else Color.White.copy(alpha = 0.20f))
+                .padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) Color.Black else Color.White.copy(alpha = 0.72f)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingPercentSliderItem(
+    title: String,
+    valuePercent: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text("${valuePercent}%", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(4.dp))
+        val frac = ((valuePercent - range.first).toFloat() / (range.last - range.first).coerceAtLeast(1)).coerceIn(0f, 1f)
+        SlimSeekBar(
+            fraction = frac,
+            onSeekChange = { f -> onChange((range.first + f * (range.last - range.first)).roundToInt()) },
+            onSeekEnd = { f -> onChange((range.first + f * (range.last - range.first)).roundToInt()) },
+        )
+    }
+}
+
+@Composable
 private fun SettingRowItem(
     title: String,
     value: String,
@@ -1903,10 +2019,9 @@ private fun MonochromePickerOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.90f)
-                .heightIn(max = 460.dp)
+                .heightIn(max = 520.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF121212).copy(alpha = 0.94f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                .background(Color(0xFF121212).copy(alpha = 0.96f))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(18.dp),
         ) {
