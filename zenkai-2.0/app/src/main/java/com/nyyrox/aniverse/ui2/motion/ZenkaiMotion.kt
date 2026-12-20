@@ -13,6 +13,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.launch
 
@@ -82,6 +84,14 @@ object ZenkaiMotion {
     val NavPillTrailSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 320f)
     val NavPillRiseSpring = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
     val NavPillSettleSpring = spring<Float>(dampingRatio = 0.7f, stiffness = 300f)
+
+    // MochyMotion.kt:10-57 — iOS-calibrated springs
+    val NavSlide: SpringSpec<IntOffset> = spring(dampingRatio = 0.92f, stiffness = 420f)
+    val NavFade: SpringSpec<Float> = spring(dampingRatio = 1f, stiffness = 480f)
+    val Sheet: SpringSpec<Float> = spring(dampingRatio = 0.92f, stiffness = 340f, visibilityThreshold = 0.0005f)
+    val Header: SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 360f, visibilityThreshold = 0.001f)
+    val Morph: SpringSpec<Float> = spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f)
+    val Snappy: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 460f, visibilityThreshold = 0.001f)
 
     /** Reduced motion: replace springs with 120ms fades/tweens (motion.md rule 4). */
     fun <T> reducedFadeSpec(): TweenSpec<T> = tween(
