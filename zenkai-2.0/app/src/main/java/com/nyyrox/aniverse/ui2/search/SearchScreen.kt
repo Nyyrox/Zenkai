@@ -67,7 +67,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui2.components.CollapsingSearchTopBar
+import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
+import com.nyyrox.aniverse.ui2.components.SearchAvatar
 import com.nyyrox.aniverse.ui2.components.ZenkaiChip
+import com.nyyrox.aniverse.ui2.components.rememberCollapseProgress
+import com.nyyrox.aniverse.ui2.components.searchTopBarHeight
 import com.nyyrox.aniverse.ui2.home.HomeConfig
 import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.motion.HapticCue
@@ -91,6 +96,7 @@ fun UnifiedSearchRoute(
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
     onOpenResult: (SearchItem) -> Unit = ::navigate,
+    onAvatarClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val query by viewModel.query.collectAsState()
@@ -122,6 +128,7 @@ fun UnifiedSearchRoute(
             viewModel.onResultOpened(item)
             onOpenResult(item)
         },
+        onAvatarClick = onAvatarClick,
         modifier = modifier,
     )
 }
@@ -144,6 +151,7 @@ fun UnifiedSearchContent(
     onClearRecent: () -> Unit,
     onRetrySource: (Media) -> Unit,
     onResultClick: (SearchItem) -> Unit,
+    onAvatarClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -167,52 +175,26 @@ fun UnifiedSearchContent(
 
     val trimmed = query.trim()
     val hasActiveQuery = trimmed.length >= UnifiedSearchRepository.MIN_QUERY_LENGTH
+    val collapseProgress = rememberCollapseProgress(listState)
+    val topSpacerHeight = searchTopBarHeight(extra = 62.dp)
 
-    val baseModifier = modifier
-        .fillMaxSize()
-        .background(ZenkaiTokens.Background)
-        .let { if (hazeState != null) it.hazeSource(hazeState) else it }
-
-    LazyColumn(
-        state = listState,
-        modifier = baseModifier,
-        contentPadding = PaddingValues(
-            top = 16.dp,
-            bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 16.dp,
-        ),
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ZenkaiTokens.Background),
     ) {
-        item(key = "header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding),
-            ) {
-                Text(
-                    text = "Search",
-                    color = Color.White,
-                    fontFamily = ZenkaiInterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 32.sp,
-                    letterSpacing = (-0.05).em,
-                )
-                Spacer(Modifier.height(16.dp))
-                SearchInputField(
-                    query = query,
-                    focusRequester = focusRequester,
-                    onQueryChange = onQueryChange,
-                    onClear = onClearQuery,
-                    onSearchAction = { keyboard?.hide() },
-                )
-                Spacer(Modifier.height(14.dp))
-                SearchChipsContainer(
-                    orderedMedia = orderedMedia,
-                    selectedChip = selectedChip,
-                    onSelect = onSelectChip,
-                )
-                Spacer(Modifier.height(20.dp))
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+            contentPadding = PaddingValues(
+                bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 16.dp,
+            ),
+        ) {
+            item(key = "top_spacer") {
+                Spacer(Modifier.height(topSpacerHeight))
             }
-        }
 
         if (!hasActiveQuery) {
             if (recentQueries.isEmpty() && trendingItems.isEmpty()) {
@@ -395,6 +377,37 @@ fun UnifiedSearchContent(
                     }
                 }
             }
+        }
+        }
+
+        CollapsingSearchTopBar(
+            hazeState = hazeState,
+            progressProvider = { collapseProgress.value },
+            title = "Search",
+            titleBlockHeight = CollapsingTopBarDefaults.TitleBlockHeight,
+            trailing = {
+                SearchAvatar(
+                    imageUrl = null,
+                    onClick = onAvatarClick,
+                )
+            },
+            below = {
+                Box(modifier = Modifier.padding(horizontal = ZenkaiTokens.ScreenSidePadding)) {
+                    SearchChipsContainer(
+                        orderedMedia = orderedMedia,
+                        selectedChip = selectedChip,
+                        onSelect = onSelectChip,
+                    )
+                }
+            },
+        ) {
+            SearchInputField(
+                query = query,
+                focusRequester = focusRequester,
+                onQueryChange = onQueryChange,
+                onClear = onClearQuery,
+                onSearchAction = { keyboard?.hide() },
+            )
         }
     }
 }

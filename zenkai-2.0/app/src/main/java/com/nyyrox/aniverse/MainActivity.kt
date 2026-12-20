@@ -115,6 +115,10 @@ private fun ZenkaiAppShell(
                         trendingItems = homeFeedViewModel.trendingForSearch(),
                         focusRequestToken = searchFocusToken,
                         hazeState = hazeState,
+                        onAvatarClick = {
+                            settingsInitialPage = null
+                            selectedTab = ZenkaiNavTab.Settings
+                        },
                     )
                 }
                 ZenkaiNavTab.Library -> {
@@ -134,11 +138,13 @@ private fun ZenkaiAppShell(
                     }
                 }
                 ZenkaiNavTab.Settings -> {
+                    val recentQueries by searchViewModel.recentQueries.collectAsState()
                     SettingsRoute(
                         homeConfigViewModel = homeConfigViewModel,
                         appearanceViewModel = appearanceViewModel,
                         musicSettingsViewModel = musicSettingsViewModel,
                         extensionsViewModel = extensionsViewModel,
+                        recentSearchCount = recentQueries.size,
                         initialPage = settingsInitialPage,
                         hazeState = hazeState,
                     )

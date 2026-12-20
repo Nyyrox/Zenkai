@@ -85,6 +85,7 @@ fun SettingsRoute(
     appearanceViewModel: AppearanceViewModel,
     musicSettingsViewModel: MusicSettingsViewModel,
     extensionsViewModel: ExtensionsViewModel,
+    recentSearchCount: Int = 0,
     initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
@@ -100,6 +101,7 @@ fun SettingsRoute(
         appearance = appearance,
         musicSettings = musicSettings,
         disabledExtensions = disabledExtensions,
+        recentSearchCount = recentSearchCount,
         initialPage = initialPage,
         hasMiniPlayer = hasMiniPlayer,
         hazeState = hazeState,
@@ -114,12 +116,19 @@ fun SettingsRoute(
     )
 }
 
+private sealed interface SettingsRouteTarget {
+    data object Profile : SettingsRouteTarget
+    data object AllSettings : SettingsRouteTarget
+    data class SubPage(val id: SettingsPageId, val fromProfile: Boolean = false) : SettingsRouteTarget
+}
+
 @Composable
 fun SettingsContent(
     homeConfig: HomeConfig,
     appearance: AppearanceState,
     musicSettings: MusicSettingsState,
     disabledExtensions: Set<String> = emptySet(),
+    recentSearchCount: Int = 0,
     initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
@@ -132,22 +141,32 @@ fun SettingsContent(
     onToggleExtension: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    var activePage by remember(initialPage) { mutableStateOf(initialPage) }
+    var route by remember(initialPage) {
+        mutableStateOf<SettingsRouteTarget>(
+            if (initialPage != null) SettingsRouteTarget.SubPage(initialPage, fromProfile = true)
+            else SettingsRouteTarget.Profile,
+        )
+    }
     var searchQuery by remember { mutableStateOf("") }
     val reduceMotion = LocalReduceMotion.current
     val haptics = LocalZenkaiHaptics.current
 
-    BackHandler(enabled = activePage != null) {
-        activePage = null
+    val popBack: () -> Unit = {
+        route = when (val cur = route) {
+            is SettingsRouteTarget.SubPage -> if (cur.fromProfile) SettingsRouteTarget.Profile else SettingsRouteTarget.AllSettings
+            SettingsRouteTarget.AllSettings -> SettingsRouteTarget.Profile
+            SettingsRouteTarget.Profile -> SettingsRouteTarget.Profile
+        }
     }
+
+    BackHandler(enabled = route != SettingsRouteTarget.Profile, onBack = popBack)
 
     val containerModifier = modifier
         .fillMaxSize()
         .background(ZenkaiTokens.Background)
-        .let { if (hazeState != null) it.hazeSource(hazeState) else it }
 
     AnimatedContent(
-        targetState = activePage,
+        targetState = route,
         modifier = containerModifier,
         transitionSpec = {
             if (reduceMotion) {
@@ -156,7 +175,9 @@ fun SettingsContent(
             } else {
                 val dur = ZenkaiMotion.DurationPanel
                 val easing = ZenkaiMotion.FastOutSlowIn
-                if (targetState != null) {
+                val forward = targetState !is SettingsRouteTarget.Profile &&
+                    !(initialState is SettingsRouteTarget.SubPage && targetState is SettingsRouteTarget.AllSettings)
+                if (forward) {
                     (slideInHorizontally(tween(dur, easing = easing)) { it / 3 } + fadeIn(tween(dur, easing = easing))) togetherWith
                         (slideOutHorizontally(tween(dur, easing = easing)) { -it / 4 } + fadeOut(tween(dur, easing = easing)))
                 } else {
@@ -165,86 +186,107 @@ fun SettingsContent(
                 }
             }
         },
-        label = "settings_subpage",
-    ) { page ->
-        if (page == null) {
-            SettingsRootList(
-                searchQuery = searchQuery,
-                onSearchChange = { searchQuery = it },
-                onClearSearch = { searchQuery = "" },
-                onOpenPage = { activePage = it },
-                hazeState = hazeState,
-                hasMiniPlayer = hasMiniPlayer,
-            )
-        } else {
-            val spec = remember(page) {
-                SettingsRegistry.categories.first { it.id == page }
+        label = "settings_nav",
+    ) { target ->
+        when (target) {
+            SettingsRouteTarget.Profile -> {
+                ProfileScreen(
+                    user = ZenkaiUserProfile(),
+                    homeConfig = homeConfig,
+                    recentSearchCount = recentSearchCount,
+                    enabledExtensionCount = ExtensionCatalog.all.size - disabledExtensions.size,
+                    totalExtensionCount = ExtensionCatalog.all.size,
+                    hasMiniPlayer = hasMiniPlayer,
+                    hazeState = hazeState,
+                    onOpenSettings = { route = SettingsRouteTarget.AllSettings },
+                    onOpenAbout = { route = SettingsRouteTarget.SubPage(SettingsPageId.ABOUT, fromProfile = true) },
+                )
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ZenkaiTokens.Background)
-                    .statusBarsPadding(),
-            ) {
-                Row(
+            SettingsRouteTarget.AllSettings -> {
+                SettingsRootList(
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    onClearSearch = { searchQuery = "" },
+                    onOpenPage = { route = SettingsRouteTarget.SubPage(it, fromProfile = false) },
+                    onBackToProfile = { route = SettingsRouteTarget.Profile },
+                    hazeState = hazeState,
+                    hasMiniPlayer = hasMiniPlayer,
+                )
+            }
+            is SettingsRouteTarget.SubPage -> {
+                val page = target.id
+                val spec = remember(page) {
+                    SettingsRegistry.categories.first { it.id == page }
+                }
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(ZenkaiTokens.AppBarHeight)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxSize()
+                        .background(ZenkaiTokens.Background)
+                        .statusBarsPadding(),
                 ) {
-                    IconButton(
-                        onClick = {
-                            haptics?.play(HapticCue.TAP)
-                            activePage = null
-                        },
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(ZenkaiTokens.AppBarHeight)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
+                        IconButton(
+                            onClick = {
+                                haptics?.play(HapticCue.TAP)
+                                popBack()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White,
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = spec.title,
+                            color = Color.White,
+                            fontFamily = ZenkaiInterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            letterSpacing = (-0.04).em,
                         )
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = spec.title,
-                        color = Color.White,
-                        fontFamily = ZenkaiInterFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        letterSpacing = (-0.04).em,
-                    )
-                }
 
-                when (page) {
-                    SettingsPageId.HOME -> SettingsHomeScreen(
-                        config = homeConfig,
-                        onToggleMedia = onToggleMedia,
-                        onToggleSection = onToggleSection,
-                        onReorderSections = onReorderSections,
-                        hasMiniPlayer = hasMiniPlayer,
-                    )
-                    SettingsPageId.APPEARANCE -> SettingsAppearanceScreen(
-                        state = appearance,
-                        onSelectHaptics = onSelectHaptics,
-                        onToggleReduceMotion = onToggleReduceMotion,
-                        hasMiniPlayer = hasMiniPlayer,
-                    )
-                    SettingsPageId.PLAYBACK -> SettingsMusicScreen(
-                        state = musicSettings,
-                        onUpdate = onUpdateMusic,
-                        hasMiniPlayer = hasMiniPlayer,
-                    )
-                    SettingsPageId.EXTENSIONS -> SettingsExtensionsScreen(
-                        disabledIds = disabledExtensions,
-                        onToggleExtension = onToggleExtension,
-                        hasMiniPlayer = hasMiniPlayer,
-                    )
-                    SettingsPageId.ABOUT -> SettingsAboutSubPage(hasMiniPlayer = hasMiniPlayer)
-                    else -> SettingsPlaceholderSubPage(
-                        subtitle = spec.subtitle,
-                        hasMiniPlayer = hasMiniPlayer,
-                    )
+                    when (page) {
+                        SettingsPageId.HOME -> SettingsHomeScreen(
+                            config = homeConfig,
+                            onToggleMedia = onToggleMedia,
+                            onToggleSection = onToggleSection,
+                            onReorderSections = onReorderSections,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.APPEARANCE -> SettingsAppearanceScreen(
+                            state = appearance,
+                            onSelectHaptics = onSelectHaptics,
+                            onToggleReduceMotion = onToggleReduceMotion,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.PLAYBACK -> SettingsMusicScreen(
+                            state = musicSettings,
+                            onUpdate = onUpdateMusic,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.EXTENSIONS -> SettingsExtensionsScreen(
+                            disabledIds = disabledExtensions,
+                            onToggleExtension = onToggleExtension,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.ABOUT -> SettingsAboutScreen(
+                            hasMiniPlayer = hasMiniPlayer,
+                            onOpenSupport = { route = SettingsRouteTarget.SubPage(SettingsPageId.SUPPORT, fromProfile = false) },
+                        )
+                        else -> SettingsPlaceholderSubPage(
+                            subtitle = spec.subtitle,
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
+                    }
                 }
             }
         }
@@ -257,6 +299,7 @@ private fun SettingsRootList(
     onSearchChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onOpenPage: (SettingsPageId) -> Unit,
+    onBackToProfile: () -> Unit,
     hazeState: HazeState?,
     hasMiniPlayer: Boolean,
 ) {
@@ -359,7 +402,7 @@ private fun SettingsRootList(
             trailing = {
                 SearchAvatar(
                     imageUrl = null,
-                    onClick = {},
+                    onClick = onBackToProfile,
                 )
             },
         ) {

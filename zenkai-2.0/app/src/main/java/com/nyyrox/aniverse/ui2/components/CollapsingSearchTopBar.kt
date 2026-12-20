@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
@@ -162,23 +163,27 @@ fun CollapsingSearchTopBar(
         (CollapsingTopBarDefaults.SearchFieldHeight / 2 - titleBlockHeight / 2).toPx()
     }
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    val p = progressProvider().coerceIn(0f, 1f)
+    val visibleGlassHeight = statusBar +
+        CollapsingTopBarDefaults.TopClearance +
+        (if (title != null) titleBlockHeight * (1f - p) else 0.dp) +
+        CollapsingTopBarDefaults.SearchFieldHeight +
+        24.dp
+
+    Box(modifier = modifier.fillMaxWidth().zIndex(2f)) {
         val showGlass by remember(progressProvider) { derivedStateOf { progressProvider() > 0.01f } }
 
         if (showGlass && hazeState != null) {
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val p = progressProvider().coerceIn(0f, 1f)
-                        alpha = p
-                        if (title != null) translationY = -p * titleTravelPx
-                    }
+                    .fillMaxWidth()
+                    .height(visibleGlassHeight)
+                    .graphicsLayer { alpha = p }
                     .hazeEffect(
                         state = hazeState,
                         style = HazeStyle(
                             backgroundColor = pageColor,
-                            tint = HazeTint(pageColor.copy(alpha = 0.28f)),
+                            tint = HazeTint(pageColor.copy(alpha = 0.55f)),
                             blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
                         ),
                     ) {
@@ -193,23 +198,19 @@ fun CollapsingSearchTopBar(
         if (showGlass) {
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        if (title != null) {
-                            translationY = -progressProvider().coerceIn(0f, 1f) * titleTravelPx
-                        }
-                    }
+                    .fillMaxWidth()
+                    .height(visibleGlassHeight)
                     .drawWithCache {
                         val grad = Brush.verticalGradient(
-                            0f to pageColor.copy(alpha = 0.95f),
-                            0.45f to pageColor.copy(alpha = 0.72f),
-                            0.78f to pageColor.copy(alpha = 0.34f),
+                            0f to pageColor.copy(alpha = 0.98f),
+                            0.55f to pageColor.copy(alpha = 0.84f),
+                            0.85f to pageColor.copy(alpha = 0.42f),
                             1f to Color.Transparent,
                         )
                         onDrawBehind {
-                            val p = progressProvider().coerceIn(0f, 1f)
-                            if (p > 0.001f) {
-                                drawRect(brush = grad, alpha = p)
+                            val prog = progressProvider().coerceIn(0f, 1f)
+                            if (prog > 0.001f) {
+                                drawRect(brush = grad, alpha = prog)
                             }
                         }
                     },
