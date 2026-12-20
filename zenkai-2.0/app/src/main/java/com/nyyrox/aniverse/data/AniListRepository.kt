@@ -64,6 +64,42 @@ class AniListRepository {
             defaultInstance.searchManga(query, page)
     }
 
+    suspend fun fetchCharacterDetail(characterId: Int): JSONObject? {
+        val query = """
+            query (${'$'}id: Int) {
+              Character(id: ${'$'}id) {
+                id
+                name { full native }
+                image { large }
+                description(asHtml: false)
+                gender
+                age
+                dateOfBirth { year month day }
+                media(sort: POPULARITY_DESC, perPage: 24) {
+                  edges {
+                    characterRole
+                    voiceActors(language: JAPANESE) {
+                      id
+                      name { full }
+                      image { large medium }
+                    }
+                    node {
+                      id
+                      type
+                      title { romaji english }
+                      format
+                      episodes
+                      coverImage { large }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val res = post(query, JSONObject().put("id", characterId))
+        return res.optJSONObject("data")?.optJSONObject("Character")
+    }
+
     private suspend fun post(query: String, variables: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
             val payloadStr = JSONObject()

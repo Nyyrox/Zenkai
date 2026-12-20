@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.geometry.Rect
+import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
+import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
@@ -83,6 +85,7 @@ private fun ZenkaiAppShell(
     homeFeedViewModel: HomeFeedViewModel = viewModel(),
     searchViewModel: UnifiedSearchViewModel = viewModel(),
     detailViewModel: MediaDetailViewModel = viewModel(),
+    castDetailViewModel: CastDetailViewModel = viewModel(),
     appearanceViewModel: AppearanceViewModel = viewModel(),
     musicSettingsViewModel: MusicSettingsViewModel = viewModel(),
     extensionsViewModel: ExtensionsViewModel = viewModel(),
@@ -90,6 +93,7 @@ private fun ZenkaiAppShell(
     val appearance by appearanceViewModel.state.collectAsState()
     val homeConfig by homeConfigViewModel.config.collectAsState()
     val detailState by detailViewModel.state.collectAsState()
+    val castDetailState by castDetailViewModel.state.collectAsState()
     val haptics = rememberZenkaiHaptics(appearance.hapticStrength)
     val hazeState = remember { HazeState() }
     val topScrollProgress = remember { mutableFloatStateOf(0f) }
@@ -98,9 +102,16 @@ private fun ZenkaiAppShell(
     var searchFocusToken by rememberSaveable { mutableIntStateOf(0) }
     var settingsInitialPage by remember { mutableStateOf<SettingsPageId?>(null) }
     var activeDetailItem by remember { mutableStateOf<SearchItem?>(null) }
+    var activeCastItem by remember { mutableStateOf<SearchItem?>(null) }
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
 
+    val openCast: (SearchItem) -> Unit = { cast ->
+        activeCastItem = cast
+        castDetailViewModel.load(cast)
+    }
+
     val openDetailWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, kind, bounds ->
+        activeCastItem = null
         activeTransition = CardTransitionRequest(item = item, kind = kind, sourceBounds = bounds)
         detailViewModel.load(item)
     }
@@ -150,6 +161,7 @@ private fun ZenkaiAppShell(
                         onBack = { activeDetailItem = null },
                         onSelectSeason = detailViewModel::selectSeason,
                         onSelectRelated = openDetail,
+                        onSelectCast = openCast,
                     )
                 } else {
                     AnimatedContent(
@@ -229,6 +241,35 @@ private fun ZenkaiAppShell(
                             }
                         }
                     }
+                }
+            }
+
+            AnimatedContent(
+                targetState = activeCastItem,
+                transitionSpec = {
+                    val easing = ZenkaiMotion.FastOutSlowIn
+                    if (appearance.reduceMotion) {
+                        fadeIn(tween(140)) togetherWith fadeOut(tween(140))
+                    } else if (targetState != null) {
+                        (fadeIn(tween(360, easing = easing)) + scaleIn(tween(360, easing = easing), initialScale = 0.97f)) togetherWith
+                            fadeOut(tween(240, easing = easing))
+                    } else {
+                        val backDur = ZenkaiMotion.scaledDuration(400, appearance.animationSpeed)
+                        fadeIn(tween(backDur, easing = easing)) togetherWith
+                            (fadeOut(tween(backDur, easing = easing)) + scaleOut(tween(backDur, easing = easing), targetScale = 0.95f))
+                    }
+                },
+                label = "cast_bio_overlay",
+            ) { castTarget ->
+                if (castTarget != null && castDetailState != null) {
+                    CastDetailScreen(
+                        state = castDetailState!!,
+                        hazeState = hazeState,
+                        onBack = { activeCastItem = null },
+                        onSelectWork = { work, kind, bounds ->
+                            openDetailWithOrigin(work, kind, bounds)
+                        },
+                    )
                 }
             }
 

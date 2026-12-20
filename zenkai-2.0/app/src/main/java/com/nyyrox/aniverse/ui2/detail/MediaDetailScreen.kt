@@ -86,6 +86,7 @@ fun MediaDetailScreen(
     onSelectSeason: (Int) -> Unit = {},
     onPrimaryAction: (MediaDetailUiState) -> Unit = {},
     onSelectRelated: (SearchItem) -> Unit = {},
+    onSelectCast: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -526,7 +527,14 @@ fun MediaDetailScreen(
                     ) {
                         items(state.cast, key = { "${it.id}_${it.title}" }) { c ->
                             Column(
-                                modifier = Modifier.width(88.dp),
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        onSelectCast(c)
+                                    }
+                                    .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Box(

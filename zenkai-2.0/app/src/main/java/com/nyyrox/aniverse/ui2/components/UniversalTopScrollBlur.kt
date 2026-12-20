@@ -64,7 +64,7 @@ fun TopScrollBlurLayer(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(statusBar + 76.dp)
+            .height(statusBar + 104.dp)
             .zIndex(1f)
             .graphicsLayer { alpha = progress }
             .let { base ->
@@ -73,12 +73,12 @@ fun TopScrollBlurLayer(
                         state = hazeState,
                         style = HazeStyle(
                             backgroundColor = Color.Transparent,
-                            tint = HazeTint(Color.Black.copy(alpha = 0.14f)),
+                            tint = HazeTint(Color.Black.copy(alpha = 0.08f)),
                             blurRadius = CollapsingTopBarDefaults.HazeProgressiveBlurRadius,
                         ),
                     ) {
                         progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 1f,
+                            startIntensity = 0.72f,
                             endIntensity = 0f,
                         )
                     }
@@ -88,8 +88,9 @@ fun TopScrollBlurLayer(
             }
             .background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.34f),
-                    0.5f to Color.Black.copy(alpha = 0.10f),
+                    0f to Color.Black.copy(alpha = 0.22f),
+                    0.35f to Color.Black.copy(alpha = 0.10f),
+                    0.68f to Color.Black.copy(alpha = 0.02f),
                     1f to Color.Transparent,
                 ),
             ),
