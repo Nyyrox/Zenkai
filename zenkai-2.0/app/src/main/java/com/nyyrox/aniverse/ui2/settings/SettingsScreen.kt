@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import com.nyyrox.aniverse.ui2.components.CollapsingSearchTopBar
 import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.SearchAvatar
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
+import com.nyyrox.aniverse.ui2.components.SettingsSwitch
 import com.nyyrox.aniverse.ui2.components.rememberCollapseProgress
 import com.nyyrox.aniverse.ui2.components.searchTopBarHeight
 import com.nyyrox.aniverse.ui2.components.SettingsRow
@@ -110,6 +112,10 @@ fun SettingsRoute(
         onReorderSections = homeConfigViewModel::reorderSections,
         onSelectHaptics = appearanceViewModel::setHapticStrength,
         onToggleReduceMotion = appearanceViewModel::setReduceMotion,
+        onSelectAnimationSpeed = appearanceViewModel::setAnimationSpeed,
+        onSelectAppLanguage = appearanceViewModel::setAppLanguageTag,
+        onToggleUpdateNotices = appearanceViewModel::setUpdateNoticesEnabled,
+        onToggleNsfw = appearanceViewModel::setNsfwEnabled,
         onUpdateMusic = musicSettingsViewModel::update,
         onToggleExtension = extensionsViewModel::setEnabled,
         modifier = modifier,
@@ -137,6 +143,10 @@ fun SettingsContent(
     onReorderSections: (Int, Int) -> Unit,
     onSelectHaptics: (HapticStrength) -> Unit,
     onToggleReduceMotion: (Boolean) -> Unit,
+    onSelectAnimationSpeed: (Float) -> Unit = {},
+    onSelectAppLanguage: (String) -> Unit = {},
+    onToggleUpdateNotices: (Boolean) -> Unit = {},
+    onToggleNsfw: (Boolean) -> Unit = {},
     onUpdateMusic: ((MusicSettingsState) -> MusicSettingsState) -> Unit,
     onToggleExtension: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
@@ -266,8 +276,34 @@ fun SettingsContent(
                             state = appearance,
                             onSelectHaptics = onSelectHaptics,
                             onToggleReduceMotion = onToggleReduceMotion,
+                            onSelectAnimationSpeed = onSelectAnimationSpeed,
+                            onSelectAppLanguage = onSelectAppLanguage,
+                            onToggleNsfw = onToggleNsfw,
                             hasMiniPlayer = hasMiniPlayer,
                         )
+                        SettingsPageId.NOTIFICATIONS_UPDATES -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(ZenkaiTokens.Background)
+                                    .padding(top = 8.dp),
+                            ) {
+                                SettingsGroupLabel("Updates")
+                                SettingsSwitch(
+                                    title = "Update notices",
+                                    subtitle = "Check Nyyrox/Zenkai releases on launch",
+                                    icon = Icons.Outlined.Notifications,
+                                    checked = appearance.updateNoticesEnabled,
+                                    onCheckedChange = onToggleUpdateNotices,
+                                )
+                                SettingsRow(
+                                    title = "Check for updates",
+                                    subtitle = "View latest release & contributors",
+                                    icon = Icons.Outlined.Info,
+                                    onClick = { route = SettingsRouteTarget.SubPage(SettingsPageId.ABOUT, fromProfile = false) },
+                                )
+                            }
+                        }
                         SettingsPageId.PLAYBACK -> SettingsMusicScreen(
                             state = musicSettings,
                             onUpdate = onUpdateMusic,

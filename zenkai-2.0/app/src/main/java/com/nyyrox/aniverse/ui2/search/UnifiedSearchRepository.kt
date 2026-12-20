@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -19,27 +20,38 @@ class UnifiedSearchRepository(
     private val providers: List<SearchProvider> = SearchProviders.all,
 ) {
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-    fun observeSearch(queryFlow: Flow<String>): Flow<Map<Media, SourceState>> =
-        queryFlow
-            .debounce(DEBOUNCE_MS)
-            .distinctUntilChanged()
-            .flatMapLatest { raw ->
-                val q = raw.trim()
+    fun observeSearch(
+        queryFlow: Flow<String>,
+        selectedChipFlow: Flow<Media?>,
+    ): Flow<Map<Media, SourceState>> =
+        combine(
+            queryFlow.debounce(DEBOUNCE_MS).distinctUntilChanged(),
+            selectedChipFlow.distinctUntilChanged(),
+        ) { raw, chip -> raw.trim() to chip }
+            .flatMapLatest { (q, chip) ->
                 if (q.length < MIN_QUERY_LENGTH) {
                     flowOf(emptyMap())
                 } else {
-                    searchAllParallel(q)
+                    val activeProviders = if (chip == null) {
+                        providers
+                    } else {
+                        providers.filter { it.media == chip }
+                    }
+                    searchParallel(q, activeProviders)
                 }
             }
 
-    private fun searchAllParallel(query: String): Flow<Map<Media, SourceState>> = channelFlow {
+    private fun searchParallel(
+        query: String,
+        activeProviders: List<SearchProvider>,
+    ): Flow<Map<Media, SourceState>> = channelFlow {
         val state: MutableMap<Media, SourceState> =
-            providers.associateTo(mutableMapOf()) { it.media to SourceState.Loading }
+            activeProviders.associateTo(mutableMapOf()) { it.media to SourceState.Loading }
         val mutex = Mutex()
         send(state.toMap())
 
         coroutineScope {
-            providers.forEach { provider ->
+            activeProviders.forEach { provider ->
                 launch {
                     val result = try {
                         SourceState.Data(provider.search(query))

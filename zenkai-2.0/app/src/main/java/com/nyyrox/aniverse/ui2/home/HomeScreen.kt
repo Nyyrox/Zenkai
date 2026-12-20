@@ -494,7 +494,6 @@ private fun HomeSectionCarousel(
                 modifier = Modifier
                     .width(124.dp)
                     .press3D(maxTilt = 5f, pressedScale = 0.97f)
-                    .clip(RoundedCornerShape(ZenkaiTokens.HomeCardCornerRadius))
                     .clickable { onItemClick(item) },
             ) {
                 Box(

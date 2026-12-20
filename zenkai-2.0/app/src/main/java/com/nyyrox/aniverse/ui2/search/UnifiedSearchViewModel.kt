@@ -37,7 +37,7 @@ class UnifiedSearchViewModel(application: Application) : AndroidViewModel(applic
 
     init {
         viewModelScope.launch {
-            repository.observeSearch(_query).collectLatest { states ->
+            repository.observeSearch(_query, selectedChip).collectLatest { states ->
                 _sourceStates.value = states
             }
         }

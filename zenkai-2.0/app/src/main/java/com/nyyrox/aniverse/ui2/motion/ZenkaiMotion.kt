@@ -101,9 +101,16 @@ object ZenkaiMotion {
 
     fun floatSpec(normal: AnimationSpec<Float>, reduceMotion: Boolean): AnimationSpec<Float> =
         if (reduceMotion) reducedFadeSpec() else normal
+
+    // AppMotion.kt:24 — exact stops for Animation speed
+    val AnimationSpeeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+    fun scaledDuration(ms: Int, speed: Float): Int =
+        (ms / speed.coerceIn(0.5f, 2f)).toInt().coerceAtLeast(40)
 }
 
 val LocalReduceMotion = compositionLocalOf { false }
+val LocalAnimSpeed = compositionLocalOf { 1f }
 
 /**
  * 3D press tilt toward the touch point — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/component/Press3D.kt:23-88

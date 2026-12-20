@@ -28,6 +28,7 @@ import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
 import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
 import com.nyyrox.aniverse.ui2.home.HomeFeedViewModel
 import com.nyyrox.aniverse.ui2.home.HomeRoute
+import com.nyyrox.aniverse.ui2.motion.LocalAnimSpeed
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
@@ -80,6 +81,7 @@ private fun ZenkaiAppShell(
     CompositionLocalProvider(
         LocalZenkaiHaptics provides haptics,
         LocalReduceMotion provides appearance.reduceMotion,
+        LocalAnimSpeed provides appearance.animationSpeed,
     ) {
         Box(
             modifier = Modifier

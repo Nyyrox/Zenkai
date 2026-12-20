@@ -569,7 +569,6 @@ private fun SearchCoverCarousel(
             Column(
                 modifier = Modifier
                     .width(120.dp)
-                    .clip(RoundedCornerShape(ZenkaiTokens.GridThumbnailCornerRadius))
                     .clickable { onItemClick(item) },
             ) {
                 Box(

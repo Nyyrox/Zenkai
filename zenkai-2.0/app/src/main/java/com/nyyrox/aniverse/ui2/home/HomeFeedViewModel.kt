@@ -11,6 +11,7 @@ import coil3.ImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import com.nyyrox.aniverse.data.tmdb.TmdbRepository
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +68,7 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
                 _sections.value = _sections.value + (sec.id to next)
                 if (next is HomeSectionState.Data && _hero.value == null && next.items.isNotEmpty()) {
                     val first = next.items.firstOrNull { !it.imageUrl.isNullOrBlank() } ?: next.items.first()
-                    val heroItem = HomeHeroItem(
+                    var heroItem = HomeHeroItem(
                         id = first.id,
                         media = first.media,
                         title = first.title,
@@ -75,6 +76,19 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
                         imageUrl = first.imageUrl,
                         sourceKey = first.sourceKey,
                     )
+                    if (first.media == Media.ANIME) {
+                        val aniId = first.id.toIntOrNull() ?: 0
+                        val tmdbArt = runCatching {
+                            TmdbRepository.getArtwork(
+                                anilistId = aniId,
+                                title = first.title,
+                            )
+                        }.getOrNull()
+                        val tmdbBackdrop = tmdbArt?.backdropUrl?.takeIf { it.isNotBlank() }
+                        if (tmdbBackdrop != null) {
+                            heroItem = heroItem.copy(imageUrl = tmdbBackdrop)
+                        }
+                    }
                     _hero.value = heroItem
                     heroItem.imageUrl?.let { extractWash(it) }
                 }
