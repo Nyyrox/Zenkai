@@ -84,6 +84,8 @@ fun SettingsRoute(
     homeConfigViewModel: HomeConfigViewModel,
     appearanceViewModel: AppearanceViewModel,
     musicSettingsViewModel: MusicSettingsViewModel,
+    extensionsViewModel: ExtensionsViewModel,
+    initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier,
@@ -91,11 +93,14 @@ fun SettingsRoute(
     val homeConfig by homeConfigViewModel.config.collectAsState()
     val appearance by appearanceViewModel.state.collectAsState()
     val musicSettings by musicSettingsViewModel.state.collectAsState()
+    val disabledExtensions by extensionsViewModel.disabledState.collectAsState()
 
     SettingsContent(
         homeConfig = homeConfig,
         appearance = appearance,
         musicSettings = musicSettings,
+        disabledExtensions = disabledExtensions,
+        initialPage = initialPage,
         hasMiniPlayer = hasMiniPlayer,
         hazeState = hazeState,
         onToggleMedia = homeConfigViewModel::toggleMedia,
@@ -104,6 +109,7 @@ fun SettingsRoute(
         onSelectHaptics = appearanceViewModel::setHapticStrength,
         onToggleReduceMotion = appearanceViewModel::setReduceMotion,
         onUpdateMusic = musicSettingsViewModel::update,
+        onToggleExtension = extensionsViewModel::setEnabled,
         modifier = modifier,
     )
 }
@@ -113,6 +119,8 @@ fun SettingsContent(
     homeConfig: HomeConfig,
     appearance: AppearanceState,
     musicSettings: MusicSettingsState,
+    disabledExtensions: Set<String> = emptySet(),
+    initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
     onToggleMedia: (Media) -> Unit,
@@ -121,9 +129,10 @@ fun SettingsContent(
     onSelectHaptics: (HapticStrength) -> Unit,
     onToggleReduceMotion: (Boolean) -> Unit,
     onUpdateMusic: ((MusicSettingsState) -> MusicSettingsState) -> Unit,
+    onToggleExtension: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    var activePage by remember { mutableStateOf<SettingsPageId?>(null) }
+    var activePage by remember(initialPage) { mutableStateOf(initialPage) }
     var searchQuery by remember { mutableStateOf("") }
     val reduceMotion = LocalReduceMotion.current
     val haptics = LocalZenkaiHaptics.current
@@ -224,6 +233,11 @@ fun SettingsContent(
                     SettingsPageId.PLAYBACK -> SettingsMusicScreen(
                         state = musicSettings,
                         onUpdate = onUpdateMusic,
+                        hasMiniPlayer = hasMiniPlayer,
+                    )
+                    SettingsPageId.EXTENSIONS -> SettingsExtensionsScreen(
+                        disabledIds = disabledExtensions,
+                        onToggleExtension = onToggleExtension,
                         hasMiniPlayer = hasMiniPlayer,
                     )
                     SettingsPageId.ABOUT -> SettingsAboutSubPage(hasMiniPlayer = hasMiniPlayer)

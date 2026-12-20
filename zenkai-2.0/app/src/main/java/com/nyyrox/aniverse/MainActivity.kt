@@ -7,12 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,23 +20,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
 import com.nyyrox.aniverse.ui2.home.HomeConfigViewModel
+import com.nyyrox.aniverse.ui2.home.HomeFeedViewModel
+import com.nyyrox.aniverse.ui2.home.HomeRoute
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
-import com.nyyrox.aniverse.ui2.search.HomeSearchPill
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchRoute
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchViewModel
 import com.nyyrox.aniverse.ui2.settings.AppearanceViewModel
+import com.nyyrox.aniverse.ui2.settings.ExtensionsViewModel
 import com.nyyrox.aniverse.ui2.settings.MusicSettingsViewModel
+import com.nyyrox.aniverse.ui2.settings.SettingsPageId
 import com.nyyrox.aniverse.ui2.settings.SettingsRoute
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
@@ -67,9 +62,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ZenkaiAppShell(
     homeConfigViewModel: HomeConfigViewModel = viewModel(),
+    homeFeedViewModel: HomeFeedViewModel = viewModel(),
     searchViewModel: UnifiedSearchViewModel = viewModel(),
     appearanceViewModel: AppearanceViewModel = viewModel(),
     musicSettingsViewModel: MusicSettingsViewModel = viewModel(),
+    extensionsViewModel: ExtensionsViewModel = viewModel(),
 ) {
     val appearance by appearanceViewModel.state.collectAsState()
     val homeConfig by homeConfigViewModel.config.collectAsState()
@@ -78,6 +75,7 @@ private fun ZenkaiAppShell(
 
     var selectedTab by rememberSaveable { mutableStateOf(ZenkaiNavTab.Home) }
     var searchFocusToken by rememberSaveable { mutableIntStateOf(0) }
+    var settingsInitialPage by remember { mutableStateOf<SettingsPageId?>(null) }
 
     CompositionLocalProvider(
         LocalZenkaiHaptics provides haptics,
@@ -90,42 +88,31 @@ private fun ZenkaiAppShell(
         ) {
             when (selectedTab) {
                 ZenkaiNavTab.Home -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(hazeState)
-                            .statusBarsPadding()
-                            .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 16.dp),
-                    ) {
-                        Text(
-                            text = "Zenkai",
-                            color = Color.White,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 32.sp,
-                            letterSpacing = (-0.05).em,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        HomeSearchPill(
-                            onClick = {
-                                selectedTab = ZenkaiNavTab.Search
-                                searchFocusToken++
-                            },
-                        )
-                        Spacer(Modifier.height(24.dp))
-                        Text(
-                            text = "Active Home sections: ${homeConfig.activeSections().joinToString(" · ") { it.displayTitle() }}",
-                            color = ZenkaiTokens.TextIconMuted,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                    HomeRoute(
+                        homeConfig = homeConfig,
+                        feedViewModel = homeFeedViewModel,
+                        hazeState = hazeState,
+                        onSearchClick = {
+                            selectedTab = ZenkaiNavTab.Search
+                            searchFocusToken++
+                        },
+                        onOpenExtensions = {
+                            settingsInitialPage = SettingsPageId.EXTENSIONS
+                            selectedTab = ZenkaiNavTab.Settings
+                        },
+                        onOpenSection = { section ->
+                            section.media?.let { m ->
+                                searchViewModel.selectChip(m)
+                            }
+                            selectedTab = ZenkaiNavTab.Search
+                        },
+                    )
                 }
                 ZenkaiNavTab.Search -> {
                     UnifiedSearchRoute(
                         viewModel = searchViewModel,
                         homeConfig = homeConfig,
+                        trendingItems = homeFeedViewModel.trendingForSearch(),
                         focusRequestToken = searchFocusToken,
                         hazeState = hazeState,
                     )
@@ -151,6 +138,8 @@ private fun ZenkaiAppShell(
                         homeConfigViewModel = homeConfigViewModel,
                         appearanceViewModel = appearanceViewModel,
                         musicSettingsViewModel = musicSettingsViewModel,
+                        extensionsViewModel = extensionsViewModel,
+                        initialPage = settingsInitialPage,
                         hazeState = hazeState,
                     )
                 }
@@ -158,7 +147,12 @@ private fun ZenkaiAppShell(
 
             FloatingNavBar(
                 selectedTab = selectedTab,
-                onTabSelected = { tab, _ -> selectedTab = tab },
+                onTabSelected = { tab, _ ->
+                    if (tab == ZenkaiNavTab.Settings) {
+                        settingsInitialPage = null
+                    }
+                    selectedTab = tab
+                },
                 onSearchDoubleTap = {
                     selectedTab = ZenkaiNavTab.Search
                     searchFocusToken++

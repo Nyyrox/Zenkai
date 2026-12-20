@@ -117,5 +117,6 @@ dependencies {
     implementation("io.ktor:ktor-client-okhttp:3.1.3")
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
     implementation("sh.calvin.reorderable:reorderable:2.4.3")
+    implementation("androidx.palette:palette-ktx:1.0.0")
     testImplementation("junit:junit:4.13.2")
 }
