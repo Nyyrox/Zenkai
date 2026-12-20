@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
@@ -45,11 +47,6 @@ fun FrostedChromeGlass(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val useBlur = enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
-    val baseBg = if (useBlur) {
-        ZenkaiTokens.ChromeGlassColor.copy(alpha = ZenkaiTokens.ChromeFrostAlpha)
-    } else {
-        ZenkaiTokens.ChromeGlassColor // solid #131313 fallback (FrostedGlass.kt:85-87)
-    }
 
     Box(
         modifier = modifier
@@ -62,14 +59,18 @@ fun FrostedChromeGlass(
             .clip(shape)
             .then(
                 if (useBlur && hazeState != null) {
-                    Modifier.hazeEffect(state = hazeState) {
-                        blurRadius = ZenkaiTokens.ChromeHazeBlurRadius
-                    }
+                    Modifier.hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = ZenkaiTokens.ChromeGlassColor,
+                            tint = HazeTint(ZenkaiTokens.ChromeGlassColor.copy(alpha = 0.46f)),
+                            blurRadius = ZenkaiTokens.ChromeHazeBlurRadius,
+                        ),
+                    )
                 } else {
-                    Modifier
+                    Modifier.background(ZenkaiTokens.ChromeGlassColor)
                 }
             )
-            .background(baseBg)
             .drawWithContent {
                 drawContent()
                 val stroke = Stroke(width = ZenkaiTokens.ChromeOutlineWidthPx)
