@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 
 @Immutable
 data class PlayerCustomizationState(
-    val hdrSurfaceEnabled: Boolean = true,
+    val hdrSurfaceEnabled: Boolean = false,
     val autoPlayNext: Boolean = true,
     val subPresetIdx: Int = 0,          // 0=Classic, 1=Minimal, 2=High Contrast, 3=Cinema
     val subSizePercent: Int = 100,      // 60..180
@@ -27,7 +27,7 @@ object PlayerPrefs {
     fun load(context: Context): PlayerCustomizationState {
         val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return PlayerCustomizationState(
-            hdrSurfaceEnabled = p.getBoolean("hdr", true),
+            hdrSurfaceEnabled = p.getBoolean("hdr", false),
             autoPlayNext = p.getBoolean("autoplay", true),
             subPresetIdx = p.getInt("sub_preset", 0),
             subSizePercent = p.getInt("sub_size_pct", 100),

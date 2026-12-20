@@ -233,6 +233,7 @@ private fun serverFamily(id: String): String {
 fun ZenkaiVideoPlayerScreen(
     request: VideoPlayerRequest,
     onBack: () -> Unit,
+    onMinimize: (VideoPlayerRequest) -> Unit = { onBack() },
     onSelectRelated: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -252,8 +253,17 @@ fun ZenkaiVideoPlayerScreen(
         mutableLongStateOf(activeReq.initialPositionMs)
     }
 
-    // Populate real server list IMMEDIATELY on open (no blank "Source" button while resolving)
-    val initialAnimeOptions = remember(activeReq.id, activeReq.media, isDub) {
+    // Persisted 100% Player & Caption Customisation (load BEFORE server list so episode changes never reset server)
+    var prefs by remember(context) { mutableStateOf(PlayerPrefs.load(context)) }
+    var lockedServerFamily by remember(context) { mutableStateOf(prefs.lastAnimeServerFamily) }
+    val updatePrefs: (PlayerCustomizationState.() -> PlayerCustomizationState) -> Unit = { fn ->
+        val next = prefs.fn()
+        prefs = next
+        PlayerPrefs.save(context, next)
+    }
+
+    // Populate real server list IMMEDIATELY on open, sorted by the user's locked server family
+    val initialAnimeOptions = remember(activeReq.id, activeReq.media, isDub, lockedServerFamily) {
         if (activeReq.media == Media.ANIME) {
             val aniId = activeReq.id.toIntOrNull() ?: 0
             val audio = if (isDub) "dub" else "sub"
@@ -263,17 +273,17 @@ fun ZenkaiVideoPlayerScreen(
                     name = p.name,
                     badge = if (p.isMultiAudio) "Multi-Audio" else p.serverBadge,
                 )
-            }
+            }.sortedByDescending { serverFamily(it.id) == lockedServerFamily }
         } else {
             emptyList()
         }
     }
 
-    var sources by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+    var sources by remember(activeReq.id, activeReq.media, isDub, lockedServerFamily) {
         mutableStateOf(initialAnimeOptions)
     }
-    var selectedSource by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
-        mutableStateOf(initialAnimeOptions.firstOrNull())
+    var selectedSource by remember(activeReq.id, activeReq.media, isDub, lockedServerFamily) {
+        mutableStateOf(initialAnimeOptions.firstOrNull { serverFamily(it.id) == lockedServerFamily } ?: initialAnimeOptions.firstOrNull())
     }
     var activeStreamUrl by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
         mutableStateOf(activeReq.directStreamUrl.orEmpty())
@@ -298,13 +308,6 @@ fun ZenkaiVideoPlayerScreen(
     }
     var audioTracks by remember { mutableStateOf<List<PlayerAudioTrack>>(emptyList()) }
 
-    // Persisted 100% Player & Caption Customisation
-    var prefs by remember(context) { mutableStateOf(PlayerPrefs.load(context)) }
-    val updatePrefs: (PlayerCustomizationState.() -> PlayerCustomizationState) -> Unit = { fn ->
-        val next = prefs.fn()
-        prefs = next
-        PlayerPrefs.save(context, next)
-    }
     val hdrSurfaceEnabled = prefs.hdrSurfaceEnabled
     val autoPlayNext = prefs.autoPlayNext
     val subPresetIdx = prefs.subPresetIdx
@@ -581,21 +584,35 @@ fun ZenkaiVideoPlayerScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
             }
-            window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.statusBars()) }
+            window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     LaunchedEffect(isFullscreen, activity, view) {
-        val window = activity?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
         if (isFullscreen) {
-            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller?.hide(WindowInsetsCompat.Type.statusBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            // Re-hide after rotation completes so Android never leaves the bottom gesture pill visible
+            delay(180L)
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            controller?.show(WindowInsetsCompat.Type.statusBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -692,11 +709,11 @@ fun ZenkaiVideoPlayerScreen(
                         badge = if (p.isMultiAudio) "Multi-Audio" else p.serverBadge,
                     )
                 }
-                .sortedByDescending { serverFamily(it.id) == prefs.lastAnimeServerFamily }
+                .sortedByDescending { serverFamily(it.id) == lockedServerFamily }
             sources = opts
 
-            // Respect the user's last selected server — do NOT auto-switch to a different server!
-            val preferred = opts.firstOrNull { serverFamily(it.id) == prefs.lastAnimeServerFamily } ?: opts.firstOrNull()
+            // Respect the user's locked/last selected server — do NOT switch on episode change!
+            val preferred = opts.firstOrNull { serverFamily(it.id) == lockedServerFamily } ?: opts.firstOrNull()
             if (preferred != null) {
                 selectedSource = preferred
                 if (!resolveAnimeProvider(preferred)) {
@@ -827,8 +844,8 @@ fun ZenkaiVideoPlayerScreen(
         }.getOrNull()
         val okClient = OkHttpClient.Builder()
             .apply { if (doh != null) dns(doh) }
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -1010,7 +1027,7 @@ fun ZenkaiVideoPlayerScreen(
             modifier = vpModifier
                 .background(Color.Black)
                 .onSizeChanged { vpWidth = it.width.coerceAtLeast(1); vpHeight = it.height.coerceAtLeast(1) }
-                .pointerInput(exoPlayer, activeStreamUrl) {
+                .pointerInput(exoPlayer, activeStreamUrl, isFullscreen) {
                     detectTapGestures(
                         onTap = { showControls = !showControls },
                         onDoubleTap = { offset ->
@@ -1042,7 +1059,7 @@ fun ZenkaiVideoPlayerScreen(
                         },
                     )
                 }
-                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs) {
+                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs, isFullscreen) {
                     var startX = 0f
                     var totalX = 0f
                     var totalY = 0f
@@ -1059,7 +1076,17 @@ fun ZenkaiVideoPlayerScreen(
                             dragStartPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         },
                         onDragEnd = {
-                            if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
+                            if (!isFullscreen) {
+                                // Portrait swipe UP -> fullscreen, swipe DOWN -> in-app Mini Player
+                                if (totalY < -95f && abs(totalY) > abs(totalX) * 1.2f) {
+                                    haptics?.play(HapticCue.TAP)
+                                    isFullscreen = true
+                                } else if (totalY > 95f && abs(totalY) > abs(totalX) * 1.2f) {
+                                    haptics?.play(HapticCue.TAP)
+                                    saveProgressNow()
+                                    onMinimize(activeReq.copy(initialPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)))
+                                }
+                            } else if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
                                 val deltaMs = (accumDragX / vpWidth * 90_000f).toLong()
                                 val target = (dragStartPosMs + deltaMs).coerceIn(0L, exoPlayer.duration)
                                 exoPlayer.seekTo(target)
@@ -1068,10 +1095,14 @@ fun ZenkaiVideoPlayerScreen(
                         },
                         onDragCancel = { dragMode = null },
                         onDrag = { change, dragAmount ->
-                            // Gestures disabled in portrait mode
-                            if (!isFullscreen || !activeStreamUrl.startsWith("http")) return@detectDragGestures
                             totalX += dragAmount.x
                             totalY += dragAmount.y
+                            // Portrait mode handles only swipe up (fullscreen) / swipe down (mini player)
+                            if (!isFullscreen) {
+                                if (abs(totalY) > 20f && abs(totalY) > abs(totalX)) change.consume()
+                                return@detectDragGestures
+                            }
+                            if (!activeStreamUrl.startsWith("http")) return@detectDragGestures
 
                             // Lock axis ONCE after a 16px deadzone so vertical swipes never drift into Seek!
                             if (dragMode == null) {
@@ -1130,7 +1161,8 @@ fun ZenkaiVideoPlayerScreen(
                         factory = { ctx ->
                             (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
                                 useController = false
-                                setShutterBackgroundColor(android.graphics.Color.BLACK)
+                                keepScreenOn = true
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.GONE
                                 subtitleView?.visibility = View.GONE
                                 player = exoPlayer
@@ -1454,7 +1486,7 @@ fun ZenkaiVideoPlayerScreen(
                     }
                 }
 
-                // Glassy floating bottom control dock
+                // Seamless borderless bottom timeline bar (no box/outline covering the timeline)
                 AnimatedVisibility(
                     visible = showControls,
                     enter = fadeIn(),
@@ -1464,10 +1496,13 @@ fun ZenkaiVideoPlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color.Black.copy(alpha = 0.52f))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to Color.Black.copy(alpha = 0.72f),
+                                ),
+                            )
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         val frac = if (isSeeking) seekFraction else if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                         SlimSeekBar(
@@ -1759,7 +1794,9 @@ fun ZenkaiVideoPlayerScreen(
                                 selectedSource = src
                                 showSourceSheet = false
                                 if (activeReq.media == Media.ANIME) {
-                                    updatePrefs { copy(lastAnimeServerFamily = serverFamily(src.id)) }
+                                    val fam = serverFamily(src.id)
+                                    lockedServerFamily = fam
+                                    updatePrefs { copy(lastAnimeServerFamily = fam) }
                                 }
                                 if (src.streamUrl.startsWith("http")) {
                                     activeStreamUrl = src.streamUrl
@@ -1938,23 +1975,23 @@ fun ZenkaiVideoPlayerScreen(
             var expandedLang by remember(showSubtitleSheet) {
                 mutableStateOf(selectedSubtitle?.language ?: "English")
             }
-            MonochromePickerOverlay(title = "Subtitles (${groupedSubs.size} languages)", onDismiss = { showSubtitleSheet = false }) {
+            MonochromePickerOverlay(title = "Subtitles (${groupedSubs.size})", onDismiss = { showSubtitleSheet = false }) {
                 item(key = "sub_off") {
                     val active = selectedSubtitle == null
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (active) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
                             .clickable { haptics?.play(HapticCue.TAP); selectedSubtitle = null; showSubtitleSheet = false }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Off", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Off", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                 }
                 if (subtitlesLoading) {
-                    item(key = "sub_loading") { Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp)) } }
+                    item(key = "sub_loading") { Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) } }
                 } else if (groupedSubs.isEmpty()) {
-                    item(key = "sub_empty") { Text("No external subtitles found.", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 13.sp, modifier = Modifier.padding(14.dp)) }
+                    item(key = "sub_empty") { Text("No external subtitles found.", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 12.sp, modifier = Modifier.padding(10.dp)) }
                 } else {
                     groupedSubs.forEach { (langName, tracks) ->
                         val isExpanded = expandedLang == langName
@@ -1963,8 +2000,8 @@ fun ZenkaiVideoPlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (langSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (langSelected) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.04f))
                                     .clickable {
                                         haptics?.play(HapticCue.TAP)
                                         if (tracks.size == 1) {
@@ -1974,20 +2011,19 @@ fun ZenkaiVideoPlayerScreen(
                                             expandedLang = if (isExpanded) "" else langName
                                         }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(langName, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(
-                                        text = if (tracks.size == 1) tracks.first().source else "${tracks.size} tracks · ${if (isExpanded) "Hide" else "Show"}",
-                                        color = ZenkaiTokens.TextSubtitle,
-                                        fontFamily = ZenkaiInterFontFamily,
-                                        fontSize = 11.sp,
-                                    )
-                                }
+                                Text(langName, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = if (tracks.size == 1) tracks.first().source else "${tracks.size} · ${if (isExpanded) "▴" else "▾"}",
+                                    color = ZenkaiTokens.TextSubtitle,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontSize = 11.sp,
+                                )
                                 if (langSelected) {
-                                    Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
                                 }
                             }
                         }
@@ -1997,18 +2033,24 @@ fun ZenkaiVideoPlayerScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 18.dp, top = 2.dp, bottom = 2.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (active) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                        .padding(start = 14.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                                         .clickable { haptics?.play(HapticCue.TAP); selectedSubtitle = track; showSubtitleSheet = false }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(track.source, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                        Text(track.label.ifBlank { track.language }, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "${track.source} · ${track.label.ifBlank { track.language }}",
+                                        color = if (active) Color.White else ZenkaiTokens.TextSubtitle,
+                                        fontFamily = ZenkaiInterFontFamily,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }

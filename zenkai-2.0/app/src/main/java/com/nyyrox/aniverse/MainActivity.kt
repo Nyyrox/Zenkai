@@ -41,6 +41,7 @@ import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
 import com.nyyrox.aniverse.ui2.components.ZenkaiConfirmDialog
+import com.nyyrox.aniverse.ui2.components.ZenkaiMiniPlayer
 import com.nyyrox.aniverse.ui2.components.ZenkaiNavTab
 import com.nyyrox.aniverse.ui2.detail.CardToDetailTransitionOverlay
 import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
@@ -142,6 +143,7 @@ private fun ZenkaiAppShell(
     var activeDetailItem by remember { mutableStateOf<SearchItem?>(null) }
     var activeCastItem by remember { mutableStateOf<SearchItem?>(null) }
     var activePlayerRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
+    var miniPlayerRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
     var pendingRemoveHistory by remember { mutableStateOf<WatchHistoryItem?>(null) }
 
@@ -454,7 +456,16 @@ private fun ZenkaiAppShell(
             AnimatedContent(
                 targetState = activePlayerRequest,
                 transitionSpec = {
-                    fadeIn(tween(260)) togetherWith fadeOut(tween(260))
+                    val easing = ZenkaiMotion.FastOutSlowIn
+                    if (targetState != null) {
+                        (androidx.compose.animation.slideInVertically(tween(340, easing = easing)) { it / 3 } +
+                            fadeIn(tween(260, easing = easing))) togetherWith
+                            fadeOut(tween(180))
+                    } else {
+                        fadeIn(tween(200)) togetherWith
+                            (androidx.compose.animation.slideOutVertically(tween(320, easing = easing)) { it / 2 } +
+                                fadeOut(tween(260, easing = easing)))
+                    }
                 },
                 label = "video_player_overlay",
             ) { playerReq ->
@@ -462,6 +473,10 @@ private fun ZenkaiAppShell(
                     ZenkaiVideoPlayerScreen(
                         request = playerReq,
                         onBack = { activePlayerRequest = null },
+                        onMinimize = { minimized ->
+                            miniPlayerRequest = minimized
+                            activePlayerRequest = null
+                        },
                         onSelectRelated = { rel ->
                             activePlayerRequest = null
                             openDetail(rel)
@@ -489,21 +504,52 @@ private fun ZenkaiAppShell(
             )
 
             if (activeDetailItem == null && activeTransition == null && activePlayerRequest == null) {
-                FloatingNavBar(
-                    selectedTab = selectedTab,
-                    onTabSelected = { tab, _ ->
-                        if (tab == ZenkaiNavTab.Settings) {
-                            settingsInitialPage = null
-                        }
-                        selectedTab = tab
-                    },
-                    onSearchDoubleTap = {
-                        selectedTab = ZenkaiNavTab.Search
-                        searchFocusToken++
-                    },
-                    hazeState = hazeState,
+                androidx.compose.foundation.layout.Column(
                     modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                ) {
+                    miniPlayerRequest?.let { mini ->
+                        ZenkaiMiniPlayer(
+                            title = mini.title,
+                            subtitle = if (mini.media == Media.MOVIES) "Paused · Tap to resume" else "S${mini.season} · E${mini.episode} · Tap to resume",
+                            artworkUrl = mini.posterUrl,
+                            isPlaying = false,
+                            onTogglePlayPause = {
+                                activePlayerRequest = mini
+                                miniPlayerRequest = null
+                            },
+                            onNext = {
+                                activePlayerRequest = mini.copy(episode = mini.episode + 1, initialPositionMs = 0L)
+                                miniPlayerRequest = null
+                            },
+                            onPrev = {
+                                activePlayerRequest = mini.copy(episode = (mini.episode - 1).coerceAtLeast(1), initialPositionMs = 0L)
+                                miniPlayerRequest = null
+                            },
+                            onExpand = {
+                                activePlayerRequest = mini
+                                miniPlayerRequest = null
+                            },
+                            onDismiss = {
+                                miniPlayerRequest = null
+                            },
+                            hazeState = hazeState,
+                        )
+                    }
+                    FloatingNavBar(
+                        selectedTab = selectedTab,
+                        onTabSelected = { tab, _ ->
+                            if (tab == ZenkaiNavTab.Settings) {
+                                settingsInitialPage = null
+                            }
+                            selectedTab = tab
+                        },
+                        onSearchDoubleTap = {
+                            selectedTab = ZenkaiNavTab.Search
+                            searchFocusToken++
+                        },
+                        hazeState = hazeState,
+                    )
+                }
             }
         }
     }
