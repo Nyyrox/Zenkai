@@ -90,7 +90,7 @@ fun UnifiedSearchRoute(
     focusRequestToken: Int = 0,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
-    onOpenResult: (SearchItem) -> Unit = {},
+    onOpenResult: (SearchItem) -> Unit = ::navigate,
     modifier: Modifier = Modifier,
 ) {
     val query by viewModel.query.collectAsState()
