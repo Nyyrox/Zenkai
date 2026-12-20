@@ -309,12 +309,13 @@ fun HomeContent(
                             )
                         }
                         if (section.kind == SectionKind.CONTINUE && continueItems.isNotEmpty()) {
+                            val uniqueContinue = continueItems.distinctBy { "${it.mediaName}_${it.id}" }
                             item(key = "continue_row") {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                                     horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
                                 ) {
-                                    items(continueItems, key = { "cw_${it.mediaName}_${it.id}_s${it.season}_e${it.episode}" }) { cw ->
+                                    items(uniqueContinue, key = { "cw_${it.mediaName}_${it.id}" }) { cw ->
                                         Column(
                                             modifier = Modifier
                                                 .width(168.dp)

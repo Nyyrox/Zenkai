@@ -723,10 +723,10 @@ fun MediaDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF141414))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF080808))
                     .clickable(enabled = false) {}
-                    .padding(18.dp),
+                    .padding(16.dp),
             ) {
                 Text("Add to Library", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.height(12.dp))

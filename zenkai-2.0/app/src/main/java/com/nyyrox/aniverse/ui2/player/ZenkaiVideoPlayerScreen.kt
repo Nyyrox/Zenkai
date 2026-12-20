@@ -278,6 +278,9 @@ fun ZenkaiVideoPlayerScreen(
     var activeStreamUrl by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
         mutableStateOf(activeReq.directStreamUrl.orEmpty())
     }
+    var activeStreamIsHls by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+        mutableStateOf(false)
+    }
     var activeHeaders by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
         mutableStateOf<Map<String, String>>(emptyMap())
     }
@@ -326,6 +329,109 @@ fun ZenkaiVideoPlayerScreen(
     var selectedChunk by remember(activeReq.id, activeReq.season) { mutableIntStateOf(0) }
     var synopsisExpanded by remember(activeReq.id) { mutableStateOf(false) }
     var watchOrderItems by remember(activeReq.id, activeReq.media) { mutableStateOf<List<Pair<String, SearchItem>>>(emptyList()) }
+
+    // Auto-hydrate full show info, available episodes, seasons & related when opened from Continue Watching or Hero Play
+    LaunchedEffect(activeReq.id, activeReq.media) {
+        if (activeReq.units.isNotEmpty() && activeReq.synopsis.isNotBlank()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (activeReq.media) {
+                    Media.ANIME -> {
+                        val aniId = activeReq.id.toIntOrNull() ?: return@runCatching
+                        val ani = AniListRepository().detail(aniId) ?: return@runCatching
+                        val mapped = runCatching {
+                            TmdbRepository.fetchEpisodesMapped(
+                                anilistId = aniId,
+                                title = ani.displayTitle,
+                                romajiTitle = ani.romajiTitle,
+                                totalEpisodes = ani.episodes,
+                                format = ani.format,
+                            )
+                        }.getOrDefault(emptyMap())
+                        val art = runCatching { TmdbRepository.getArtwork(aniId, ani.displayTitle) }.getOrNull()
+                        val bd = art?.backdropUrl?.takeIf { it.isNotBlank() && it != "null" } ?: ani.banner ?: ani.cover
+                        val aired = ani.nextEpisode?.let { (it - 1).coerceAtLeast(0) }
+                        val maxMapped = mapped.keys.maxOrNull() ?: 0
+                        val availCount = when {
+                            aired != null && aired > 0 -> aired
+                            maxMapped > 0 && ani.status.equals("RELEASING", true) -> maxMapped
+                            (ani.episodes ?: 0) > 0 -> ani.episodes!!
+                            else -> maxMapped
+                        }
+                        val eps = (1..availCount.coerceAtLeast(0)).map { ep ->
+                            val m = mapped[ep]
+                            val validStill = m?.stillUrl?.takeIf { it.isNotBlank() && !it.endsWith("/null") && it != "null" }
+                            DetailUnit(
+                                id = "ep_$ep",
+                                title = if (!m?.name.isNullOrBlank() && m?.name != "null") "$ep. ${m?.name}" else "Episode $ep",
+                                subtitle = m?.overview?.takeIf { it.isNotBlank() && it != "null" } ?: ani.displayTitle,
+                                thumbnailUrl = validStill ?: bd,
+                            )
+                        }
+                        val recs = ani.recommendations.take(12).map { r ->
+                            SearchItem(r.id.toString(), Media.ANIME, r.title, listOfNotNull(r.format, r.episodes?.let { "$it ep" }).joinToString(" · "), r.cover, "anilist")
+                        }
+                        val curEpTitle = eps.firstOrNull { parseEpisodeNum(it.id) == activeReq.episode }?.title
+                        activeReq = activeReq.copy(
+                            title = activeReq.title.ifBlank { ani.displayTitle },
+                            synopsis = activeReq.synopsis.ifBlank { ani.cleanDescription },
+                            metaLine = activeReq.metaLine.ifBlank {
+                                listOfNotNull(ani.displayFormat, ani.seasonYear?.toString(), ani.formattedStatus).joinToString(" · ")
+                            },
+                            posterUrl = activeReq.posterUrl ?: ani.cover,
+                            episodeTitle = activeReq.episodeTitle ?: curEpTitle,
+                            units = if (activeReq.units.isEmpty()) eps else activeReq.units,
+                            related = if (activeReq.related.isEmpty()) recs else activeReq.related,
+                        )
+                    }
+                    Media.SERIES -> {
+                        val tvId = activeReq.id
+                        val raw = TmdbRepository.executeTmdbGet("/tv/$tvId") ?: return@runCatching
+                        val obj = org.json.JSONObject(raw)
+                        val sArr = obj.optJSONArray("seasons")
+                        val seasons = buildList {
+                            if (sArr != null) {
+                                for (i in 0 until sArr.length()) {
+                                    val s = sArr.optJSONObject(i) ?: continue
+                                    val sn = s.optInt("season_number", -1)
+                                    if (sn <= 0) continue
+                                    add(DetailSeason(sn, s.optString("name").ifBlank { "Season $sn" }, s.optInt("episode_count", 0)))
+                                }
+                            }
+                        }
+                        val epRaw = TmdbRepository.executeTmdbGet("/tv/$tvId/season/${activeReq.season}")
+                        val epArr = epRaw?.let { org.json.JSONObject(it).optJSONArray("episodes") }
+                        val eps = buildList {
+                            if (epArr != null) {
+                                for (i in 0 until epArr.length()) {
+                                    val e = epArr.optJSONObject(i) ?: continue
+                                    val num = e.optInt("episode_number", i + 1)
+                                    val nm = e.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: "Episode $num"
+                                    val st = e.optString("still_path").takeIf { it.isNotBlank() && it != "null" && it.startsWith("/") }
+                                        ?.let { "https://image.tmdb.org/t/p/w500$it" }
+                                    val ov = e.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                                    add(DetailUnit("s${activeReq.season}_e$num", "$num. $nm", ov, st))
+                                }
+                            }
+                        }
+                        activeReq = activeReq.copy(
+                            synopsis = activeReq.synopsis.ifBlank { obj.optString("overview").takeIf { it != "null" }.orEmpty() },
+                            seasons = if (activeReq.seasons.isEmpty()) seasons else activeReq.seasons,
+                            units = if (activeReq.units.isEmpty()) eps else activeReq.units,
+                        )
+                    }
+                    Media.MOVIES -> {
+                        val raw = TmdbRepository.executeTmdbGet("/movie/${activeReq.id}") ?: return@runCatching
+                        val obj = org.json.JSONObject(raw)
+                        activeReq = activeReq.copy(
+                            synopsis = activeReq.synopsis.ifBlank { obj.optString("overview").takeIf { it != "null" }.orEmpty() },
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
 
     // Fetch Watch Order (Watch Before / Watch After) for Anime (AniList relations) and Movies (TMDB collection)
     LaunchedEffect(activeReq.id, activeReq.media) {
@@ -530,6 +636,7 @@ fun ZenkaiVideoPlayerScreen(
 
             if (res != null && res.streamUrl.startsWith("http")) {
                 activeStreamUrl = res.streamUrl
+                activeStreamIsHls = res.isHls
                 activeHeaders = res.headers
                 if (res.subtitles.isNotEmpty()) {
                     subtitles = (res.subtitles + subtitles).distinctBy { "${it.language}:${it.url}" }
@@ -840,7 +947,13 @@ fun ZenkaiVideoPlayerScreen(
             loadedEpisodeKey = currentEpisodeKey
             resumePendingMs = 0L
             val builder = MediaItem.Builder().setUri(activeStreamUrl)
-            detectMimeType(activeStreamUrl)?.let(builder::setMimeType)
+            val resolvedMime = detectMimeType(activeStreamUrl)
+                ?: if (activeStreamIsHls || activeStreamUrl.contains("parse-flixcloud", true) || activeStreamUrl.contains("m3u8", true)) {
+                    MimeTypes.APPLICATION_M3U8
+                } else {
+                    null
+                }
+            resolvedMime?.let(builder::setMimeType)
             selectedSubtitle?.let { sub ->
                 val mime = if (sub.url.contains(".vtt", ignoreCase = true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
                 val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
@@ -916,7 +1029,7 @@ fun ZenkaiVideoPlayerScreen(
                         onLongPress = {
                             if (isFullscreen && prefs.gestureLongPress2x && activeStreamUrl.startsWith("http")) {
                                 tempBoost2x = true
-                                flashHud("2.0x Speed", null)
+                                flashHud("2x", null)
                                 haptics?.play(HapticCue.TAP)
                             }
                         },
@@ -1038,7 +1151,7 @@ fun ZenkaiVideoPlayerScreen(
                     )
                 }
 
-                val subSp = 15f * (prefs.subSizePercent / 100f)
+                val subSp = 13.5f * (prefs.subSizePercent / 100f)
                 val baseBottomPad = if (showControls) 66.dp else (4f + prefs.subOffsetPercent * 0.56f).dp
                 val subColor = if (subPresetIdx == 3) Color(0xFFF5F2E9) else Color.White
                 val subBgAlpha = prefs.subBgOpacityPercent / 100f
@@ -1075,11 +1188,11 @@ fun ZenkaiVideoPlayerScreen(
                                 modifier = Modifier
                                     .let { mod ->
                                         if (subBgAlpha > 0.01f) {
-                                            mod.clip(RoundedCornerShape(8.dp))
+                                            mod.clip(RoundedCornerShape(5.dp))
                                                 .background(Color.Black.copy(alpha = subBgAlpha))
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
                                         } else {
-                                            mod.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            mod.padding(horizontal = 3.dp, vertical = 1.dp)
                                         }
                                     },
                             )
@@ -1161,7 +1274,7 @@ fun ZenkaiVideoPlayerScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (sources.isNotEmpty()) PlayerActionPill(icon = Icons.Rounded.Dns, label = "Switch Source", onClick = { showSourceSheet = true })
-                        PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { showWrongShowSheet = true })
+                        if (activeReq.media != Media.ANIME) PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { showWrongShowSheet = true })
                     }
                 }
             }
@@ -1429,7 +1542,9 @@ fun ZenkaiVideoPlayerScreen(
                                 active = curWatchStatus != null,
                                 onClick = { haptics?.play(HapticCue.TAP); showWatchlistSheet = true },
                             )
-                            PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
+                            if (activeReq.media != Media.ANIME) {
+                                PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
+                            }
                             PlayerActionPill(icon = Icons.Rounded.Tune, label = "Settings", onClick = { haptics?.play(HapticCue.TAP); showSettingsSheet = true })
                         }
                         Spacer(Modifier.height(10.dp))
@@ -1533,14 +1648,46 @@ fun ZenkaiVideoPlayerScreen(
                         }
                         if (activeReq.units.size > chunkSize) {
                             item(key = "wp_ep_chunks") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    repeat(totalChunks) { idx ->
-                                        val s = idx * chunkSize + 1
-                                        val e = minOf((idx + 1) * chunkSize, activeReq.units.size)
-                                        ZenkaiChip(label = "$s–$e", selected = idx == safeChunk, onClick = { selectedChunk = idx })
+                                var chunkMenuOpen by remember { mutableStateOf(false) }
+                                val curStart = safeChunk * chunkSize + 1
+                                val curEnd = minOf((safeChunk + 1) * chunkSize, activeReq.units.size)
+                                Box(modifier = Modifier.padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .clickable { haptics?.play(HapticCue.TAP); chunkMenuOpen = !chunkMenuOpen }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text("Episodes $curStart–$curEnd", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        Text(if (chunkMenuOpen) "▴" else "▾", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                                    }
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = chunkMenuOpen,
+                                        onDismissRequest = { chunkMenuOpen = false },
+                                        containerColor = Color(0xFF080808),
+                                    ) {
+                                        repeat(totalChunks) { idx ->
+                                            val s = idx * chunkSize + 1
+                                            val e = minOf((idx + 1) * chunkSize, activeReq.units.size)
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Episodes $s–$e",
+                                                        color = if (idx == safeChunk) Color.White else ZenkaiTokens.TextSubtitle,
+                                                        fontFamily = ZenkaiInterFontFamily,
+                                                        fontWeight = if (idx == safeChunk) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 13.sp,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    selectedChunk = idx
+                                                    chunkMenuOpen = false
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1640,9 +1787,9 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // 100% Player, Caption & Gesture Customisation Sheet (borderless monochrome)
+        // Grouped Settings Sheet: Playback | Audio | Captions & Subtitles | Gestures
         if (showSettingsSheet) {
-            MonochromePickerOverlay(title = "Player & Caption Settings", onDismiss = { showSettingsSheet = false }) {
+            MonochromePickerOverlay(title = "Player Settings", onDismiss = { showSettingsSheet = false }) {
                 item(key = "hdr_section") { SettingsGroupLabel("Playback") }
                 item(key = "set_hdr") {
                     SettingToggleItem("Surface Native HDR", prefs.hdrSurfaceEnabled) { on -> updatePrefs { copy(hdrSurfaceEnabled = on) } }
@@ -1657,6 +1804,19 @@ fun ZenkaiVideoPlayerScreen(
                     SettingRowItem("Aspect Ratio", aspectModes[aspectMode]) { aspectMode = (aspectMode + 1) % aspectModes.size }
                 }
 
+                item(key = "audio_section") { Spacer(Modifier.height(6.dp)); SettingsGroupLabel("Audio") }
+                if (activeReq.media == Media.ANIME) {
+                    item(key = "set_audio_mode") {
+                        SettingRowItem("Anime Audio Mode", if (isDub) "DUB" else "SUB") { isDub = !isDub }
+                    }
+                }
+                item(key = "set_audio_picker") {
+                    SettingRowItem("Audio Track", audioTracks.firstOrNull { it.isSelected }?.label ?: "Default") {
+                        showSettingsSheet = false
+                        showAudioSheet = true
+                    }
+                }
+
                 item(key = "cap_section") { Spacer(Modifier.height(6.dp)); SettingsGroupLabel("Captions & Subtitles") }
                 item(key = "cap_preview") {
                     val prevSp = (13f * (prefs.subSizePercent / 100f)).coerceIn(9f, 20f)
@@ -1664,7 +1824,7 @@ fun ZenkaiVideoPlayerScreen(
                     val prevBg = prefs.subBgOpacityPercent / 100f
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1F1F1F)).padding(vertical = 14.dp),
+                            .clip(RoundedCornerShape(10.dp)).background(Color(0xFF000000)).padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -2253,10 +2413,10 @@ private fun MonochromePickerOverlay(
             modifier = Modifier
                 .fillMaxWidth(0.90f)
                 .heightIn(max = 520.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF121212).copy(alpha = 0.96f))
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF080808))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-                .padding(18.dp),
+                .padding(16.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = (-0.03).em)

@@ -102,6 +102,7 @@ fun LibraryScreen(
         }
 
         if (continueItems.isNotEmpty()) {
+            val uniqueContinue = continueItems.distinctBy { "${it.mediaName}_${it.id}" }
             item(key = "lib_cw_hdr") {
                 SettingsGroupLabel("Continue Watching")
             }
@@ -110,7 +111,7 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                     horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
                 ) {
-                    items(continueItems, key = { "lib_cw_${it.mediaName}_${it.id}_s${it.season}_e${it.episode}" }) { cw ->
+                    items(uniqueContinue, key = { "lib_cw_${it.mediaName}_${it.id}" }) { cw ->
                         Column(
                             modifier = Modifier
                                 .width(168.dp)
