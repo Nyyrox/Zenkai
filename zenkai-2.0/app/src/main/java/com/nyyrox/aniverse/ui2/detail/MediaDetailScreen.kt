@@ -41,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,20 +102,30 @@ fun MediaDetailScreen(
             .fillMaxSize()
             .background(ZenkaiTokens.Background),
     ) {
-        if (washAlpha > 0.01f) {
-            Box(
+        val ambientImg = state.posterUrl ?: state.backdropUrl
+        if (!ambientImg.isNullOrBlank()) {
+            AsyncImage(
+                model = ambientImg,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(380.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to state.washDominant.copy(alpha = 0.28f * washAlpha),
-                            0.55f to state.washTop.copy(alpha = 0.14f * washAlpha),
-                            1f to Color.Transparent,
-                        ),
-                    ),
+                    .fillMaxSize()
+                    .alpha(0.18f)
+                    .blur(40.dp),
             )
         }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to state.washDominant.copy(alpha = 0.36f * washAlpha.coerceAtLeast(0.45f)),
+                        0.45f to state.washTop.copy(alpha = 0.28f),
+                        0.85f to ZenkaiTokens.Background.copy(alpha = 0.92f),
+                        1f to ZenkaiTokens.Background,
+                    ),
+                ),
+        )
 
         LazyColumn(
             state = listState,
@@ -128,8 +140,7 @@ fun MediaDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(340.dp),
+                        .height(430.dp),
                 ) {
                     val heroImg = state.backdropUrl ?: state.posterUrl
                     if (!heroImg.isNullOrBlank()) {
@@ -148,10 +159,11 @@ fun MediaDetailScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to ZenkaiTokens.Background.copy(alpha = 0.72f),
+                                    0f to Color.Black,
+                                    0.14f to Color.Black.copy(alpha = 0.92f),
                                     0.36f to Color.Transparent,
-                                    0.70f to ZenkaiTokens.Background.copy(alpha = 0.84f),
-                                    1f to ZenkaiTokens.Background,
+                                    0.66f to ZenkaiTokens.Background.copy(alpha = 0.80f),
+                                    1f to Color.Transparent,
                                 ),
                             ),
                     )

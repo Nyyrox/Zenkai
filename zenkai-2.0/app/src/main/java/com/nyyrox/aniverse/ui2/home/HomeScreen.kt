@@ -532,8 +532,7 @@ private fun HomeHeroCarousel(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .height(360.dp),
+            .height(430.dp),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -580,9 +579,10 @@ private fun HomeHeroCarousel(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to ZenkaiTokens.Background.copy(alpha = 0.72f),
-                                0.35f to Color.Transparent,
-                                0.68f to ZenkaiTokens.Background.copy(alpha = 0.78f),
+                                0f to Color.Black,
+                                0.14f to Color.Black.copy(alpha = 0.92f),
+                                0.36f to Color.Transparent,
+                                0.66f to ZenkaiTokens.Background.copy(alpha = 0.80f),
                                 1f to ZenkaiTokens.Background,
                             ),
                         ),
