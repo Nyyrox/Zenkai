@@ -376,7 +376,7 @@ private fun HomeHeroHeader(
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    painter = painterResource(R.drawable.zenkai_logo),
+                    painter = painterResource(R.drawable.zenkai_mark),
                     contentDescription = "Zenkai",
                     modifier = Modifier.size(22.dp),
                 )

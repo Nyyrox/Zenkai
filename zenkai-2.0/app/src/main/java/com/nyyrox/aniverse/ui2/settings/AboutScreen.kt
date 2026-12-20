@@ -204,7 +204,7 @@ fun VersionCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(
-                    painter = painterResource(R.drawable.zenkai_logo),
+                    painter = painterResource(R.drawable.zenkai_mark),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -281,7 +281,7 @@ fun SettingsAboutScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.zenkai_logo),
+                            painter = painterResource(R.drawable.zenkai_mark),
                             contentDescription = "Zenkai",
                             modifier = Modifier.size(40.dp),
                         )

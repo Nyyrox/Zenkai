@@ -420,7 +420,7 @@ private fun SettingsRootList(
             titleContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Image(
-                        painter = painterResource(R.drawable.zenkai_logo),
+                        painter = painterResource(R.drawable.zenkai_mark),
                         contentDescription = "Zenkai",
                         modifier = Modifier.size(32.dp),
                     )

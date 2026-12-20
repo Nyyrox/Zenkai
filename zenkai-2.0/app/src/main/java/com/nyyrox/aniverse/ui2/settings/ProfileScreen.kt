@@ -409,7 +409,7 @@ private fun ProfileIdHeader(
                     .padding(16.dp),
             ) {
                 Image(
-                    painter = painterResource(R.drawable.zenkai_logo),
+                    painter = painterResource(R.drawable.zenkai_mark),
                     contentDescription = null,
                     modifier = Modifier
                         .size(18.dp)
