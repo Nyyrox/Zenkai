@@ -84,6 +84,7 @@ import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.PillButton
 import com.nyyrox.aniverse.ui2.detail.CardTransitionKind
+import com.nyyrox.aniverse.ui2.player.WatchHistoryItem
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -130,6 +131,9 @@ fun HomeRoute(
     onOpenSection: (Section) -> Unit = {},
     onOpenItem: (SearchItem) -> Unit = ::navigate,
     onOpenItemWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, _, _ -> onOpenItem(item) },
+    onPlayHeroDirect: (HomeHeroItem) -> Unit = {},
+    continueItems: List<WatchHistoryItem> = emptyList(),
+    onResumeHistory: (WatchHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeSections = remember(homeConfig) { homeConfig.activeSections() }
@@ -159,6 +163,9 @@ fun HomeRoute(
         onRetrySection = { sec -> feedViewModel.retrySection(homeConfig.media, sec) },
         onOpenItem = onOpenItem,
         onOpenItemWithOrigin = onOpenItemWithOrigin,
+        onPlayHeroDirect = onPlayHeroDirect,
+        continueItems = continueItems,
+        onResumeHistory = onResumeHistory,
         modifier = modifier,
     )
 }
@@ -181,6 +188,9 @@ fun HomeContent(
     onRetrySection: (Section) -> Unit,
     onOpenItem: (SearchItem) -> Unit,
     onOpenItemWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, _, _ -> onOpenItem(item) },
+    onPlayHeroDirect: (HomeHeroItem) -> Unit = {},
+    continueItems: List<WatchHistoryItem> = emptyList(),
+    onResumeHistory: (WatchHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -249,6 +259,7 @@ fun HomeContent(
                 HomeHeroCarousel(
                     items = heroItems,
                     onHeroSettled = onHeroSettled,
+                    onPlayHero = onPlayHeroDirect,
                     onViewHero = { h, bounds ->
                         onOpenItemWithOrigin(
                             SearchItem(
@@ -297,23 +308,92 @@ fun HomeContent(
                                 },
                             )
                         }
-                        item(key = "msg_${section.id}") {
-                            Text(
-                                text = if (section.kind == SectionKind.HUB) {
-                                    "Community drops & posts appear here"
-                                } else {
-                                    "Watch, read, or play something to resume here"
-                                },
-                                color = ZenkaiTokens.TextSubtitle,
-                                fontFamily = ZenkaiInterFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(
-                                    start = ZenkaiTokens.ScreenSidePadding,
-                                    end = ZenkaiTokens.ScreenSidePadding,
-                                    bottom = ZenkaiTokens.SectionGap,
-                                ),
-                            )
+                        if (section.kind == SectionKind.CONTINUE && continueItems.isNotEmpty()) {
+                            item(key = "continue_row") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+                                    horizontalArrangement = Arrangement.spacedBy(ZenkaiTokens.HomeCardSpacing),
+                                ) {
+                                    items(continueItems, key = { "cw_${it.mediaName}_${it.id}" }) { cw ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(168.dp)
+                                                .press3D(maxTilt = 4f, pressedScale = 0.97f)
+                                                .clickable {
+                                                    haptics?.play(HapticCue.TAP)
+                                                    onResumeHistory(cw)
+                                                },
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 168.dp, height = 98.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(ZenkaiTokens.SurfaceVariant),
+                                            ) {
+                                                if (!cw.imageUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = cw.imageUrl,
+                                                        contentDescription = cw.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .fillMaxWidth()
+                                                        .height(3.dp)
+                                                        .background(Color.White.copy(alpha = 0.25f)),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(cw.progressFraction.coerceAtLeast(0.05f))
+                                                            .height(3.dp)
+                                                            .background(Color.White),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = cw.title,
+                                                color = ZenkaiTokens.TextPrimaryCard,
+                                                fontFamily = ZenkaiInterFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = if (cw.media == Media.MOVIES) "Resume" else "S${cw.season} · E${cw.episode}",
+                                                color = ZenkaiTokens.TextSubtitle,
+                                                fontFamily = ZenkaiInterFontFamily,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(ZenkaiTokens.SectionGap))
+                            }
+                        } else {
+                            item(key = "msg_${section.id}") {
+                                Text(
+                                    text = if (section.kind == SectionKind.HUB) {
+                                        "Community drops & posts appear here"
+                                    } else {
+                                        "Watch, read, or play something to resume here"
+                                    },
+                                    color = ZenkaiTokens.TextSubtitle,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(
+                                        start = ZenkaiTokens.ScreenSidePadding,
+                                        end = ZenkaiTokens.ScreenSidePadding,
+                                        bottom = ZenkaiTokens.SectionGap,
+                                    ),
+                                )
+                            }
                         }
                         if (section.kind == SectionKind.CONTINUE) {
                             item(key = "most_hdr") {
@@ -519,6 +599,7 @@ fun HomeContent(
 private fun HomeHeroCarousel(
     items: List<HomeHeroItem>,
     onHeroSettled: (HomeHeroItem?) -> Unit,
+    onPlayHero: (HomeHeroItem) -> Unit,
     onViewHero: (HomeHeroItem, Rect?) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -674,7 +755,7 @@ private fun HomeHeroCarousel(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PillButton(
                             text = "Play",
-                            onClick = { onViewHero(item, heroBounds) },
+                            onClick = { onPlayHero(item) },
                             trailingIcon = Icons.Rounded.PlayArrow,
                         )
                         PillButton(

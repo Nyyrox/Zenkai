@@ -19,10 +19,26 @@ object ReAnimeResolver {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     private val client: OkHttpClient by lazy {
+        val bootstrap = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        val doh = runCatching {
+            okhttp3.dnsoverhttps.DnsOverHttps.Builder()
+                .client(bootstrap)
+                .url(okhttp3.HttpUrl.Builder().scheme("https").host("cloudflare-dns.com").addPathSegment("dns-query").build())
+                .bootstrapDnsHosts(
+                    java.net.InetAddress.getByName("1.1.1.1"),
+                    java.net.InetAddress.getByName("1.0.0.1"),
+                )
+                .build()
+        }.getOrNull()
         OkHttpClient.Builder()
+            .apply { if (doh != null) dns(doh) }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 

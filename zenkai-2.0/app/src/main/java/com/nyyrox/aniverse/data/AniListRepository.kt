@@ -100,6 +100,30 @@ class AniListRepository {
         return res.optJSONObject("data")?.optJSONObject("Character")
     }
 
+    suspend fun fetchAnimeRelations(animeId: Int): JSONObject? {
+        val query = """
+            query (${'$'}id: Int) {
+              Media(id: ${'$'}id, type: ANIME) {
+                relations {
+                  edges {
+                    relationType
+                    node {
+                      id
+                      type
+                      title { romaji english }
+                      format
+                      episodes
+                      coverImage { large }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val res = post(query, JSONObject().put("id", animeId))
+        return res.optJSONObject("data")?.optJSONObject("Media")?.optJSONObject("relations")
+    }
+
     private suspend fun post(query: String, variables: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
             val payloadStr = JSONObject()

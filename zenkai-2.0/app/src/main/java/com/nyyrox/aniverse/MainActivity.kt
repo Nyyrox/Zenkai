@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.geometry.Rect
+import com.nyyrox.aniverse.data.mapping.AnimeMappingRepository
 import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
 import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
@@ -52,6 +53,7 @@ import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
 import com.nyyrox.aniverse.ui2.motion.rememberZenkaiHaptics
 import com.nyyrox.aniverse.ui2.player.VideoPlayerRequest
+import com.nyyrox.aniverse.ui2.player.WatchHistoryStore
 import com.nyyrox.aniverse.ui2.player.ZenkaiVideoPlayerScreen
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.search.UnifiedSearchRoute
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        AnimeMappingRepository.init(applicationContext)
         setContent {
             ZenkaiTheme {
                 ZenkaiAppShell()
@@ -97,6 +100,8 @@ private fun ZenkaiAppShell(
     val homeConfig by homeConfigViewModel.config.collectAsState()
     val detailState by detailViewModel.state.collectAsState()
     val castDetailState by castDetailViewModel.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val watchHistory by remember(context) { WatchHistoryStore.observe(context) }.collectAsState(initial = emptyList())
     val haptics = rememberZenkaiHaptics(appearance.hapticStrength)
     val hazeState = remember { HazeState() }
     val topScrollProgress = remember { mutableFloatStateOf(0f) }
@@ -178,6 +183,7 @@ private fun ZenkaiAppShell(
                                     title = st.title,
                                     metaLine = st.metaLine,
                                     synopsis = st.synopsis,
+                                    posterUrl = st.posterUrl ?: st.backdropUrl,
                                     season = st.selectedSeason,
                                     episode = firstEp?.let { parseEpisodeNumber(it.id) } ?: 1,
                                     episodeTitle = firstEp?.title,
@@ -195,6 +201,7 @@ private fun ZenkaiAppShell(
                                     title = st.title,
                                     metaLine = st.metaLine,
                                     synopsis = st.synopsis,
+                                    posterUrl = st.posterUrl ?: st.backdropUrl,
                                     season = st.selectedSeason,
                                     episode = parseEpisodeNumber(unit.id),
                                     episodeTitle = unit.title,
@@ -239,6 +246,34 @@ private fun ZenkaiAppShell(
                                     },
                                     onOpenItem = openDetail,
                                     onOpenItemWithOrigin = openDetailWithOrigin,
+                                    onPlayHeroDirect = { h ->
+                                        if (h.media == Media.ANIME || h.media == Media.MOVIES || h.media == Media.SERIES) {
+                                            activePlayerRequest = VideoPlayerRequest(
+                                                id = h.id,
+                                                media = h.media,
+                                                title = h.title,
+                                                metaLine = h.subtitle,
+                                                posterUrl = h.imageUrl,
+                                            )
+                                        } else {
+                                            openDetail(
+                                                SearchItem(h.id, h.media, h.title, h.subtitle, h.imageUrl, h.sourceKey),
+                                            )
+                                        }
+                                    },
+                                    continueItems = watchHistory,
+                                    onResumeHistory = { cw ->
+                                        activePlayerRequest = VideoPlayerRequest(
+                                            id = cw.id,
+                                            media = cw.media,
+                                            title = cw.title,
+                                            posterUrl = cw.imageUrl,
+                                            season = cw.season,
+                                            episode = cw.episode,
+                                            episodeTitle = cw.episodeTitle,
+                                            initialPositionMs = cw.positionMs,
+                                        )
+                                    },
                                 )
                             }
                             ZenkaiNavTab.Search -> {
