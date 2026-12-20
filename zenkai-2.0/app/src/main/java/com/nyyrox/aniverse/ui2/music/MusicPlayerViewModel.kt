@@ -93,6 +93,8 @@ data class MusicPlayerState(
     val washDominant: Color = Color(0xFF101010),
     val sourcePriority: List<AudioSource> = AudioSource.defaultPriority,
     val qualityOption: MusicQualityOption = MusicQualityOption.AUTO,
+    val playbackSpeed: Float = 1.0f,
+    val sleepTimerMinutes: Int? = null,
 ) {
     val activeLyrics: LyricsResult?
         get() = lyricsOptions.getOrNull(selectedLyricsIndex) ?: lyricsOptions.firstOrNull()
@@ -121,6 +123,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var lyricsJob: Job? = null
     private var progressJob: Job? = null
     private var washJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var candidateIndex = 0
 
     init {
@@ -400,6 +403,69 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectLyricsOption(index: Int) {
         _state.update { it.copy(selectedLyricsIndex = index.coerceIn(0, (it.lyricsOptions.size - 1).coerceAtLeast(0))) }
+    }
+
+    fun playNext(track: MusicTrack) {
+        _state.update { s ->
+            if (!s.hasTrack) {
+                return@update s
+            }
+            val mutable = s.queue.toMutableList()
+            val insertAt = (s.queueIndex + 1).coerceIn(0, mutable.size)
+            mutable.add(insertAt, track)
+            s.copy(queue = mutable)
+        }
+        if (!_state.value.hasTrack) {
+            playTrack(track, listOf(track), 0, expand = false)
+        }
+    }
+
+    fun addToQueue(track: MusicTrack) {
+        if (!_state.value.hasTrack) {
+            playTrack(track, listOf(track), 0, expand = false)
+            return
+        }
+        _state.update { s -> s.copy(queue = s.queue + track) }
+    }
+
+    fun removeFromQueue(index: Int) {
+        _state.update { s ->
+            if (index !in s.queue.indices || index == s.queueIndex) return@update s
+            val mutable = s.queue.toMutableList().apply { removeAt(index) }
+            val nextIdx = if (index < s.queueIndex) s.queueIndex - 1 else s.queueIndex
+            s.copy(queue = mutable, queueIndex = nextIdx)
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val s = _state.value
+        val target = s.queue.getOrNull(index) ?: return
+        playTrack(target, s.queue, index, s.isExpanded)
+    }
+
+    fun clearUpcomingQueue() {
+        _state.update { s ->
+            val current = s.currentTrack ?: return@update s
+            s.copy(queue = listOf(current), queueIndex = 0)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        player?.setPlaybackSpeed(clamped)
+        _state.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        _state.update { it.copy(sleepTimerMinutes = minutes) }
+        if (minutes != null && minutes > 0) {
+            sleepTimerJob = viewModelScope.launch {
+                delay(minutes * 60_000L)
+                player?.pause()
+                _state.update { it.copy(sleepTimerMinutes = null) }
+            }
+        }
     }
 
     fun expand() {

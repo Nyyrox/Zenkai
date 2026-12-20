@@ -65,10 +65,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -296,28 +298,42 @@ private fun RowScope.NavTabItem(
         contentAlignment = Alignment.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = tab.iconInactive,
-                contentDescription = tab.title,
-                tint = Color.White,
-                modifier = Modifier
-                    .size(iconSize)
-                    .graphicsLayer {
-                        alpha = 0.70f * (1f - lit) // AppNavigation.kt:355
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    },
-            )
-            Icon(
-                imageVector = tab.iconActive,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .size(iconSize)
-                    .graphicsLayer {
-                        alpha = lit // AppNavigation.kt:366
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    },
-            )
+            if (tab == ZenkaiNavTab.Settings) {
+                Icon(
+                    painter = painterResource(R.drawable.zenkai_mark),
+                    contentDescription = "More",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .graphicsLayer {
+                            alpha = 0.70f + (0.30f * lit)
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                )
+            } else {
+                Icon(
+                    imageVector = tab.iconInactive,
+                    contentDescription = tab.title,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .graphicsLayer {
+                            alpha = 0.70f * (1f - lit) // AppNavigation.kt:355
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                )
+                Icon(
+                    imageVector = tab.iconActive,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .graphicsLayer {
+                            alpha = lit // AppNavigation.kt:366
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                )
+            }
             if (downloadProgress != null) {
                 Box(
                     modifier = Modifier

@@ -4,11 +4,18 @@ import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.cipher.YouTubeCipherService
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
+import com.metrolist.innertubex.pages.AlbumPage
+import com.metrolist.innertubex.pages.ArtistPage
 import com.metrolist.innertubex.pages.BrowsePage
+import com.metrolist.innertubex.pages.PlaylistPage
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SearchPage
+import com.metrolist.innertubex.pages.albumPage
+import com.metrolist.innertubex.pages.artistPage
+import com.metrolist.innertubex.pages.browsePage
 import com.metrolist.innertubex.pages.charts
 import com.metrolist.innertubex.pages.home
+import com.metrolist.innertubex.pages.playlistPage
 import com.metrolist.innertubex.pages.searchPage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -72,4 +79,16 @@ object MusicRepository {
 
     suspend fun search(query: String, filter: SearchFilter? = null): Result<SearchPage> =
         withContext(Dispatchers.IO) { runCatching { innerTube.searchPage(query, filter) } }
+
+    suspend fun browse(browseId: String, params: String? = null): Result<BrowsePage> =
+        withContext(Dispatchers.IO) { runCatching { innerTube.browsePage(browseId, params) } }
+
+    suspend fun getAlbum(browseId: String): Result<AlbumPage?> =
+        withContext(Dispatchers.IO) { runCatching { innerTube.albumPage(browseId) } }
+
+    suspend fun getPlaylist(playlistId: String): Result<PlaylistPage?> =
+        withContext(Dispatchers.IO) { runCatching { innerTube.playlistPage(playlistId) } }
+
+    suspend fun getArtist(browseId: String): Result<ArtistPage?> =
+        withContext(Dispatchers.IO) { runCatching { innerTube.artistPage(browseId) } }
 }

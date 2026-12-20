@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.geometry.Rect
@@ -43,8 +45,13 @@ import com.nyyrox.aniverse.data.mapping.AnimeMappingRepository
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
 import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
+import com.nyyrox.aniverse.ui2.hub.ZenkaiHubMoreScreen
 import com.nyyrox.aniverse.ui2.music.FullMusicPlayerScreen
+import com.nyyrox.aniverse.ui2.music.MusicCollectionRequest
+import com.nyyrox.aniverse.ui2.music.MusicCollectionScreen
+import com.nyyrox.aniverse.ui2.music.MusicExploreScreen
 import com.nyyrox.aniverse.ui2.music.MusicPlayerViewModel
+import com.nyyrox.aniverse.ui2.music.detectMusicCollectionKind
 import com.nyyrox.aniverse.ui2.components.FloatingNavBar
 import com.nyyrox.aniverse.ui2.components.LocalTopScrollProgress
 import com.nyyrox.aniverse.ui2.components.ZenkaiConfirmDialog
@@ -155,6 +162,11 @@ private fun ZenkaiAppShell(
     var activeCastItem by remember { mutableStateOf<SearchItem?>(null) }
     var activePlayerRequest by remember { mutableStateOf<VideoPlayerRequest?>(null) }
     var isVideoMinimized by remember { mutableStateOf(false) }
+    var videoCollapseProgress by remember { mutableFloatStateOf(1f) }
+    var activeMusicCollection by remember { mutableStateOf<MusicCollectionRequest?>(null) }
+    var showMusicExplore by remember { mutableStateOf(false) }
+    var showSettingsOverlay by remember { mutableStateOf(false) }
+    val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
     var pendingRemoveHistory by remember { mutableStateOf<WatchHistoryItem?>(null) }
 
@@ -171,9 +183,20 @@ private fun ZenkaiAppShell(
     val openDetailWithOrigin: (SearchItem, CardTransitionKind, Rect?) -> Unit = { item, kind, bounds ->
         if (item.media == Media.MUSIC) {
             activeCastItem = null
-            activePlayerRequest = null
-            isVideoMinimized = false
-            musicPlayerViewModel.playSearchItem(item, expand = true)
+            val colKind = detectMusicCollectionKind(item.id, item.subtitle)
+            if (colKind != null) {
+                activeMusicCollection = MusicCollectionRequest(
+                    id = item.id,
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    imageUrl = item.imageUrl,
+                    kind = colKind,
+                )
+            } else {
+                activePlayerRequest = null
+                isVideoMinimized = false
+                musicPlayerViewModel.playSearchItem(item, expand = true)
+            }
         } else {
             activeCastItem = null
             activeTransition = CardTransitionRequest(item = item, kind = kind, sourceBounds = bounds)
@@ -406,15 +429,32 @@ private fun ZenkaiAppShell(
                                 )
                             }
                             ZenkaiNavTab.Settings -> {
-                                val recentQueries by searchViewModel.recentQueries.collectAsState()
-                                SettingsRoute(
-                                    homeConfigViewModel = homeConfigViewModel,
-                                    appearanceViewModel = appearanceViewModel,
-                                    musicSettingsViewModel = musicSettingsViewModel,
-                                    extensionsViewModel = extensionsViewModel,
-                                    recentSearchCount = recentQueries.size,
-                                    initialPage = settingsInitialPage,
-                                    hazeState = hazeState,
+                                ZenkaiHubMoreScreen(
+                                    hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                                    monochromeVerified = monochromeVerified,
+                                    onOpenMedia = { media ->
+                                        if (media == Media.MUSIC) {
+                                            showMusicExplore = true
+                                        } else {
+                                            searchViewModel.selectChip(media)
+                                            selectedTab = ZenkaiNavTab.Search
+                                        }
+                                    },
+                                    onOpenLibrary = {
+                                        selectedTab = ZenkaiNavTab.Library
+                                    },
+                                    onOpenExtensions = {
+                                        settingsInitialPage = SettingsPageId.EXTENSIONS
+                                        showSettingsOverlay = true
+                                    },
+                                    onOpenSettings = {
+                                        settingsInitialPage = null
+                                        showSettingsOverlay = true
+                                    },
+                                    onOpenMusicSettings = {
+                                        settingsInitialPage = SettingsPageId.MUSIC
+                                        showSettingsOverlay = true
+                                    },
                                 )
                             }
                         }
@@ -483,6 +523,80 @@ private fun ZenkaiAppShell(
                 }
             }
 
+            BackHandler(enabled = showSettingsOverlay) {
+                showSettingsOverlay = false
+            }
+
+            AnimatedVisibility(
+                visible = showSettingsOverlay,
+                enter = fadeIn(tween(200)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 6 },
+                exit = fadeOut(tween(160)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 6 },
+            ) {
+                val recentQueries by searchViewModel.recentQueries.collectAsState()
+                Box(modifier = Modifier.fillMaxSize().background(ZenkaiTokens.Background)) {
+                    SettingsRoute(
+                        homeConfigViewModel = homeConfigViewModel,
+                        appearanceViewModel = appearanceViewModel,
+                        musicSettingsViewModel = musicSettingsViewModel,
+                        extensionsViewModel = extensionsViewModel,
+                        recentSearchCount = recentQueries.size,
+                        initialPage = settingsInitialPage,
+                        hazeState = hazeState,
+                    )
+                }
+            }
+
+            BackHandler(enabled = showMusicExplore && activeMusicCollection == null && !musicState.isExpanded) {
+                showMusicExplore = false
+            }
+
+            AnimatedVisibility(
+                visible = showMusicExplore,
+                enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
+                exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
+            ) {
+                MusicExploreScreen(
+                    hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                    onBack = { showMusicExplore = false },
+                    onPlayTrack = { track, list, idx ->
+                        activePlayerRequest = null
+                        isVideoMinimized = false
+                        musicPlayerViewModel.playTrack(track, list, idx, expand = true)
+                    },
+                    onOpenCollection = { req -> activeMusicCollection = req },
+                    onOpenMusicSettings = {
+                        settingsInitialPage = SettingsPageId.MUSIC
+                        showSettingsOverlay = true
+                    },
+                )
+            }
+
+            BackHandler(enabled = activeMusicCollection != null) {
+                activeMusicCollection = null
+            }
+
+            AnimatedVisibility(
+                visible = activeMusicCollection != null,
+                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = ZenkaiMotion.Morph),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = ZenkaiMotion.Morph),
+            ) {
+                activeMusicCollection?.let { req ->
+                    MusicCollectionScreen(
+                        request = req,
+                        hasMiniPlayer = musicState.hasTrack,
+                        onBack = { activeMusicCollection = null },
+                        onPlayTrack = { track, list, idx ->
+                            activePlayerRequest = null
+                            isVideoMinimized = false
+                            musicPlayerViewModel.playTrack(track, list, idx, expand = true)
+                        },
+                        onPlayNext = musicPlayerViewModel::playNext,
+                        onAddToQueue = musicPlayerViewModel::addToQueue,
+                        onOpenCollection = { nested -> activeMusicCollection = nested },
+                    )
+                }
+            }
+
             // Keep ZenkaiVideoPlayerScreen mounted even when minimized so ExoPlayer NEVER reloads!
             activePlayerRequest?.let { playerReq ->
                 androidx.compose.runtime.key(playerReq.id, playerReq.media) {
@@ -490,8 +604,10 @@ private fun ZenkaiAppShell(
                         request = playerReq,
                         isMinimized = isVideoMinimized,
                         onMinimizedChange = { isVideoMinimized = it },
+                        onCollapseProgress = { p -> videoCollapseProgress = p },
                         onBack = {
                             isVideoMinimized = false
+                            videoCollapseProgress = 1f
                             activePlayerRequest = null
                         },
                         onMinimize = {
@@ -499,6 +615,7 @@ private fun ZenkaiAppShell(
                         },
                         onSelectRelated = { rel ->
                             isVideoMinimized = false
+                            videoCollapseProgress = 1f
                             activePlayerRequest = null
                             openDetail(rel)
                         },
@@ -524,9 +641,19 @@ private fun ZenkaiAppShell(
                 onDismiss = { pendingRemoveHistory = null },
             )
 
-            if (activeDetailItem == null && activeTransition == null && (activePlayerRequest == null || isVideoMinimized) && !musicState.isExpanded) {
+            val navSlideFraction = when {
+                musicState.isExpanded -> 1f
+                activePlayerRequest != null && !isVideoMinimized -> (1f - videoCollapseProgress).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (activeDetailItem == null && activeTransition == null && navSlideFraction < 0.99f) {
                 androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            translationY = navSlideFraction * 180.dp.toPx()
+                            alpha = (1f - navSlideFraction * 1.4f).coerceIn(0f, 1f)
+                        },
                 ) {
                     val activeMusicTrack = musicState.currentTrack
                     if (activeMusicTrack != null && (activePlayerRequest == null || !isVideoMinimized)) {
@@ -596,6 +723,12 @@ private fun ZenkaiAppShell(
                     onToggleLyrics = musicPlayerViewModel::toggleLyrics,
                     onSelectCandidate = musicPlayerViewModel::selectCandidate,
                     onRetry = musicPlayerViewModel::retryCurrent,
+                    onJumpToQueueIndex = musicPlayerViewModel::jumpToQueueIndex,
+                    onRemoveFromQueue = musicPlayerViewModel::removeFromQueue,
+                    onClearUpcoming = musicPlayerViewModel::clearUpcomingQueue,
+                    onSetSpeed = musicPlayerViewModel::setPlaybackSpeed,
+                    onSetSleepTimer = musicPlayerViewModel::setSleepTimerMinutes,
+                    onSelectLyricsIndex = musicPlayerViewModel::selectLyricsOption,
                 )
             }
         }

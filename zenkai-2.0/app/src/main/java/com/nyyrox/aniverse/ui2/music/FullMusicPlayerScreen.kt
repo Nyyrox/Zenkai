@@ -34,14 +34,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lyrics
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,7 +79,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.music.AudioCandidate
 import com.nyyrox.aniverse.data.music.LyricsResult
+import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.data.music.SyncedLyricLine
+import androidx.compose.runtime.collectAsState
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
@@ -98,6 +106,12 @@ fun FullMusicPlayerScreen(
     onToggleLyrics: () -> Unit,
     onSelectCandidate: (AudioCandidate) -> Unit,
     onRetry: () -> Unit,
+    onJumpToQueueIndex: (Int) -> Unit = {},
+    onRemoveFromQueue: (Int) -> Unit = {},
+    onClearUpcoming: () -> Unit = {},
+    onSetSpeed: (Float) -> Unit = {},
+    onSetSleepTimer: (Int?) -> Unit = {},
+    onSelectLyricsIndex: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = state.currentTrack ?: return
@@ -119,6 +133,20 @@ fun FullMusicPlayerScreen(
     val washDom by animateColorAsState(state.washDominant, tween(450), label = "musicWashDom")
 
     var showSourcesSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var showVerifyDialog by remember { mutableStateOf(false) }
+    val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
+
+    if (showVerifyDialog) {
+        MonochromeVerifyDialog(
+            onDismiss = { showVerifyDialog = false },
+            onVerified = {
+                showVerifyDialog = false
+                onRetry()
+            },
+        )
+    }
 
     Box(
         modifier = modifier
@@ -493,7 +521,281 @@ fun FullMusicPlayerScreen(
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // Bottom utility bar: Sources / Queue / Lyrics / More
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { haptics?.play(HapticCue.TAP); showSourcesSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "Sources & Lossless",
+                        tint = if (showSourcesSheet) Color.White else Color.White.copy(alpha = 0.60f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(onClick = { haptics?.play(HapticCue.TAP); showQueueSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = "Queue",
+                        tint = if (showQueueSheet) Color.White else Color.White.copy(alpha = 0.60f),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                IconButton(onClick = { haptics?.play(HapticCue.TAP); onToggleLyrics() }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lyrics,
+                        contentDescription = "Lyrics",
+                        tint = if (state.showLyrics) Color.White else Color.White.copy(alpha = 0.60f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(onClick = { haptics?.play(HapticCue.TAP); showMoreSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "More options",
+                        tint = if (showMoreSheet) Color.White else Color.White.copy(alpha = 0.60f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // Sources & Monochrome Lossless sheet
+        if (showSourcesSheet) {
+            PlayerOverlaySheet(title = "Audio Source & Lossless", onDismiss = { showSourcesSheet = false }) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                showSourcesSheet = false
+                                showVerifyDialog = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Monochrome Lossless (FLAC)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (monochromeVerified) "Verified · Active (tap to re-verify)" else "Tap to verify Turnstile session",
+                                color = ZenkaiTokens.TextSubtitle,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                itemsIndexed(state.candidates.distinctBy { it.audioSource }) { _, cand ->
+                    val active = cand.audioSource == state.activeCandidate?.audioSource
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                onSelectCandidate(cand)
+                                showSourcesSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cand.audioSource.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(cand.audioSource.qualityTag, color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp)
+                        }
+                        if (active) {
+                            Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Queue sheet
+        if (showQueueSheet) {
+            PlayerOverlaySheet(
+                title = "Queue (${state.queue.size})",
+                trailingLabel = if (state.queue.size > 1) "Clear" else null,
+                onTrailingClick = { onClearUpcoming() },
+                onDismiss = { showQueueSheet = false },
+            ) {
+                itemsIndexed(state.queue) { idx, qTrack ->
+                    val isCurrent = idx == state.queueIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable {
+                                haptics?.play(HapticCue.PLAY)
+                                onJumpToQueueIndex(idx)
+                                showQueueSheet = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AsyncImage(
+                            model = qTrack.imageUrl,
+                            contentDescription = qTrack.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A1A)),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(qTrack.title, color = if (isCurrent) Color.White else ZenkaiTokens.TextPrimaryCard, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(qTrack.artist, color = ZenkaiTokens.TextSubtitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (!isCurrent) {
+                            IconButton(onClick = { onRemoveFromQueue(idx) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Close, "Remove", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // More options sheet (Speed, Sleep Timer, Lyrics source)
+        if (showMoreSheet) {
+            PlayerOverlaySheet(title = "Player Options", onDismiss = { showMoreSheet = false }) {
+                item {
+                    Text("Playback Speed", color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.85f, 1.0f, 1.15f, 1.25f, 1.5f).forEach { sp ->
+                            val selected = kotlin.math.abs(state.playbackSpeed - sp) < 0.01f
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = if (selected) 0.24f else 0.08f))
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        onSetSpeed(sp)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text("${sp}x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Sleep Timer", color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null, 15, 30, 45, 60).forEach { mins ->
+                            val selected = state.sleepTimerMinutes == mins
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = if (selected) 0.24f else 0.08f))
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        onSetSleepTimer(mins)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text(if (mins == null) "Off" else "${mins}m", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    if (state.lyricsOptions.size > 1) {
+                        Spacer(Modifier.height(16.dp))
+                        Text("Lyrics Source", color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        state.lyricsOptions.forEachIndexed { idx, opt ->
+                            val active = idx == state.selectedLyricsIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        onSelectLyricsIndex(idx)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(opt.source ?: "Lyrics ${idx + 1}", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                if (active) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerOverlaySheet(
+    title: String,
+    trailingLabel: String? = null,
+    onTrailingClick: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Color(0xFF0E0E10))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (trailingLabel != null && onTrailingClick != null) {
+                        Text(
+                            trailingLabel,
+                            color = ZenkaiTokens.TextSubtitle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onTrailingClick() }.padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().height(300.dp),
+                content = content,
+            )
         }
     }
 }

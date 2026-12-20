@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -257,6 +258,7 @@ fun ZenkaiVideoPlayerScreen(
     onMinimize: (VideoPlayerRequest) -> Unit = { onBack() },
     isMinimized: Boolean = false,
     onMinimizedChange: (Boolean) -> Unit = { min -> if (min) onMinimize(request) },
+    onCollapseProgress: (Float) -> Unit = {},
     onSelectRelated: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -343,13 +345,21 @@ fun ZenkaiVideoPlayerScreen(
     var tempBoost2x by remember { mutableStateOf(false) }
 
     var isFullscreen by remember { mutableStateOf(false) }
-    var portraitDragFraction by remember { mutableFloatStateOf(0f) }
     var dragThresholdCrossed by remember { mutableStateOf(false) }
-    val collapseProgress by animateFloatAsState(
-        targetValue = if (isMinimized) 1f else portraitDragFraction.coerceIn(0f, 1f),
-        animationSpec = ZenkaiMotion.Morph,
-        label = "videoCollapseProgress",
-    )
+    val collapseAnim = remember { Animatable(if (isMinimized) 1f else 0f) }
+    val collapseProgress = collapseAnim.value
+    LaunchedEffect(isMinimized) {
+        collapseAnim.animateTo(
+            targetValue = if (isMinimized) 1f else 0f,
+            animationSpec = ZenkaiMotion.Morph,
+        )
+    }
+    LaunchedEffect(collapseProgress) {
+        onCollapseProgress(collapseProgress)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onCollapseProgress(1f) }
+    }
     var showControls by remember { mutableStateOf(true) }
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
@@ -1151,24 +1161,25 @@ fun ZenkaiVideoPlayerScreen(
                         },
                         onDragEnd = {
                             if (isMinimized) {
-                                if (totalY < -60f) {
+                                if (totalY < -55f) {
                                     haptics?.play(HapticCue.SHEET_OPEN)
                                     onMinimizedChange(false)
+                                } else {
+                                    scope.launch { collapseAnim.animateTo(1f, ZenkaiMotion.Morph) }
                                 }
-                                portraitDragFraction = 0f
                             } else if (!isFullscreen) {
                                 // Portrait swipe UP -> fullscreen, swipe DOWN -> seamless Mini Player (no reload!)
-                                if (totalY < -95f && abs(totalY) > abs(totalX) * 1.2f) {
+                                if (totalY < -85f && abs(totalY) > abs(totalX) * 1.2f) {
                                     haptics?.play(HapticCue.TAP)
-                                    portraitDragFraction = 0f
+                                    scope.launch { collapseAnim.animateTo(0f, ZenkaiMotion.Morph) }
                                     isFullscreen = true
-                                } else if (totalY > 95f && abs(totalY) > abs(totalX) * 1.2f) {
+                                } else if (totalY > 85f && abs(totalY) > abs(totalX) * 1.2f) {
                                     haptics?.play(HapticCue.SHEET_CLOSE)
                                     saveProgressNow()
-                                    portraitDragFraction = 0f
                                     onMinimizedChange(true)
+                                    scope.launch { collapseAnim.animateTo(1f, ZenkaiMotion.Morph) }
                                 } else {
-                                    portraitDragFraction = 0f
+                                    scope.launch { collapseAnim.animateTo(0f, ZenkaiMotion.Morph) }
                                 }
                             } else if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
                                 val deltaMs = (accumDragX / vpWidth * 90_000f).toLong()
@@ -1180,22 +1191,28 @@ fun ZenkaiVideoPlayerScreen(
                         },
                         onDragCancel = {
                             dragMode = null
-                            portraitDragFraction = 0f
                             dragThresholdCrossed = false
+                            scope.launch {
+                                collapseAnim.animateTo(if (isMinimized) 1f else 0f, ZenkaiMotion.Morph)
+                            }
                         },
                         onDrag = { change, dragAmount ->
                             totalX += dragAmount.x
                             totalY += dragAmount.y
                             if (isMinimized) {
-                                if (totalY < -16f) change.consume()
+                                if (totalY < 0f && abs(totalY) > abs(totalX)) {
+                                    val next = (1f + (totalY / 500f)).coerceIn(0f, 1f)
+                                    scope.launch { collapseAnim.snapTo(next) }
+                                    change.consume()
+                                }
                                 return@detectDragGestures
                             }
                             // Portrait mode handles finger-following swipe down (mini player) & swipe up (fullscreen)
                             if (!isFullscreen) {
                                 if (totalY > 0f && abs(totalY) > abs(totalX)) {
-                                    val nextFrac = (totalY / 420f).coerceIn(0f, 0.85f)
-                                    portraitDragFraction = nextFrac
-                                    val crossed = totalY > 95f
+                                    val nextFrac = (totalY / 520f).coerceIn(0f, 1f)
+                                    scope.launch { collapseAnim.snapTo(nextFrac) }
+                                    val crossed = totalY > 85f
                                     if (crossed != dragThresholdCrossed) {
                                         dragThresholdCrossed = crossed
                                         haptics?.play(HapticCue.TICK)
