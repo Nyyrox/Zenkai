@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HdrOn
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -126,6 +127,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -177,6 +179,16 @@ data class PlayerAudioTrack(
     val trackIndex: Int,
     val label: String,
     val detail: String,
+    val isSelected: Boolean,
+    val group: Tracks.Group,
+)
+
+data class PlayerVideoQuality(
+    val id: String,
+    val trackIndex: Int,
+    val label: String,
+    val detail: String,
+    val height: Int,
     val isSelected: Boolean,
     val group: Tracks.Group,
 )
@@ -307,6 +319,7 @@ fun ZenkaiVideoPlayerScreen(
         mutableStateOf<SubtitleTrack?>(null)
     }
     var audioTracks by remember { mutableStateOf<List<PlayerAudioTrack>>(emptyList()) }
+    var videoQualities by remember { mutableStateOf<List<PlayerVideoQuality>>(emptyList()) }
 
     val hdrSurfaceEnabled = prefs.hdrSurfaceEnabled
     val autoPlayNext = prefs.autoPlayNext
@@ -323,6 +336,7 @@ fun ZenkaiVideoPlayerScreen(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showWrongShowSheet by remember { mutableStateOf(false) }
     var showWatchlistSheet by remember { mutableStateOf(false) }
@@ -844,18 +858,46 @@ fun ZenkaiVideoPlayerScreen(
         }.getOrNull()
         val okClient = OkHttpClient.Builder()
             .apply { if (doh != null) dns(doh) }
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val orig = chain.request()
+                val reqUrl = orig.url.toString().lowercase()
+                val isFlix = reqUrl.contains("flixcloud") || reqUrl.contains("parse-flixcloud") ||
+                    reqUrl.contains("rundowncdn") || reqUrl.contains("enc-dec.app") ||
+                    reqUrl.contains("atomic4cdn") || reqUrl.contains("vividcdn") ||
+                    reqUrl.contains("fallencdn") || reqUrl.contains("eclipseharbor")
+                val builder = orig.newBuilder()
+                    .header("Accept", "*/*")
+                if (isFlix) {
+                    builder.header("Referer", "https://flixcloud.cc/")
+                    builder.header("Origin", "https://flixcloud.cc")
+                }
+                val finalReq = builder.build()
+                try {
+                    chain.proceed(finalReq)
+                } catch (e: java.io.IOException) {
+                    // Single clean retry on transient FlixCloud / enc-dec stall
+                    chain.proceed(finalReq)
+                }
+            }
             .build()
         OkHttpDataSource.Factory(okClient)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) Zenkai/2.0")
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
     }
     val exoPlayer = remember(context) {
         val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
         val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+            .build()
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(okDataSourceFactory, extractorsFactory))
             .build()
             .apply { playWhenReady = true }
@@ -903,7 +945,10 @@ fun ZenkaiVideoPlayerScreen(
                     goToEpisode(activeReq.episode + 1)
                 }
             }
-            override fun onTracksChanged(tracks: Tracks) { audioTracks = extractAudioTracks(tracks) }
+            override fun onTracksChanged(tracks: Tracks) {
+                audioTracks = extractAudioTracks(tracks)
+                videoQualities = extractVideoQualities(tracks)
+            }
             override fun onCues(cueGroup: CueGroup) {
                 cueText = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
             }
@@ -1361,7 +1406,7 @@ fun ZenkaiVideoPlayerScreen(
 
             // Overlay top bar
             AnimatedVisibility(
-                visible = showControls || resolving || errorMessage != null,
+                visible = showControls || resolving || isBuffering || errorMessage != null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -1386,6 +1431,28 @@ fun ZenkaiVideoPlayerScreen(
                     ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp)) }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (videoQualities.size > 1 || sources.size > 1) {
+                            Box(
+                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.48f))
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        showQualitySheet = true
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.HighQuality, "Quality", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                        }
+                        if (audioTracks.isNotEmpty() || movieDubs.size > 1) {
+                            Box(
+                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.48f))
+                                    .clickable {
+                                        haptics?.play(HapticCue.TAP)
+                                        showAudioSheet = true
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.Audiotrack, "Audio", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                        }
                         Box(
                             modifier = Modifier.size(34.dp).clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.48f))
@@ -1924,6 +1991,55 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
+        // Video Quality Picker
+        if (showQualitySheet) {
+            MonochromePickerOverlay(title = "Quality", onDismiss = { showQualitySheet = false }) {
+                item(key = "q_auto") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                    .build()
+                                showQualitySheet = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Auto", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                }
+                items(videoQualities, key = { it.id }) { q ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(if (q.isSelected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                            .clickable {
+                                haptics?.play(HapticCue.TAP)
+                                val override = TrackSelectionOverride(q.group.mediaTrackGroup, listOf(q.trackIndex))
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setOverrideForType(override)
+                                    .build()
+                                showQualitySheet = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(q.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            if (q.detail.isNotBlank()) Text(q.detail, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
+                        }
+                        if (q.isSelected) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
         // Audio Picker
         if (showAudioSheet) {
             MonochromePickerOverlay(title = "Audio", onDismiss = { showAudioSheet = false }) {
@@ -2386,6 +2502,35 @@ private fun WrongShowExtensionOverlay(
             }
         }
     }
+}
+
+private fun extractVideoQualities(tracks: Tracks): List<PlayerVideoQuality> {
+    val result = mutableListOf<PlayerVideoQuality>()
+    tracks.groups.forEachIndexed { groupIdx, group ->
+        if (group.type == C.TRACK_TYPE_VIDEO) {
+            for (t in 0 until group.length) {
+                val fmt = group.getTrackFormat(t)
+                val h = fmt.height
+                if (h <= 0) continue
+                val br = if (fmt.bitrate > 0) "${fmt.bitrate / 1000} kbps" else ""
+                result.add(
+                    PlayerVideoQuality(
+                        id = "vid_${groupIdx}_${t}_$h",
+                        trackIndex = t,
+                        label = "${h}p",
+                        detail = listOfNotNull(
+                            if (fmt.width > 0) "${fmt.width}×$h" else null,
+                            br.takeIf { it.isNotBlank() },
+                        ).joinToString(" · "),
+                        height = h,
+                        isSelected = group.isTrackSelected(t),
+                        group = group,
+                    ),
+                )
+            }
+        }
+    }
+    return result.distinctBy { it.height }.sortedByDescending { it.height }
 }
 
 private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioTrack> {
