@@ -8,10 +8,12 @@ import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -19,6 +21,7 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,7 +82,18 @@ object ZenkaiMotion {
     val NavPillTrailSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 320f)
     val NavPillRiseSpring = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
     val NavPillSettleSpring = spring<Float>(dampingRatio = 0.7f, stiffness = 300f)
+
+    /** Reduced motion: replace springs with 120ms fades/tweens (motion.md rule 4). */
+    fun <T> reducedFadeSpec(): TweenSpec<T> = tween(
+        durationMillis = DurationMicroFast,
+        easing = FastOutSlowIn,
+    )
+
+    fun floatSpec(normal: AnimationSpec<Float>, reduceMotion: Boolean): AnimationSpec<Float> =
+        if (reduceMotion) reducedFadeSpec() else normal
 }
+
+val LocalReduceMotion = compositionLocalOf { false }
 
 /**
  * 3D press tilt toward the touch point — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/component/Press3D.kt:23-88
@@ -90,7 +104,7 @@ fun Modifier.press3D(
     enabled: Boolean = true,
     origin: TransformOrigin = TransformOrigin.Center,
 ): Modifier = composed {
-    if (!enabled) return@composed this
+    if (!enabled || LocalReduceMotion.current) return@composed this
 
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(0f) }
@@ -142,6 +156,7 @@ fun Modifier.pressBounce(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.85f,
 ): Modifier = composed {
+    if (LocalReduceMotion.current) return@composed this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
