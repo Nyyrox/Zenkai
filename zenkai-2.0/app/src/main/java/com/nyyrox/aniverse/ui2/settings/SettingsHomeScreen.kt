@@ -147,7 +147,7 @@ private fun HomeSectionOrderRow(
         Icon(
             imageVector = Icons.Rounded.DragHandle,
             contentDescription = "Reorder ${section.displayTitle()}",
-            tint = ZenkaiTokens.TextIconMuted,
+            tint = Color.White,
             modifier = dragHandleModifier.size(22.dp),
         )
         Spacer(Modifier.width(14.dp))

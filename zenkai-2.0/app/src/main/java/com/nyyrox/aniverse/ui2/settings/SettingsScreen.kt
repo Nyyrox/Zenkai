@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.BuildConfig
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.ui2.components.CategoryBubble
 import com.nyyrox.aniverse.ui2.components.CollapsingSearchTopBar
 import com.nyyrox.aniverse.ui2.components.CollapsingTopBarDefaults
 import com.nyyrox.aniverse.ui2.components.SearchAvatar
@@ -168,7 +169,7 @@ fun SettingsContent(
             )
         } else {
             val spec = remember(page) {
-                SettingsRegistry.groups.flatMap { it.items }.first { it.id == page }
+                SettingsRegistry.categories.first { it.id == page }
             }
             Column(
                 modifier = Modifier
@@ -220,7 +221,7 @@ fun SettingsContent(
                         onToggleReduceMotion = onToggleReduceMotion,
                         hasMiniPlayer = hasMiniPlayer,
                     )
-                    SettingsPageId.MUSIC -> SettingsMusicScreen(
+                    SettingsPageId.PLAYBACK -> SettingsMusicScreen(
                         state = musicSettings,
                         onUpdate = onUpdateMusic,
                         hasMiniPlayer = hasMiniPlayer,
@@ -252,17 +253,13 @@ private fun SettingsRootList(
         titleBlockHeight = CollapsingTopBarDefaults.SettingsTitleBlockHeight,
     )
 
-    val filteredGroups = remember(q) {
+    val filteredCategories = remember(q) {
         if (q.isEmpty()) {
-            SettingsRegistry.groups
+            SettingsRegistry.categories
         } else {
-            SettingsRegistry.groups.mapNotNull { group ->
-                val matches = group.items.filter {
-                    it.title.contains(q, ignoreCase = true) ||
-                        it.subtitle.contains(q, ignoreCase = true) ||
-                        group.title.contains(q, ignoreCase = true)
-                }
-                if (matches.isEmpty()) null else group.copy(items = matches)
+            SettingsRegistry.categories.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.subtitle.contains(q, ignoreCase = true)
             }
         }
     }
@@ -285,7 +282,7 @@ private fun SettingsRootList(
                 Spacer(Modifier.height(topSpacerHeight))
             }
 
-            if (filteredGroups.isEmpty()) {
+            if (filteredCategories.isEmpty()) {
                 item(key = "no_matches") {
                     Box(
                         modifier = Modifier
@@ -303,20 +300,20 @@ private fun SettingsRootList(
                     }
                 }
             } else {
-                filteredGroups.forEach { group ->
-                    item(key = "grp_${group.title}") {
-                        SettingsGroupLabel(group.title)
-                    }
-                    items(group.items, key = { it.id.name }) { item ->
-                        SettingsRow(
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            icon = item.icon,
-                            onClick = { onOpenPage(item.id) },
-                        )
-                    }
-                    item(key = "grp_gap_${group.title}") {
-                        Spacer(Modifier.height(8.dp))
+                item(key = "category_bubbles") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        filteredCategories.forEach { item ->
+                            CategoryBubble(
+                                title = item.title,
+                                icon = item.icon,
+                                onClick = { onOpenPage(item.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -419,7 +416,7 @@ private fun SettingsSearchField(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Clear",
-                    tint = ZenkaiTokens.TextIconMuted,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
             }

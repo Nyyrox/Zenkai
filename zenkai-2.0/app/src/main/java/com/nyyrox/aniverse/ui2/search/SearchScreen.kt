@@ -463,7 +463,7 @@ private fun SearchInputField(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Clear search",
-                    tint = ZenkaiTokens.TextIconMuted,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -536,7 +536,7 @@ private fun SectionHeaderRow(
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
                 contentDescription = "See all $title",
-                tint = ZenkaiTokens.TextIconMuted,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -690,7 +690,7 @@ private fun RecentQueryRow(
         Icon(
             imageVector = Icons.Outlined.History,
             contentDescription = null,
-            tint = ZenkaiTokens.TextIconMuted,
+            tint = Color.White,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(12.dp))

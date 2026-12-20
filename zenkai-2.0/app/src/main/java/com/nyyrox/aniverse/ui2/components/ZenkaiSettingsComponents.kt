@@ -7,14 +7,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -39,10 +42,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
+import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 
@@ -113,7 +118,7 @@ fun SettingsRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ZenkaiTokens.TextIconMuted,
+                tint = Color.White,
                 modifier = Modifier.size(22.dp),
             )
             Spacer(Modifier.width(16.dp))
@@ -146,7 +151,7 @@ fun SettingsRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = ZenkaiTokens.TextIconMuted,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -198,12 +203,77 @@ fun SettingsSwitch(
     )
 }
 
+@Composable
+fun CategoryBubble(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalZenkaiHaptics.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ZenkaiTokens.RowHeight)
+            .clip(RoundedCornerShape(ZenkaiTokens.SettingsBubbleCornerRadius))
+            .background(if (selected) ZenkaiTokens.SettingsSelectedBubbleColor else ZenkaiTokens.SettingsBubbleColor)
+            .clickable {
+                haptics?.play(HapticCue.TAP)
+                onClick()
+            }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(ZenkaiTokens.SettingsIconBgColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = title,
+                fontFamily = ZenkaiInterFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = (-0.03).em,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Preview(showBackground = true, backgroundColor = 0xFF000000)
 @Composable
 private fun SettingsComponentsPreview() {
     ZenkaiTheme {
         var checked by remember { mutableStateOf(true) }
-        Column(Modifier.background(ZenkaiTokens.Background).padding(vertical = 12.dp)) {
+        Column(
+            Modifier
+                .background(ZenkaiTokens.Background)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CategoryBubble(
+                title = "Appearance",
+                icon = Icons.Outlined.Palette,
+                onClick = {},
+            )
             SettingsGroupLabel(title = "Personalise")
             SettingsRow(
                 title = "Appearance",

@@ -37,6 +37,11 @@ object ZenkaiTokens {
     val DefaultCoverColor = Color(0xFF8E8E8E)    // Theme.kt:34
     val GradientFallbackTop = Color(0xFF595959)    // Theme.kt:137
     val GradientFallbackBottom = Color(0xFF0D0D0D) // Theme.kt:137
+    // CategoryBubble — reference/.../settings/MochySettingsScreen.kt:88-96
+    val SettingsBubbleColor = Color(0xFF1C1C1E)         // MochySettingsScreen.kt:88
+    val SettingsSelectedBubbleColor = Color(0xFF3A3A3E) // MochySettingsScreen.kt:89
+    val SettingsIconBgColor = Color(0xFF333338)         // MochySettingsScreen.kt:94
+    val SettingsBubbleCornerRadius = 22.dp              // MochySettingsScreen.kt:96
     // Pure monochrome: no accent color. Unread dots = Primary (#FFFFFF) with OnPrimary (#000000) count;
     // small labels/verified = TextPrimaryCard (0.92f) or OverlayFillMedium (0.12f) pill. Cover color only on Home hero wash.
 
