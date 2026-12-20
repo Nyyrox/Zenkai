@@ -2,11 +2,18 @@ package com.nyyrox.aniverse.ui2.detail
 
 import android.os.Build
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -14,12 +21,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,6 +58,7 @@ import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class CardTransitionKind {
@@ -66,11 +77,8 @@ data class CardTransitionRequest(
 )
 
 /**
- * Shared overlay that plays the 3-type Card-to-Details transition animation:
- * 1) HERO / RECTANGLE shrink & morph into a centered vertical MediaCard.
- * 2) MEDIA_CARD glides from its position to center while scaling slightly larger.
- * Background fades to a blurred poster-tinted gradient, displays the title & subtle loader,
- * then crossfades cleanly into MediaDetailScreen once detail data is ready.
+ * Shared overlay that plays the 3-type Card-to-Details transition animation AND actually
+ * holds until real detail data finishes loading before smoothly dissolving into MediaDetailScreen.
  */
 @Composable
 fun CardToDetailTransitionOverlay(
@@ -86,58 +94,57 @@ fun CardToDetailTransitionOverlay(
 
     val morphProgress = remember(request) { Animatable(0f) }
     val exitProgress = remember(request) { Animatable(0f) }
-    val contentAlpha = remember(request) { Animatable(0f) }
+    var morphDone by remember(request) { mutableStateOf(false) }
+    var timedOut by remember(request) { mutableStateOf(false) }
+    var exiting by remember(request) { mutableStateOf(false) }
 
-    val isDetailLoaded = detailState != null &&
+    val isDetailReady = detailState != null &&
         detailState.item.id == request.item.id &&
         detailState.item.media == request.item.media &&
-        !detailState.isLoading
+        (!detailState.isLoading || detailState.error != null)
 
-    // Phase 1: Morph card to center and fade in title/backdrop.
+    // Phase 1: Morph card smoothly to center.
     LaunchedEffect(request) {
         if (reduceMotion) {
             morphProgress.snapTo(1f)
-            contentAlpha.snapTo(1f)
         } else {
             val morphMs = ZenkaiMotion.scaledDuration(680, animSpeed)
             morphProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = morphMs, easing = ZenkaiMotion.FastOutSlowIn),
             )
-            contentAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 260, easing = ZenkaiMotion.FastOutSlowIn),
-            )
         }
+        morphDone = true
     }
 
-    // Phase 2: Once morph completed AND detail loaded (or after safety timeout), hold briefly then smoothly dissolve out.
-    LaunchedEffect(request, isDetailLoaded) {
-        val minWait = if (reduceMotion) 140L else ZenkaiMotion.scaledDuration(900, animSpeed).toLong()
-        val startMs = System.currentTimeMillis()
-        if (!isDetailLoaded) {
-            // Wait up to 2.2s for network details so slow networks never trap the user.
-            delay(2200L)
-        } else {
-            val elapsed = System.currentTimeMillis() - startMs
-            if (elapsed < minWait) delay(minWait - elapsed)
+    // Safety timeout only if the network hangs completely so the user is never stuck forever.
+    LaunchedEffect(request) {
+        delay(12_000L)
+        timedOut = true
+    }
+
+    // Phase 2: Exit ONLY after BOTH the morph animation finishes AND details are really loaded (or safety timeout).
+    LaunchedEffect(request, morphDone, isDetailReady, timedOut) {
+        if (exiting) return@LaunchedEffect
+        if (morphDone && (isDetailReady || timedOut)) {
+            exiting = true
+            // Brief settle beat so the transition feels intentional once loading completes.
+            if (!reduceMotion) {
+                delay(180L)
+            }
+            onDetailReadyToReveal()
+            if (!reduceMotion) {
+                delay(80L)
+            }
+            exitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = if (reduceMotion) 140 else ZenkaiMotion.scaledDuration(520, animSpeed),
+                    easing = ZenkaiMotion.FastOutSlowIn,
+                ),
+            )
+            onFinished()
         }
-        if (morphProgress.value < 0.99f && !reduceMotion) {
-            delay(320L)
-        }
-        // Reveal MediaDetailScreen underneath first so the overlay dissolves smoothly onto it.
-        onDetailReadyToReveal()
-        if (!reduceMotion) {
-            delay(90L)
-        }
-        exitProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = if (reduceMotion) 140 else ZenkaiMotion.scaledDuration(520, animSpeed),
-                easing = ZenkaiMotion.FastOutSlowIn,
-            ),
-        )
-        onFinished()
     }
 
     val p = morphProgress.value
@@ -157,14 +164,12 @@ fun CardToDetailTransitionOverlay(
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
 
-        // Target centered vertical MediaCard dimensions (slightly larger than standard 124x164 card).
         val targetW = with(density) { 154.dp.toPx() }
         val targetH = with(density) { 222.dp.toPx() }
         val targetLeft = (screenW - targetW) / 2f
-        val targetTop = (screenH - targetH) / 2f - with(density) { 28.dp.toPx() }
+        val targetTop = (screenH - targetH) / 2f - with(density) { 32.dp.toPx() }
         val targetCorner = with(density) { 24.dp.toPx() }
 
-        // Starting rect based on transition kind + captured bounds (with safe centered fallbacks).
         val fallbackStart = when (request.kind) {
             CardTransitionKind.HERO -> Rect(
                 left = 0f,
@@ -266,8 +271,8 @@ fun CardToDetailTransitionOverlay(
             }
         }
 
-        // Title and subtle loading indicator centered below the morphed card.
-        val textTop = targetTop + targetH + with(density) { 20.dp.toPx() }
+        // Title + real loading indicator (three grey dots with white shifting highlight).
+        val textTop = targetTop + targetH + with(density) { 22.dp.toPx() }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -292,14 +297,64 @@ fun CardToDetailTransitionOverlay(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(14.dp))
-            if (!isDetailLoaded) {
-                CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.85f),
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp),
+            if (!isDetailReady && !timedOut) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "Loading details",
+                    color = ZenkaiTokens.TextSubtitle,
+                    fontFamily = ZenkaiInterFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
                 )
+                Spacer(Modifier.height(10.dp))
+                ShiftingDotsLoader(reduceMotion = reduceMotion)
             }
+        }
+    }
+}
+
+/**
+ * Three monochrome grey dots with a smooth white highlight shifting across left-to-right.
+ */
+@Composable
+private fun ShiftingDotsLoader(reduceMotion: Boolean) {
+    val phase = if (reduceMotion) {
+        1f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "shifting_dots")
+        val value by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 3f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "dot_phase",
+        )
+        value
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { index ->
+            val rawDist = abs(phase - index.toFloat())
+            val wrappedDist = minOf(rawDist, 3f - rawDist)
+            val focus = (1f - wrappedDist).coerceIn(0f, 1f)
+            val dotAlpha = 0.24f + focus * 0.76f
+            val dotScale = 1f + focus * 0.22f
+
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    }
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = dotAlpha)),
+            )
         }
     }
 }

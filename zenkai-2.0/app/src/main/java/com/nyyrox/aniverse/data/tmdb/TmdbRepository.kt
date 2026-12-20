@@ -405,7 +405,7 @@ object TmdbRepository {
             }
             val json = JSONObject(raw)
 
-            val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
+            val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
             val imagesObj = json.optJSONObject("images")
             var selectedBackdrop = backdropPath
 
@@ -490,7 +490,7 @@ object TmdbRepository {
             val json = JSONObject(raw)
 
                 // Pick Backdrop
-                val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
+                val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
                 val imagesObj = json.optJSONObject("images")
                 var selectedBackdrop = backdropPath
 
@@ -634,7 +634,7 @@ object TmdbRepository {
                 }
 
                 // Images
-                val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
+                val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
                 val imagesObj = json.optJSONObject("images")
                 var selectedBackdrop = backdropPath
 
@@ -746,7 +746,7 @@ object TmdbRepository {
                         val seasonRaw = executeTmdbGet("/tv/${resolved.id}/season/$defaultSeason")
                         if (!seasonRaw.isNullOrBlank()) {
                             val sJson = JSONObject(seasonRaw)
-                            val sPoster = sJson.optString("poster_path").takeIf { it.isNotBlank() }
+                            val sPoster = sJson.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
                             if (sPoster != null) {
                                 val sPosterUrl = "$TMDB_IMAGE_BASE/w500$sPoster"
                                 if (!allPosters.contains(sPosterUrl)) {
@@ -829,10 +829,11 @@ object TmdbRepository {
                     val epNum = epObj.optInt("episode_number")
                     if (epNum <= 0) continue
 
-                    val name = epObj.optString("name").takeIf { it.isNotBlank() }
-                    val stillPath = epObj.optString("still_path").takeIf { it.isNotBlank() }
+                    val name = epObj.optString("name").takeIf { it.isNotBlank() && it != "null" }
+                    val stillPath = epObj.optString("still_path")
+                        .takeIf { it.isNotBlank() && it != "null" && it.startsWith("/") }
                     val fullStillUrl = stillPath?.let { "$TMDB_IMAGE_BASE/w500$it" }
-                    val overview = epObj.optString("overview").takeIf { it.isNotBlank() }
+                    val overview = epObj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
 
                     list.add(
                         TmdbEpisodeStill(

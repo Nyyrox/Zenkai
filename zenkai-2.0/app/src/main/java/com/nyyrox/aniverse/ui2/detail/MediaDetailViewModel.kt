@@ -187,11 +187,14 @@ class MediaDetailViewModel(application: Application) : AndroidViewModel(applicat
         }
         val units = (1..availableEpCount.coerceAtLeast(0)).map { ep ->
             val mapped = mappedEpisodes[ep]
+            val validStill = mapped?.stillUrl?.takeIf {
+                it.isNotBlank() && !it.endsWith("/null") && !it.equals("null", ignoreCase = true)
+            }
             DetailUnit(
                 id = "ep_$ep",
-                title = if (!mapped?.name.isNullOrBlank()) "$ep. ${mapped?.name}" else "Episode $ep",
-                subtitle = mapped?.overview?.takeIf { it.isNotBlank() } ?: title,
-                thumbnailUrl = mapped?.stillUrl?.takeIf { it.isNotBlank() } ?: backdrop,
+                title = if (!mapped?.name.isNullOrBlank() && mapped?.name != "null") "$ep. ${mapped?.name}" else "Episode $ep",
+                subtitle = mapped?.overview?.takeIf { it.isNotBlank() && it != "null" } ?: title,
+                thumbnailUrl = validStill ?: backdrop,
             )
         }
 
