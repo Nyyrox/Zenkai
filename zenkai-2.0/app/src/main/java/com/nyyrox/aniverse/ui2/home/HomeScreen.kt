@@ -1,5 +1,8 @@
 package com.nyyrox.aniverse.ui2.home
 
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -16,15 +19,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -54,8 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,21 +75,30 @@ import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.press3D
-import com.nyyrox.aniverse.ui2.search.HomeSearchPill
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.search.navigate
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
-import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
+
+private object HeroBlurCache {
+    private val cache = HashMap<Int, androidx.compose.ui.graphics.RenderEffect>()
+
+    fun get(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radiusPx < 1f) return null
+        val step = (radiusPx / 3f).toInt() * 3
+        if (step <= 0) return null
+        return cache.getOrPut(step) {
+            RenderEffect.createBlurEffect(step.toFloat(), step.toFloat(), Shader.TileMode.CLAMP)
+                .asComposeRenderEffect()
+        }
+    }
+}
 
 @Composable
 fun HomeRoute(
@@ -122,7 +133,6 @@ fun HomeRoute(
         hasUnreadHub = hasUnreadHub,
         hazeState = hazeState,
         onHeroSettled = feedViewModel::onHeroPageSettled,
-        onSearchClick = onSearchClick,
         onOpenHub = onOpenHub,
         onOpenExtensions = onOpenExtensions,
         onOpenSection = onOpenSection,
@@ -143,7 +153,6 @@ fun HomeContent(
     hasUnreadHub: Boolean = false,
     hazeState: HazeState? = null,
     onHeroSettled: (HomeHeroItem?) -> Unit = {},
-    onSearchClick: () -> Unit,
     onOpenHub: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenSection: (Section) -> Unit,
@@ -154,6 +163,7 @@ fun HomeContent(
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
     BindTopScrollBlur(listState, thresholdPx = 340f)
+
     val scrollProgress by remember {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f
@@ -161,6 +171,26 @@ fun HomeContent(
         }
     }
     val washAlpha = 1f - scrollProgress
+
+    val showcaseItems = remember(sectionStates) {
+        sectionStates.values
+            .filterIsInstance<HomeSectionState.Data>()
+            .flatMap { it.items.take(2) }
+            .filter { !it.imageUrl.isNullOrBlank() }
+            .take(8)
+    }
+
+    val mostTitle = remember(followedMedia) {
+        val hasVideo = followedMedia.any { it == Media.ANIME || it == Media.MOVIES || it == Media.SERIES }
+        val hasAudio = Media.MUSIC in followedMedia
+        val hasRead = followedMedia.any { it == Media.MANGA || it == Media.NOVELS }
+        when {
+            hasVideo && hasAudio -> "Most Watched & Played"
+            hasAudio && !hasVideo && !hasRead -> "Most Played"
+            hasRead && !hasVideo && !hasAudio -> "Most Read"
+            else -> "Most Watched"
+        }
+    }
 
     Box(
         modifier = modifier
@@ -210,16 +240,6 @@ fun HomeContent(
                 )
             }
 
-            item(key = "search_pill") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
-                ) {
-                    HomeSearchPill(onClick = onSearchClick)
-                }
-            }
-
             if (activeSections.isEmpty()) {
                 item(key = "empty_home") {
                     Box(
@@ -239,7 +259,7 @@ fun HomeContent(
                     }
                 }
             } else {
-                activeSections.forEach { section ->
+                activeSections.forEachIndexed { idx, section ->
                     val title = section.displayTitle(followedMedia)
                     if (section.kind == SectionKind.CONTINUE || section.kind == SectionKind.HUB) {
                         item(key = "hdr_${section.id}") {
@@ -269,9 +289,30 @@ fun HomeContent(
                                 ),
                             )
                         }
+                        if (section.kind == SectionKind.CONTINUE) {
+                            item(key = "most_hdr") {
+                                HomeSectionHeader(
+                                    title = mostTitle,
+                                    onClick = { onOpenSection(section) },
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            if (showcaseItems.isNotEmpty()) {
+                                item(key = "most_showcase") {
+                                    HomeBigShowcaseCarousel(
+                                        items = showcaseItems,
+                                        onItemClick = { item ->
+                                            haptics?.play(HapticCue.TAP)
+                                            onOpenItem(item)
+                                        },
+                                    )
+                                    Spacer(Modifier.height(ZenkaiTokens.SectionGap))
+                                }
+                            }
+                        }
                     } else {
                         val state = sectionStates[section.id] ?: HomeSectionState.Loading
-                        if (state is HomeSectionState.Data && state.items.isEmpty()) return@forEach
+                        if (state is HomeSectionState.Data && state.items.isEmpty()) return@forEachIndexed
 
                         item(key = "hdr_${section.id}") {
                             HomeSectionHeader(
@@ -331,7 +372,7 @@ fun HomeContent(
             }
         }
 
-        // Top bar: transparent Z mark (no circular border) on left, clean Hub button on right
+        // Top bar: crossfades borderless Z mark into "Home" when scrolled (Mochy Screenshot 3)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -341,16 +382,30 @@ fun HomeContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(
-                painter = painterResource(R.drawable.zenkai_mark),
-                contentDescription = "Extensions",
-                modifier = Modifier
-                    .size(28.dp)
-                    .clickable {
-                        haptics?.play(HapticCue.TAP)
-                        onOpenExtensions()
+            Box(contentAlignment = Alignment.CenterStart) {
+                Image(
+                    painter = painterResource(R.drawable.zenkai_mark),
+                    contentDescription = "Extensions",
+                    modifier = Modifier
+                        .size(36.dp)
+                        .graphicsLayer { alpha = (1f - scrollProgress * 2f).coerceIn(0f, 1f) }
+                        .clickable {
+                            haptics?.play(HapticCue.TAP)
+                            onOpenExtensions()
+                        },
+                )
+                Text(
+                    text = "Home",
+                    color = Color.White,
+                    fontFamily = ZenkaiInterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
+                    letterSpacing = (-0.05).em,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     },
-            )
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -384,6 +439,10 @@ fun HomeContent(
     }
 }
 
+/**
+ * Mochy-style optical blur-wipe HeroCarousel (PageWipe.kt:39-118):
+ * pinned pages, 18dp max RenderEffect blur mid-swipe, subtle zoom, smooth crossfade, zero dots.
+ */
 @Composable
 private fun HomeHeroCarousel(
     items: List<HomeHeroItem>,
@@ -403,6 +462,7 @@ private fun HomeHeroCarousel(
 
     val pagerState = rememberPagerState(pageCount = { items.size })
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    val maxBlurPx = with(LocalDensity.current) { 18.dp.toPx() }
 
     LaunchedEffect(pagerState, items) {
         snapshotFlow { pagerState.settledPage }.collectLatest { page ->
@@ -431,16 +491,15 @@ private fun HomeHeroCarousel(
         ) { page ->
             val item = items[page]
             val pageOffset = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+            val absOff = abs(pageOffset).coerceIn(0f, 1f)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                        alpha = 1f - absOff * 0.35f
-                        val scale = 1f - absOff * 0.05f
-                        scaleX = scale
-                        scaleY = scale
+                        // Pin pages in place while wiping/blurring like PageWipe.kt:98
+                        translationX = -pageOffset * size.width
+                        alpha = (1f - absOff).coerceIn(0f, 1f)
                     },
             ) {
                 if (!item.imageUrl.isNullOrBlank()) {
@@ -451,7 +510,11 @@ private fun HomeHeroCarousel(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = -pageOffset * 60f
+                                val zoom = 1f + absOff * 0.07f
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = -pageOffset * 36f
+                                renderEffect = if (!reduceMotion) HeroBlurCache.get(absOff * maxBlurPx) else null
                             },
                     )
                 } else {
@@ -467,9 +530,9 @@ private fun HomeHeroCarousel(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to ZenkaiTokens.Background.copy(alpha = 0.55f),
+                                0f to ZenkaiTokens.Background.copy(alpha = 0.50f),
                                 0.42f to Color.Transparent,
-                                0.76f to ZenkaiTokens.Background.copy(alpha = 0.78f),
+                                0.76f to ZenkaiTokens.Background.copy(alpha = 0.80f),
                                 1f to ZenkaiTokens.Background,
                             ),
                         ),
@@ -478,7 +541,11 @@ private fun HomeHeroCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
+                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp)
+                        .graphicsLayer {
+                            translationX = -pageOffset * 48f
+                            alpha = (1f - absOff * 1.4f).coerceIn(0f, 1f)
+                        },
                 ) {
                     Text(
                         text = item.subtitle,
@@ -521,22 +588,67 @@ private fun HomeHeroCarousel(
                 }
             }
         }
+    }
+}
 
-        if (items.size > 1) {
-            Row(
+@Composable
+private fun HomeBigShowcaseCarousel(
+    items: List<SearchItem>,
+    onItemClick: (SearchItem) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(items, key = { "big_${it.media.name}_${it.id}" }) { item ->
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = ZenkaiTokens.ScreenSidePadding, bottom = 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(width = 276.dp, height = 186.dp)
+                    .press3D(maxTilt = 5f, pressedScale = 0.97f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(ZenkaiTokens.SurfaceVariant)
+                    .clickable { onItemClick(item) },
             ) {
-                repeat(items.size) { idx ->
-                    val selected = idx == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .size(width = if (selected) 16.dp else 6.dp, height = 6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (selected) 0.92f else 0.30f)),
+                AsyncImage(
+                    model = item.imageUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.72f),
+                                0.55f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.20f),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = item.title,
+                        color = Color.White,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        letterSpacing = (-0.03).em,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.subtitle,
+                        color = ZenkaiTokens.TextPrimaryCard,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -693,7 +805,6 @@ private fun HomeScreenPreview() {
                 "trending_movies" to HomeSectionState.Loading,
             ),
             hasUnreadHub = true,
-            onSearchClick = {},
             onOpenHub = {},
             onOpenExtensions = {},
             onOpenSection = {},
