@@ -69,13 +69,13 @@ import dev.chrisbanes.haze.hazeSource
 @Composable
 fun CastDetailScreen(
     state: CastDetailUiState,
-    hazeState: HazeState? = null,
     onBack: () -> Unit,
     onSelectWork: (SearchItem, CardTransitionKind, Rect?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
+    val localHazeState = remember { HazeState() }
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     val scrollProgress by remember {
@@ -92,7 +92,12 @@ fun CastDetailScreen(
             .fillMaxSize()
             .background(ZenkaiTokens.Background),
     ) {
-        // Subtle blurred portrait wash matching MediaDetailScreen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(localHazeState),
+        ) {
+            // Subtle blurred portrait wash matching MediaDetailScreen
         if (!state.photoUrl.isNullOrBlank()) {
             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier.blur(40.dp)
@@ -124,9 +129,7 @@ fun CastDetailScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = statusBarTop + 64.dp,
                 bottom = 48.dp,
@@ -390,14 +393,15 @@ fun CastDetailScreen(
                 }
             }
         }
+        }
 
-        // Seamless progressive blur underneath the back button
+        // Seamless progressive blur underneath the back button (isolated HazeState)
         TopScrollBlurLayer(
-            hazeState = hazeState,
+            hazeState = localHazeState,
             progress = scrollProgress,
         )
 
-        // Top-left back button
+        // Top-left back button with readable frosted dark fill
         Box(
             modifier = Modifier
                 .zIndex(2f)
@@ -405,7 +409,7 @@ fun CastDetailScreen(
                 .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 12.dp)
                 .size(ZenkaiTokens.RoundIconButtonSize)
                 .clip(CircleShape)
-                .background(ZenkaiTokens.OverlayFillButton)
+                .background(Color.Black.copy(alpha = 0.56f))
                 .clickable {
                     haptics?.play(HapticCue.TAP)
                     onBack()

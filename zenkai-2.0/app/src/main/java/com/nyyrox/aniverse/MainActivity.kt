@@ -264,7 +264,6 @@ private fun ZenkaiAppShell(
                 if (castTarget != null && castDetailState != null) {
                     CastDetailScreen(
                         state = castDetailState!!,
-                        hazeState = hazeState,
                         onBack = { activeCastItem = null },
                         onSelectWork = { work, kind, bounds ->
                             openDetailWithOrigin(work, kind, bounds)
