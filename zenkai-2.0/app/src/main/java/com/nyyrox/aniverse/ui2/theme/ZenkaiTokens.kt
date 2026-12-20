@@ -16,37 +16,40 @@ import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.R
 
 /**
- * Design tokens measured from Mochy Music (reference/).
+ * Step 1 — Design tokens measured from Mochy Music (reference/) and mochy-ui-ux skill.
  * Pure dark-only palette, white-alpha text ladder, Inter SemiBold default, tight tracking.
  */
 object ZenkaiTokens {
 
     // Colors — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/theme/Theme.kt:34-56
-    val Background = Color(0xFF000000)         // Theme.kt:49
-    val Surface = Color(0xFF000000)            // Theme.kt:51
-    val SurfaceVariant = Color(0xFF1A1A1A)     // Theme.kt:53
-    val Primary = Color(0xFFE0E0E0)            // Theme.kt:41
-    val OnPrimary = Color(0xFF000000)          // Theme.kt:42
-    val PrimaryContainer = Color(0xFF333333)   // Theme.kt:43
-    val OnPrimaryContainer = Color(0xFFFFFFFF) // Theme.kt:44
-    val Secondary = Color(0xFFB0B0B0)          // Theme.kt:45
-    val OnSecondary = Color(0xFF000000)        // Theme.kt:46
-    val SecondaryContainer = Color(0xFF2C2C2C) // Theme.kt:47
+    val Background = Color(0xFF000000)           // Theme.kt:49
+    val Surface = Color(0xFF000000)              // Theme.kt:51
+    val SurfaceVariant = Color(0xFF1A1A1A)       // Theme.kt:53
+    val Primary = Color(0xFFE0E0E0)              // Theme.kt:41
+    val OnPrimary = Color(0xFF000000)            // Theme.kt:42
+    val PrimaryContainer = Color(0xFF333333)     // Theme.kt:43
+    val OnPrimaryContainer = Color(0xFFFFFFFF)   // Theme.kt:44
+    val Secondary = Color(0xFFB0B0B0)            // Theme.kt:45
+    val OnSecondary = Color(0xFF000000)          // Theme.kt:46
+    val SecondaryContainer = Color(0xFF2C2C2C)   // Theme.kt:47
     val OnSecondaryContainer = Color(0xFFFFFFFF) // Theme.kt:48
-    val DefaultCoverColor = Color(0xFF8E8E8E)  // Theme.kt:34
+    val DefaultCoverColor = Color(0xFF8E8E8E)    // Theme.kt:34
     val GradientFallbackTop = Color(0xFF595959)    // Theme.kt:137
     val GradientFallbackBottom = Color(0xFF0D0D0D) // Theme.kt:137
 
+    // Zenkai small badge/label accent only (5-10% usage rule)
+    val CrimsonBadge = Color(0xFFE50914)
+
     // Floating chrome — reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/component/FrostedGlass.kt:36-47
-    val ChromeGlassColor = Color(0xFF131313)   // FrostedGlass.kt:36
-    const val ChromeFrostAlpha = 0.78f         // FrostedGlass.kt:39
-    val ChromeBlurRadius = 48.dp               // FrostedGlass.kt (GlassChromeBlurRadius)
-    const val ChromeOutlineWidthPx = 2f        // FrostedGlass.kt:42 (2 real device px)
-    val ChromeOutlineColor = Color.White.copy(alpha = 0.05f) // FrostedGlass.kt:43
-    val ChromePillHighlight = Color.White.copy(alpha = 0.10f) // FrostedGlass.kt (ChromeHighlightColor)
-    val ChromeShadowColor = Color.Black.copy(alpha = 0.12f)   // FrostedGlass.kt:47
-    val ChromeShadowRadius = 6.3.dp            // FrostedGlass.kt:47
-    val ChromeShadowSpread = 2.dp              // FrostedGlass.kt:47
+    val ChromeGlassColor = Color(0xFF131313)     // FrostedGlass.kt:36
+    const val ChromeFrostAlpha = 0.78f           // FrostedGlass.kt:39
+    val ChromeBlurRadius = 48.dp                 // FrostedGlass.kt (GlassChromeBlurRadius)
+    const val ChromeOutlineWidthPx = 2f          // FrostedGlass.kt:42 (2 real device px)
+    val ChromeOutlineColor = Color.White.copy(alpha = 0.05f)   // FrostedGlass.kt:43
+    val ChromePillHighlight = Color.White.copy(alpha = 0.10f)  // FrostedGlass.kt (ChromeHighlightColor)
+    val ChromeShadowColor = Color.Black.copy(alpha = 0.12f)    // FrostedGlass.kt:47
+    val ChromeShadowRadius = 6.3.dp              // FrostedGlass.kt:47
+    val ChromeShadowSpread = 2.dp                // FrostedGlass.kt:47
 
     // Text white-alpha ladder — tokens.md + HomeCards.kt:91,251 + AppNavigation.kt:172
     val TextPrimaryCard = Color.White.copy(alpha = 0.92f)   // HomeCards.kt:251
@@ -58,34 +61,43 @@ object ZenkaiTokens {
     val TextTertiary = Color.White.copy(alpha = 0.45f)
     val OverlayFillSubtle = Color.White.copy(alpha = 0.08f)
     val OverlayFillMedium = Color.White.copy(alpha = 0.12f)
+    val OverlayFillButton = Color.White.copy(alpha = 0.16f) // components.md: pill CTA / round icon (~15-20%)
+    val PressHighlight = Color.White.copy(alpha = 0.10f)    // tokens.md
 
-    // Dimensions — reference/app/src/main/kotlin/com/mochyy/mochymusic/constants/Dimensions.kt:20-39
-    // & AppNavigation.kt:168,227 & HomeCards.kt:61-62,92-93
-    val NavBarHeight = 64.dp                   // AppNavigation.kt:168 / SlimNavBarHeight Dimensions.kt:21
-    val NavBarMarginH = 24.dp                  // AppNavigation.kt:227
-    val NavBarMarginV = 8.dp                   // AppNavigation.kt:227
-    val MiniPlayerHeight = 64.dp               // Dimensions.kt:22
-    val MiniPlayerBottomSpacing = 4.dp         // Dimensions.kt:24
-    val AppBarHeight = 64.dp                   // Dimensions.kt:26
-    val ListItemHeight = 64.dp                 // Dimensions.kt:28
-    val SuggestionItemHeight = 56.dp           // Dimensions.kt:29
-    val SearchFilterHeight = 48.dp             // Dimensions.kt:30
-    val ListThumbnailSize = 48.dp              // Dimensions.kt:31
-    val SmallGridThumbnailHeight = 104.dp      // Dimensions.kt:32
-    val GridThumbnailHeight = 164.dp           // Dimensions.kt:33
-    val AlbumThumbnailSize = 144.dp            // Dimensions.kt:34
-    val PlayerHorizontalPadding = 32.dp        // Dimensions.kt:39
+    // Dimensions — constants/Dimensions.kt:20-39, AppNavigation.kt:168,227, SubSettingsScaffold.kt:103, HomeCards.kt:61-62,93
+    val NavBarHeight = 64.dp                     // AppNavigation.kt:168 / SlimNavBarHeight Dimensions.kt:21
+    val NavBarMarginH = 24.dp                    // AppNavigation.kt:227
+    val NavBarMarginV = 8.dp                     // AppNavigation.kt:227
+    val MiniPlayerHeight = 64.dp                 // Dimensions.kt:22
+    val MiniPlayerBottomSpacing = 4.dp           // Dimensions.kt:24
+    val AppBarHeight = 64.dp                     // Dimensions.kt:26
+    val ListItemHeight = 64.dp                   // Dimensions.kt:28
+    val RowHeight = 64.dp                        // Dimensions.kt:28
+    val SuggestionItemHeight = 56.dp             // Dimensions.kt:29
+    val SearchBarHeight = 52.dp                  // SubSettingsScaffold.kt:103 (components.md)
+    val SearchFilterHeight = 48.dp               // Dimensions.kt:30
+    val ListThumbnailSize = 48.dp                // Dimensions.kt:31
+    val SmallGridThumbnailHeight = 104.dp        // Dimensions.kt:32
+    val GridThumbnailHeight = 164.dp             // Dimensions.kt:33
+    val AlbumThumbnailSize = 144.dp              // Dimensions.kt:34
+    val RoundIconButtonSize = 40.dp              // components.md (~40dp circle)
+    val PlayerHorizontalPadding = 32.dp          // Dimensions.kt:39
 
-    val HomeContentInset = 36.dp               // HomeCards.kt:61
-    val HomeCardSpacing = 15.dp                // HomeCards.kt:62
-    val HomeRowHeight = 54.dp                  // HomeCards.kt:93
+    // Spacing — HomeCards.kt:61-62,93 & tokens.md
+    val ScreenSidePadding = 24.dp                // tokens.md [shot]
+    val HomeContentInset = 36.dp                 // HomeCards.kt:61
+    val HomeCardSpacing = 15.dp                  // HomeCards.kt:62
+    val HomeRowHeight = 54.dp                    // HomeCards.kt:93
+    val SectionHeaderTapMargin = 12.dp           // HomeCards.kt:105
+    val SectionGap = 20.dp                       // tokens.md [shot] ~16-24dp
 
     // Radii — Dimensions.kt:36-37, HomeCards.kt:92, tokens.md
-    val ThumbnailCornerRadius = 6.dp           // Dimensions.kt:36
-    val GridThumbnailCornerRadius = 12.dp      // Dimensions.kt:37
-    val HomeRowCornerRadius = 14.dp            // HomeCards.kt:92
-    val TrackHighlightCornerRadius = 22.dp     // tokens.md
-    val CardCornerRadius = 18.dp               // tokens.md [freq]
+    val ThumbnailCornerRadius = 6.dp             // Dimensions.kt:36
+    val GridThumbnailCornerRadius = 12.dp        // Dimensions.kt:37
+    val HomeRowCornerRadius = 14.dp              // HomeCards.kt:92
+    val CardCornerRadius = 18.dp                 // tokens.md [freq]
+    val CoverCornerRadius = 20.dp                // components.md (20-24dp)
+    val TrackHighlightCornerRadius = 22.dp       // tokens.md
 }
 
 // reference/app/src/main/kotlin/com/mochyy/mochymusic/ui/theme/Type.kt:17-25
