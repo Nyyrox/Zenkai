@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
@@ -43,6 +44,7 @@ fun FrostedChromeGlass(
     hazeState: HazeState?,
     shape: Shape = RoundedCornerShape(50),
     enableBlur: Boolean = true,
+    outlineCornerRadius: Dp? = null,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -75,7 +77,7 @@ fun FrostedChromeGlass(
                 drawContent()
                 val stroke = Stroke(width = ZenkaiTokens.ChromeOutlineWidthPx)
                 val half = ZenkaiTokens.ChromeOutlineWidthPx / 2f
-                val r = (size.height / 2f) - half
+                val r = outlineCornerRadius?.toPx()?.minus(half)?.coerceAtLeast(0f) ?: ((size.height / 2f) - half)
                 drawRoundRect(
                     color = ZenkaiTokens.ChromeOutlineColor,
                     topLeft = Offset(half, half),

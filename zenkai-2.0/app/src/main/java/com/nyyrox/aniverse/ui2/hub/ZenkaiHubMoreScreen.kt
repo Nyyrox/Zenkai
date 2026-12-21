@@ -78,7 +78,6 @@ fun ZenkaiHubMoreScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier)
             .background(ZenkaiTokens.Background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(

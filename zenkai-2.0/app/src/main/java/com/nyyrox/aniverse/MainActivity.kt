@@ -333,6 +333,7 @@ private fun ZenkaiAppShell(
 
             AnimatedContent(
                         targetState = selectedTab,
+                        modifier = Modifier.hazeSource(hazeState),
                         transitionSpec = {
                             val d = if (appearance.reduceMotion) 120 else 260
                             fadeIn(tween(d, easing = ZenkaiMotion.FastOutSlowIn)) togetherWith
@@ -607,6 +608,7 @@ private fun ZenkaiAppShell(
                         isMinimized = isVideoMinimized,
                         onMinimizedChange = { isVideoMinimized = it },
                         onCollapseProgress = { p -> videoCollapseProgress = p },
+                        hazeState = hazeState,
                         onBack = {
                             isVideoMinimized = false
                             videoCollapseProgress = 1f

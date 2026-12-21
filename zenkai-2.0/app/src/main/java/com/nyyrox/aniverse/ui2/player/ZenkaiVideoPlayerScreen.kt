@@ -162,9 +162,11 @@ import com.nyyrox.aniverse.ui2.detail.DetailUnit
 import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.library.WatchStatus
 import com.nyyrox.aniverse.ui2.library.WatchlistStore
+import com.nyyrox.aniverse.ui2.components.FrostedChromeGlass
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.motion.ZenkaiMotion
+import dev.chrisbanes.haze.HazeState
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
@@ -260,6 +262,7 @@ fun ZenkaiVideoPlayerScreen(
     isMinimized: Boolean = false,
     onMinimizedChange: (Boolean) -> Unit = { min -> if (min) onMinimize(request) },
     onCollapseProgress: (Float) -> Unit = {},
+    hazeState: HazeState? = null,
     onSelectRelated: (SearchItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1964,16 +1967,17 @@ fun ZenkaiVideoPlayerScreen(
                 }
             }
 
-            // Floating mini player chrome card (sits behind the live shrinking video thumbnail)
+            // Floating frosted glass mini player chrome card (sits behind the live shrinking video thumbnail)
             if (miniChromeAlpha > 0.01f) {
-                Box(
+                FrostedChromeGlass(
+                    hazeState = hazeState,
+                    shape = RoundedCornerShape(18.dp),
+                    outlineCornerRadius = 18.dp,
                     modifier = Modifier
                         .offset(x = miniBarHorizontalMargin, y = miniBarTopY)
                         .width(maxWidth - miniBarHorizontalMargin * 2)
                         .height(miniBarHeight)
                         .graphicsLayer { alpha = miniChromeAlpha }
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xE8131313))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
