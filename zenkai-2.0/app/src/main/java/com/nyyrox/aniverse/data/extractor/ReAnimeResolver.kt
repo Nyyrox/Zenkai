@@ -139,8 +139,9 @@ object ReAnimeResolver {
             for (server in sortedServers) {
                 val res = resolveSingleFlixServer(server, audio, anilistId, episode)
                 if (res != null) {
-                    val sName = if (server.optString("serverName").contains("2")) "FlixCloud-2" else "FlixCloud"
-                    val optionId = "flixcloud-$audio"
+                    val isServer2 = server.optString("serverName").contains("2")
+                    val sName = if (isServer2) "FlixCloud-2" else "FlixCloud"
+                    val optionId = if (isServer2) "flixcloud-2-$audio" else "flixcloud-$audio"
                     serverOptions.add(
                         StreamServerOption(
                             serverId = optionId,
@@ -152,7 +153,6 @@ object ReAnimeResolver {
                     )
                     if (primaryResult == null) {
                         primaryResult = res
-                        break
                     }
                 }
             }

@@ -45,6 +45,7 @@ import com.nyyrox.aniverse.data.mapping.AnimeMappingRepository
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
 import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
+import com.nyyrox.aniverse.ui2.explore.MediaExploreScreen
 import com.nyyrox.aniverse.ui2.hub.ZenkaiHubMoreScreen
 import com.nyyrox.aniverse.ui2.music.FullMusicPlayerScreen
 import com.nyyrox.aniverse.ui2.music.MusicCollectionRequest
@@ -165,6 +166,7 @@ private fun ZenkaiAppShell(
     var videoCollapseProgress by remember { mutableFloatStateOf(1f) }
     var activeMusicCollection by remember { mutableStateOf<MusicCollectionRequest?>(null) }
     var showMusicExplore by remember { mutableStateOf(false) }
+    var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
@@ -436,10 +438,11 @@ private fun ZenkaiAppShell(
                                     hazeState = hazeState,
                                     onOpenMedia = { media ->
                                         if (media == Media.MUSIC) {
+                                            activeMediaExplore = null
                                             showMusicExplore = true
                                         } else {
-                                            searchViewModel.selectChip(media)
-                                            selectedTab = ZenkaiNavTab.Search
+                                            showMusicExplore = false
+                                            activeMediaExplore = media
                                         }
                                     },
                                     onOpenLibrary = {
@@ -544,6 +547,31 @@ private fun ZenkaiAppShell(
                         recentSearchCount = recentQueries.size,
                         initialPage = settingsInitialPage,
                         hazeState = hazeState,
+                    )
+                }
+            }
+
+            BackHandler(enabled = activeMediaExplore != null && !musicState.isExpanded) {
+                activeMediaExplore = null
+            }
+
+            AnimatedVisibility(
+                visible = activeMediaExplore != null,
+                enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
+                exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
+            ) {
+                activeMediaExplore?.let { media ->
+                    MediaExploreScreen(
+                        media = media,
+                        hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                        onBack = { activeMediaExplore = null },
+                        onOpenItem = openDetail,
+                        onOpenSearchForMedia = { m ->
+                            activeMediaExplore = null
+                            searchViewModel.selectChip(m)
+                            selectedTab = ZenkaiNavTab.Search
+                        },
+                        modifier = Modifier.hazeSource(hazeState),
                     )
                 }
             }
@@ -680,10 +708,38 @@ private fun ZenkaiAppShell(
                     FloatingNavBar(
                         selectedTab = selectedTab,
                         onTabSelected = { tab, _ ->
-                            if (tab == ZenkaiNavTab.Settings) {
-                                settingsInitialPage = null
+                            when (tab) {
+                                ZenkaiNavTab.Settings -> {
+                                    // Z icon always returns to the All-Media Zenkai Hub
+                                    showMusicExplore = false
+                                    activeMediaExplore = null
+                                    settingsInitialPage = null
+                                    selectedTab = ZenkaiNavTab.Settings
+                                }
+                                ZenkaiNavTab.Search -> {
+                                    val modeMedia = when {
+                                        showMusicExplore -> Media.MUSIC
+                                        activeMediaExplore != null -> activeMediaExplore
+                                        else -> null
+                                    }
+                                    if (modeMedia != null) {
+                                        searchViewModel.selectChip(modeMedia)
+                                    }
+                                    showMusicExplore = false
+                                    activeMediaExplore = null
+                                    selectedTab = ZenkaiNavTab.Search
+                                }
+                                ZenkaiNavTab.Library -> {
+                                    showMusicExplore = false
+                                    activeMediaExplore = null
+                                    selectedTab = ZenkaiNavTab.Library
+                                }
+                                ZenkaiNavTab.Home -> {
+                                    showMusicExplore = false
+                                    activeMediaExplore = null
+                                    selectedTab = ZenkaiNavTab.Home
+                                }
                             }
-                            selectedTab = tab
                         },
                         onSearchDoubleTap = {
                             selectedTab = ZenkaiNavTab.Search
