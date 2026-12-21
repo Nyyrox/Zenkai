@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -86,6 +87,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.data.download.ZenkaiDownloadManager
 import com.nyyrox.aniverse.data.music.AudioCandidate
 import com.nyyrox.aniverse.data.music.LyricsResult
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
@@ -742,6 +744,42 @@ fun FullMusicPlayerScreen(
                             ) {
                                 Text(if (mins == null) "Off" else "${mins}m", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
+                        }
+                    }
+                    if (state.activeCandidate != null && state.currentTrack != null) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    val cand = state.activeCandidate
+                                    val track = state.currentTrack
+                                    ZenkaiDownloadManager.enqueue(
+                                        context = ctx,
+                                        title = track.title,
+                                        subtitle = track.artist,
+                                        url = cand.url,
+                                        headers = cand.headers,
+                                        isAudioOnly = true,
+                                    )
+                                    android.widget.Toast.makeText(ctx, "Audio download started", android.widget.Toast.LENGTH_SHORT).show()
+                                    showMoreSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Download", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Download Audio",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                     if (state.lyricsOptions.size > 1) {

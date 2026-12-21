@@ -26,9 +26,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.data.download.DownloadStatus
+import com.nyyrox.aniverse.data.download.ZenkaiDownloadManager
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
 import com.nyyrox.aniverse.ui2.components.ZenkaiChip
 import com.nyyrox.aniverse.ui2.home.Media
@@ -71,6 +76,7 @@ fun LibraryScreen(
 ) {
     val haptics = LocalZenkaiHaptics.current
     var selectedStatus by remember { mutableStateOf<WatchStatus?>(null) } // null = All
+    val downloads by ZenkaiDownloadManager.tasks.collectAsState()
 
     val filtered = remember(watchlist, selectedStatus) {
         if (selectedStatus == null) watchlist else watchlist.filter { it.status == selectedStatus }
@@ -107,6 +113,57 @@ fun LibraryScreen(
                     fontSize = 13.sp,
                 )
             }
+        }
+
+        if (downloads.isNotEmpty()) {
+            item(key = "lib_dl_hdr") {
+                SettingsGroupLabel("Downloads (${downloads.size})")
+            }
+            items(downloads, key = { "lib_dl_${it.id}" }) { task ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 5.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF141416))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Download, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.title,
+                                color = Color.White,
+                                fontFamily = ZenkaiInterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = when (task.status) {
+                                    DownloadStatus.QUEUED -> "${task.format.label} · Queued"
+                                    DownloadStatus.DOWNLOADING -> "${task.format.label} · ${(task.progress * 100).toInt()}%"
+                                    DownloadStatus.COMPLETED -> "${task.format.label} · Saved"
+                                    DownloadStatus.FAILED -> "${task.format.label} · Failed"
+                                },
+                                color = ZenkaiTokens.TextSubtitle,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    if (task.status == DownloadStatus.DOWNLOADING) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { task.progress.coerceIn(0f, 1f) },
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        )
+                    }
+                }
+            }
+            item(key = "lib_dl_sp") { Spacer(Modifier.height(10.dp)) }
         }
 
         if (continueItems.isNotEmpty()) {

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -162,6 +163,7 @@ import com.nyyrox.aniverse.ui2.detail.DetailUnit
 import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.library.WatchStatus
 import com.nyyrox.aniverse.ui2.library.WatchlistStore
+import com.nyyrox.aniverse.data.download.ZenkaiDownloadManager
 import com.nyyrox.aniverse.ui2.components.FrostedChromeGlass
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -1855,6 +1857,25 @@ fun ZenkaiVideoPlayerScreen(
                                 active = curWatchStatus != null,
                                 onClick = { haptics?.play(HapticCue.TAP); showWatchlistSheet = true },
                             )
+                            if (activeStreamUrl.startsWith("http")) {
+                                PlayerActionPill(
+                                    icon = Icons.Rounded.Download,
+                                    label = "Download",
+                                    onClick = {
+                                        haptics?.play(HapticCue.TAP)
+                                        val epLabel = if (activeReq.media == Media.MOVIES) "Movie" else "S${activeReq.season}E${activeReq.episode}"
+                                        ZenkaiDownloadManager.enqueue(
+                                            context = context,
+                                            title = "${activeReq.title} $epLabel",
+                                            subtitle = activeReq.episodeTitle?.takeIf { it.isNotBlank() } ?: activeReq.media.label,
+                                            url = activeStreamUrl,
+                                            headers = activeHeaders,
+                                            isAudioOnly = false,
+                                        )
+                                        android.widget.Toast.makeText(context, "Download started", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                )
+                            }
                             if (activeReq.media != Media.ANIME) {
                                 PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
                             }
