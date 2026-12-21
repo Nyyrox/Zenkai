@@ -93,6 +93,7 @@ fun SettingsRoute(
     hazeState: HazeState? = null,
     onOpenMedia: (Media) -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val homeConfig by homeConfigViewModel.config.collectAsState()
@@ -129,6 +130,7 @@ fun SettingsRoute(
         onMovePriority = extensionsViewModel::movePriority,
         onOpenMedia = onOpenMedia,
         onOpenLiveTv = onOpenLiveTv,
+        onOpenDownloads = onOpenDownloads,
         modifier = modifier,
     )
 }
@@ -167,6 +169,7 @@ fun SettingsContent(
     onMovePriority: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     onOpenMedia: (Media) -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var route by remember(initialPage) {
@@ -367,6 +370,10 @@ fun SettingsContent(
                             onRemoveExtension = onRemoveExtension,
                             onMovePriority = onMovePriority,
                             hasMiniPlayer = hasMiniPlayer,
+                        )
+                        SettingsPageId.DOWNLOADS_STORAGE -> SettingsDownloadsScreen(
+                            hasMiniPlayer = hasMiniPlayer,
+                            onOpenDownloadsPage = onOpenDownloads,
                         )
                         SettingsPageId.ABOUT -> SettingsAboutScreen(
                             hasMiniPlayer = hasMiniPlayer,

@@ -72,6 +72,7 @@ fun LibraryScreen(
     onOpenItem: (SearchItem) -> Unit,
     onResumeHistory: (WatchHistoryItem) -> Unit,
     onRequestRemoveHistory: (WatchHistoryItem) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -117,7 +118,22 @@ fun LibraryScreen(
 
         if (downloads.isNotEmpty()) {
             item(key = "lib_dl_hdr") {
-                SettingsGroupLabel("Downloads (${downloads.size})")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { haptics?.play(HapticCue.TAP); onOpenDownloads() }
+                        .padding(end = ZenkaiTokens.ScreenSidePadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsGroupLabel("Downloads (${downloads.size})")
+                    Text(
+                        text = "View all",
+                        color = ZenkaiTokens.TextSubtitle,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
             items(downloads, key = { "lib_dl_${it.id}" }) { task ->
                 Column(

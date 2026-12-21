@@ -530,44 +530,7 @@ fun MediaExploreScreen(
                     item { Spacer(Modifier.statusBarsPadding().height(64.dp)) }
                 }
 
-                // Scoped Search field (strictly searches ONLY this media)
-                item(key = "scoped_search") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 8.dp)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF1A1A1C))
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Search, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (searchQuery.isEmpty()) {
-                                Text("Search ${media.label}...", color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp)
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                cursorBrush = SolidColor(Color.White),
-                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = ZenkaiInterFontFamily),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester),
-                            )
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Close, "Clear", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                // Genre / Year / Rating filter rows
+                // Filter rows only (search lives in the real Search tab, scoped to this media)
                 item(key = "filter_genres") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),

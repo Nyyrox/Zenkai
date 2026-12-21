@@ -59,6 +59,18 @@ object ZenkaiDownloadManager {
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
+    var wifiOnly: Boolean = false
+    var preferredQuality: String = "1080p"
+    var maxConcurrent: Int = 2
+
+    fun removeTask(id: String) {
+        _tasks.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun clearCompleted() {
+        _tasks.update { list -> list.filterNot { it.status == DownloadStatus.COMPLETED } }
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -200,6 +212,30 @@ object ZenkaiDownloadManager {
                 if (idx % 3 == 0 || idx == segments.lastIndex) {
                     updateTask(taskId) { it.copy(progress = pct / 100f) }
                     postNotification(context, notifId, title, "HLS $pct% (${idx + 1}/${segments.size})", pct, true)
+                }
+            }
+        }
+    }
+
+    fun enqueueBatchEpisodes(
+        context: Context,
+        showTitle: String,
+        items: List<Triple<Int, String, suspend () -> Pair<String, Map<String, String>>?>>,
+    ) {
+        val appCtx = context.applicationContext
+        ensureChannel(appCtx)
+        scope.launch {
+            items.forEach { (epNum, epTitle, resolver) ->
+                val resolved = runCatching { resolver() }.getOrNull()
+                if (resolved != null && resolved.first.startsWith("http")) {
+                    enqueue(
+                        context = appCtx,
+                        title = "$showTitle E$epNum",
+                        subtitle = epTitle,
+                        url = resolved.first,
+                        headers = resolved.second,
+                        isAudioOnly = false,
+                    )
                 }
             }
         }

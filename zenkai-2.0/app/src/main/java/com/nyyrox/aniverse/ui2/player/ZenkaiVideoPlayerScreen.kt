@@ -176,7 +176,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -937,22 +939,73 @@ fun ZenkaiVideoPlayerScreen(
             .addInterceptor { chain ->
                 val orig = chain.request()
                 val reqUrl = orig.url.toString().lowercase()
+                val isFlixManifest = reqUrl.contains("parse-flixcloud") || reqUrl.contains(".m3u8")
                 val isFlixCdn = reqUrl.contains("flixcloud") ||
+                    reqUrl.contains("lostdreamland") ||
                     reqUrl.contains("rundowncdn") ||
                     reqUrl.contains("atomic4cdn") || reqUrl.contains("vividcdn") ||
-                    reqUrl.contains("fallencdn") || reqUrl.contains("eclipseharbor")
+                    reqUrl.contains("fallencdn") || reqUrl.contains("eclipseharbor") ||
+                    reqUrl.contains("nexabloom") || reqUrl.contains("/seg-")
                 val builder = orig.newBuilder()
                     .header("Accept", "*/*")
-                if (isFlixCdn) {
+                if (isFlixCdn && !reqUrl.contains("enc-dec.app")) {
                     builder.header("Referer", "https://flixcloud.cc/")
                     builder.header("Origin", "https://flixcloud.cc")
                 }
                 val finalReq = builder.build()
-                try {
+                val resp = try {
                     chain.proceed(finalReq)
                 } catch (e: java.io.IOException) {
                     // Single clean retry on transient FlixCloud / enc-dec stall
                     chain.proceed(finalReq)
+                }
+                // Rewrite spoofed Content-Type headers AND relative #EXT-X-KEY URI="key.bin" in parse-flixcloud
+                // playlists so ExoPlayer fetches the real key from fetch*.flixcloud.cc instead of 404ing on enc-dec.app/api/key.bin!
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                when {
+                    isFlixManifest && reqUrl.contains("parse-flixcloud") && resp.isSuccessful -> {
+                        val origInnerUrl = orig.url.queryParameter("url")
+                        val rawBody = runCatching { resp.body?.string() }.getOrNull()
+                        if (rawBody != null && !origInnerUrl.isNullOrBlank() && rawBody.contains("URI=")) {
+                            val rewritten = Regex("""(#EXT-X-KEY:[^\r\n]*?URI=")([^"]+)(")""")
+                                .replace(rawBody) { m ->
+                                    val prefix = m.groupValues[1]
+                                    val uri = m.groupValues[2]
+                                    val suffix = m.groupValues[3]
+                                    if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                                        m.value
+                                    } else {
+                                        val abs = runCatching { java.net.URL(java.net.URL(origInnerUrl), uri).toString() }.getOrDefault(uri)
+                                        "$prefix$abs$suffix"
+                                    }
+                                }
+                            resp.newBuilder()
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .body(rewritten.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                                .build()
+                        } else if (rawBody != null) {
+                            resp.newBuilder()
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .body(rawBody.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                                .build()
+                        } else {
+                            resp.newBuilder()
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .build()
+                        }
+                    }
+                    isFlixManifest && !ct.contains("mpegurl") && !ct.contains("m3u") -> {
+                        resp.newBuilder()
+                            .header("Content-Type", "application/vnd.apple.mpegurl")
+                            .build()
+                    }
+                    isFlixCdn && !isFlixManifest && !reqUrl.contains("key.bin") &&
+                        (ct.startsWith("image/") || ct.contains("octet-stream") || ct.contains("text/")) -> {
+                        resp.newBuilder()
+                            .header("Content-Type", "video/MP2T")
+                            .build()
+                    }
+                    else -> resp
                 }
             }
             .build()
@@ -1978,7 +2031,73 @@ fun ZenkaiVideoPlayerScreen(
 
                         item(key = "wp_ep_hdr") {
                             Spacer(Modifier.height(8.dp))
-                            SettingsGroupLabel("Episodes (${activeReq.units.size})")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = ZenkaiTokens.ScreenSidePadding),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                SettingsGroupLabel("Episodes (${activeReq.units.size})")
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable {
+                                            haptics?.play(HapticCue.TAP)
+                                            val aniId = activeReq.id.toIntOrNull() ?: 0
+                                            val curAudio = if (isDub) "dub" else "sub"
+                                            val curSrcId = selectedSource?.id ?: "flixcloud-$curAudio"
+                                            val batch = visibleUnits.map { u ->
+                                                val epN = parseEpisodeNum(u.id)
+                                                val resolver: suspend () -> Pair<String, Map<String, String>>? = {
+                                                    if (activeReq.media == Media.ANIME && aniId > 0) {
+                                                        val r = DirectStreamResolver.resolveDirectStream(
+                                                            anilistId = aniId,
+                                                            episode = epN,
+                                                            providerId = curSrcId,
+                                                            isDub = isDub,
+                                                            animeTitle = activeReq.title,
+                                                        )
+                                                        if (r != null && r.streamUrl.startsWith("http")) r.streamUrl to r.headers else null
+                                                    } else if (activeReq.media != Media.ANIME && aniId > 0) {
+                                                        val typeStr = if (activeReq.media == Media.MOVIES) "movie" else "tv"
+                                                        val mb = MovieBoxResolver.resolveStream(
+                                                            tmdbId = aniId,
+                                                            type = typeStr,
+                                                            season = activeReq.season,
+                                                            episode = epN,
+                                                            title = activeReq.title,
+                                                            dubId = selectedMovieDubId,
+                                                            overrideSubjectId = activeReq.overrideSubjectId,
+                                                            overrideDetailPath = activeReq.overrideDetailPath,
+                                                        )
+                                                        val uStr = mb?.streams?.firstOrNull()?.streamUrl ?: mb?.streamUrl.orEmpty()
+                                                        if (uStr.startsWith("http")) uStr to (mb?.headers ?: emptyMap()) else null
+                                                    } else null
+                                                }
+                                                Triple(epN, u.title, resolver)
+                                            }
+                                            ZenkaiDownloadManager.enqueueBatchEpisodes(context, activeReq.title, batch)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Queued ${visibleUnits.size} episodes for download",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "Download All (${visibleUnits.size})",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                         if (activeReq.units.size > chunkSize) {
                             item(key = "wp_ep_chunks") {

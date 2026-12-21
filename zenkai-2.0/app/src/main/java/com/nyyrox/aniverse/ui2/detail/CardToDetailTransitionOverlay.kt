@@ -117,9 +117,9 @@ fun CardToDetailTransitionOverlay(
         morphDone = true
     }
 
-    // Safety timeout only if the network hangs completely so the user is never stuck forever.
+    // Safety timeout so clicking a card from Search never stalls waiting on slow network calls.
     LaunchedEffect(request) {
-        delay(12_000L)
+        delay(4_500L)
         timedOut = true
     }
 

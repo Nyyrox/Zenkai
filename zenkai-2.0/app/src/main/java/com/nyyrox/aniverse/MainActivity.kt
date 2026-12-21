@@ -176,6 +176,7 @@ private fun ZenkaiAppShell(
     var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
     var mediaExploreSearchMode by remember { mutableStateOf(false) }
     var showLiveTv by remember { mutableStateOf(false) }
+    var showDownloads by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
@@ -412,6 +413,7 @@ private fun ZenkaiAppShell(
                                     trendingItems = homeFeedViewModel.trendingForSearch(),
                                     focusRequestToken = searchFocusToken,
                                     hazeState = hazeState,
+                                    scopedMedia = activeAppMode?.takeIf { it != Media.MUSIC },
                                     onOpenResult = openDetail,
                                     onAvatarClick = {
                                         settingsInitialPage = null
@@ -438,6 +440,7 @@ private fun ZenkaiAppShell(
                                         )
                                     },
                                     onRequestRemoveHistory = { cw -> pendingRemoveHistory = cw },
+                                    onOpenDownloads = { showDownloads = true },
                                 )
                             }
                             ZenkaiNavTab.Settings -> {
@@ -465,6 +468,9 @@ private fun ZenkaiAppShell(
                                     },
                                     onOpenLiveTv = {
                                         showLiveTv = true
+                                    },
+                                    onOpenDownloads = {
+                                        showDownloads = true
                                     },
                                 )
                             }
@@ -586,6 +592,27 @@ private fun ZenkaiAppShell(
                 )
             }
 
+            BackHandler(enabled = showDownloads && !musicState.isExpanded) {
+                showDownloads = false
+            }
+
+            AnimatedVisibility(
+                visible = showDownloads,
+                enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
+                exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
+            ) {
+                com.nyyrox.aniverse.ui2.downloads.DownloadsScreen(
+                    onBack = { showDownloads = false },
+                    onOpenSettings = {
+                        showDownloads = false
+                        settingsInitialPage = SettingsPageId.DOWNLOADS_STORAGE
+                        selectedTab = ZenkaiNavTab.Settings
+                    },
+                    hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                    modifier = Modifier.hazeSource(hazeState),
+                )
+            }
+
             BackHandler(enabled = activeMediaExplore != null && !musicState.isExpanded) {
                 if (mediaExploreSearchMode) {
                     mediaExploreSearchMode = false
@@ -626,8 +653,10 @@ private fun ZenkaiAppShell(
                             )
                         },
                         onOpenSearchForMedia = { m ->
-                            activeMediaExplore = m
-                            mediaExploreSearchMode = true
+                            activeMediaExplore = null
+                            mediaExploreSearchMode = false
+                            searchViewModel.selectChip(m)
+                            selectedTab = ZenkaiNavTab.Search
                         },
                         modifier = Modifier.hazeSource(hazeState),
                     )
@@ -804,13 +833,11 @@ private fun ZenkaiAppShell(
                                     ZenkaiNavTab.Search -> {
                                         val mode = activeMediaExplore ?: activeAppMode
                                         if (mode != null && mode != Media.MUSIC) {
-                                            activeMediaExplore = mode
-                                            mediaExploreSearchMode = true
-                                        } else {
-                                            activeMediaExplore = null
-                                            mediaExploreSearchMode = false
-                                            selectedTab = ZenkaiNavTab.Search
+                                            searchViewModel.selectChip(mode)
                                         }
+                                        activeMediaExplore = null
+                                        mediaExploreSearchMode = false
+                                        selectedTab = ZenkaiNavTab.Search
                                     }
                                     ZenkaiNavTab.Library -> {
                                         activeMediaExplore = null

@@ -95,6 +95,7 @@ fun UnifiedSearchRoute(
     focusRequestToken: Int = 0,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
+    scopedMedia: Media? = null,
     onOpenResult: (SearchItem) -> Unit = ::navigate,
     onAvatarClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -104,23 +105,36 @@ fun UnifiedSearchRoute(
     val recentQueries by viewModel.recentQueries.collectAsState()
     val sourceStates by viewModel.sourceStates.collectAsState()
 
-    val orderedMedia = remember(homeConfig.media) {
-        homeConfig.media + Media.entries.filter { it !in homeConfig.media }
+    LaunchedEffect(scopedMedia) {
+        if (scopedMedia != null && selectedChip != scopedMedia) {
+            viewModel.selectChip(scopedMedia)
+        }
+    }
+
+    val effectiveChip = scopedMedia ?: selectedChip
+    val scopedTrending = remember(trendingItems, scopedMedia) {
+        if (scopedMedia != null) trendingItems.filter { it.media == scopedMedia } else trendingItems
+    }
+
+    val orderedMedia = remember(homeConfig.media, scopedMedia) {
+        if (scopedMedia != null) listOf(scopedMedia)
+        else homeConfig.media + Media.entries.filter { it !in homeConfig.media }
     }
 
     UnifiedSearchContent(
         query = query,
-        selectedChip = selectedChip,
+        selectedChip = effectiveChip,
         orderedMedia = orderedMedia,
         recentQueries = recentQueries,
-        trendingItems = trendingItems,
+        trendingItems = scopedTrending,
         sourceStates = sourceStates,
         focusRequestToken = focusRequestToken,
         hasMiniPlayer = hasMiniPlayer,
         hazeState = hazeState,
+        scopedMedia = scopedMedia,
         onQueryChange = viewModel::onQueryChange,
         onClearQuery = viewModel::clearQuery,
-        onSelectChip = viewModel::selectChip,
+        onSelectChip = { if (scopedMedia == null) viewModel.selectChip(it) },
         onRecentClick = viewModel::onRecentClicked,
         onClearRecent = viewModel::clearRecent,
         onRetrySource = viewModel::retrySource,
@@ -144,6 +158,7 @@ fun UnifiedSearchContent(
     focusRequestToken: Int = 0,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
+    scopedMedia: Media? = null,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSelectChip: (Media?) -> Unit,
@@ -383,7 +398,7 @@ fun UnifiedSearchContent(
         CollapsingSearchTopBar(
             hazeState = hazeState,
             progressProvider = { collapseProgress.value },
-            title = "Search",
+            title = if (scopedMedia != null) "Search ${scopedMedia.label}" else "Search",
             titleBlockHeight = CollapsingTopBarDefaults.TitleBlockHeight,
             trailing = {
                 SearchAvatar(
@@ -396,6 +411,7 @@ fun UnifiedSearchContent(
                     SearchChipsContainer(
                         orderedMedia = orderedMedia,
                         selectedChip = selectedChip,
+                        showAllChip = scopedMedia == null,
                         onSelect = onSelectChip,
                     )
                 }
@@ -488,6 +504,7 @@ private fun SearchInputField(
 private fun SearchChipsContainer(
     orderedMedia: List<Media>,
     selectedChip: Media?,
+    showAllChip: Boolean = true,
     onSelect: (Media?) -> Unit,
 ) {
     Row(
@@ -500,11 +517,13 @@ private fun SearchChipsContainer(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ZenkaiChip(
-            label = "All",
-            selected = selectedChip == null,
-            onClick = { onSelect(null) },
-        )
+        if (showAllChip) {
+            ZenkaiChip(
+                label = "All",
+                selected = selectedChip == null,
+                onClick = { onSelect(null) },
+            )
+        }
         orderedMedia.forEach { media ->
             ZenkaiChip(
                 label = media.label,

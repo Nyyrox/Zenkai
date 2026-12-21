@@ -153,6 +153,7 @@ object ReAnimeResolver {
                     )
                     if (primaryResult == null) {
                         primaryResult = res
+                        break
                     }
                 }
             }

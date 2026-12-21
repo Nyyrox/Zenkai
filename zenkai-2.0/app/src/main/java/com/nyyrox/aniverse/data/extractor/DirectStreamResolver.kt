@@ -386,14 +386,17 @@ object DirectStreamResolver {
         val isMegaPlay = normId.contains("megaplay") || (normId.contains("anikoto") && !normId.contains("vidstream")) || normId.contains("hd-2") || normId.contains("hd2")
         val isFlixCloud = normId.contains("flixcloud") || normId.contains("reanime") || normId.contains("hd-1") || normId.contains("hd1")
 
-        // For FlixCloud, resolve on the client device first (matches CSX & avoids worker IP mismatch)
+        // For FlixCloud, strictly resolve via client-side ReAnimeResolver — NEVER fall through
+        // to ZenkaiBackendResolver (which may return a different server when the user picked FlixCloud).
         if (isFlixCloud) {
             val localFlix = ReAnimeResolver.resolveStream(anilistId, episode, audio, animeTitle, preferredServer = "FlixCloud")
+                ?: if (isDub) ReAnimeResolver.resolveStream(anilistId, episode, "sub", animeTitle, preferredServer = "FlixCloud") else null
             if (localFlix != null && localFlix.streamUrl.isNotBlank()) {
                 val tagged = localFlix.copy(serverId = "flixcloud-$audio", serverName = "FlixCloud", audio = audio)
                 directStreamCache[cacheKey] = tagged
                 return@withContext tagged
             }
+            return@withContext null
         }
 
         // Fast-path: query the official web backend to resolve HLS quickly with local APK proxying
