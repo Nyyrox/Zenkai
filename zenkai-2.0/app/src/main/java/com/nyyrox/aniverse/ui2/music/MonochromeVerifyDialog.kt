@@ -62,7 +62,7 @@ fun MonochromeVerifyDialog(
         if (handled || token.isBlank()) return
         handled = true
         exchanging = true
-        statusText = "Activating Monochrome lossless session..."
+        statusText = "Activating Lossless session..."
         scope.launch {
             val ok = MonochromeSessionManager.exchangeTurnstileToken(token, MusicRepository.okHttpClient)
             exchanging = false
@@ -107,7 +107,7 @@ fun MonochromeVerifyDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Monochrome Lossless",
+                    text = "Lossless",
                     color = Color.White,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,

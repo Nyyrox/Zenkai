@@ -237,7 +237,7 @@ fun ZenkaiHubMoreScreen(
         item(key = "row_music_settings") {
             SettingsRow(
                 title = "Music Sources & Lossless",
-                subtitle = if (monochromeVerified) "Monochrome FLAC verified · JioSaavn · InnerTubeX" else "Verify Monochrome FLAC, JioSaavn & InnerTubeX",
+                subtitle = if (monochromeVerified) "Lossless verified · JioSaavn · InnerTubeX" else "Verify Lossless, JioSaavn & InnerTubeX",
                 icon = Icons.Outlined.MusicNote,
                 onClick = onOpenMusicSettings,
             )

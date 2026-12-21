@@ -49,7 +49,7 @@ object SettingsRegistry {
     val categories: List<SettingsItemSpec> = listOf(
         SettingsItemSpec(SettingsPageId.HOME, "Home", "Followed media and section order", Icons.Outlined.Home),
         SettingsItemSpec(SettingsPageId.APPEARANCE, "Appearance", "Haptics and reduced motion", Icons.Outlined.Palette),
-        SettingsItemSpec(SettingsPageId.MUSIC, "Music", "InnerTubeX, JioSaavn, Monochrome FLAC & lyrics", Icons.Outlined.MusicNote),
+        SettingsItemSpec(SettingsPageId.MUSIC, "Music", "InnerTubeX, JioSaavn, Lossless & lyrics", Icons.Outlined.MusicNote),
         SettingsItemSpec(SettingsPageId.ANIME, "Anime", "FlixCloud, MegaPlay, Vidstream & ACDN mapping", Icons.Outlined.Tv),
         SettingsItemSpec(SettingsPageId.MOVIES_SERIES, "Movies & Series", "TMDB metadata and MovieBox streams", Icons.Outlined.Movie),
         SettingsItemSpec(SettingsPageId.MANGA_NOVELS, "Manga & Novels", "Manga and light novel sources", Icons.Outlined.MenuBook),

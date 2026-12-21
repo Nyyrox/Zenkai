@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -138,7 +142,7 @@ fun FullMusicPlayerScreen(
     val washDom by animateColorAsState(state.washDominant, tween(450), label = "musicWashDom")
 
     var showSourcesSheet by remember { mutableStateOf(false) }
-    var showQueueSheet by remember { mutableStateOf(false) }
+    var showQueueInline by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showVerifyDialog by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
@@ -238,75 +242,29 @@ fun FullMusicPlayerScreen(
                     )
                 }
 
-                // Active source badge pill (tappable to switch source)
-                val badgeLabel = state.qualityBadge ?: if (state.isResolving) "Resolving..." else "Audio"
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .clickable {
-                            if (state.candidates.isNotEmpty()) showSourcesSheet = !showSourcesSheet
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = badgeLabel,
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.2.sp,
-                    )
-                }
-
                 IconButton(
                     onClick = {
                         haptics?.play(HapticCue.TAP)
-                        onToggleLyrics()
+                        showMoreSheet = true
                     },
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Lyrics,
-                        contentDescription = "Lyrics",
-                        tint = if (state.showLyrics) Color.White else Color.White.copy(alpha = 0.55f),
-                        modifier = Modifier.size(23.dp),
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Options",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
 
-            // Optional inline source switcher strip
-            if (showSourcesSheet && state.candidates.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                ) {
-                    state.candidates.distinctBy { it.audioSource }.take(4).forEach { cand ->
-                        val active = cand.audioSource == state.activeCandidate?.audioSource
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = if (active) 0.22f else 0.08f))
-                                .clickable {
-                                    haptics?.play(HapticCue.TAP)
-                                    onSelectCandidate(cand)
-                                    showSourcesSheet = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                text = cand.audioSource.label.substringBefore(" "),
-                                color = Color.White.copy(alpha = if (active) 0.95f else 0.65f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
+            Spacer(Modifier.height(8.dp))
+
+            // Main center area: Artwork | Lyrics | Inline Queue
+            val centerMode = when {
+                showQueueInline -> 2
+                state.showLyrics -> 1
+                else -> 0
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Main center area: Artwork or Lyrics with smooth connected transition
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -314,65 +272,81 @@ fun FullMusicPlayerScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedContent(
-                    targetState = state.showLyrics,
+                    targetState = centerMode,
                     transitionSpec = {
                         fadeIn(tween(240)) togetherWith fadeOut(tween(180))
                     },
-                    label = "artworkLyrics",
-                ) { lyricsVisible ->
-                    if (lyricsVisible) {
-                        LyricsPanel(
+                    label = "artworkLyricsQueue",
+                ) { mode ->
+                    when (mode) {
+                        2 -> InlineQueuePanel(
+                            state = state,
+                            onJumpToQueueIndex = { idx ->
+                                haptics?.play(HapticCue.PLAY)
+                                onJumpToQueueIndex(idx)
+                            },
+                            onRemoveFromQueue = { idx ->
+                                haptics?.play(HapticCue.TICK)
+                                onRemoveFromQueue(idx)
+                            },
+                            onClearUpcoming = {
+                                haptics?.play(HapticCue.CONFIRM)
+                                onClearUpcoming()
+                            },
+                        )
+                        1 -> LyricsPanel(
                             lyrics = state.activeLyrics,
                             isLoading = state.lyricsLoading,
                             positionMs = state.positionMs,
                             onSeek = onSeek,
                         )
-                    } else {
-                        val artScale by animateFloatAsState(
-                            targetValue = if (state.isPlaying) 1.0f else 0.90f,
-                            animationSpec = ZenkaiMotion.Morph,
-                            label = "artScale",
-                        )
-                        val artRadius by animateDpAsState(
-                            targetValue = if (state.isPlaying) 22.dp else 18.dp,
-                            animationSpec = ZenkaiMotion.BottomSheetSpec,
-                            label = "artRadius",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.92f)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = artScale
-                                    scaleY = artScale
-                                }
-                                .clip(RoundedCornerShape(artRadius))
-                                .background(Color(0xFF141414))
-                                .pointerInput(Unit) {
-                                    var dyTotal = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = { dyTotal = 0f },
-                                        onDragEnd = {
-                                            if (dyTotal < -70f) {
-                                                haptics?.play(HapticCue.SHEET_OPEN)
-                                                onToggleLyrics()
-                                            } else if (dyTotal > 90f) {
-                                                haptics?.play(HapticCue.SHEET_CLOSE)
-                                                onCollapse()
-                                            }
-                                            dyTotal = 0f
-                                        },
-                                        onDragCancel = { dyTotal = 0f },
-                                    ) { _, dy -> dyTotal += dy }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AsyncImage(
-                                model = track.highResImageUrl,
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                        else -> {
+                            val artScale by animateFloatAsState(
+                                targetValue = if (state.isPlaying) 1.0f else 0.90f,
+                                animationSpec = ZenkaiMotion.Morph,
+                                label = "artScale",
                             )
+                            val artRadius by animateDpAsState(
+                                targetValue = if (state.isPlaying) 22.dp else 18.dp,
+                                animationSpec = ZenkaiMotion.BottomSheetSpec,
+                                label = "artRadius",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.92f)
+                                    .aspectRatio(1f)
+                                    .graphicsLayer {
+                                        scaleX = artScale
+                                        scaleY = artScale
+                                    }
+                                    .clip(RoundedCornerShape(artRadius))
+                                    .background(Color(0xFF141414))
+                                    .pointerInput(Unit) {
+                                        var dyTotal = 0f
+                                        detectVerticalDragGestures(
+                                            onDragStart = { dyTotal = 0f },
+                                            onDragEnd = {
+                                                if (dyTotal < -70f) {
+                                                    haptics?.play(HapticCue.SHEET_OPEN)
+                                                    onToggleLyrics()
+                                                } else if (dyTotal > 90f) {
+                                                    haptics?.play(HapticCue.SHEET_CLOSE)
+                                                    onCollapse()
+                                                }
+                                                dyTotal = 0f
+                                            },
+                                            onDragCancel = { dyTotal = 0f },
+                                        ) { _, dy -> dyTotal += dy }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = track.highResImageUrl,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }
@@ -432,29 +406,58 @@ fun FullMusicPlayerScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Seek bar
+            // Sleek thin capsule seek bar (no bulky vertical thumb)
             val durationSafe = state.durationMs.coerceAtLeast(1L)
             var isScrubbing by remember { mutableStateOf(false) }
             var scrubFraction by remember { mutableFloatStateOf(0f) }
             val currentFraction = if (isScrubbing) scrubFraction else (state.positionMs.toFloat() / durationSafe).coerceIn(0f, 1f)
+            val barHeight by animateDpAsState(if (isScrubbing) 8.dp else 4.dp, ZenkaiMotion.BottomSheetSpec, label = "barH")
 
-            Slider(
-                value = currentFraction,
-                onValueChange = {
-                    isScrubbing = true
-                    scrubFraction = it
-                },
-                onValueChangeFinished = {
-                    onSeek((scrubFraction * durationSafe).toLong())
-                    isScrubbing = false
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .pointerInput(durationSafe) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            haptics?.play(HapticCue.TICK)
+                            onSeek((frac * durationSafe).toLong())
+                        }
+                    }
+                    .pointerInput(durationSafe) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                isScrubbing = true
+                                scrubFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                onSeek((scrubFraction * durationSafe).toLong())
+                                isScrubbing = false
+                            },
+                            onDragCancel = { isScrubbing = false },
+                            onHorizontalDrag = { change, _ ->
+                                scrubFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(currentFraction)
+                            .height(barHeight)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -572,33 +575,29 @@ fun FullMusicPlayerScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Bottom utility bar: Sources / Queue / Lyrics / More
+            // Clean bottom bar: Queue (inline) | Lyrics | Options (duplicate source button removed!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { haptics?.play(HapticCue.TAP); showSourcesSheet = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = "Sources & Lossless",
-                        tint = if (showSourcesSheet) Color.White else Color.White.copy(alpha = 0.60f),
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-                IconButton(onClick = { haptics?.play(HapticCue.TAP); showQueueSheet = true }) {
+                IconButton(onClick = { haptics?.play(HapticCue.TAP); showQueueInline = !showQueueInline }) {
                     Icon(
                         imageVector = Icons.Rounded.QueueMusic,
                         contentDescription = "Queue",
-                        tint = if (showQueueSheet) Color.White else Color.White.copy(alpha = 0.60f),
+                        tint = if (showQueueInline) Color.White else Color.White.copy(alpha = 0.55f),
                         modifier = Modifier.size(22.dp),
                     )
                 }
-                IconButton(onClick = { haptics?.play(HapticCue.TAP); onToggleLyrics() }) {
+                IconButton(onClick = {
+                    haptics?.play(HapticCue.TAP)
+                    showQueueInline = false
+                    onToggleLyrics()
+                }) {
                     Icon(
                         imageVector = Icons.Outlined.Lyrics,
                         contentDescription = "Lyrics",
-                        tint = if (state.showLyrics) Color.White else Color.White.copy(alpha = 0.60f),
+                        tint = if (state.showLyrics && !showQueueInline) Color.White else Color.White.copy(alpha = 0.55f),
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -606,13 +605,44 @@ fun FullMusicPlayerScreen(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "More options",
-                        tint = if (showMoreSheet) Color.White else Color.White.copy(alpha = 0.60f),
+                        tint = if (showMoreSheet) Color.White else Color.White.copy(alpha = 0.55f),
                         modifier = Modifier.size(21.dp),
                     )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Always-visible sleek bottom Lyrics / Up Next preview strip
+            val activeLyricLine = state.activeLyrics?.synced?.lastOrNull { state.positionMs >= it.startMillis }?.text
+            val nextSongTitle = state.queue.getOrNull(state.queueIndex + 1)?.title
+            val previewText = activeLyricLine ?: nextSongTitle?.let { "Up next · $it" } ?: "Tap for lyrics"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable {
+                        haptics?.play(HapticCue.TAP)
+                        if (activeLyricLine != null) {
+                            showQueueInline = false
+                            onToggleLyrics()
+                        } else {
+                            showQueueInline = !showQueueInline
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = previewText,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
         }
 
         // Sources & Monochrome Lossless sheet
@@ -634,7 +664,7 @@ fun FullMusicPlayerScreen(
                     ) {
                         Icon(Icons.Rounded.VerifiedUser, null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Monochrome Lossless (FLAC)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Lossless", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (monochromeVerified) "Verified · Active (tap to re-verify)" else "Tap to verify Turnstile session",
                                 color = ZenkaiTokens.TextSubtitle,
@@ -665,50 +695,6 @@ fun FullMusicPlayerScreen(
                         }
                         if (active) {
                             Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Queue sheet
-        if (showQueueSheet) {
-            PlayerOverlaySheet(
-                title = "Queue (${state.queue.size})",
-                trailingLabel = if (state.queue.size > 1) "Clear" else null,
-                onTrailingClick = { onClearUpcoming() },
-                onDismiss = { showQueueSheet = false },
-            ) {
-                itemsIndexed(state.queue) { idx, qTrack ->
-                    val isCurrent = idx == state.queueIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable {
-                                haptics?.play(HapticCue.PLAY)
-                                onJumpToQueueIndex(idx)
-                                showQueueSheet = false
-                            }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AsyncImage(
-                            model = qTrack.imageUrl,
-                            contentDescription = qTrack.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A1A)),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(qTrack.title, color = if (isCurrent) Color.White else ZenkaiTokens.TextPrimaryCard, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(qTrack.artist, color = ZenkaiTokens.TextSubtitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (!isCurrent) {
-                            IconButton(onClick = { onRemoveFromQueue(idx) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, "Remove", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
-                            }
                         }
                     }
                 }
@@ -845,6 +831,91 @@ private fun PlayerOverlaySheet(
                 modifier = Modifier.fillMaxWidth().height(300.dp),
                 content = content,
             )
+        }
+    }
+}
+
+@Composable
+private fun InlineQueuePanel(
+    state: MusicPlayerState,
+    onJumpToQueueIndex: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    onClearUpcoming: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Up Next (${state.queue.size})",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (state.queue.size > 1) {
+                Text(
+                    text = "Clear",
+                    color = ZenkaiTokens.TextSubtitle,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onClearUpcoming).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(state.queue, key = { i, t -> "${t.id}_$i" }) { idx, qTrack ->
+                val isCurrent = idx == state.queueIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                        .clickable { onJumpToQueueIndex(idx) }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = qTrack.highResImageUrl,
+                        contentDescription = qTrack.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A1A)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = qTrack.title,
+                            color = if (isCurrent) Color.White else ZenkaiTokens.TextPrimaryCard,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = qTrack.artist,
+                            color = ZenkaiTokens.TextSubtitle,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!isCurrent) {
+                        IconButton(onClick = { onRemoveFromQueue(idx) }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragHandle,
+                                contentDescription = "Reorder or remove",
+                                tint = Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

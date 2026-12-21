@@ -139,6 +139,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var progressJob: Job? = null
     private var washJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var preloadJob: Job? = null
+    private val preloadedCandidates = java.util.concurrent.ConcurrentHashMap<String, List<AudioCandidate>>()
     private var candidateIndex = 0
 
     init {
@@ -275,16 +277,21 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 MusicQualityOption.HIGH -> AudioQuality.HIGH
                 MusicQualityOption.LOSSLESS -> AudioQuality.HIGH
             }
-            val candidates = runCatching {
-                AudioSourceResolver.resolveCandidates(
-                    song = track.toSongItem(),
-                    quality = quality,
-                    innerTubeExtractor = MusicRepository.innerTubeExtractor,
-                    client = MusicRepository.okHttpClient,
-                    sourcePriority = _state.value.sourcePriority,
-                    prewarmIfNeeded = true,
-                )
-            }.getOrDefault(emptyList())
+            val cached = preloadedCandidates[track.id]
+            val candidates = if (!cached.isNullOrEmpty()) {
+                cached
+            } else {
+                runCatching {
+                    AudioSourceResolver.resolveCandidates(
+                        song = track.toSongItem(),
+                        quality = quality,
+                        innerTubeExtractor = MusicRepository.innerTubeExtractor,
+                        client = MusicRepository.okHttpClient,
+                        sourcePriority = _state.value.sourcePriority,
+                        prewarmIfNeeded = true,
+                    )
+                }.getOrDefault(emptyList())
+            }
 
             if (candidates.isEmpty()) {
                 _state.update {
@@ -296,9 +303,38 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 return@launch
             }
+            preloadedCandidates[track.id] = candidates
             _state.update { it.copy(candidates = candidates, isResolving = false) }
             candidateIndex = 0
             playCandidate(candidates.first())
+
+            // Preload next track + partially preload the 2nd upcoming track for instant skips
+            preloadUpcoming(queue, queueIndex, quality)
+        }
+    }
+
+    private fun preloadUpcoming(queue: List<MusicTrack>, currentIndex: Int, quality: AudioQuality) {
+        preloadJob?.cancel()
+        val next1 = queue.getOrNull(currentIndex + 1)
+        val next2 = queue.getOrNull(currentIndex + 2)
+        if (next1 == null && next2 == null) return
+        preloadJob = viewModelScope.launch(Dispatchers.IO) {
+            listOfNotNull(next1, next2).forEachIndexed { idx, upcoming ->
+                if (preloadedCandidates.containsKey(upcoming.id)) return@forEachIndexed
+                val resolved = runCatching {
+                    AudioSourceResolver.resolveCandidates(
+                        song = upcoming.toSongItem(),
+                        quality = quality,
+                        innerTubeExtractor = MusicRepository.innerTubeExtractor,
+                        client = MusicRepository.okHttpClient,
+                        sourcePriority = _state.value.sourcePriority,
+                        prewarmIfNeeded = (idx == 0),
+                    )
+                }.getOrDefault(emptyList())
+                if (resolved.isNotEmpty()) {
+                    preloadedCandidates[upcoming.id] = resolved
+                }
+            }
         }
     }
 

@@ -311,7 +311,7 @@ private fun MusicAppHomeTab(
                         modifier = Modifier.align(Alignment.BottomStart).padding(18.dp),
                     ) {
                         Text(
-                            text = if (monochromeVerified) "Monochrome FLAC ready" else "Featured pick",
+                            text = if (monochromeVerified) "Lossless ready" else "Featured pick",
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,

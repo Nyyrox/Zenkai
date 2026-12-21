@@ -79,7 +79,7 @@ fun SettingsMusicScreen(
         }
         item(key = "monochrome_verify") {
             SettingsRow(
-                title = "Monochrome Lossless",
+                title = "Lossless",
                 subtitle = if (monochromeActive) "FLAC · Verified & active (tap to re-verify)" else "FLAC · Tap to verify Turnstile session",
                 icon = Icons.Outlined.VerifiedUser,
                 onClick = { showVerifyDialog = true },
@@ -98,7 +98,7 @@ fun SettingsMusicScreen(
                 primarySources.forEach { src ->
                     ZenkaiChip(
                         label = when (src) {
-                            AudioSource.MONOCHROME -> "Monochrome FLAC"
+                            AudioSource.MONOCHROME -> "Lossless"
                             AudioSource.JIOSAAVN -> "JioSaavn 320k"
                             else -> "InnerTubeX"
                         },
