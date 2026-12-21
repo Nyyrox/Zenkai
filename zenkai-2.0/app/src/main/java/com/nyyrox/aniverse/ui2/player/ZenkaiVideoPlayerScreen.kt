@@ -314,13 +314,13 @@ fun ZenkaiVideoPlayerScreen(
     var selectedSource by remember(activeReq.id, activeReq.media, isDub, lockedServerFamily) {
         mutableStateOf(initialAnimeOptions.firstOrNull { serverFamily(it.id) == lockedServerFamily } ?: initialAnimeOptions.firstOrNull())
     }
-    var activeStreamUrl by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+    var activeStreamUrl by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         mutableStateOf(activeReq.directStreamUrl.orEmpty())
     }
-    var activeStreamIsHls by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+    var activeStreamIsHls by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         mutableStateOf(false)
     }
-    var activeHeaders by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode, isDub) {
+    var activeHeaders by remember(activeReq.id, activeReq.media, activeReq.season, activeReq.episode) {
         mutableStateOf<Map<String, String>>(emptyMap())
     }
     var resolving by remember { mutableStateOf(true) }
@@ -693,11 +693,6 @@ fun ZenkaiVideoPlayerScreen(
                 if (primary != null && primary.streamUrl.startsWith("http")) {
                     primary
                 } else if (isFlix) {
-                    val srcIdLower = selectedSource?.id?.lowercase().orEmpty()
-                    val isDubOnlyCheck = isDub && (srcIdLower.contains("megaplay") || srcIdLower.contains("vidstream"))
-                    if (isDubOnlyCheck) {
-                        errorMessage = "No dub found. Switch to another server."
-                    }
                     ReAnimeResolver.resolveStream(aniId, activeReq.episode, audio, activeReq.title, preferredServer = "FlixCloud")
                         ?: if (isDub) ReAnimeResolver.resolveStream(aniId, activeReq.episode, "sub", activeReq.title, preferredServer = "FlixCloud") else null
                 } else {
@@ -727,6 +722,19 @@ fun ZenkaiVideoPlayerScreen(
         activeReq.id, activeReq.media, activeReq.season, activeReq.episode,
         activeReq.overrideSubjectId, activeReq.overrideDetailPath, isDub, selectedMovieDubId,
     ) {
+        // If current stream is already playing AND has the requested audio track (multi-audio!), NEVER reload it!
+        if (activeReq.media == Media.ANIME && activeStreamUrl.startsWith("http") && audioTracks.isNotEmpty()) {
+            val hasRequestedAudio = audioTracks.any { tr ->
+                val k = "${tr.label} ${tr.detail}".lowercase()
+                if (isDub) k.contains("eng") || k == "en" || k.contains("english") || k.contains("dub")
+                else k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")
+            }
+            if (hasRequestedAudio) {
+                resolving = false
+                errorMessage = null
+                return@LaunchedEffect
+            }
+        }
         resolving = true
         errorMessage = null
         activeStreamUrl = ""
@@ -975,12 +983,20 @@ fun ZenkaiVideoPlayerScreen(
 
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (playing) {
+                    errorMessage = null
+                    resolving = false
+                    isBuffering = false
+                }
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     errorMessage = null
+                    resolving = false
                 } else if (playbackState == Player.STATE_ENDED && autoPlayNext && hasNextEp) {
                     goToEpisode(activeReq.episode + 1)
                 }
@@ -1788,7 +1804,29 @@ fun ZenkaiVideoPlayerScreen(
                                 onClick = { haptics?.play(HapticCue.TAP); showSourceSheet = true },
                             )
                             if (activeReq.media == Media.ANIME) {
-                                PlayerActionPill(label = if (isDub) "DUB" else "SUB", active = isDub, onClick = { haptics?.play(HapticCue.TAP); isDub = !isDub })
+                                PlayerActionPill(
+                                    label = if (isDub) "DUB" else "SUB",
+                                    active = isDub,
+                                    onClick = {
+                                        haptics?.play(HapticCue.TAP)
+                                        val nextDub = !isDub
+                                        val match = audioTracks.firstOrNull { tr ->
+                                            val k = "${tr.label} ${tr.detail}".lowercase()
+                                            if (nextDub) k.contains("eng") || k == "en" || k.contains("english") || k.contains("dub")
+                                            else k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")
+                                        }
+                                        isDub = nextDub
+                                        if (match != null) {
+                                            // Instant in-stream language switch — NO reload, NO "unavailable" error!
+                                            errorMessage = null
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setOverrideForType(
+                                                    androidx.media3.common.TrackSelectionOverride(match.group.mediaTrackGroup, listOf(match.trackIndex)),
+                                                )
+                                                .build()
+                                        }
+                                    },
+                                )
                             }
                             PlayerActionPill(
                                 icon = Icons.Rounded.ClosedCaption,
