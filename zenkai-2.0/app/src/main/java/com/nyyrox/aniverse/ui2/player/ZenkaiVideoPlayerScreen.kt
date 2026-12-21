@@ -575,6 +575,7 @@ fun ZenkaiVideoPlayerScreen(
     var brightness by remember { mutableFloatStateOf(activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f) }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(false) }
+    var serverSwitchToken by remember { mutableIntStateOf(0) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var cueText by remember { mutableStateOf("") }
@@ -1033,7 +1034,9 @@ fun ZenkaiVideoPlayerScreen(
     LaunchedEffect(activeStreamUrl, activeHeaders, selectedSubtitle) {
         if (activeStreamUrl.startsWith("http")) {
             errorMessage = null
-            isBuffering = true
+            if (exoPlayer.playbackState != Player.STATE_READY) {
+                isBuffering = true
+            }
             okDataSourceFactory.setDefaultRequestProperties(activeHeaders)
             val isSameEpisode = loadedEpisodeKey == currentEpisodeKey
             val startAt = when {
@@ -1063,6 +1066,11 @@ fun ZenkaiVideoPlayerScreen(
             }
             exoPlayer.setMediaItem(builder.build(), startAt)
             exoPlayer.prepare()
+            // Guard against stuck/fake loading spinner if ExoPlayer stays READY on same media
+            delay(450L)
+            if (exoPlayer.playbackState == Player.STATE_READY && isBuffering) {
+                isBuffering = false
+            }
             exoPlayer.playWhenReady = true
         } else {
             exoPlayer.stop()
@@ -2102,15 +2110,21 @@ fun ZenkaiVideoPlayerScreen(
                                     updatePrefs { copy(lastAnimeServerFamily = fam) }
                                 }
                                 if (src.streamUrl.startsWith("http")) {
+                                    serverSwitchToken++
+                                    resolving = false
+                                    errorMessage = null
                                     activeStreamUrl = src.streamUrl
                                     activeHeaders = src.headers
                                 } else {
+                                    val myToken = ++serverSwitchToken
                                     resolving = true
                                     errorMessage = null
                                     scope.launch {
                                         val ok = resolveAnimeProvider(src)
-                                        if (!ok) errorMessage = "${src.name} unavailable for this episode."
-                                        resolving = false
+                                        if (myToken == serverSwitchToken) {
+                                            if (!ok) errorMessage = "${src.name} unavailable for this episode."
+                                            resolving = false
+                                        }
                                     }
                                 }
                             }
