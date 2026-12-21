@@ -118,7 +118,10 @@ fun UnifiedSearchRoute(
 
     val orderedMedia = remember(homeConfig.media, scopedMedia) {
         if (scopedMedia != null) listOf(scopedMedia)
-        else homeConfig.media + Media.entries.filter { it !in homeConfig.media }
+        else {
+            val allowed = listOf(Media.ANIME, Media.MOVIES, Media.SERIES)
+            homeConfig.media.filter { it in allowed } + allowed.filter { it !in homeConfig.media }
+        }
     }
 
     UnifiedSearchContent(

@@ -14,12 +14,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.nyyrox.aniverse"
+        applicationId = "com.nyyrox.aniverse.v2"
         minSdk = 26
         targetSdk = 36
         versionCode = 200
         versionName = "2.0.0-alpha"
-        setProperty("archivesBaseName", "ZENKAI")
+        setProperty("archivesBaseName", "ZENKAI-2.0")
     }
 
     signingConfigs {
@@ -31,7 +31,7 @@ android {
             keyPassword = "android"
         }
         create("release") {
-            val keystorePropertiesFile = rootProject.file("../keystore.properties")
+            val keystorePropertiesFile = rootProject.file("keystore.properties")
             val properties = Properties()
             if (keystorePropertiesFile.exists()) {
                 FileInputStream(keystorePropertiesFile).use { properties.load(it) }
@@ -39,7 +39,7 @@ android {
             val storeFilePath = System.getenv("KEYSTORE_FILE")
                 ?: System.getenv("RELEASE_KEYSTORE_FILE")
                 ?: properties.getProperty("storeFile")
-                ?: "../keystore/zenkai-release.jks"
+                ?: "keystore/zenkai2-release.jks"
             val resolvedStore = rootProject.file(storeFilePath)
             if (resolvedStore.exists()) storeFile = resolvedStore
             storePassword = System.getenv("KEYSTORE_PASSWORD")

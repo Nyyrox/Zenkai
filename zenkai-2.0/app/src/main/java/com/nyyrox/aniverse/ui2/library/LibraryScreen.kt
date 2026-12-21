@@ -77,7 +77,6 @@ fun LibraryScreen(
 ) {
     val haptics = LocalZenkaiHaptics.current
     var selectedStatus by remember { mutableStateOf<WatchStatus?>(null) } // null = All
-    val downloads by ZenkaiDownloadManager.tasks.collectAsState()
 
     val filtered = remember(watchlist, selectedStatus) {
         if (selectedStatus == null) watchlist else watchlist.filter { it.status == selectedStatus }
@@ -114,72 +113,6 @@ fun LibraryScreen(
                     fontSize = 13.sp,
                 )
             }
-        }
-
-        if (downloads.isNotEmpty()) {
-            item(key = "lib_dl_hdr") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { haptics?.play(HapticCue.TAP); onOpenDownloads() }
-                        .padding(end = ZenkaiTokens.ScreenSidePadding),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    SettingsGroupLabel("Downloads (${downloads.size})")
-                    Text(
-                        text = "View all",
-                        color = ZenkaiTokens.TextSubtitle,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-            items(downloads, key = { "lib_dl_${it.id}" }) { task ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 5.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF141416))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Download, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = task.title,
-                                color = Color.White,
-                                fontFamily = ZenkaiInterFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = when (task.status) {
-                                    DownloadStatus.QUEUED -> "${task.format.label} · Queued"
-                                    DownloadStatus.DOWNLOADING -> "${task.format.label} · ${(task.progress * 100).toInt()}%"
-                                    DownloadStatus.COMPLETED -> "${task.format.label} · Saved"
-                                    DownloadStatus.FAILED -> "${task.format.label} · Failed"
-                                },
-                                color = ZenkaiTokens.TextSubtitle,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                    if (task.status == DownloadStatus.DOWNLOADING) {
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { task.progress.coerceIn(0f, 1f) },
-                            color = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                        )
-                    }
-                }
-            }
-            item(key = "lib_dl_sp") { Spacer(Modifier.height(10.dp)) }
         }
 
         if (continueItems.isNotEmpty()) {

@@ -66,7 +66,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -76,6 +75,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HdrOn
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -163,7 +163,6 @@ import com.nyyrox.aniverse.ui2.detail.DetailUnit
 import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.library.WatchStatus
 import com.nyyrox.aniverse.ui2.library.WatchlistStore
-import com.nyyrox.aniverse.data.download.ZenkaiDownloadManager
 import com.nyyrox.aniverse.ui2.components.FrostedChromeGlass
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -377,9 +376,8 @@ fun ZenkaiVideoPlayerScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showWrongShowSheet by remember { mutableStateOf(false) }
     var showWatchlistSheet by remember { mutableStateOf(false) }
-    var showDownloadSheet by remember { mutableStateOf(false) }
-    var downloadBatchMode by remember { mutableStateOf(false) }
-    var downloadQuality by remember { mutableStateOf(ZenkaiDownloadManager.preferredQuality) }
+    var searchingMultiLang by remember { mutableStateOf(false) }
+    var failedServerIds by remember(activeReq.id, activeReq.episode, isDub) { mutableStateOf(setOf<String>()) }
     var showEpisodeSwitchSheet by remember { mutableStateOf(false) }
     val watchlistEntries by remember(context) { WatchlistStore.observe(context) }.collectAsState(initial = emptyList())
     val curWatchStatus = watchlistEntries.firstOrNull { it.id == activeReq.id && it.mediaName == activeReq.media.name }?.status
@@ -641,7 +639,6 @@ fun ZenkaiVideoPlayerScreen(
     BackHandler(enabled = !isMinimized) {
         when {
             showWrongShowSheet -> showWrongShowSheet = false
-            showDownloadSheet -> showDownloadSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showSourceSheet -> showSourceSheet = false
             showSubtitleSheet -> showSubtitleSheet = false
@@ -802,15 +799,84 @@ fun ZenkaiVideoPlayerScreen(
                 .sortedByDescending { serverFamily(it.id) == lockedServerFamily }
             sources = opts
 
-            // Respect the user's locked/last selected server — do NOT switch on episode change!
-            val preferred = opts.firstOrNull { serverFamily(it.id) == lockedServerFamily } ?: opts.firstOrNull()
-            if (preferred != null) {
-                selectedSource = preferred
-                if (!resolveAnimeProvider(preferred)) {
-                    errorMessage = "${preferred.name} unavailable for this episode. Tap Switch Source to try another."
+            // Best-server priority with automatic fallback across FlixCloud -> MegaPlay -> Vidstream -> ACDN
+            val ranked = opts.sortedBy { opt ->
+                val n = opt.id.lowercase()
+                when {
+                    serverFamily(n) == lockedServerFamily -> 0
+                    n.contains("flixcloud") -> 1
+                    n.contains("megaplay") -> 2
+                    n.contains("vidstream") -> 3
+                    n.contains("animesalt") || n.contains("acdn") -> 4
+                    else -> 5
                 }
-            } else {
-                errorMessage = "No direct servers available for this episode."
+            }
+            sources = ranked
+            var resolvedOk = false
+            for (cand in ranked) {
+                selectedSource = cand
+                if (resolveAnimeProvider(cand)) {
+                    resolvedOk = true
+                    break
+                } else {
+                    failedServerIds = failedServerIds + cand.id
+                }
+            }
+
+            // Also search MovieBox for this anime (enables MP4 multi-quality & regional Hindi/dub fallback!)
+            val mbAnime = runCatching {
+                MovieBoxResolver.resolveStream(
+                    tmdbId = 0,
+                    type = "tv",
+                    season = activeReq.season,
+                    episode = activeReq.episode,
+                    title = activeReq.title,
+                    dubId = selectedMovieDubId,
+                    overrideSubjectId = activeReq.overrideSubjectId,
+                    overrideDetailPath = activeReq.overrideDetailPath,
+                )
+            }.getOrNull()
+            if (mbAnime != null && mbAnime.success && (mbAnime.streamUrl.startsWith("http") || mbAnime.streams.isNotEmpty())) {
+                if (mbAnime.dubs.isNotEmpty()) movieDubs = mbAnime.dubs
+                val mbOpts = buildList {
+                    mbAnime.streams.forEachIndexed { idx, s ->
+                        if (s.streamUrl.startsWith("http")) {
+                            add(
+                                VideoSourceOption(
+                                    id = "mb_anime_$idx",
+                                    name = "MovieBox · ${s.quality.ifBlank { "HD" }}",
+                                    badge = s.format.uppercase(),
+                                    streamUrl = s.streamUrl,
+                                    headers = s.headers.ifEmpty { mbAnime.headers },
+                                ),
+                            )
+                        }
+                    }
+                    if (isEmpty() && mbAnime.streamUrl.startsWith("http")) {
+                        add(
+                            VideoSourceOption(
+                                id = "mb_anime_main",
+                                name = "MovieBox · ${mbAnime.quality.ifBlank { "HD" }}",
+                                badge = mbAnime.format.uppercase(),
+                                streamUrl = mbAnime.streamUrl,
+                                headers = mbAnime.headers,
+                            ),
+                        )
+                    }
+                }
+                sources = (ranked + mbOpts).distinctBy { it.id }
+                if (!resolvedOk && mbOpts.isNotEmpty()) {
+                    val firstMb = mbOpts.first()
+                    selectedSource = firstMb
+                    activeStreamUrl = firstMb.streamUrl
+                    activeStreamIsHls = firstMb.streamUrl.contains(".m3u8", ignoreCase = true)
+                    activeHeaders = firstMb.headers
+                    resolvedOk = true
+                }
+            }
+
+            if (!resolvedOk) {
+                errorMessage = "No working server found. Tap Multi-Lang Search or Wrong show?"
             }
         } else {
             val tmdbId = activeReq.id.toIntOrNull() ?: 0
@@ -1118,7 +1184,31 @@ fun ZenkaiVideoPlayerScreen(
             }
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                errorMessage = error.localizedMessage ?: "Stream playback error"
+                val curId = selectedSource?.id
+                if (curId != null) failedServerIds = failedServerIds + curId
+                val nextFallback = sources.firstOrNull { it.id !in failedServerIds && it.id != curId }
+                if (nextFallback != null && activeReq.media == Media.ANIME) {
+                    selectedSource = nextFallback
+                    if (nextFallback.streamUrl.startsWith("http")) {
+                        errorMessage = null
+                        activeStreamUrl = nextFallback.streamUrl
+                        activeStreamIsHls = nextFallback.streamUrl.contains(".m3u8", ignoreCase = true)
+                        activeHeaders = nextFallback.headers
+                    } else {
+                        resolving = true
+                        errorMessage = null
+                        val myToken = ++serverSwitchToken
+                        scope.launch {
+                            val ok = resolveAnimeProvider(nextFallback)
+                            if (myToken == serverSwitchToken) {
+                                if (!ok) errorMessage = error.localizedMessage ?: "Stream playback error"
+                                resolving = false
+                            }
+                        }
+                    }
+                } else {
+                    errorMessage = error.localizedMessage ?: "Stream playback error"
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -1950,20 +2040,41 @@ fun ZenkaiVideoPlayerScreen(
                                 active = curWatchStatus != null,
                                 onClick = { haptics?.play(HapticCue.TAP); showWatchlistSheet = true },
                             )
-                            if (activeStreamUrl.startsWith("http")) {
+                            if (activeReq.media == Media.ANIME && sources.none { it.id.contains("animesalt") || it.id.contains("acdn") }) {
                                 PlayerActionPill(
-                                    icon = Icons.Rounded.Download,
-                                    label = "Download",
+                                    icon = Icons.Rounded.Language,
+                                    label = if (searchingMultiLang) "Searching..." else "Multi-Lang",
                                     onClick = {
+                                        if (searchingMultiLang) return@PlayerActionPill
                                         haptics?.play(HapticCue.TAP)
-                                        downloadBatchMode = false
-                                        showDownloadSheet = true
+                                        searchingMultiLang = true
+                                        scope.launch {
+                                            val aniId = activeReq.id.toIntOrNull() ?: 0
+                                            val found = DirectStreamResolver.searchMultiLangServer(aniId, activeReq.episode, activeReq.title)
+                                            searchingMultiLang = false
+                                            if (found != null && found.streamUrl.startsWith("http")) {
+                                                val opt = VideoSourceOption(
+                                                    id = found.serverId,
+                                                    name = "ACDN (Multi-Lang)",
+                                                    badge = "Regional Dub",
+                                                    streamUrl = found.streamUrl,
+                                                    headers = found.headers,
+                                                )
+                                                sources = (listOf(opt) + sources).distinctBy { it.id }
+                                                selectedSource = opt
+                                                activeStreamUrl = opt.streamUrl
+                                                activeStreamIsHls = found.isHls
+                                                activeHeaders = opt.headers
+                                                errorMessage = null
+                                                android.widget.Toast.makeText(context, "Found multi-lang ACDN server!", android.widget.Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                android.widget.Toast.makeText(context, "No multi-lang server found for this anime", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     },
                                 )
                             }
-                            if (activeReq.media != Media.ANIME) {
-                                PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
-                            }
+                            PlayerActionPill(icon = Icons.Rounded.Search, label = "Wrong show?", onClick = { haptics?.play(HapticCue.TAP); showWrongShowSheet = true })
                             PlayerActionPill(icon = Icons.Rounded.Tune, label = "Settings", onClick = { haptics?.play(HapticCue.TAP); showSettingsSheet = true })
                         }
                         Spacer(Modifier.height(10.dp))
@@ -2063,41 +2174,7 @@ fun ZenkaiVideoPlayerScreen(
 
                         item(key = "wp_ep_hdr") {
                             Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Episodes (${activeReq.units.size})",
-                                    color = ZenkaiTokens.TextSectionLabel,
-                                    fontFamily = ZenkaiInterFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    letterSpacing = (-0.02).em,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .clickable {
-                                            haptics?.play(HapticCue.TAP)
-                                            downloadBatchMode = true
-                                            showDownloadSheet = true
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = "Download All",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
+                            SettingsGroupLabel("Episodes (${activeReq.units.size})")
                         }
                         if (activeReq.units.size > chunkSize) {
                             item(key = "wp_ep_chunks") {
@@ -2310,153 +2387,6 @@ fun ZenkaiVideoPlayerScreen(
                     .height(videoH)
                     .clip(RoundedCornerShape(videoCorner)),
             )
-        }
-
-        // Download Options Box (Zenkai-style monochrome sheet for single episode & batch 25-ep download)
-        if (showDownloadSheet) {
-            val chunkSize = 25
-            val totalChunks = ((activeReq.units.size - 1).coerceAtLeast(0) / chunkSize) + 1
-            val safeChunk = selectedChunk.coerceIn(0, (totalChunks - 1).coerceAtLeast(0))
-            val batchUnits = if (activeReq.units.size > chunkSize) {
-                val s = safeChunk * chunkSize
-                activeReq.units.subList(s, minOf(s + chunkSize, activeReq.units.size))
-            } else activeReq.units
-            val fmtLabel = ZenkaiDownloadManager.detectFormat(activeStreamUrl, isAudioOnly = false).label
-            val sheetTitle = if (downloadBatchMode) "Download All (${batchUnits.size} eps)" else "Download Options"
-
-            MonochromePickerOverlay(title = sheetTitle, onDismiss = { showDownloadSheet = false }) {
-                item(key = "dl_info") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = if (downloadBatchMode) {
-                                "${activeReq.title} · Episodes ${safeChunk * chunkSize + 1}–${safeChunk * chunkSize + batchUnits.size}"
-                            } else {
-                                val epTag = if (activeReq.media == Media.MOVIES) "Movie" else "S${activeReq.season} · E${activeReq.episode}"
-                                "${activeReq.title} · $epTag"
-                            },
-                            color = Color.White,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
-                        Text(
-                            text = "Server: ${selectedSource?.name ?: "Direct"} · Format: $fmtLabel · Audio: ${if (isDub) "English (DUB)" else "Japanese (SUB)"}",
-                            color = ZenkaiTokens.TextSubtitle,
-                            fontFamily = ZenkaiInterFontFamily,
-                            fontSize = 12.sp,
-                        )
-                        Text("Quality", color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Best", "1080p", "720p", "480p").forEach { q ->
-                                val selected = downloadQuality == q
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.10f))
-                                        .clickable {
-                                            haptics?.play(HapticCue.TAP)
-                                            downloadQuality = q
-                                            ZenkaiDownloadManager.preferredQuality = q
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                ) {
-                                    Text(
-                                        text = q,
-                                        color = if (selected) Color.Black else Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White)
-                                .clickable {
-                                    haptics?.play(HapticCue.TAP)
-                                    if (downloadBatchMode) {
-                                        val aniId = activeReq.id.toIntOrNull() ?: 0
-                                        val curAudio = if (isDub) "dub" else "sub"
-                                        val curSrcId = selectedSource?.id ?: "flixcloud-$curAudio"
-                                        val batch = batchUnits.map { u ->
-                                            val epN = parseEpisodeNum(u.id)
-                                            val resolver: suspend () -> Pair<String, Map<String, String>>? = {
-                                                if (activeReq.media == Media.ANIME && aniId > 0) {
-                                                    val r = DirectStreamResolver.resolveDirectStream(
-                                                        anilistId = aniId,
-                                                        episode = epN,
-                                                        providerId = curSrcId,
-                                                        isDub = isDub,
-                                                        animeTitle = activeReq.title,
-                                                    )
-                                                    if (r != null && r.streamUrl.startsWith("http")) r.streamUrl to r.headers else null
-                                                } else if (activeReq.media != Media.ANIME && aniId > 0) {
-                                                    val typeStr = if (activeReq.media == Media.MOVIES) "movie" else "tv"
-                                                    val mb = MovieBoxResolver.resolveStream(
-                                                        tmdbId = aniId,
-                                                        type = typeStr,
-                                                        season = activeReq.season,
-                                                        episode = epN,
-                                                        title = activeReq.title,
-                                                        dubId = selectedMovieDubId,
-                                                        overrideSubjectId = activeReq.overrideSubjectId,
-                                                        overrideDetailPath = activeReq.overrideDetailPath,
-                                                    )
-                                                    val uStr = mb?.streams?.firstOrNull()?.streamUrl ?: mb?.streamUrl.orEmpty()
-                                                    if (uStr.startsWith("http")) uStr to (mb?.headers ?: emptyMap()) else null
-                                                } else null
-                                            }
-                                            Triple(epN, u.title, resolver)
-                                        }
-                                        ZenkaiDownloadManager.enqueueBatchEpisodes(context, activeReq.title, batch)
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Queued ${batchUnits.size} episodes ($downloadQuality)",
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } else {
-                                        val epLabel = if (activeReq.media == Media.MOVIES) "Movie" else "S${activeReq.season}E${activeReq.episode}"
-                                        ZenkaiDownloadManager.enqueue(
-                                            context = context,
-                                            title = "${activeReq.title} $epLabel",
-                                            subtitle = "$downloadQuality · $fmtLabel",
-                                            url = activeStreamUrl,
-                                            headers = activeHeaders,
-                                            isAudioOnly = false,
-                                        )
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Downloading $epLabel ($downloadQuality)",
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                    showDownloadSheet = false
-                                }
-                                .padding(vertical = 13.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Download, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (downloadBatchMode) "Start Batch (${batchUnits.size} Episodes)" else "Start Download",
-                                color = Color.Black,
-                                fontFamily = ZenkaiInterFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         // Source Picker

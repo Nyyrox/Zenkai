@@ -457,7 +457,6 @@ private fun ZenkaiAppShell(
                                         )
                                     },
                                     onRequestRemoveHistory = { cw -> pendingRemoveHistory = cw },
-                                    onOpenDownloads = { showDownloads = true },
                                 )
                             }
                             ZenkaiNavTab.Settings -> {
@@ -491,9 +490,6 @@ private fun ZenkaiAppShell(
                                     onOpenSportsLive = {
                                         liveTvSportsMode = true
                                         showLiveTv = true
-                                    },
-                                    onOpenDownloads = {
-                                        showDownloads = true
                                     },
                                 )
                             }

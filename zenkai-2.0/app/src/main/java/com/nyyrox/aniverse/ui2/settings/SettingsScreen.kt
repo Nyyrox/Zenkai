@@ -340,12 +340,13 @@ fun SettingsContent(
                             hasMiniPlayer = hasMiniPlayer,
                         )
                         SettingsPageId.ANIME -> SettingsMediaSourcesPage(
-                            header = "Anime Sources",
+                            header = "Anime Sources (Auto-Fallback)",
                             sources = listOf(
                                 "FlixCloud" to "Direct HLS master playlists (primary)",
                                 "MegaPlay" to "Direct stream with synced captions",
                                 "Vidstream" to "Multi-quality anime fallback stream",
-                                "ACDN (Mapped)" to "Enabled only when AniBridge mapping exists",
+                                "MovieBox (Anime)" to "Searches MP4 & regional dubs automatically",
+                                "ACDN (Multi-Lang)" to "Mapped automatically or searched on demand",
                                 "AniList / MAL / Kitsu" to "Metadata, watch order & TMDB mapping",
                             ),
                             hasMiniPlayer = hasMiniPlayer,

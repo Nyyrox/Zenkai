@@ -660,6 +660,39 @@ object DirectStreamResolver {
         null
     }
 
+    /**
+     * On-demand search for regional / multi-language ACDN (AnimeSalt) streams,
+     * used when the user taps "Search Multi-Lang Server" in the player.
+     */
+    suspend fun searchMultiLangServer(
+        anilistId: Int,
+        episode: Int,
+        animeTitle: String,
+    ): DirectStreamResult? = withContext(Dispatchers.IO) {
+        val mapped = runCatching { resolveAnimeSaltDirect(anilistId, episode, animeTitle) }.getOrNull()
+        if (mapped != null && mapped.streamUrl.startsWith("http")) return@withContext mapped
+        runCatching {
+            val slugBase = com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.normalizeAnimeSaltTitle(animeTitle)
+            if (slugBase.isBlank()) return@runCatching null
+            val extracted = com.nyyrox.aniverse.data.animesalt.AnimeSaltResolver.extractServers(
+                slug = "$slugBase-1x$episode",
+                isMovie = false,
+            )
+            val streamUrl = extracted.myStreamUrl?.takeIf { it.startsWith("http") }
+                ?: extracted.abyssUrl?.takeIf { it.startsWith("http") }
+                ?: return@runCatching null
+            DirectStreamResult(
+                serverId = "animesalt-direct-dub",
+                serverName = "ACDN",
+                streamUrl = streamUrl,
+                isHls = streamUrl.contains(".m3u8", ignoreCase = true),
+                audio = "dub",
+                headers = mapOf("Referer" to "https://animesalt.cc/"),
+                isDirect = true,
+            )
+        }.getOrNull()
+    }
+
     private suspend fun resolveAnimeSaltDirect(
         anilistId: Int,
         episode: Int,

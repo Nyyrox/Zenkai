@@ -228,9 +228,9 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f),
                         )
                         ProfileQuickCard(
-                            title = "Music",
-                            icon = Icons.Outlined.MusicNote,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MUSIC) },
+                            title = "Movies",
+                            icon = Icons.Outlined.Movie,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MOVIES) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -239,54 +239,18 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ProfileQuickCard(
-                            title = "Movies",
-                            icon = Icons.Outlined.Movie,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MOVIES) },
-                            modifier = Modifier.weight(1f),
-                        )
                         ProfileQuickCard(
                             title = "Series",
                             icon = Icons.Outlined.LiveTv,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.SERIES) },
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ProfileQuickCard(
-                            title = "Manga",
-                            icon = Icons.Outlined.AutoStories,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MANGA) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProfileQuickCard(
-                            title = "Novels",
-                            icon = Icons.AutoMirrored.Outlined.MenuBook,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.NOVELS) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
                         ProfileQuickCard(
                             title = "Live TV",
                             icon = Icons.Outlined.LiveTv,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenLiveTv() },
                             modifier = Modifier.weight(1f),
                         )
-                        ProfileQuickCard(
-                            title = "Sports Live",
-                            icon = Icons.Outlined.SportsSoccer,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenSportsLive() },
-                            modifier = Modifier.weight(1f),
-                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -294,17 +258,12 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         ProfileQuickCard(
-                            title = "Extensions",
-                            icon = Icons.Outlined.Extension,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenExtensions() },
+                            title = "Sports Live",
+                            icon = Icons.Outlined.SportsSoccer,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenSportsLive() },
                             modifier = Modifier.weight(1f),
                         )
-                        ProfileQuickCard(
-                            title = "Downloads",
-                            icon = Icons.Outlined.Download,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenDownloads() },
-                            modifier = Modifier.weight(1f),
-                        )
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

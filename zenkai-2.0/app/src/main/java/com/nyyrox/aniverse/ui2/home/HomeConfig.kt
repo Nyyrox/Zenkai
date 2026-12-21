@@ -63,11 +63,14 @@ data class HomeConfig(
         sections.filter { it.on && (it.media == null || it.media in media) }
 
     fun mergeWithDefaults(): HomeConfig {
+        val allowedMedia = setOf(Media.ANIME, Media.MOVIES, Media.SERIES)
         val defaults = default()
-        val existingSectionIds = sections.mapTo(HashSet()) { it.id }
-        val mergedSections = sections + defaults.sections.filter { it.id !in existingSectionIds }
-        val existingMedia = media.toSet()
-        val mergedMedia = media + defaults.media.filter { it !in existingMedia }
+        val keptSections = sections.filter { it.media == null || it.media in allowedMedia }
+        val existingSectionIds = keptSections.mapTo(HashSet()) { it.id }
+        val mergedSections = keptSections + defaults.sections.filter { it.id !in existingSectionIds }
+        val keptMedia = media.filter { it in allowedMedia }
+        val existingMedia = keptMedia.toSet()
+        val mergedMedia = keptMedia + defaults.media.filter { it !in existingMedia }
         return copy(media = mergedMedia, sections = mergedSections)
     }
 
@@ -82,17 +85,17 @@ data class HomeConfig(
 
     companion object {
         fun default(): HomeConfig = HomeConfig(
-            media = Media.entries,
+            media = listOf(Media.ANIME, Media.MOVIES, Media.SERIES),
             sections = defaultSections(),
         )
 
         fun defaultSections(): List<Section> = buildList {
             add(Section(id = "continue", kind = SectionKind.CONTINUE, media = null, on = true))
             add(Section(id = "hub", kind = SectionKind.HUB, media = null, on = true))
-            Media.entries.forEach { m ->
+            listOf(Media.ANIME, Media.MOVIES, Media.SERIES).forEach { m ->
                 add(Section(id = "trending_${m.name.lowercase()}", kind = SectionKind.TRENDING, media = m, on = true))
             }
-            Media.entries.forEach { m ->
+            listOf(Media.ANIME, Media.MOVIES, Media.SERIES).forEach { m ->
                 add(Section(id = "new_${m.name.lowercase()}", kind = SectionKind.NEW, media = m, on = false))
             }
         }
