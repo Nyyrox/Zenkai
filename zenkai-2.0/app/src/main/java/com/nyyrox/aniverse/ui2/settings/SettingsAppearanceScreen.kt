@@ -47,9 +47,21 @@ import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 private val AppLanguageOptions = listOf(
     "" to "System default",
     "en" to "English",
-    "hi" to "Hindi",
-    "ja" to "Japanese",
-    "es" to "Spanish",
+    "hi" to "Hindi (हिन्दी)",
+    "bn" to "Bengali (বাংলা)",
+    "ta" to "Tamil (தமிழ்)",
+    "te" to "Telugu (తెలుగు)",
+    "ja" to "Japanese (日本語)",
+    "ko" to "Korean (한국어)",
+    "es" to "Spanish (Español)",
+    "fr" to "French (Français)",
+    "de" to "German (Deutsch)",
+    "pt" to "Portuguese (Português)",
+    "it" to "Italian (Italiano)",
+    "ru" to "Russian (Русский)",
+    "ar" to "Arabic (العربية)",
+    "id" to "Indonesian (Bahasa)",
+    "tr" to "Turkish (Türkçe)",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,7 +157,7 @@ fun SettingsAppearanceScreen(
         }
 
         item(key = "locale_label") {
-            SettingsGroupLabel("Language & Content")
+            SettingsGroupLabel("Language")
         }
         item(key = "app_language") {
             SettingsRow(
@@ -153,15 +165,6 @@ fun SettingsAppearanceScreen(
                 subtitle = currentLanguageLabel,
                 icon = Icons.Outlined.Language,
                 onClick = { showLanguageSheet = true },
-            )
-        }
-        item(key = "nsfw_toggle") {
-            SettingsSwitch(
-                title = "Include 18+ / NSFW results",
-                subtitle = "Filter adult entries in anime and manga catalogs",
-                checked = state.nsfwEnabled,
-                onCheckedChange = onToggleNsfw,
-                icon = Icons.Outlined.VisibilityOff,
             )
             Spacer(Modifier.height(12.dp))
         }

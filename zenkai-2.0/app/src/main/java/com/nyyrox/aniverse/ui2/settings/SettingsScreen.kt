@@ -380,6 +380,9 @@ fun SettingsContent(
                             onMovePriority = onMovePriority,
                             hasMiniPlayer = hasMiniPlayer,
                         )
+                        SettingsPageId.WATCHLIST_SYNC -> SettingsWatchlistSyncScreen(
+                            hasMiniPlayer = hasMiniPlayer,
+                        )
                         SettingsPageId.DOWNLOADS_STORAGE -> SettingsDownloadsScreen(
                             hasMiniPlayer = hasMiniPlayer,
                             onOpenDownloadsPage = onOpenDownloads,

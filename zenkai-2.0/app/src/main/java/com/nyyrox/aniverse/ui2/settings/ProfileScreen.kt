@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -345,50 +346,79 @@ fun ProfileScreen(
     }
 
     if (showStatsSheet) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val history by remember(ctx) { com.nyyrox.aniverse.ui2.player.WatchHistoryStore.observe(ctx) }.collectAsState(initial = emptyList())
+        val watchlist by remember(ctx) { com.nyyrox.aniverse.ui2.library.WatchlistStore.observe(ctx) }.collectAsState(initial = emptyList())
+        val totalMs = history.sumOf { it.positionMs.coerceAtLeast(0L) }
+        val totalHours = totalMs / 3_600_000L
+        val totalMins = (totalMs % 3_600_000L) / 60_000L
+        val distinctShows = history.distinctBy { "${it.mediaName}_${it.id}" }
+
         ModalBottomSheet(
             onDismissRequest = { showStatsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = ZenkaiTokens.ChromeGlassColor,
             contentColor = Color.White,
         ) {
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 8.dp),
+                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
             ) {
-                Text(
-                    text = "Local stats",
-                    color = Color.White,
-                    fontFamily = ZenkaiInterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                )
-                Spacer(Modifier.height(12.dp))
-                SettingsRow(
-                    title = "Followed media",
-                    subtitle = "${homeConfig.media.size} of 6 types active",
-                    showChevron = false,
-                    onClick = {},
-                )
-                SettingsRow(
-                    title = "Active Home sections",
-                    subtitle = "${homeConfig.activeSections().size} sections enabled",
-                    showChevron = false,
-                    onClick = {},
-                )
-                SettingsRow(
-                    title = "Saved recent searches",
-                    subtitle = "$recentSearchCount queries stored locally",
-                    showChevron = false,
-                    onClick = {},
-                )
-                SettingsRow(
-                    title = "Enabled extensions",
-                    subtitle = "$enabledExtensionCount of $totalExtensionCount sources active",
-                    showChevron = false,
-                    onClick = {},
-                )
-                Spacer(Modifier.height(20.dp))
+                item {
+                    Text(
+                        text = "Local stats",
+                        color = Color.White,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SettingsRow(
+                        title = "Total watch time",
+                        subtitle = if (totalHours > 0) "${totalHours}h ${totalMins}m watched" else "${totalMins}m watched",
+                        showChevron = false,
+                        onClick = {},
+                    )
+                    SettingsRow(
+                        title = "Shows & movies watched",
+                        subtitle = "${distinctShows.size} titles · ${history.size} entries",
+                        showChevron = false,
+                        onClick = {},
+                    )
+                    SettingsRow(
+                        title = "Watchlist saved",
+                        subtitle = "${watchlist.size} shows saved locally",
+                        showChevron = false,
+                        onClick = {},
+                    )
+                    SettingsRow(
+                        title = "Saved recent searches",
+                        subtitle = "$recentSearchCount queries stored locally",
+                        showChevron = false,
+                        onClick = {},
+                    )
+                }
+                if (distinctShows.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(10.dp))
+                        SettingsGroupLabel("Recently Watched Breakdown")
+                    }
+                    distinctShows.take(20).forEach { item ->
+                        val mins = (item.positionMs / 60_000L).coerceAtLeast(0L)
+                        val durMins = (item.durationMs / 60_000L).coerceAtLeast(0L)
+                        val epLabel = if (item.media == Media.MOVIES) "Movie" else "S${item.season} · E${item.episode}"
+                        item(key = "stat_${item.mediaName}_${item.id}") {
+                            SettingsRow(
+                                title = item.title,
+                                subtitle = if (durMins > 0) "$epLabel · ${mins}m / ${durMins}m" else "$epLabel · ${mins}m watched",
+                                showChevron = false,
+                                onClick = {},
+                            )
+                        }
+                    }
+                }
             }
         }
     }

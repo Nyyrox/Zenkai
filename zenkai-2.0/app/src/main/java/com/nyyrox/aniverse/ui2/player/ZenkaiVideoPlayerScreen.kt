@@ -603,12 +603,55 @@ fun ZenkaiVideoPlayerScreen(
         captionError = null
         val fetchResult = withContext(Dispatchers.IO) {
             runCatching {
-                val req = okhttp3.Request.Builder().url(url).build()
-                val raw = okhttp3.OkHttpClient().newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) error("HTTP ${r.code}")
-                    r.body?.string().orEmpty()
+                val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                val srcLow = selectedSubtitle?.source.orEmpty().lowercase()
+                val urlLow = url.lowercase()
+                val preferredRef = when {
+                    srcLow.contains("megaplay") || urlLow.contains("megaplay") || urlLow.contains("vidstream") -> "https://megaplay.buzz/"
+                    srcLow.contains("flixcloud") || urlLow.contains("flixcloud") || urlLow.contains("reanime") -> "https://flixcloud.cc/"
+                    srcLow.contains("moviebox") || urlLow.contains("aoneroom") -> "https://aoneroom.com/"
+                    srcLow.contains("acdn") || urlLow.contains("animesalt") -> "https://animesalt.cc/"
+                    else -> null
                 }
-                val parsed = parseSubtitleCues(raw)
+                val refererCandidates = buildList<String?> {
+                    if (preferredRef != null) add(preferredRef)
+                    add("https://megaplay.buzz/")
+                    add("https://flixcloud.cc/")
+                    add("https://reanime.to/")
+                    add("https://aoneroom.com/")
+                    add(null)
+                }.distinct()
+
+                val subClient = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .build()
+
+                var lastCode = 0
+                var bodyText = ""
+                for (ref in refererCandidates) {
+                    val reqBuilder = okhttp3.Request.Builder()
+                        .url(url)
+                        .header("User-Agent", ua)
+                        .header("Accept", "text/vtt,text/plain,*/*")
+                    if (ref != null) {
+                        reqBuilder.header("Referer", ref)
+                        reqBuilder.header("Origin", ref.trimEnd('/'))
+                    }
+                    val attempt = runCatching {
+                        subClient.newCall(reqBuilder.build()).execute().use { r ->
+                            lastCode = r.code
+                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                        }
+                    }.getOrDefault("")
+                    if (attempt.isNotBlank()) {
+                        bodyText = attempt
+                        break
+                    }
+                }
+                if (bodyText.isBlank()) error(if (lastCode > 0) "HTTP $lastCode" else "Empty caption response")
+                val parsed = parseSubtitleCues(bodyText)
                 if (parsed.isEmpty()) error("No subtitle cues found")
                 parsed
             }
@@ -903,12 +946,17 @@ fun ZenkaiVideoPlayerScreen(
                 }
             }
 
-            // Build ordered sources list: ACDN, MovieBox, MegaPlay, Vidstream, FlixCloud
-            val orderedWithMb = buildList {
-                if (acdnCand != null) add(acdnCand)
-                if (singleMbServer != null) add(singleMbServer)
-                ranked.filter { it.id != acdnCand?.id }.forEach { add(it) }
-            }.distinctBy { it.id }
+            // Build FULL canonical Anime sources list — ALWAYS visible even if unavailable for this show!
+            val canonicalAcdn = acdnCand ?: VideoSourceOption("animesalt-direct-dub", "ACDN", "Multi-Audio")
+            val canonicalMb = singleMbServer ?: VideoSourceOption("moviebox_anime", "MovieBox", "MP4 · Anime Search")
+            val canonicalMega = ranked.firstOrNull { it.id.contains("megaplay") }
+                ?: VideoSourceOption("megaplay-direct-${if (isDub) "dub" else "sub"}", "MegaPlay", "Direct HLS")
+            val canonicalVid = ranked.firstOrNull { it.id.contains("vidstream") }
+                ?: VideoSourceOption("vidstream-direct-${if (isDub) "dub" else "sub"}", "Vidstream", "Direct HLS")
+            val canonicalFlix = ranked.firstOrNull { it.id.contains("flixcloud") }
+                ?: VideoSourceOption("flixcloud-${if (isDub) "dub" else "sub"}", "FlixCloud", "Direct HLS")
+            val orderedWithMb = (listOf(canonicalAcdn, canonicalMb, canonicalMega, canonicalVid, canonicalFlix) +
+                ranked.filter { it.id != acdnCand?.id }).distinctBy { it.id }
             sources = orderedWithMb
 
             if (!resolvedOk && singleMbServer != null) {
@@ -989,7 +1037,14 @@ fun ZenkaiVideoPlayerScreen(
                         streamUrl = primaryMb.streamUrl,
                         headers = primaryMb.headers,
                     )
-                    sources = listOf(singleMbServer)
+                    sources = listOf(
+                        singleMbServer,
+                        VideoSourceOption("cs_hdhub4u", "HDHub4u", "Dual Audio · 4K"),
+                        VideoSourceOption("cs_4khdhub", "4KHDHub", "4K / MKV"),
+                        VideoSourceOption("cs_bollyflix", "Bollyflix", "Hindi / Dual"),
+                        VideoSourceOption("cs_moviesdrive", "MoviesDrive", "4K / Dual"),
+                        VideoSourceOption("cs_rogmovies", "RogMovies", "Hindi Dub"),
+                    )
                     selectedSource = singleMbServer
                     activeStreamUrl = primaryMb.streamUrl
                     activeStreamIsHls = primaryMb.streamUrl.contains(".m3u8", ignoreCase = true)
