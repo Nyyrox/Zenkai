@@ -192,6 +192,8 @@ fun MusicAppModeScreen(
 
 private data class ModeSection(val title: String, val items: List<YTItem>)
 
+private var cachedMusicHomeSections: List<ModeSection> = emptyList()
+
 @Composable
 private fun MusicAppHomeTab(
     musicState: MusicPlayerState,
@@ -203,10 +205,15 @@ private fun MusicAppHomeTab(
     val haptics = LocalZenkaiHaptics.current
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var reloadToken by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
-    var sections by remember { mutableStateOf<List<ModeSection>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(cachedMusicHomeSections.isEmpty()) }
+    var sections by remember { mutableStateOf(cachedMusicHomeSections) }
 
     LaunchedEffect(reloadToken) {
+        if (reloadToken == 0 && cachedMusicHomeSections.isNotEmpty()) {
+            sections = cachedMusicHomeSections
+            isLoading = false
+            return@LaunchedEffect
+        }
         isLoading = true
         val combined = mutableListOf<ModeSection>()
         MusicRepository.getHome().getOrNull()?.sections?.forEach { s ->
@@ -215,7 +222,10 @@ private fun MusicAppHomeTab(
         MusicRepository.getCharts().getOrNull()?.sections?.forEach { s ->
             if (s.items.isNotEmpty()) combined.add(ModeSection(s.title ?: "Charts", s.items))
         }
-        sections = combined
+        if (combined.isNotEmpty()) {
+            cachedMusicHomeSections = combined
+            sections = combined
+        }
         isLoading = false
     }
 
@@ -465,9 +475,23 @@ private fun MusicAppSearchTab(
 ) {
     val haptics = LocalZenkaiHaptics.current
     var query by remember { mutableStateOf("") }
+    var selectedMoodTile by remember { mutableStateOf<MoodTile?>(null) }
     var searching by remember { mutableStateOf(false) }
     var songResults by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var playlistResults by remember { mutableStateOf<List<MusicCollectionRequest>>(emptyList()) }
+
+    if (selectedMoodTile != null) {
+        val tile = selectedMoodTile!!
+        MusicMoodDetailScreen(
+            title = tile.title,
+            baseQuery = tile.query,
+            tint = tile.tint,
+            hasMiniPlayer = hasMiniPlayer,
+            onBack = { selectedMoodTile = null },
+            onOpenCollection = onOpenCollection,
+        )
+        return
+    }
 
     LaunchedEffect(query) {
         val q = query.trim()
@@ -607,7 +631,7 @@ private fun MusicAppSearchTab(
             items(MoodTiles.chunked(2), key = { "m_${it.first().title}" }) { pair ->
                 MoodPairRow(pair) { tile ->
                     haptics?.play(HapticCue.TAP)
-                    query = tile.query
+                    selectedMoodTile = tile
                 }
             }
             item(key = "genres_title") {
@@ -624,7 +648,7 @@ private fun MusicAppSearchTab(
             items(GenreTiles.chunked(2), key = { "g_${it.first().title}" }) { pair ->
                 MoodPairRow(pair) { tile ->
                     haptics?.play(HapticCue.TAP)
-                    query = tile.query
+                    selectedMoodTile = tile
                 }
             }
         }
@@ -640,14 +664,21 @@ private fun MoodPairRow(pair: List<MoodTile>, onClick: (MoodTile) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         pair.forEach { tile ->
-            var cover1 by remember(tile.title) { mutableStateOf<String?>(null) }
-            var cover2 by remember(tile.title) { mutableStateOf<String?>(null) }
+            val cachedPair = MusicExploreCache.tileCovers[tile.title]
+            var cover1 by remember(tile.title) { mutableStateOf(cachedPair?.first) }
+            var cover2 by remember(tile.title) { mutableStateOf(cachedPair?.second) }
 
             LaunchedEffect(tile.title) {
+                if (cachedPair != null && (cachedPair.first != null || cachedPair.second != null)) return@LaunchedEffect
                 val items = MusicRepository.search(tile.query, SearchFilter.COMMUNITY_PLAYLISTS)
                     .getOrNull()?.items.orEmpty()
-                cover1 = items.getOrNull(0)?.thumbnail?.let { upgradeMusicArtUrl(it, 360) }
-                cover2 = items.getOrNull(1)?.thumbnail?.let { upgradeMusicArtUrl(it, 360) }
+                val c1 = items.getOrNull(0)?.thumbnail?.let { upgradeMusicArtUrl(it, 360) }
+                val c2 = items.getOrNull(1)?.thumbnail?.let { upgradeMusicArtUrl(it, 360) }
+                if (c1 != null || c2 != null) {
+                    MusicExploreCache.tileCovers[tile.title] = c1 to c2
+                    cover1 = c1
+                    cover2 = c2
+                }
             }
 
             Box(
