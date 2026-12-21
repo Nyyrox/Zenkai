@@ -579,6 +579,25 @@ fun ZenkaiVideoPlayerScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var cueText by remember { mutableStateOf("") }
+    var externalCues by remember { mutableStateOf<List<Triple<Long, Long, String>>>(emptyList()) }
+
+    // Fetch & parse external SRT/VTT live without EVER reloading ExoPlayer!
+    LaunchedEffect(selectedSubtitle?.url) {
+        val url = selectedSubtitle?.url
+        if (url.isNullOrBlank()) {
+            externalCues = emptyList()
+            return@LaunchedEffect
+        }
+        externalCues = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = okhttp3.Request.Builder().url(url).build()
+                val raw = okhttp3.OkHttpClient().newCall(req).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                }
+                parseSubtitleCues(raw)
+            }.getOrDefault(emptyList())
+        }
+    }
     var isSeeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
 
@@ -1078,7 +1097,8 @@ fun ZenkaiVideoPlayerScreen(
         positionMs = saved
     }
 
-    LaunchedEffect(activeStreamUrl, activeHeaders, selectedSubtitle) {
+    // NEVER include selectedSubtitle here — captions load live without reloading video!
+    LaunchedEffect(activeStreamUrl, activeHeaders) {
         if (activeStreamUrl.startsWith("http")) {
             errorMessage = null
             if (exoPlayer.playbackState != Player.STATE_READY) {
@@ -1101,16 +1121,6 @@ fun ZenkaiVideoPlayerScreen(
                     null
                 }
             resolvedMime?.let(builder::setMimeType)
-            selectedSubtitle?.let { sub ->
-                val mime = if (sub.url.contains(".vtt", ignoreCase = true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
-                val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(mime)
-                    .setLanguage(sub.langCode)
-                    .setLabel(sub.language)
-                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    .build()
-                builder.setSubtitleConfigurations(listOf(config))
-            }
             exoPlayer.setMediaItem(builder.build(), startAt)
             exoPlayer.prepare()
             // Guard against stuck/fake loading spinner if ExoPlayer stays READY on same media
@@ -1374,8 +1384,11 @@ fun ZenkaiVideoPlayerScreen(
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 20.dp, vertical = baseBottomPad),
                 ) {
+                    val liveExternalCue = if (selectedSubtitle != null && externalCues.isNotEmpty()) {
+                        externalCues.firstOrNull { positionMs in it.first..it.second }?.third.orEmpty()
+                    } else ""
                     AnimatedContent(
-                        targetState = if (selectedSubtitle != null) cueText else "",
+                        targetState = if (selectedSubtitle != null) liveExternalCue.ifBlank { cueText } else "",
                         transitionSpec = {
                             (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 4 }) togetherWith
                                 fadeOut(tween(110))
@@ -2948,4 +2961,28 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun parseSubtitleCues(raw: String): List<Triple<Long, Long, String>> {
+    if (raw.isBlank()) return emptyList()
+    val timeRegex = Regex("""(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})""")
+    val cues = mutableListOf<Triple<Long, Long, String>>()
+    val blocks = raw.replace("\r\n", "\n").replace("\r", "\n").split(Regex("\n\n+"))
+    for (block in blocks) {
+        val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val timeIdx = lines.indexOfFirst { timeRegex.containsMatchIn(it) }
+        if (timeIdx == -1 || timeIdx + 1 >= lines.size) continue
+        val m = timeRegex.find(lines[timeIdx]) ?: continue
+        fun toMs(h: String, min: String, s: String, ms: String): Long {
+            val hv = h.removeSuffix(":").toLongOrNull() ?: 0L
+            return ((hv * 3600L) + (min.toLong() * 60L) + s.toLong()) * 1000L + ms.toLong()
+        }
+        val startMs = toMs(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4])
+        val endMs = toMs(m.groupValues[5], m.groupValues[6], m.groupValues[7], m.groupValues[8])
+        val text = lines.drop(timeIdx + 1).joinToString("\n").replace(Regex("<[^>]*>"), "").trim()
+        if (text.isNotEmpty() && endMs > startMs) {
+            cues.add(Triple(startMs, endMs, text))
+        }
+    }
+    return cues
 }
