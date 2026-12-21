@@ -176,6 +176,7 @@ private fun ZenkaiAppShell(
     var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
     var mediaExploreSearchMode by remember { mutableStateOf(false) }
     var showLiveTv by remember { mutableStateOf(false) }
+    var liveTvSportsMode by remember { mutableStateOf(false) }
     var showDownloads by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
@@ -355,11 +356,26 @@ private fun ZenkaiAppShell(
                     ) { tab ->
                         when (tab) {
                             ZenkaiNavTab.Home -> {
+                                val scopedMode = activeAppMode?.takeIf { it != Media.MUSIC }
+                                val effectiveHomeConfig = remember(homeConfig, scopedMode) {
+                                    if (scopedMode == null) homeConfig
+                                    else homeConfig.copy(
+                                        media = listOf(scopedMode),
+                                        sections = homeConfig.sections.filter {
+                                            it.media == scopedMode || it.kind == com.nyyrox.aniverse.ui2.home.SectionKind.CONTINUE
+                                        },
+                                    )
+                                }
+                                val effectiveContinue = remember(watchHistory, scopedMode) {
+                                    if (scopedMode == null) watchHistory
+                                    else watchHistory.filter { it.media == scopedMode }
+                                }
                                 HomeRoute(
-                                    homeConfig = homeConfig,
+                                    homeConfig = effectiveHomeConfig,
                                     feedViewModel = homeFeedViewModel,
                                     hazeState = hazeState,
                                     onSearchClick = {
+                                        scopedMode?.let { searchViewModel.selectChip(it) }
                                         selectedTab = ZenkaiNavTab.Search
                                         searchFocusToken++
                                     },
@@ -368,7 +384,7 @@ private fun ZenkaiAppShell(
                                         selectedTab = ZenkaiNavTab.Settings
                                     },
                                     onOpenSection = { section ->
-                                        section.media?.let { m ->
+                                        (section.media ?: scopedMode)?.let { m ->
                                             searchViewModel.selectChip(m)
                                         }
                                         selectedTab = ZenkaiNavTab.Search
@@ -390,7 +406,7 @@ private fun ZenkaiAppShell(
                                             )
                                         }
                                     },
-                                    continueItems = watchHistory,
+                                    continueItems = effectiveContinue,
                                     onResumeHistory = { cw ->
                                         activePlayerRequest = VideoPlayerRequest(
                                             id = cw.id,
@@ -463,10 +479,16 @@ private fun ZenkaiAppShell(
                                         } else {
                                             showMusicExplore = false
                                             mediaExploreSearchMode = false
-                                            activeMediaExplore = media
+                                            activeMediaExplore = null
+                                            selectedTab = ZenkaiNavTab.Home
                                         }
                                     },
                                     onOpenLiveTv = {
+                                        liveTvSportsMode = false
+                                        showLiveTv = true
+                                    },
+                                    onOpenSportsLive = {
+                                        liveTvSportsMode = true
                                         showLiveTv = true
                                     },
                                     onOpenDownloads = {
@@ -577,6 +599,8 @@ private fun ZenkaiAppShell(
             ) {
                 LiveTvScreen(
                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                    initialCategory = if (liveTvSportsMode) "Sports" else "All",
+                    playlistUrl = if (liveTvSportsMode) "https://iptv-org.github.io/iptv/categories/sports.m3u" else "https://iptv-org.github.io/iptv/languages/eng.m3u",
                     onBack = { showLiveTv = false },
                     onPlayChannel = { ch ->
                         activePlayerRequest = VideoPlayerRequest(
@@ -845,15 +869,9 @@ private fun ZenkaiAppShell(
                                         selectedTab = ZenkaiNavTab.Library
                                     }
                                     ZenkaiNavTab.Home -> {
-                                        val mode = activeAppMode
-                                        if (mode != null && mode != Media.MUSIC) {
-                                            activeMediaExplore = mode
-                                            mediaExploreSearchMode = false
-                                        } else {
-                                            activeMediaExplore = null
-                                            mediaExploreSearchMode = false
-                                            selectedTab = ZenkaiNavTab.Home
-                                        }
+                                        activeMediaExplore = null
+                                        mediaExploreSearchMode = false
+                                        selectedTab = ZenkaiNavTab.Home
                                     }
                                 }
                             }

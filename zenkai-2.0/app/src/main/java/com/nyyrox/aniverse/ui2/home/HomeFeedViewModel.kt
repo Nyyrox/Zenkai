@@ -104,10 +104,11 @@ class HomeFeedViewModel(application: Application) : AndroidViewModel(application
 
     private fun rebuildHeroes(followedMedia: List<Media>) {
         lastHeroMediaKey = followedMedia
+        val perMedia = if (followedMedia.size == 1) 6 else 2
         val candidates = followedMedia.flatMap { media ->
             val secId = "trending_${media.name.lowercase()}"
             val data = (_sections.value[secId] as? HomeSectionState.Data)?.items.orEmpty()
-            data.take(2)
+            data.take(perMedia)
         }.take(6)
 
         if (candidates.isEmpty()) {

@@ -93,6 +93,7 @@ fun SettingsRoute(
     hazeState: HazeState? = null,
     onOpenMedia: (Media) -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    onOpenSportsLive: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -130,6 +131,7 @@ fun SettingsRoute(
         onMovePriority = extensionsViewModel::movePriority,
         onOpenMedia = onOpenMedia,
         onOpenLiveTv = onOpenLiveTv,
+        onOpenSportsLive = onOpenSportsLive,
         onOpenDownloads = onOpenDownloads,
         modifier = modifier,
     )
@@ -169,6 +171,7 @@ fun SettingsContent(
     onMovePriority: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     onOpenMedia: (Media) -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    onOpenSportsLive: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -233,6 +236,7 @@ fun SettingsContent(
                     onOpenAbout = { route = SettingsRouteTarget.SubPage(SettingsPageId.ABOUT, fromProfile = true) },
                     onOpenMedia = onOpenMedia,
                     onOpenLiveTv = onOpenLiveTv,
+                    onOpenSportsLive = onOpenSportsLive,
                     onOpenExtensions = { route = SettingsRouteTarget.SubPage(SettingsPageId.EXTENSIONS, fromProfile = true) },
                 )
             }

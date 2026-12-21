@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,6 +108,7 @@ fun ProfileScreen(
     onOpenAbout: () -> Unit,
     onOpenMedia: (Media) -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    onOpenSportsLive: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -278,11 +280,24 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f),
                         )
                         ProfileQuickCard(
+                            title = "Sports Live",
+                            icon = Icons.Outlined.SportsSoccer,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenSportsLive() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProfileQuickCard(
                             title = "Extensions",
                             icon = Icons.Outlined.Extension,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenExtensions() },
                             modifier = Modifier.weight(1f),
                         )
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

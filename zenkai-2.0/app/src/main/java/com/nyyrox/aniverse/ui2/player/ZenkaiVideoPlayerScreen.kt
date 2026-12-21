@@ -340,6 +340,7 @@ fun ZenkaiVideoPlayerScreen(
         mutableStateOf<SubtitleTrack?>(null)
     }
     var audioTracks by remember { mutableStateOf<List<PlayerAudioTrack>>(emptyList()) }
+    var manualAudioSelected by remember(activeReq.id, activeReq.episode, activeStreamUrl) { mutableStateOf(false) }
     var videoQualities by remember { mutableStateOf<List<PlayerVideoQuality>>(emptyList()) }
 
     val hdrSurfaceEnabled = prefs.hdrSurfaceEnabled
@@ -939,13 +940,12 @@ fun ZenkaiVideoPlayerScreen(
             .addInterceptor { chain ->
                 val orig = chain.request()
                 val reqUrl = orig.url.toString().lowercase()
-                val isFlixManifest = reqUrl.contains("parse-flixcloud") || reqUrl.contains(".m3u8")
+                val isFlixManifest = reqUrl.contains("parse-flixcloud")
                 val isFlixCdn = reqUrl.contains("flixcloud") ||
                     reqUrl.contains("lostdreamland") ||
                     reqUrl.contains("rundowncdn") ||
                     reqUrl.contains("atomic4cdn") || reqUrl.contains("vividcdn") ||
-                    reqUrl.contains("fallencdn") || reqUrl.contains("eclipseharbor") ||
-                    reqUrl.contains("nexabloom") || reqUrl.contains("/seg-")
+                    reqUrl.contains("fallencdn")
                 val builder = orig.newBuilder()
                     .header("Accept", "*/*")
                 if (isFlixCdn && !reqUrl.contains("enc-dec.app")) {
@@ -1079,7 +1079,7 @@ fun ZenkaiVideoPlayerScreen(
                 val parsedAudio = extractAudioTracks(tracks)
                 audioTracks = parsedAudio
                 videoQualities = extractVideoQualities(tracks)
-                if (activeReq.media == Media.ANIME && parsedAudio.isNotEmpty()) {
+                if (activeReq.media == Media.ANIME && parsedAudio.isNotEmpty() && !manualAudioSelected) {
                     val target = if (isDub) {
                         parsedAudio.firstOrNull { tr ->
                             val k = "${tr.label} ${tr.detail}".lowercase()
@@ -2034,15 +2034,23 @@ fun ZenkaiVideoPlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(end = ZenkaiTokens.ScreenSidePadding),
+                                    .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                SettingsGroupLabel("Episodes (${activeReq.units.size})")
-                                Row(
+                                Text(
+                                    text = "Episodes (${activeReq.units.size})",
+                                    color = ZenkaiTokens.TextSectionLabel,
+                                    fontFamily = ZenkaiInterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    letterSpacing = (-0.02).em,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f))
                                         .clickable {
                                             haptics?.play(HapticCue.TAP)
                                             val aniId = activeReq.id.toIntOrNull() ?: 0
@@ -2084,17 +2092,14 @@ fun ZenkaiVideoPlayerScreen(
                                                 "Queued ${visibleUnits.size} episodes for download",
                                                 android.widget.Toast.LENGTH_SHORT,
                                             ).show()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Text(
-                                        text = "Download All (${visibleUnits.size})",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Download All",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -2534,8 +2539,12 @@ fun ZenkaiVideoPlayerScreen(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (tr.isSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable {
                                 haptics?.play(HapticCue.TAP)
+                                manualAudioSelected = true
                                 val override = TrackSelectionOverride(tr.group.mediaTrackGroup, listOf(tr.trackIndex))
                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon().setOverrideForType(override).build()
+                                val k = "${tr.label} ${tr.detail}".lowercase()
+                                if (k.contains("eng") || k == "en" || k.contains("english")) isDub = true
+                                else if (k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")) isDub = false
                                 showAudioSheet = false
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),

@@ -77,18 +77,20 @@ private val LiveTvCategories = listOf("All", "Entertainment", "Movies", "News", 
 @Composable
 fun LiveTvScreen(
     hasMiniPlayer: Boolean = false,
+    initialCategory: String = "All",
+    playlistUrl: String = "https://iptv-org.github.io/iptv/languages/eng.m3u",
     onBack: () -> Unit,
     onPlayChannel: (LiveTvChannel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
     var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("All") }
-    var isLoading by remember { mutableStateOf(true) }
-    var channels by remember { mutableStateOf<List<LiveTvChannel>>(emptyList()) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var isLoading by remember(playlistUrl) { mutableStateOf(true) }
+    var channels by remember(playlistUrl) { mutableStateOf<List<LiveTvChannel>>(emptyList()) }
+    var errorMsg by remember(playlistUrl) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(playlistUrl) {
         isLoading = true
         errorMsg = null
         val loaded = withContext(Dispatchers.IO) {
@@ -98,7 +100,7 @@ fun LiveTvScreen(
                     .readTimeout(20, TimeUnit.SECONDS)
                     .build()
                 val req = Request.Builder()
-                    .url("https://iptv-org.github.io/iptv/languages/eng.m3u")
+                    .url(playlistUrl)
                     .header("User-Agent", "Zenkai/2.0")
                     .build()
                 val raw = client.newCall(req).execute().use { r ->
@@ -114,7 +116,9 @@ fun LiveTvScreen(
     }
 
     val visible = channels.filter { ch ->
-        val okCat = selectedCategory == "All" || ch.group.contains(selectedCategory, ignoreCase = true)
+        val okCat = selectedCategory == "All" ||
+            playlistUrl.contains("/sports.m3u", ignoreCase = true) ||
+            ch.group.contains(selectedCategory, ignoreCase = true)
         val okQuery = query.isBlank() || ch.name.contains(query, ignoreCase = true) || ch.group.contains(query, ignoreCase = true)
         okCat && okQuery
     }
@@ -137,7 +141,7 @@ fun LiveTvScreen(
             }
             Column {
                 Text(
-                    text = "Live TV",
+                    text = if (playlistUrl.contains("/sports.m3u", ignoreCase = true)) "Sports Live" else "Live TV",
                     color = Color.White,
                     fontFamily = ZenkaiInterFontFamily,
                     fontWeight = FontWeight.Bold,
