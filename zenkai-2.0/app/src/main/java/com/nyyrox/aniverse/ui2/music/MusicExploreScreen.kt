@@ -74,6 +74,13 @@ private data class MusicExploreSection(
 
 private val MusicGenres = listOf(
     "All",
+    "Chill",
+    "Workout",
+    "Focus",
+    "Party",
+    "Sad",
+    "Romance",
+    "Radio",
     "Anime OST",
     "J-Pop",
     "Hip-Hop",

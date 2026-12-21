@@ -347,7 +347,24 @@ fun FullMusicPlayerScreen(
                                     scaleY = artScale
                                 }
                                 .clip(RoundedCornerShape(artRadius))
-                                .background(Color(0xFF141414)),
+                                .background(Color(0xFF141414))
+                                .pointerInput(Unit) {
+                                    var dyTotal = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { dyTotal = 0f },
+                                        onDragEnd = {
+                                            if (dyTotal < -70f) {
+                                                haptics?.play(HapticCue.SHEET_OPEN)
+                                                onToggleLyrics()
+                                            } else if (dyTotal > 90f) {
+                                                haptics?.play(HapticCue.SHEET_CLOSE)
+                                                onCollapse()
+                                            }
+                                            dyTotal = 0f
+                                        },
+                                        onDragCancel = { dyTotal = 0f },
+                                    ) { _, dy -> dyTotal += dy }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             AsyncImage(

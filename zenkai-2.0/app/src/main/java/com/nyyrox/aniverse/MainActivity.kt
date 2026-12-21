@@ -506,16 +506,19 @@ private fun ZenkaiAppShell(
             }
 
             activeTransition?.let { req ->
-                CardToDetailTransitionOverlay(
-                    request = req,
-                    detailState = detailState,
-                    onDetailReadyToReveal = {
-                        activeDetailItem = req.item
-                    },
-                    onFinished = {
-                        activeTransition = null
-                    },
-                )
+                // Transition always renders above Explore overlays
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CardToDetailTransitionOverlay(
+                        request = req,
+                        detailState = detailState,
+                        onDetailReadyToReveal = {
+                            activeDetailItem = req.item
+                        },
+                        onFinished = {
+                            activeTransition = null
+                        },
+                    )
+                }
             }
 
             androidx.compose.runtime.LaunchedEffect(musicSettings.quality, musicSettings.sourcePriority) {
@@ -556,16 +559,29 @@ private fun ZenkaiAppShell(
             }
 
             AnimatedVisibility(
-                visible = activeMediaExplore != null,
+                visible = activeMediaExplore != null && activeDetailItem == null && activeCastItem == null,
                 enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
             ) {
                 activeMediaExplore?.let { media ->
                     MediaExploreScreen(
                         media = media,
+                        continueItems = watchHistory.filter { it.media == media },
                         hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
                         onBack = { activeMediaExplore = null },
                         onOpenItem = openDetail,
+                        onResumeHistory = { cw ->
+                            activePlayerRequest = VideoPlayerRequest(
+                                id = cw.id,
+                                media = cw.media,
+                                title = cw.title,
+                                posterUrl = cw.imageUrl,
+                                season = cw.season,
+                                episode = cw.episode,
+                                episodeTitle = cw.episodeTitle,
+                                initialPositionMs = cw.positionMs,
+                            )
+                        },
                         onOpenSearchForMedia = { m ->
                             activeMediaExplore = null
                             searchViewModel.selectChip(m)
@@ -581,7 +597,7 @@ private fun ZenkaiAppShell(
             }
 
             AnimatedVisibility(
-                visible = showMusicExplore,
+                visible = showMusicExplore && activeDetailItem == null && activeCastItem == null,
                 enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
             ) {

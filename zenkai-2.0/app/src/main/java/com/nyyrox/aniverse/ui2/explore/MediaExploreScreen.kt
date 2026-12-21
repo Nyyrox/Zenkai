@@ -47,26 +47,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nyyrox.aniverse.ui2.components.ZenkaiChip
 import com.nyyrox.aniverse.ui2.home.HomeFeedRepository
 import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.home.Section
 import com.nyyrox.aniverse.ui2.home.SectionKind
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
+import com.nyyrox.aniverse.ui2.player.WatchHistoryItem
 import com.nyyrox.aniverse.ui2.search.SearchItem
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 
+private val ExploreGenres = listOf("All", "Action", "Romance", "Fantasy", "Sci-Fi", "Thriller", "Comedy", "Drama")
+private val ExploreYears = listOf("Any Year", "2026", "2025", "2024", "2023", "2020s")
+
 /**
  * Dedicated standalone Explore / Home page for Anime, Movies, Series, Manga, or Novels.
- * Powered by the existing real HomeFeedRepository.
+ * Includes media-specific Continue Watching and inline Genre/Year filters.
  */
 @Composable
 fun MediaExploreScreen(
     media: Media,
+    continueItems: List<WatchHistoryItem> = emptyList(),
     hasMiniPlayer: Boolean = false,
     onBack: () -> Unit,
     onOpenItem: (SearchItem) -> Unit,
+    onResumeHistory: (WatchHistoryItem) -> Unit = {},
     onOpenSearchForMedia: (Media) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,10 +81,26 @@ fun MediaExploreScreen(
     val repo = remember { HomeFeedRepository() }
 
     var reloadToken by remember { mutableIntStateOf(0) }
+    var selectedGenre by remember(media) { mutableStateOf("All") }
+    var selectedYear by remember(media) { mutableStateOf("Any Year") }
     var isLoading by remember(media) { mutableStateOf(true) }
     var trending by remember(media) { mutableStateOf<List<SearchItem>>(emptyList()) }
     var newest by remember(media) { mutableStateOf<List<SearchItem>>(emptyList()) }
     var errorMsg by remember(media) { mutableStateOf<String?>(null) }
+
+    val filterItems: (List<SearchItem>) -> List<SearchItem> = { list ->
+        list.filter { item ->
+            val hay = "${item.title} ${item.subtitle}".lowercase()
+            val okGenre = selectedGenre == "All" || hay.contains(selectedGenre.lowercase())
+            val okYear = selectedYear == "Any Year" || when (selectedYear) {
+                "2020s" -> Regex("202\\d").containsMatchIn(hay)
+                else -> hay.contains(selectedYear)
+            }
+            okGenre && okYear
+        }
+    }
+    val visibleTrending = filterItems(trending).ifEmpty { if (selectedGenre == "All" && selectedYear == "Any Year") trending else emptyList() }
+    val visibleNewest = filterItems(newest).ifEmpty { if (selectedGenre == "All" && selectedYear == "Any Year") newest else emptyList() }
 
     LaunchedEffect(media, reloadToken) {
         isLoading = true
@@ -224,7 +247,58 @@ fun MediaExploreScreen(
                 }
             }
 
-            if (trending.isNotEmpty()) {
+            item(key = "filters") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(ExploreGenres, key = { "g_$it" }) { genre ->
+                        ZenkaiChip(
+                            label = genre,
+                            selected = selectedGenre == genre,
+                            onClick = { haptics?.play(HapticCue.TAP); selectedGenre = genre },
+                        )
+                    }
+                    items(ExploreYears, key = { "y_$it" }) { year ->
+                        ZenkaiChip(
+                            label = year,
+                            selected = selectedYear == year,
+                            onClick = { haptics?.play(HapticCue.TAP); selectedYear = year },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (continueItems.isNotEmpty()) {
+                item(key = "cw_header") {
+                    SectionRowTitle("Continue Watching ${media.label}") {}
+                }
+                item(key = "cw_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(continueItems.distinctBy { it.id }, key = { "cw_${it.id}" }) { cw ->
+                            MediaExplorePosterCard(
+                                SearchItem(
+                                    id = cw.id,
+                                    media = cw.media,
+                                    title = cw.title,
+                                    subtitle = if (cw.media == Media.MOVIES) "Resume" else "S${cw.season} · E${cw.episode}",
+                                    imageUrl = cw.imageUrl,
+                                ),
+                            ) {
+                                haptics?.play(HapticCue.PLAY)
+                                onResumeHistory(cw)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+
+            if (visibleTrending.isNotEmpty()) {
                 item(key = "trending_header") {
                     SectionRowTitle("Trending ${media.label}") {
                         onOpenSearchForMedia(media)
@@ -235,7 +309,7 @@ fun MediaExploreScreen(
                         contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(trending, key = { "tr_${it.id}" }) { item ->
+                        items(visibleTrending, key = { "tr_${it.id}" }) { item ->
                             MediaExplorePosterCard(item) {
                                 haptics?.play(HapticCue.TAP)
                                 onOpenItem(item)
@@ -246,7 +320,7 @@ fun MediaExploreScreen(
                 }
             }
 
-            if (newest.isNotEmpty()) {
+            if (visibleNewest.isNotEmpty()) {
                 item(key = "new_header") {
                     SectionRowTitle("New & Popular ${media.label}") {
                         onOpenSearchForMedia(media)
@@ -257,7 +331,7 @@ fun MediaExploreScreen(
                         contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(newest, key = { "nw_${it.id}" }) { item ->
+                        items(visibleNewest, key = { "nw_${it.id}" }) { item ->
                             MediaExplorePosterCard(item) {
                                 haptics?.play(HapticCue.TAP)
                                 onOpenItem(item)
