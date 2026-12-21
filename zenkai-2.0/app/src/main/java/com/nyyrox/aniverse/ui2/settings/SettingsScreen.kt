@@ -224,8 +224,11 @@ fun SettingsContent(
     ) { target ->
         when (target) {
             SettingsRouteTarget.Profile -> {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val savedName = remember(ctx) { ZenkaiUserPrefs.getUsername(ctx).ifBlank { "Zenkai User" } }
+                val handle = "@" + savedName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "zenkai" }
                 ProfileScreen(
-                    user = ZenkaiUserProfile(),
+                    user = ZenkaiUserProfile(displayName = savedName, username = handle),
                     homeConfig = homeConfig,
                     recentSearchCount = recentSearchCount,
                     enabledExtensionCount = ExtensionCatalog.all.size - disabledExtensions.size,
@@ -381,6 +384,84 @@ fun SettingsContent(
                             hasMiniPlayer = hasMiniPlayer,
                             onOpenDownloadsPage = onOpenDownloads,
                         )
+                        SettingsPageId.SECURITY -> {
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            var appLock by remember { mutableStateOf(ZenkaiUserPrefs.isAppLockEnabled(ctx)) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 8.dp),
+                            ) {
+                                SettingsGroupLabel("Security")
+                                SettingsSwitch(
+                                    title = "App Lock",
+                                    subtitle = "Require confirmation when reopening Zenkai",
+                                    icon = Icons.Outlined.Info,
+                                    checked = appLock,
+                                    onCheckedChange = {
+                                        appLock = it
+                                        ZenkaiUserPrefs.setAppLockEnabled(ctx, it)
+                                    },
+                                )
+                            }
+                        }
+                        SettingsPageId.SUPPORT -> {
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 8.dp),
+                            ) {
+                                SettingsGroupLabel("Community")
+                                SettingsRow(
+                                    title = "Join our Discord",
+                                    subtitle = "Updates, feedback & watch parties",
+                                    icon = Icons.Outlined.Info,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse("https://discord.gg/zenkai"),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                SettingsRow(
+                                    title = "Join our Telegram",
+                                    subtitle = "Release alerts & announcements",
+                                    icon = Icons.Outlined.Info,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse("https://t.me/zenkai_app"),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                SettingsRow(
+                                    title = "Share Zenkai",
+                                    subtitle = "Send Zenkai 2.0 to a friend",
+                                    icon = Icons.Outlined.Info,
+                                    onClick = {
+                                        runCatching {
+                                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(
+                                                    android.content.Intent.EXTRA_TEXT,
+                                                    "Check out Zenkai 2.0 — Anime, Movies, Series & Live Sports.",
+                                                )
+                                            }
+                                            ctx.startActivity(android.content.Intent.createChooser(send, "Share Zenkai"))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                         SettingsPageId.ABOUT -> SettingsAboutScreen(
                             hasMiniPlayer = hasMiniPlayer,
                             onOpenSupport = { route = SettingsRouteTarget.SubPage(SettingsPageId.SUPPORT, fromProfile = false) },

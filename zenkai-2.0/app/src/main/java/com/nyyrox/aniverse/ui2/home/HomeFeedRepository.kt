@@ -32,13 +32,27 @@ class HomeFeedRepository(
     private val aniList: AniListRepository = AniListRepository(),
     private val novels: UnifiedNovelRepository = UnifiedNovelRepository(),
 ) {
+    companion object {
+        private val sectionCache = java.util.concurrent.ConcurrentHashMap<String, List<SearchItem>>()
+        private val heroCache = java.util.concurrent.ConcurrentHashMap<String, HomeHeroItem>()
+
+        fun clearCache() {
+            sectionCache.clear()
+            heroCache.clear()
+        }
+    }
+
     suspend fun loadSection(section: Section): List<SearchItem> = withContext(Dispatchers.IO) {
-        when (section.kind) {
-            SectionKind.CONTINUE -> emptyList()
-            SectionKind.HUB -> emptyList()
+        if (section.kind == SectionKind.CONTINUE || section.kind == SectionKind.HUB) return@withContext emptyList()
+        val cacheKey = "${section.kind.name}_${section.media?.name ?: "ALL"}"
+        sectionCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+        val loaded = when (section.kind) {
             SectionKind.TRENDING -> loadMedia(section.media, isNew = false)
             SectionKind.NEW -> loadMedia(section.media, isNew = true)
+            else -> emptyList()
         }
+        if (loaded.isNotEmpty()) sectionCache[cacheKey] = loaded
+        loaded
     }
 
     private suspend fun loadMedia(media: Media?, isNew: Boolean): List<SearchItem> = when (media) {
@@ -125,6 +139,8 @@ class HomeFeedRepository(
     }
 
     suspend fun enrichHero(item: SearchItem): HomeHeroItem = withContext(Dispatchers.IO) {
+        val hKey = "${item.media.name}_${item.id}"
+        heroCache[hKey]?.let { return@withContext it }
         var backdrop: String? = item.imageUrl
         var logo: String? = null
         when (item.media) {
@@ -153,7 +169,7 @@ class HomeFeedRepository(
             }
             else -> Unit
         }
-        HomeHeroItem(
+        val result = HomeHeroItem(
             id = item.id,
             media = item.media,
             title = item.title,
@@ -162,6 +178,8 @@ class HomeFeedRepository(
             logoUrl = logo,
             sourceKey = item.sourceKey,
         )
+        heroCache[hKey] = result
+        result
     }
 
     private suspend fun parseTmdbItems(endpoint: String, isTv: Boolean): List<SearchItem> {

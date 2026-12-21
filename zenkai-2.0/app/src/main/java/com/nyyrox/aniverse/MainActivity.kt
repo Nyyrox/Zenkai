@@ -180,6 +180,7 @@ private fun ZenkaiAppShell(
     var liveTvSportsMode by remember { mutableStateOf(false) }
     var showDownloads by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
+    var isOnboarded by remember(context) { mutableStateOf(com.nyyrox.aniverse.ui2.settings.ZenkaiUserPrefs.isOnboarded(context)) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
     var pendingRemoveHistory by remember { mutableStateOf<WatchHistoryItem?>(null) }
@@ -942,6 +943,15 @@ private fun ZenkaiAppShell(
                     onSetSpeed = musicPlayerViewModel::setPlaybackSpeed,
                     onSetSleepTimer = musicPlayerViewModel::setSleepTimerMinutes,
                     onSelectLyricsIndex = musicPlayerViewModel::selectLyricsOption,
+                )
+            }
+
+            if (!isOnboarded) {
+                com.nyyrox.aniverse.ui2.settings.WelcomeOnboardingScreen(
+                    onFinished = { name ->
+                        com.nyyrox.aniverse.ui2.settings.ZenkaiUserPrefs.saveUsername(context, name)
+                        isOnboarded = true
+                    },
                 )
             }
         }

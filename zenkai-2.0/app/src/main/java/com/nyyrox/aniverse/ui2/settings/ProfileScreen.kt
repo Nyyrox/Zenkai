@@ -400,15 +400,18 @@ private fun ProfileIdHeader(
     onCardClick: () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val loopItemHeight = 72.dp
+    val loopItemHeightPx = with(density) { loopItemHeight.toPx() }
     val slideOffset = if (reduceMotion) {
         0f
     } else {
         val inf = rememberInfiniteTransition(label = "zenkai_col")
         val y by inf.animateFloat(
             initialValue = 0f,
-            targetValue = -120f,
+            targetValue = -loopItemHeightPx,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8_000, easing = LinearEasing),
+                animation = tween(durationMillis = 4_500, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "col_y",
@@ -441,23 +444,24 @@ private fun ProfileIdHeader(
             }
         }
 
-        // Giant vertical ZENKAI background column sliding vertically
+        // Seamless infinite-looping vertical ZENKAI background column
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 10.dp)
                 .graphicsLayer { translationY = slideOffset },
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            repeat(4) {
-                Text(
-                    text = "ZENKAI",
-                    color = Color.White.copy(alpha = 0.05f),
-                    fontFamily = ZenkaiInterFontFamily,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 54.sp,
-                    letterSpacing = (-0.06).em,
-                )
+            repeat(8) {
+                Box(modifier = Modifier.height(loopItemHeight), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        text = "ZENKAI",
+                        color = Color.White.copy(alpha = 0.05f),
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 54.sp,
+                        letterSpacing = (-0.06).em,
+                    )
+                }
             }
         }
 

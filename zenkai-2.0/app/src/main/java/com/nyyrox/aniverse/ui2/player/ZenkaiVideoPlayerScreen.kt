@@ -587,22 +587,40 @@ fun ZenkaiVideoPlayerScreen(
     var durationMs by remember { mutableLongStateOf(0L) }
     var cueText by remember { mutableStateOf("") }
     var externalCues by remember { mutableStateOf<List<Triple<Long, Long, String>>>(emptyList()) }
+    var captionStatus by remember { mutableStateOf("idle") } // idle | loading | loaded | error
+    var captionError by remember { mutableStateOf<String?>(null) }
 
     // Fetch & parse external SRT/VTT live without EVER reloading ExoPlayer!
     LaunchedEffect(selectedSubtitle?.url) {
         val url = selectedSubtitle?.url
         if (url.isNullOrBlank()) {
             externalCues = emptyList()
+            captionStatus = "idle"
+            captionError = null
             return@LaunchedEffect
         }
-        externalCues = withContext(Dispatchers.IO) {
+        captionStatus = "loading"
+        captionError = null
+        val fetchResult = withContext(Dispatchers.IO) {
             runCatching {
                 val req = okhttp3.Request.Builder().url(url).build()
                 val raw = okhttp3.OkHttpClient().newCall(req).execute().use { r ->
-                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    if (!r.isSuccessful) error("HTTP ${r.code}")
+                    r.body?.string().orEmpty()
                 }
-                parseSubtitleCues(raw)
-            }.getOrDefault(emptyList())
+                val parsed = parseSubtitleCues(raw)
+                if (parsed.isEmpty()) error("No subtitle cues found")
+                parsed
+            }
+        }
+        fetchResult.onSuccess { cues ->
+            externalCues = cues
+            captionStatus = "loaded"
+            captionError = null
+        }.onFailure { err ->
+            externalCues = emptyList()
+            captionStatus = "error"
+            captionError = err.message ?: "Failed to download captions"
         }
     }
     var isSeeking by remember { mutableStateOf(false) }
@@ -808,31 +826,29 @@ fun ZenkaiVideoPlayerScreen(
                 .sortedByDescending { serverFamily(it.id) == lockedServerFamily }
             sources = opts
 
-            // Best-server priority with automatic fallback across FlixCloud -> MegaPlay -> Vidstream -> ACDN
+            // Best-server priority: ACDN -> MovieBox -> MegaPlay -> Vidstream -> FlixCloud
             val ranked = opts.sortedBy { opt ->
                 val n = opt.id.lowercase()
                 when {
-                    serverFamily(n) == lockedServerFamily -> 0
-                    n.contains("flixcloud") -> 1
+                    n.contains("animesalt") || n.contains("acdn") -> 0
                     n.contains("megaplay") -> 2
                     n.contains("vidstream") -> 3
-                    n.contains("animesalt") || n.contains("acdn") -> 4
+                    n.contains("flixcloud") -> 4
                     else -> 5
                 }
             }
             sources = ranked
             var resolvedOk = false
-            for (cand in ranked) {
-                selectedSource = cand
-                if (resolveAnimeProvider(cand)) {
-                    resolvedOk = true
-                    break
-                } else {
-                    failedServerIds = failedServerIds + cand.id
-                }
+
+            // 1. Try ACDN first if present & mapped
+            val acdnCand = ranked.firstOrNull { it.id.contains("animesalt") || it.id.contains("acdn") }
+            if (acdnCand != null) {
+                selectedSource = acdnCand
+                if (resolveAnimeProvider(acdnCand)) resolvedOk = true
+                else failedServerIds = failedServerIds + acdnCand.id
             }
 
-            // Also search MovieBox for this anime (enables MP4 multi-quality & regional Hindi/dub fallback!)
+            // 2. Search MovieBox for this anime (MP4 multi-quality + regional Hindi/dub fallback)
             val mbAnime = runCatching {
                 MovieBoxResolver.resolveStream(
                     tmdbId = 0,
@@ -845,6 +861,7 @@ fun ZenkaiVideoPlayerScreen(
                     overrideDetailPath = activeReq.overrideDetailPath,
                 )
             }.getOrNull()
+            var singleMbServer: VideoSourceOption? = null
             if (mbAnime != null && mbAnime.success && (mbAnime.streamUrl.startsWith("http") || mbAnime.streams.isNotEmpty())) {
                 if (mbAnime.dubs.isNotEmpty()) movieDubs = mbAnime.dubs
                 val mbVariants = buildList {
@@ -876,26 +893,47 @@ fun ZenkaiVideoPlayerScreen(
                 if (mbVariants.isNotEmpty()) {
                     movieBoxQualities = mbVariants
                     val primaryMb = mbVariants.first()
-                    val singleMbServer = VideoSourceOption(
+                    singleMbServer = VideoSourceOption(
                         id = "moviebox_anime",
                         name = "MovieBox",
                         badge = if (mbVariants.size > 1) "${primaryMb.badge} · ${mbVariants.size} qualities" else primaryMb.badge,
                         streamUrl = primaryMb.streamUrl,
                         headers = primaryMb.headers,
                     )
-                    sources = (ranked + singleMbServer).distinctBy { it.id }
-                    if (!resolvedOk) {
-                        selectedSource = singleMbServer
-                        activeStreamUrl = primaryMb.streamUrl
-                        activeStreamIsHls = primaryMb.streamUrl.contains(".m3u8", ignoreCase = true)
-                        activeHeaders = primaryMb.headers
+                }
+            }
+
+            // Build ordered sources list: ACDN, MovieBox, MegaPlay, Vidstream, FlixCloud
+            val orderedWithMb = buildList {
+                if (acdnCand != null) add(acdnCand)
+                if (singleMbServer != null) add(singleMbServer)
+                ranked.filter { it.id != acdnCand?.id }.forEach { add(it) }
+            }.distinctBy { it.id }
+            sources = orderedWithMb
+
+            if (!resolvedOk && singleMbServer != null) {
+                selectedSource = singleMbServer
+                activeStreamUrl = singleMbServer.streamUrl
+                activeStreamIsHls = singleMbServer.streamUrl.contains(".m3u8", ignoreCase = true)
+                activeHeaders = singleMbServer.headers
+                resolvedOk = true
+            }
+
+            if (!resolvedOk) {
+                for (cand in orderedWithMb) {
+                    if (cand.id in failedServerIds || cand.id == singleMbServer?.id) continue
+                    selectedSource = cand
+                    if (resolveAnimeProvider(cand)) {
                         resolvedOk = true
+                        break
+                    } else {
+                        failedServerIds = failedServerIds + cand.id
                     }
                 }
             }
 
             if (!resolvedOk) {
-                errorMessage = "No working server found. Tap Multi-Lang Search or Wrong show?"
+                errorMessage = "No working server found. Tap Multi-Lang or Wrong show?"
             }
         } else {
             val tmdbId = activeReq.id.toIntOrNull() ?: 0
@@ -1067,6 +1105,29 @@ fun ZenkaiVideoPlayerScreen(
                 // playlists so ExoPlayer fetches the real key from fetch*.flixcloud.cc instead of 404ing on enc-dec.app/api/key.bin!
                 val ct = resp.header("Content-Type").orEmpty().lowercase()
                 when {
+                    reqUrl.contains("strmfree") && reqUrl.contains(".m3u8") && resp.isSuccessful -> {
+                        val rawBody = runCatching { resp.body?.string() }.getOrNull()
+                        if (rawBody != null && rawBody.contains("#sf=")) {
+                            val rewritten = rawBody.lines().joinToString("\n") { line ->
+                                val t = line.trim()
+                                if (t.startsWith("http") && t.contains("#sf=")) {
+                                    val enc = t.substringAfter("#sf=").trim()
+                                    val dec = runCatching { java.net.URLDecoder.decode(enc, "UTF-8") }.getOrDefault(enc)
+                                    if (dec.startsWith("http")) dec else line
+                                } else line
+                            }
+                            resp.newBuilder()
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .body(rewritten.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                                .removeHeader("Content-Length")
+                                .build()
+                        } else if (rawBody != null) {
+                            resp.newBuilder()
+                                .header("Content-Type", "application/vnd.apple.mpegurl")
+                                .body(rawBody.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                                .build()
+                        } else resp
+                    }
                     isFlixManifest && reqUrl.contains("parse-flixcloud") && resp.isSuccessful -> {
                         val origInnerUrl = orig.url.queryParameter("url")
                         val rawBody = runCatching { resp.body?.string() }.getOrNull()
@@ -1764,6 +1825,22 @@ fun ZenkaiVideoPlayerScreen(
                     ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp)) }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                                .background(if (selectedSubtitle != null) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.48f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    showSubtitleSheet = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ClosedCaption,
+                                contentDescription = "Captions",
+                                tint = if (captionStatus == "error") Color(0xFFFF6B6B) else Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         if (videoQualities.size > 1 || movieBoxQualities.size > 1) {
                             Box(
                                 modifier = Modifier.size(34.dp).clip(CircleShape)
@@ -1948,7 +2025,26 @@ fun ZenkaiVideoPlayerScreen(
                             Spacer(Modifier.height(4.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("${formatDuration(if (isSeeking) (seekFraction * durationMs).toLong() else positionMs)} / ${formatDuration(durationMs)}", color = ZenkaiTokens.TextPrimaryCard, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
-                                Text("${speeds[speedIndex]}x · ${aspectModes[aspectMode]}", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text("${speeds[speedIndex]}x · ${aspectModes[aspectMode]}", color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                            .clickable {
+                                                haptics?.play(HapticCue.TAP)
+                                                val target = (exoPlayer.currentPosition + 85_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                                exoPlayer.seekTo(target)
+                                                hudLabel = "Super Skip +85s"
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text("+85s", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2715,6 +2811,36 @@ fun ZenkaiVideoPlayerScreen(
                     ) {
                         Text("Off", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                         if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+                if (captionStatus == "loading" && selectedSubtitle != null) {
+                    item(key = "cap_dl_status") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 1.5.dp, modifier = Modifier.size(14.dp))
+                            Text("Downloading ${selectedSubtitle?.language} captions...", color = ZenkaiTokens.TextSubtitle, fontSize = 11.sp)
+                        }
+                    }
+                } else if (captionStatus == "error" && captionError != null) {
+                    item(key = "cap_dl_error") {
+                        Text(
+                            text = "Caption error: $captionError",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (captionStatus == "loaded" && externalCues.isNotEmpty() && selectedSubtitle != null) {
+                    item(key = "cap_dl_ok") {
+                        Text(
+                            text = "Loaded ${selectedSubtitle?.language} · ${externalCues.size} cues",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
                     }
                 }
                 if (subtitlesLoading) {

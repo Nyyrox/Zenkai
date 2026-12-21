@@ -1190,7 +1190,7 @@ class AniListRepository {
                 async(Dispatchers.IO) {
                     val tmdbId: Int = item.optInt("id")
                     if (tmdbId <= 0) return@async null
-                    val anilistId: Int = resolveAnilistIdFromTmdb(tmdbId) ?: tmdbId
+                    val anilistId: Int = resolveAnilistIdFromTmdb(tmdbId) ?: return@async null
                     buildAnimeFromTmdb(item, anilistId)
                 }
             }
