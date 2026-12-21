@@ -164,13 +164,23 @@ object ReAnimeResolver {
     }
 
     private fun extractFlixCloudDataObject(html: String): String? {
-        // CSX FlixCloud approach: find script containing video_id / data:{ and count balanced braces
+        // Exact official EncDec regex first: guarantees we capture obfuscation_seed & outer data object
+        val official = Regex("""type\s*:\s*["']data["']\s*,\s*data\s*:\s*(\{.*?\})\s*,\s*uses\s*:""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.getOrNull(1)
+        if (!official.isNullOrBlank() && official.contains("obfuscation_seed")) {
+            return official
+        }
+
+        // Fallback: find script containing obfuscation_seed / video_id and count balanced braces
         val doc = org.jsoup.Jsoup.parse(html)
-        val scriptText = doc.selectFirst("script:containsData(video_id)")?.data()
+        val scriptText = doc.selectFirst("script:containsData(obfuscation_seed)")?.data()
+            ?: doc.selectFirst("script:containsData(video_id)")?.data()
             ?: doc.select("script").map { it.data() }.firstOrNull { it.contains("data:{") || it.contains("data: {") }
             ?: html
 
-        val dataMatch = Regex("""(?:type\s*:\s*["']data["']\s*,\s*)?data\s*:\s*\{""").find(scriptText) ?: return null
+        val dataMatch = Regex("""type\s*:\s*["']data["']\s*,\s*data\s*:\s*\{""").find(scriptText)
+            ?: Regex("""data\s*:\s*\{""").find(scriptText)
+            ?: return null
         val from = scriptText.indexOf('{', dataMatch.range.first)
         if (from == -1) return null
 

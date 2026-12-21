@@ -131,9 +131,7 @@ fun ProfileScreen(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 bottom = ZenkaiTokens.bottomChromeHeight(hasMiniPlayer) + 20.dp,
             ),

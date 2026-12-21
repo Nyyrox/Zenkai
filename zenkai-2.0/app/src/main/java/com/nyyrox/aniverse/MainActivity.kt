@@ -169,6 +169,7 @@ private fun ZenkaiAppShell(
     var activeMusicCollection by remember { mutableStateOf<MusicCollectionRequest?>(null) }
     var showMusicExplore by remember { mutableStateOf(false) }
     var musicAppTab by remember { mutableStateOf(MusicAppTab.HOME) }
+    var activeAppMode by remember { mutableStateOf<Media?>(null) }
     var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
@@ -446,6 +447,7 @@ private fun ZenkaiAppShell(
                                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
                                     hazeState = hazeState,
                                     onOpenMedia = { media ->
+                                        activeAppMode = media
                                         if (media == Media.MUSIC) {
                                             activeMediaExplore = null
                                             musicAppTab = MusicAppTab.HOME
@@ -734,10 +736,17 @@ private fun ZenkaiAppShell(
                                     ZenkaiNavTab.Search -> musicAppTab = MusicAppTab.SEARCH
                                     ZenkaiNavTab.Library -> musicAppTab = MusicAppTab.LIBRARY
                                     ZenkaiNavTab.Settings -> {
-                                        // Z icon exits Music App mode back to main Zenkai app
+                                        // Z opens Profile while REMEMBERING activeAppMode = Media.MUSIC!
                                         showMusicExplore = false
                                         selectedTab = ZenkaiNavTab.Settings
                                     }
+                                }
+                            } else if (activeAppMode == Media.MUSIC && selectedTab == ZenkaiNavTab.Settings) {
+                                when (tab) {
+                                    ZenkaiNavTab.Home -> { musicAppTab = MusicAppTab.HOME; showMusicExplore = true }
+                                    ZenkaiNavTab.Search -> { musicAppTab = MusicAppTab.SEARCH; showMusicExplore = true }
+                                    ZenkaiNavTab.Library -> { musicAppTab = MusicAppTab.LIBRARY; showMusicExplore = true }
+                                    ZenkaiNavTab.Settings -> { settingsInitialPage = null }
                                 }
                             } else {
                                 when (tab) {
@@ -747,7 +756,7 @@ private fun ZenkaiAppShell(
                                         selectedTab = ZenkaiNavTab.Settings
                                     }
                                     ZenkaiNavTab.Search -> {
-                                        activeMediaExplore?.let { searchViewModel.selectChip(it) }
+                                        (activeMediaExplore ?: activeAppMode)?.let { searchViewModel.selectChip(it) }
                                         activeMediaExplore = null
                                         selectedTab = ZenkaiNavTab.Search
                                     }
@@ -756,8 +765,13 @@ private fun ZenkaiAppShell(
                                         selectedTab = ZenkaiNavTab.Library
                                     }
                                     ZenkaiNavTab.Home -> {
-                                        activeMediaExplore = null
-                                        selectedTab = ZenkaiNavTab.Home
+                                        val mode = activeAppMode
+                                        if (mode != null && mode != Media.MUSIC) {
+                                            activeMediaExplore = mode
+                                        } else {
+                                            activeMediaExplore = null
+                                            selectedTab = ZenkaiNavTab.Home
+                                        }
                                     }
                                 }
                             }

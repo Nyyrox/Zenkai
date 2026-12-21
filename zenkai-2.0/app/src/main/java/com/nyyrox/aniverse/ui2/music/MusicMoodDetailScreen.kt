@@ -74,6 +74,7 @@ data class MoodDetailSection(
 object MusicExploreCache {
     val tileCovers = ConcurrentHashMap<String, Pair<String?, String?>>()
     val moodSections = ConcurrentHashMap<String, List<MoodDetailSection>>()
+    val playlistCollageCovers = ConcurrentHashMap<String, Pair<List<String>, Int>>()
 }
 
 private val MoodDescriptions = mapOf(
@@ -426,39 +427,84 @@ private fun CommunityCollageCard(
     item: MusicCollectionRequest,
     onClick: () -> Unit,
 ) {
+    val cached = MusicExploreCache.playlistCollageCovers[item.id]
+    var covers by remember(item.id) { mutableStateOf(cached?.first.orEmpty()) }
+    var songCount by remember(item.id) { mutableStateOf(cached?.second ?: 0) }
+
+    LaunchedEffect(item.id) {
+        if (cached != null && cached.first.isNotEmpty()) return@LaunchedEffect
+        val page = MusicRepository.getPlaylist(item.id).getOrNull()
+        val songs = page?.items?.items?.filterIsInstance<SongItem>().orEmpty()
+        val urls = songs.mapNotNull { it.thumbnail?.takeIf { u -> u.isNotBlank() }?.let { u -> upgradeMusicArtUrl(u, 360) } }
+            .distinct()
+            .take(5)
+        if (urls.isNotEmpty()) {
+            MusicExploreCache.playlistCollageCovers[item.id] = urls to songs.size
+            covers = urls
+            songCount = songs.size
+        }
+    }
+
+    val tileUrls = if (covers.isNotEmpty()) covers else listOfNotNull(item.imageUrl)
+    fun urlAt(i: Int): String? = tileUrls.getOrNull(i % tileUrls.size.coerceAtLeast(1))
+
     Box(
         modifier = Modifier
             .width(248.dp)
-            .height(216.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF141416))
-            .clickable(onClick = onClick)
-            .padding(16.dp),
+            .height(252.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF111113))
+            .clickable(onClick = onClick),
     ) {
-        // Decorative tilted overlapping cover art
-        AsyncImage(
-            model = item.imageUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        // Diagonal 5-image tilted mosaic grid (distinct songs from the playlist)
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 4.dp)
-                .size(104.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF202022)),
-        )
-        AsyncImage(
-            model = item.imageUrl,
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
+                .fillMaxWidth()
+                .height(190.dp)
+                .padding(horizontal = 8.dp)
+                .alpha(0.95f)
+                .graphicsLayer {
+                    rotationZ = 24f
+                    scaleX = 1.24f
+                    scaleY = 1.24f
+                    translationY = -18f
+                },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CollageTile(urlAt(0), 86.dp)
+                CollageTile(urlAt(1), 86.dp)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CollageTile(urlAt(2), 86.dp)
+                CollageTile(urlAt(3), 86.dp)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CollageTile(urlAt(4), 86.dp)
+                CollageTile(urlAt(0), 86.dp)
+            }
+        }
+
+        // Smooth dark bottom gradient behind title & song count
+        Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 6.dp)
-                .size(96.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF262628)),
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.45f to Color(0xFF0C0C0E).copy(alpha = 0.55f),
+                        0.72f to Color(0xFF0C0C0E).copy(alpha = 0.94f),
+                        1.0f to Color(0xFF0C0C0E),
+                    ),
+                ),
         )
-        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
             Text(
                 text = item.title,
                 color = Color.White,
@@ -471,7 +517,7 @@ private fun CommunityCollageCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = item.subtitle,
+                text = if (songCount > 0) "$songCount songs" else item.subtitle,
                 color = ZenkaiTokens.TextSubtitle,
                 fontFamily = ZenkaiInterFontFamily,
                 fontSize = 12.sp,
@@ -480,6 +526,19 @@ private fun CommunityCollageCard(
             )
         }
     }
+}
+
+@Composable
+private fun CollageTile(url: String?, sizeDp: androidx.compose.ui.unit.Dp) {
+    AsyncImage(
+        model = url,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF1D1D20)),
+    )
 }
 
 @Composable
