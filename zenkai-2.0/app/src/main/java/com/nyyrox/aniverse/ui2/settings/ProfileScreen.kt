@@ -29,9 +29,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -65,6 +71,7 @@ import com.nyyrox.aniverse.ui2.components.BindTopScrollBlur
 import com.nyyrox.aniverse.ui2.components.SettingsGroupLabel
 import com.nyyrox.aniverse.ui2.components.SettingsRow
 import com.nyyrox.aniverse.ui2.home.HomeConfig
+import com.nyyrox.aniverse.ui2.home.Media
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalReduceMotion
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
@@ -97,6 +104,7 @@ fun ProfileScreen(
     hazeState: HazeState? = null,
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenMedia: (Media) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -183,6 +191,77 @@ fun ProfileScreen(
                                 haptics?.play(HapticCue.SHEET_OPEN)
                                 showStatsSheet = true
                             },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            item(key = "media_hub_combined") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "media",
+                        color = Color.White,
+                        fontFamily = ZenkaiInterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        letterSpacing = (-0.04).em,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProfileQuickCard(
+                            title = "Anime",
+                            icon = Icons.Outlined.Tv,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.ANIME) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProfileQuickCard(
+                            title = "Music",
+                            icon = Icons.Outlined.MusicNote,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MUSIC) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProfileQuickCard(
+                            title = "Movies",
+                            icon = Icons.Outlined.Movie,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MOVIES) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProfileQuickCard(
+                            title = "Series",
+                            icon = Icons.Outlined.LiveTv,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.SERIES) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProfileQuickCard(
+                            title = "Manga",
+                            icon = Icons.Outlined.AutoStories,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MANGA) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProfileQuickCard(
+                            title = "Novels",
+                            icon = Icons.AutoMirrored.Outlined.MenuBook,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.NOVELS) },
                             modifier = Modifier.weight(1f),
                         )
                     }

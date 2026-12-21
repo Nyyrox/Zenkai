@@ -91,6 +91,7 @@ fun SettingsRoute(
     initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
+    onOpenMedia: (Media) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val homeConfig by homeConfigViewModel.config.collectAsState()
@@ -118,6 +119,7 @@ fun SettingsRoute(
         onToggleNsfw = appearanceViewModel::setNsfwEnabled,
         onUpdateMusic = musicSettingsViewModel::update,
         onToggleExtension = extensionsViewModel::setEnabled,
+        onOpenMedia = onOpenMedia,
         modifier = modifier,
     )
 }
@@ -149,6 +151,7 @@ fun SettingsContent(
     onToggleNsfw: (Boolean) -> Unit = {},
     onUpdateMusic: ((MusicSettingsState) -> MusicSettingsState) -> Unit,
     onToggleExtension: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenMedia: (Media) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var route by remember(initialPage) {
@@ -210,6 +213,7 @@ fun SettingsContent(
                     hazeState = hazeState,
                     onOpenSettings = { route = SettingsRouteTarget.AllSettings },
                     onOpenAbout = { route = SettingsRouteTarget.SubPage(SettingsPageId.ABOUT, fromProfile = true) },
+                    onOpenMedia = onOpenMedia,
                 )
             }
             SettingsRouteTarget.AllSettings -> {

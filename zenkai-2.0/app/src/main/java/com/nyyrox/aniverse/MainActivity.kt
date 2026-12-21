@@ -48,6 +48,8 @@ import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.explore.MediaExploreScreen
 import com.nyyrox.aniverse.ui2.hub.ZenkaiHubMoreScreen
 import com.nyyrox.aniverse.ui2.music.FullMusicPlayerScreen
+import com.nyyrox.aniverse.ui2.music.MusicAppModeScreen
+import com.nyyrox.aniverse.ui2.music.MusicAppTab
 import com.nyyrox.aniverse.ui2.music.MusicCollectionRequest
 import com.nyyrox.aniverse.ui2.music.MusicCollectionScreen
 import com.nyyrox.aniverse.ui2.music.MusicExploreScreen
@@ -166,6 +168,7 @@ private fun ZenkaiAppShell(
     var videoCollapseProgress by remember { mutableFloatStateOf(1f) }
     var activeMusicCollection by remember { mutableStateOf<MusicCollectionRequest?>(null) }
     var showMusicExplore by remember { mutableStateOf(false) }
+    var musicAppTab by remember { mutableStateOf(MusicAppTab.HOME) }
     var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
@@ -432,33 +435,25 @@ private fun ZenkaiAppShell(
                                 )
                             }
                             ZenkaiNavTab.Settings -> {
-                                ZenkaiHubMoreScreen(
+                                val recentQueries by searchViewModel.recentQueries.collectAsState()
+                                SettingsRoute(
+                                    homeConfigViewModel = homeConfigViewModel,
+                                    appearanceViewModel = appearanceViewModel,
+                                    musicSettingsViewModel = musicSettingsViewModel,
+                                    extensionsViewModel = extensionsViewModel,
+                                    recentSearchCount = recentQueries.size,
+                                    initialPage = settingsInitialPage,
                                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
-                                    monochromeVerified = monochromeVerified,
                                     hazeState = hazeState,
                                     onOpenMedia = { media ->
                                         if (media == Media.MUSIC) {
                                             activeMediaExplore = null
+                                            musicAppTab = MusicAppTab.HOME
                                             showMusicExplore = true
                                         } else {
                                             showMusicExplore = false
                                             activeMediaExplore = media
                                         }
-                                    },
-                                    onOpenLibrary = {
-                                        selectedTab = ZenkaiNavTab.Library
-                                    },
-                                    onOpenExtensions = {
-                                        settingsInitialPage = SettingsPageId.EXTENSIONS
-                                        showSettingsOverlay = true
-                                    },
-                                    onOpenSettings = {
-                                        settingsInitialPage = null
-                                        showSettingsOverlay = true
-                                    },
-                                    onOpenMusicSettings = {
-                                        settingsInitialPage = SettingsPageId.MUSIC
-                                        showSettingsOverlay = true
                                     },
                                 )
                             }
@@ -597,24 +592,27 @@ private fun ZenkaiAppShell(
             }
 
             AnimatedVisibility(
-                visible = showMusicExplore && activeDetailItem == null && activeCastItem == null,
+                visible = showMusicExplore && activeDetailItem == null && activeCastItem == null && !showSettingsOverlay,
                 enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
             ) {
-                MusicExploreScreen(
+                MusicAppModeScreen(
+                    activeTab = musicAppTab,
+                    musicState = musicState,
                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
-                    hazeState = hazeState,
-                    onBack = { showMusicExplore = false },
                     onPlayTrack = { track, list, idx ->
                         activePlayerRequest = null
                         isVideoMinimized = false
                         musicPlayerViewModel.playTrack(track, list, idx, expand = true)
                     },
+                    onPlayNext = musicPlayerViewModel::playNext,
+                    onAddToQueue = musicPlayerViewModel::addToQueue,
                     onOpenCollection = { req -> activeMusicCollection = req },
                     onOpenMusicSettings = {
                         settingsInitialPage = SettingsPageId.MUSIC
                         showSettingsOverlay = true
                     },
+                    modifier = Modifier.hazeSource(hazeState),
                 )
             }
 
@@ -722,38 +720,45 @@ private fun ZenkaiAppShell(
                         )
                     }
                     FloatingNavBar(
-                        selectedTab = selectedTab,
+                        selectedTab = if (showMusicExplore) {
+                            when (musicAppTab) {
+                                MusicAppTab.HOME -> ZenkaiNavTab.Home
+                                MusicAppTab.SEARCH -> ZenkaiNavTab.Search
+                                MusicAppTab.LIBRARY -> ZenkaiNavTab.Library
+                            }
+                        } else selectedTab,
                         onTabSelected = { tab, _ ->
-                            when (tab) {
-                                ZenkaiNavTab.Settings -> {
-                                    // Z icon always returns to the All-Media Zenkai Hub
-                                    showMusicExplore = false
-                                    activeMediaExplore = null
-                                    settingsInitialPage = null
-                                    selectedTab = ZenkaiNavTab.Settings
-                                }
-                                ZenkaiNavTab.Search -> {
-                                    val modeMedia = when {
-                                        showMusicExplore -> Media.MUSIC
-                                        activeMediaExplore != null -> activeMediaExplore
-                                        else -> null
+                            if (showMusicExplore) {
+                                when (tab) {
+                                    ZenkaiNavTab.Home -> musicAppTab = MusicAppTab.HOME
+                                    ZenkaiNavTab.Search -> musicAppTab = MusicAppTab.SEARCH
+                                    ZenkaiNavTab.Library -> musicAppTab = MusicAppTab.LIBRARY
+                                    ZenkaiNavTab.Settings -> {
+                                        // Z icon exits Music App mode back to main Zenkai app
+                                        showMusicExplore = false
+                                        selectedTab = ZenkaiNavTab.Settings
                                     }
-                                    if (modeMedia != null) {
-                                        searchViewModel.selectChip(modeMedia)
+                                }
+                            } else {
+                                when (tab) {
+                                    ZenkaiNavTab.Settings -> {
+                                        activeMediaExplore = null
+                                        settingsInitialPage = null
+                                        selectedTab = ZenkaiNavTab.Settings
                                     }
-                                    showMusicExplore = false
-                                    activeMediaExplore = null
-                                    selectedTab = ZenkaiNavTab.Search
-                                }
-                                ZenkaiNavTab.Library -> {
-                                    showMusicExplore = false
-                                    activeMediaExplore = null
-                                    selectedTab = ZenkaiNavTab.Library
-                                }
-                                ZenkaiNavTab.Home -> {
-                                    showMusicExplore = false
-                                    activeMediaExplore = null
-                                    selectedTab = ZenkaiNavTab.Home
+                                    ZenkaiNavTab.Search -> {
+                                        activeMediaExplore?.let { searchViewModel.selectChip(it) }
+                                        activeMediaExplore = null
+                                        selectedTab = ZenkaiNavTab.Search
+                                    }
+                                    ZenkaiNavTab.Library -> {
+                                        activeMediaExplore = null
+                                        selectedTab = ZenkaiNavTab.Library
+                                    }
+                                    ZenkaiNavTab.Home -> {
+                                        activeMediaExplore = null
+                                        selectedTab = ZenkaiNavTab.Home
+                                    }
                                 }
                             }
                         },
