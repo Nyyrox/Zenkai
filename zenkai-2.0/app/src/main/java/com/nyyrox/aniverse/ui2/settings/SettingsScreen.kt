@@ -92,18 +92,23 @@ fun SettingsRoute(
     hasMiniPlayer: Boolean = false,
     hazeState: HazeState? = null,
     onOpenMedia: (Media) -> Unit = {},
+    onOpenLiveTv: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val homeConfig by homeConfigViewModel.config.collectAsState()
     val appearance by appearanceViewModel.state.collectAsState()
     val musicSettings by musicSettingsViewModel.state.collectAsState()
     val disabledExtensions by extensionsViewModel.disabledState.collectAsState()
+    val customExtensions by extensionsViewModel.customExtensions.collectAsState()
+    val priorityOrder by extensionsViewModel.priorityOrder.collectAsState()
 
     SettingsContent(
         homeConfig = homeConfig,
         appearance = appearance,
         musicSettings = musicSettings,
         disabledExtensions = disabledExtensions,
+        customExtensions = customExtensions,
+        priorityOrder = priorityOrder,
         recentSearchCount = recentSearchCount,
         initialPage = initialPage,
         hasMiniPlayer = hasMiniPlayer,
@@ -119,7 +124,11 @@ fun SettingsRoute(
         onToggleNsfw = appearanceViewModel::setNsfwEnabled,
         onUpdateMusic = musicSettingsViewModel::update,
         onToggleExtension = extensionsViewModel::setEnabled,
+        onAddExtension = extensionsViewModel::addCustomExtension,
+        onRemoveExtension = extensionsViewModel::removeCustomExtension,
+        onMovePriority = extensionsViewModel::movePriority,
         onOpenMedia = onOpenMedia,
+        onOpenLiveTv = onOpenLiveTv,
         modifier = modifier,
     )
 }
@@ -136,6 +145,8 @@ fun SettingsContent(
     appearance: AppearanceState,
     musicSettings: MusicSettingsState,
     disabledExtensions: Set<String> = emptySet(),
+    customExtensions: List<CustomExtensionEntry> = emptyList(),
+    priorityOrder: List<String> = emptyList(),
     recentSearchCount: Int = 0,
     initialPage: SettingsPageId? = null,
     hasMiniPlayer: Boolean = false,
@@ -151,7 +162,11 @@ fun SettingsContent(
     onToggleNsfw: (Boolean) -> Unit = {},
     onUpdateMusic: ((MusicSettingsState) -> MusicSettingsState) -> Unit,
     onToggleExtension: (String, Boolean) -> Unit = { _, _ -> },
+    onAddExtension: (String, String, ExtensionType, ExtensionCategory) -> Unit = { _, _, _, _ -> },
+    onRemoveExtension: (String) -> Unit = {},
+    onMovePriority: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     onOpenMedia: (Media) -> Unit = {},
+    onOpenLiveTv: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var route by remember(initialPage) {
@@ -214,6 +229,8 @@ fun SettingsContent(
                     onOpenSettings = { route = SettingsRouteTarget.AllSettings },
                     onOpenAbout = { route = SettingsRouteTarget.SubPage(SettingsPageId.ABOUT, fromProfile = true) },
                     onOpenMedia = onOpenMedia,
+                    onOpenLiveTv = onOpenLiveTv,
+                    onOpenExtensions = { route = SettingsRouteTarget.SubPage(SettingsPageId.EXTENSIONS, fromProfile = true) },
                 )
             }
             SettingsRouteTarget.AllSettings -> {
@@ -343,7 +360,12 @@ fun SettingsContent(
                         )
                         SettingsPageId.EXTENSIONS -> SettingsExtensionsScreen(
                             disabledIds = disabledExtensions,
+                            customExtensions = customExtensions,
+                            priorityOrder = priorityOrder,
                             onToggleExtension = onToggleExtension,
+                            onAddExtension = onAddExtension,
+                            onRemoveExtension = onRemoveExtension,
+                            onMovePriority = onMovePriority,
                             hasMiniPlayer = hasMiniPlayer,
                         )
                         SettingsPageId.ABOUT -> SettingsAboutScreen(

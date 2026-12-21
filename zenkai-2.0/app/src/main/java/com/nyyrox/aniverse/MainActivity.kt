@@ -41,12 +41,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.geometry.Rect
+import com.nyyrox.aniverse.data.download.ZenkaiDownloadManager
 import com.nyyrox.aniverse.data.mapping.AnimeMappingRepository
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.ui2.cast.CastDetailScreen
 import com.nyyrox.aniverse.ui2.cast.CastDetailViewModel
 import com.nyyrox.aniverse.ui2.explore.MediaExploreScreen
 import com.nyyrox.aniverse.ui2.hub.ZenkaiHubMoreScreen
+import com.nyyrox.aniverse.ui2.livetv.LiveTvScreen
 import com.nyyrox.aniverse.ui2.music.FullMusicPlayerScreen
 import com.nyyrox.aniverse.ui2.music.MusicAppModeScreen
 import com.nyyrox.aniverse.ui2.music.MusicAppTab
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity() {
         AnimeMappingRepository.init(applicationContext)
         MonochromeSessionManager.init(applicationContext)
         PlaybackNotificationHelper.ensureChannel(applicationContext)
+        ZenkaiDownloadManager.ensureChannel(applicationContext)
         setContent {
             ZenkaiTheme {
                 ZenkaiAppShell()
@@ -171,6 +174,7 @@ private fun ZenkaiAppShell(
     var musicAppTab by remember { mutableStateOf(MusicAppTab.HOME) }
     var activeAppMode by remember { mutableStateOf<Media?>(null) }
     var activeMediaExplore by remember { mutableStateOf<Media?>(null) }
+    var showLiveTv by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
     var activeTransition by remember { mutableStateOf<CardTransitionRequest?>(null) }
@@ -457,6 +461,9 @@ private fun ZenkaiAppShell(
                                             activeMediaExplore = media
                                         }
                                     },
+                                    onOpenLiveTv = {
+                                        showLiveTv = true
+                                    },
                                 )
                             }
                         }
@@ -549,6 +556,32 @@ private fun ZenkaiAppShell(
                         hazeState = hazeState,
                     )
                 }
+            }
+
+            BackHandler(enabled = showLiveTv && activePlayerRequest == null) {
+                showLiveTv = false
+            }
+
+            AnimatedVisibility(
+                visible = showLiveTv && activePlayerRequest == null,
+                enter = fadeIn(tween(220)) + slideInVertically(ZenkaiMotion.NavSlide) { it / 10 },
+                exit = fadeOut(tween(180)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 10 },
+            ) {
+                LiveTvScreen(
+                    hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                    onBack = { showLiveTv = false },
+                    onPlayChannel = { ch ->
+                        activePlayerRequest = VideoPlayerRequest(
+                            id = "livetv_${ch.streamUrl.hashCode()}",
+                            media = Media.SERIES,
+                            title = ch.name,
+                            metaLine = "Live TV · ${ch.group}",
+                            posterUrl = ch.logoUrl,
+                            directStreamUrl = ch.streamUrl,
+                        )
+                    },
+                    modifier = Modifier.hazeSource(hazeState),
+                )
             }
 
             BackHandler(enabled = activeMediaExplore != null && !musicState.isExpanded) {

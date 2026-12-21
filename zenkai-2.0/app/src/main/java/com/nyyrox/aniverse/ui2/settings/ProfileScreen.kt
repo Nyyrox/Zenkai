@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
@@ -105,6 +106,8 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenMedia: (Media) -> Unit = {},
+    onOpenLiveTv: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -260,6 +263,24 @@ fun ProfileScreen(
                             title = "Novels",
                             icon = Icons.AutoMirrored.Outlined.MenuBook,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.NOVELS) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProfileQuickCard(
+                            title = "Live TV",
+                            icon = Icons.Outlined.LiveTv,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenLiveTv() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProfileQuickCard(
+                            title = "Extensions",
+                            icon = Icons.Outlined.Extension,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenExtensions() },
                             modifier = Modifier.weight(1f),
                         )
                     }
