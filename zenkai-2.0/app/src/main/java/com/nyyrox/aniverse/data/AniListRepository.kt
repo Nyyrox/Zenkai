@@ -1150,9 +1150,9 @@ class AniListRepository {
             if (isMovie) "&primary_release_year=$year" else "&first_air_date_year=$year"
         } else ""
 
-        val discoverUrl = if (search.isNotBlank()) {
+        val (endpointPath, queryParams) = if (search.isNotBlank()) {
             val encodedQuery = URLEncoder.encode(search.trim(), "UTF-8")
-            "$TMDB_VERCEL/search/$mediaType?query=$encodedQuery&include_adult=false&page=$page$yearParam"
+            "/search/$mediaType" to "query=$encodedQuery&include_adult=false&page=$page$yearParam"
         } else {
             val genreParam = when (genre?.lowercase(Locale.US)) {
                 "action" -> "&with_genres=16,10759"
@@ -1165,26 +1165,20 @@ class AniListRepository {
                 "horror" -> "&with_genres=16,27"
                 else -> "&with_genres=16"
             }
-            "$TMDB_VERCEL/discover/$mediaType?with_original_language=ja$genreParam$yearParam&sort_by=$tmdbSort&page=$page&include_adult=false"
+            "/discover/$mediaType" to "with_original_language=ja$genreParam$yearParam&sort_by=$tmdbSort&page=$page&include_adult=false"
         }
 
         val rawItems: List<JSONObject> = try {
-            val req = Request.Builder()
-                .url(discoverUrl)
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) Aniverse/3.0")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(resp.body.string())
-                val results = json.optJSONArray("results") ?: return@withContext emptyList()
-                val list = mutableListOf<JSONObject>()
-                for (i in 0 until minOf(results.length(), perPage)) {
-                    val obj: JSONObject? = results.optJSONObject(i)
-                    if (obj != null) list.add(obj)
-                }
-                list
+            val body = com.nyyrox.aniverse.data.tmdb.TmdbRepository.executeTmdbGet(endpointPath, queryParams)
+                ?: return@withContext emptyList()
+            val json = JSONObject(body)
+            val results = json.optJSONArray("results") ?: return@withContext emptyList()
+            val list = mutableListOf<JSONObject>()
+            for (i in 0 until minOf(results.length(), perPage)) {
+                val obj: JSONObject? = results.optJSONObject(i)
+                if (obj != null) list.add(obj)
             }
+            list
         } catch (_: Exception) {
             return@withContext emptyList()
         }

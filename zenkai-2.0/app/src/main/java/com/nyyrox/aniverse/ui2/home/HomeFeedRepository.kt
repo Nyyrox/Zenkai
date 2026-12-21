@@ -44,7 +44,8 @@ class HomeFeedRepository(
     private suspend fun loadMedia(media: Media?, isNew: Boolean): List<SearchItem> = when (media) {
         Media.ANIME -> {
             val sort = if (isNew) "START_DATE_DESC" else "TRENDING_DESC"
-            val list = aniList.list(sort = sort, page = 1, perPage = 16)
+            // TMDB-first Anime discovery with automatic TMDB -> AniList ID mapping via animap.id
+            val list = aniList.listFromTmdb(sort = sort, page = 1, perPage = 16)
                 .ifEmpty { aniList.listFromKitsu(sort = sort, page = 1, perPage = 16) }
             list.map { anime ->
                 SearchItem(
@@ -57,7 +58,7 @@ class HomeFeedRepository(
                         anime.episodes?.let { "$it ep" },
                     ).joinToString(" · "),
                     imageUrl = anime.banner ?: anime.cover,
-                    sourceKey = "anilist",
+                    sourceKey = "tmdb",
                 )
             }
         }

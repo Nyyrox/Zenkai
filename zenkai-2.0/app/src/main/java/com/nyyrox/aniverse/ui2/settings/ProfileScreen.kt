@@ -209,7 +209,7 @@ fun ProfileScreen(
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "media",
+                        text = "live",
                         color = Color.White,
                         fontFamily = ZenkaiInterFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -222,48 +222,17 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         ProfileQuickCard(
-                            title = "Anime",
-                            icon = Icons.Outlined.Tv,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.ANIME) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProfileQuickCard(
-                            title = "Movies",
-                            icon = Icons.Outlined.Movie,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.MOVIES) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ProfileQuickCard(
-                            title = "Series",
-                            icon = Icons.Outlined.LiveTv,
-                            onClick = { haptics?.play(HapticCue.TAP); onOpenMedia(Media.SERIES) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProfileQuickCard(
                             title = "Live TV",
                             icon = Icons.Outlined.LiveTv,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenLiveTv() },
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
                         ProfileQuickCard(
                             title = "Sports Live",
                             icon = Icons.Outlined.SportsSoccer,
                             onClick = { haptics?.play(HapticCue.TAP); onOpenSportsLive() },
                             modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

@@ -9,7 +9,7 @@ class AnimeSearchProvider(
     override val media: Media = Media.ANIME
 
     override suspend fun search(q: String): List<SearchItem> =
-        repo.searchAnime(query = q, page = 1, perPage = 20).map { anime ->
+        repo.listFromTmdb(search = q, page = 1, perPage = 20).map { anime ->
             val subtitle = listOfNotNull(
                 anime.format?.takeIf { it.isNotBlank() },
                 anime.seasonYear?.takeIf { it > 0 }?.toString(),
@@ -21,7 +21,7 @@ class AnimeSearchProvider(
                 title = anime.displayTitle,
                 subtitle = subtitle,
                 imageUrl = anime.cover,
-                sourceKey = "anilist",
+                sourceKey = "tmdb",
             )
         }
 }
