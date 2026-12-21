@@ -44,9 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,10 +90,75 @@ private val MoodDescriptions = mapOf(
     "Gaming" to "Adrenaline-charged phonk, synthwave and electronic cuts for deep gaming sessions.",
 )
 
+private val MoodSubQueries: Map<String, List<Pair<String, String>>> = mapOf(
+    "Focus" to listOf(
+        "Flow state" to "lofi flow state focus",
+        "From the community" to "deep focus study playlist",
+        "Classical focus" to "classical focus piano",
+        "Quiet songs" to "quiet acoustic easy songs",
+        "Intense + invigorating" to "classic rock electronic focus instrumentals",
+        "Jazz focus" to "jazz focus jazzhop studies",
+        "Ambient + atmospheric" to "ambient minimum deep focus",
+        "Reading" to "classical reading chamber music",
+        "Genre instrumentals" to "downtempo instrumental covers",
+    ),
+    "Chill" to listOf(
+        "Coffee shop blends" to "coffee shop chill blend",
+        "From the community" to "chill vibes community playlist",
+        "Chill pop" to "chill pop unwind",
+        "Relaxing R&B & soul" to "chill rnb soothing soul",
+        "Mellow indie & alt" to "mellow indie yoga chill",
+        "Peaceful bedtime" to "classical sleeping relaxing evening",
+        "Laidback + acoustic" to "classic easy rock acoustic covers",
+        "Unwind + explore" to "soft rock ballads smooth jazz",
+        "Mindfulness & meditation" to "zen meditation tranquil spa",
+    ),
+    "Workout" to listOf(
+        "High energy" to "workout gym hype playlist",
+        "From the community" to "gym workout best mix",
+        "Cardio & running" to "running cardio bpm music",
+        "Strength & lifting" to "heavy lifting rap rock gym",
+        "Warm-up" to "upbeat warmup pop dance",
+        "Cool-down" to "post workout chill stretch",
+    ),
+    "Party" to listOf(
+        "Dancefloor hits" to "party dancefloor hits",
+        "From the community" to "weekend party playlist mix",
+        "Club anthems" to "club edm house anthems",
+        "Hip-hop party" to "hip hop turn up party",
+        "Throwback party" to "2000s throwback party hits",
+        "Late night grooves" to "late night dance groove",
+    ),
+    "Romance" to listOf(
+        "Late night slow jams" to "romantic slow jams rnb",
+        "From the community" to "love songs romantic playlist",
+        "Acoustic love" to "acoustic love ballads",
+        "Timeless classics" to "classic romantic love songs",
+        "Soft pop romance" to "romantic pop duets",
+        "Candlelight instrumental" to "romantic piano instrumental",
+    ),
+    "Sad" to listOf(
+        "Late night feels" to "sad late night songs",
+        "From the community" to "sad emotional heartbreak playlist",
+        "Acoustic melancholy" to "sad acoustic indie",
+        "Rainy day" to "rainy day mellow songs",
+        "Piano & strings" to "sad piano instrumental",
+        "Quiet reflection" to "emotional ballads playlist",
+    ),
+    "Sleep" to listOf(
+        "Deep sleep" to "deep sleep ambient music",
+        "From the community" to "sleep calm relaxing playlist",
+        "Soft piano" to "soft piano sleep",
+        "Nature & rain" to "rain sounds sleep calm",
+        "Ambient drift" to "ambient drone sleep",
+        "Bedtime classical" to "bedtime classical lullaby",
+    ),
+)
+
 /**
  * Mochy-inspired Mood / Genre Explore Detail screen.
- * Features collapsing top bar, tinted gradient wash, editorial description,
- * smooth fade-in rows, cached playlists, and animated three-dot loading indicator.
+ * Features collapsing top bar, soft gradient scrim, rich sub-category rows,
+ * large tilted-cover "From the community" collage cards, fade-in rows, and caching.
  */
 @Composable
 fun MusicMoodDetailScreen(
@@ -105,9 +172,13 @@ fun MusicMoodDetailScreen(
 ) {
     val haptics = LocalZenkaiHaptics.current
     val listState = rememberLazyListState()
-    val showCompactTitle by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140 }
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 190f).coerceIn(0f, 1f)
+        }
     }
+    val showCompactTitle = collapseFraction > 0.25f
 
     val sections = remember(title) { mutableStateListOf<MoodDetailSection>() }
     var isLoading by remember(title) { mutableStateOf(true) }
@@ -125,10 +196,14 @@ fun MusicMoodDetailScreen(
         }
         isLoading = true
         sections.clear()
-        val queries = listOf(
+        val queries = MoodSubQueries[title] ?: listOf(
             "Featured $title" to "$title playlist",
-            "From the community" to "$baseQuery",
-            "Top $title vibes" to "best $title music mix",
+            "From the community" to baseQuery,
+            "Essential $title" to "best $title music mix",
+            "Chill $title" to "chill $title vibes",
+            "Upbeat $title" to "upbeat $title hits",
+            "Late night $title" to "late night $title",
+            "Top $title classics" to "classic $title songs",
         )
         val collected = mutableListOf<MoodDetailSection>()
         for ((rowTitle, q) in queries) {
@@ -182,6 +257,10 @@ fun MusicMoodDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .graphicsLayer {
+                            alpha = (1f - collapseFraction * 1.35f).coerceIn(0f, 1f)
+                            translationY = -collapseFraction * 18f
+                        }
                         .padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 14.dp),
                 ) {
                     Text(
@@ -219,46 +298,54 @@ fun MusicMoodDetailScreen(
                             letterSpacing = (-0.03).em,
                             modifier = Modifier.padding(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 8.dp),
                         )
+                        val isCommunity = sec.title.equals("From the community", ignoreCase = true)
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(sec.playlists, key = { "${sec.title}_${it.id}" }) { pl ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(138.dp)
-                                        .clickable {
-                                            haptics?.play(HapticCue.TAP)
-                                            onOpenCollection(pl)
-                                        },
-                                ) {
-                                    AsyncImage(
-                                        model = pl.imageUrl,
-                                        contentDescription = pl.title,
-                                        contentScale = ContentScale.Crop,
+                                if (isCommunity) {
+                                    CommunityCollageCard(pl) {
+                                        haptics?.play(HapticCue.TAP)
+                                        onOpenCollection(pl)
+                                    }
+                                } else {
+                                    Column(
                                         modifier = Modifier
-                                            .size(138.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFF18181A)),
-                                    )
-                                    Spacer(Modifier.height(7.dp))
-                                    Text(
-                                        text = pl.title,
-                                        color = ZenkaiTokens.TextPrimaryCard,
-                                        fontFamily = ZenkaiInterFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = pl.subtitle,
-                                        color = ZenkaiTokens.TextSubtitle,
-                                        fontFamily = ZenkaiInterFontFamily,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                            .width(138.dp)
+                                            .clickable {
+                                                haptics?.play(HapticCue.TAP)
+                                                onOpenCollection(pl)
+                                            },
+                                    ) {
+                                        AsyncImage(
+                                            model = pl.imageUrl,
+                                            contentDescription = pl.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(138.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(0xFF18181A)),
+                                        )
+                                        Spacer(Modifier.height(7.dp))
+                                        Text(
+                                            text = pl.title,
+                                            color = ZenkaiTokens.TextPrimaryCard,
+                                            fontFamily = ZenkaiInterFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = pl.subtitle,
+                                            color = ZenkaiTokens.TextSubtitle,
+                                            fontFamily = ZenkaiInterFontFamily,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -278,7 +365,19 @@ fun MusicMoodDetailScreen(
             }
         }
 
-        // Fixed top back button + collapsing compact title
+        // Soft top feathered fade + blur scrim behind fixed back button + compact title
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = (0.28f + 0.66f * collapseFraction).coerceIn(0f, 0.94f)),
+                        0.55f to Color.Black.copy(alpha = (0.12f + 0.58f * collapseFraction).coerceIn(0f, 0.72f)),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -305,16 +404,80 @@ fun MusicMoodDetailScreen(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            AnimatedVisibility(visible = showCompactTitle, enter = fadeIn(tween(180))) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontFamily = ZenkaiInterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    letterSpacing = (-0.03).em,
-                )
-            }
+            Text(
+                text = title,
+                color = Color.White,
+                fontFamily = ZenkaiInterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                letterSpacing = (-0.03).em,
+                modifier = Modifier.graphicsLayer {
+                    val t = ((collapseFraction - 0.30f) / 0.55f).coerceIn(0f, 1f)
+                    alpha = t
+                    translationY = (1f - t) * -14f
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommunityCollageCard(
+    item: MusicCollectionRequest,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(248.dp)
+            .height(216.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF141416))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+    ) {
+        // Decorative tilted overlapping cover art
+        AsyncImage(
+            model = item.imageUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 4.dp)
+                .size(104.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF202022)),
+        )
+        AsyncImage(
+            model = item.imageUrl,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 6.dp)
+                .size(96.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF262628)),
+        )
+        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+            Text(
+                text = item.title,
+                color = Color.White,
+                fontFamily = ZenkaiInterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                letterSpacing = (-0.03).em,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = item.subtitle,
+                color = ZenkaiTokens.TextSubtitle,
+                fontFamily = ZenkaiInterFontFamily,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
