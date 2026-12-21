@@ -281,6 +281,7 @@ fun ZenkaiVideoPlayerScreen(
     var isDub by remember(activeReq.id) { mutableStateOf(false) }
     var movieDubs by remember(activeReq.id) { mutableStateOf<List<MovieDub>>(emptyList()) }
     var selectedMovieDubId by remember(activeReq.id) { mutableStateOf<String?>(null) }
+    var movieBoxQualities by remember(activeReq.id, activeReq.season, activeReq.episode, selectedMovieDubId) { mutableStateOf<List<VideoSourceOption>>(emptyList()) }
     var resumePendingMs by remember(activeReq.id, activeReq.season, activeReq.episode) {
         mutableLongStateOf(activeReq.initialPositionMs)
     }
@@ -747,17 +748,25 @@ fun ZenkaiVideoPlayerScreen(
         activeReq.id, activeReq.media, activeReq.season, activeReq.episode,
         activeReq.overrideSubjectId, activeReq.overrideDetailPath, isDub, selectedMovieDubId,
     ) {
-        // If current stream is already playing AND has the requested audio track (multi-audio!), NEVER reload it!
-        if (activeReq.media == Media.ANIME && activeStreamUrl.startsWith("http") && audioTracks.isNotEmpty()) {
-            val hasRequestedAudio = audioTracks.any { tr ->
-                val k = "${tr.label} ${tr.detail}".lowercase()
-                if (isDub) k.contains("eng") || k == "en" || k.contains("english") || k.contains("dub")
-                else k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")
-            }
-            if (hasRequestedAudio) {
+        // If current stream is already playing AND either the user manually picked an audio track
+        // OR the stream already has the requested audio track (multi-audio), NEVER reload it!
+        if (activeStreamUrl.startsWith("http") && audioTracks.isNotEmpty()) {
+            if (manualAudioSelected) {
                 resolving = false
                 errorMessage = null
                 return@LaunchedEffect
+            }
+            if (activeReq.media == Media.ANIME) {
+                val hasRequestedAudio = audioTracks.any { tr ->
+                    val k = "${tr.label} ${tr.detail}".lowercase()
+                    if (isDub) k.contains("eng") || k == "en" || k.contains("english") || k.contains("dub")
+                    else k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")
+                }
+                if (hasRequestedAudio) {
+                    resolving = false
+                    errorMessage = null
+                    return@LaunchedEffect
+                }
             }
         }
         resolving = true
@@ -838,13 +847,13 @@ fun ZenkaiVideoPlayerScreen(
             }.getOrNull()
             if (mbAnime != null && mbAnime.success && (mbAnime.streamUrl.startsWith("http") || mbAnime.streams.isNotEmpty())) {
                 if (mbAnime.dubs.isNotEmpty()) movieDubs = mbAnime.dubs
-                val mbOpts = buildList {
+                val mbVariants = buildList {
                     mbAnime.streams.forEachIndexed { idx, s ->
                         if (s.streamUrl.startsWith("http")) {
                             add(
                                 VideoSourceOption(
                                     id = "mb_anime_$idx",
-                                    name = "MovieBox · ${s.quality.ifBlank { "HD" }}",
+                                    name = s.quality.ifBlank { "HD" },
                                     badge = s.format.uppercase(),
                                     streamUrl = s.streamUrl,
                                     headers = s.headers.ifEmpty { mbAnime.headers },
@@ -856,7 +865,7 @@ fun ZenkaiVideoPlayerScreen(
                         add(
                             VideoSourceOption(
                                 id = "mb_anime_main",
-                                name = "MovieBox · ${mbAnime.quality.ifBlank { "HD" }}",
+                                name = mbAnime.quality.ifBlank { "HD" },
                                 badge = mbAnime.format.uppercase(),
                                 streamUrl = mbAnime.streamUrl,
                                 headers = mbAnime.headers,
@@ -864,14 +873,24 @@ fun ZenkaiVideoPlayerScreen(
                         )
                     }
                 }
-                sources = (ranked + mbOpts).distinctBy { it.id }
-                if (!resolvedOk && mbOpts.isNotEmpty()) {
-                    val firstMb = mbOpts.first()
-                    selectedSource = firstMb
-                    activeStreamUrl = firstMb.streamUrl
-                    activeStreamIsHls = firstMb.streamUrl.contains(".m3u8", ignoreCase = true)
-                    activeHeaders = firstMb.headers
-                    resolvedOk = true
+                if (mbVariants.isNotEmpty()) {
+                    movieBoxQualities = mbVariants
+                    val primaryMb = mbVariants.first()
+                    val singleMbServer = VideoSourceOption(
+                        id = "moviebox_anime",
+                        name = "MovieBox",
+                        badge = if (mbVariants.size > 1) "${primaryMb.badge} · ${mbVariants.size} qualities" else primaryMb.badge,
+                        streamUrl = primaryMb.streamUrl,
+                        headers = primaryMb.headers,
+                    )
+                    sources = (ranked + singleMbServer).distinctBy { it.id }
+                    if (!resolvedOk) {
+                        selectedSource = singleMbServer
+                        activeStreamUrl = primaryMb.streamUrl
+                        activeStreamIsHls = primaryMb.streamUrl.contains(".m3u8", ignoreCase = true)
+                        activeHeaders = primaryMb.headers
+                        resolvedOk = true
+                    }
                 }
             }
 
@@ -896,13 +915,13 @@ fun ZenkaiVideoPlayerScreen(
 
             if (mb != null && mb.success && (mb.streamUrl.startsWith("http") || mb.streams.isNotEmpty())) {
                 movieDubs = mb.dubs
-                val opts = buildList {
+                val mbVariants = buildList {
                     mb.streams.forEachIndexed { idx, s ->
                         if (s.streamUrl.startsWith("http")) {
                             add(
                                 VideoSourceOption(
                                     id = "mb_$idx",
-                                    name = "MovieBox · ${s.quality.ifBlank { "HD" }}",
+                                    name = s.quality.ifBlank { "HD" },
                                     badge = s.format.uppercase(),
                                     streamUrl = s.streamUrl,
                                     headers = s.headers.ifEmpty { mb.headers },
@@ -914,7 +933,7 @@ fun ZenkaiVideoPlayerScreen(
                         add(
                             VideoSourceOption(
                                 id = "mb_main",
-                                name = "MovieBox · ${mb.quality.ifBlank { "HD" }}",
+                                name = mb.quality.ifBlank { "HD" },
                                 badge = mb.format.uppercase(),
                                 streamUrl = mb.streamUrl,
                                 headers = mb.headers,
@@ -922,10 +941,22 @@ fun ZenkaiVideoPlayerScreen(
                         )
                     }
                 }
-                sources = opts
-                selectedSource = opts.firstOrNull()
-                activeStreamUrl = selectedSource?.streamUrl.orEmpty()
-                activeHeaders = selectedSource?.headers.orEmpty()
+                movieBoxQualities = mbVariants
+                val primaryMb = mbVariants.firstOrNull()
+                if (primaryMb != null) {
+                    val singleMbServer = VideoSourceOption(
+                        id = "moviebox_main",
+                        name = "MovieBox",
+                        badge = if (mbVariants.size > 1) "${primaryMb.badge} · ${mbVariants.size} qualities" else primaryMb.badge,
+                        streamUrl = primaryMb.streamUrl,
+                        headers = primaryMb.headers,
+                    )
+                    sources = listOf(singleMbServer)
+                    selectedSource = singleMbServer
+                    activeStreamUrl = primaryMb.streamUrl
+                    activeStreamIsHls = primaryMb.streamUrl.contains(".m3u8", ignoreCase = true)
+                    activeHeaders = primaryMb.headers
+                }
 
                 if (mb.subtitles.isNotEmpty()) {
                     val mbSubs = mb.subtitles.mapIndexed { idx, sub ->
@@ -1733,7 +1764,7 @@ fun ZenkaiVideoPlayerScreen(
                     ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp)) }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (videoQualities.size > 1 || sources.size > 1) {
+                        if (videoQualities.size > 1 || movieBoxQualities.size > 1) {
                             Box(
                                 modifier = Modifier.size(34.dp).clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.48f))
@@ -1744,7 +1775,7 @@ fun ZenkaiVideoPlayerScreen(
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.HighQuality, "Quality", tint = Color.White, modifier = Modifier.size(18.dp)) }
                         }
-                        if (audioTracks.isNotEmpty() || movieDubs.size > 1) {
+                        if (audioTracks.size > 1 || movieDubs.size > 1) {
                             Box(
                                 modifier = Modifier.size(34.dp).clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.48f))
@@ -1836,8 +1867,8 @@ fun ZenkaiVideoPlayerScreen(
                     }
                 }
 
-                // Hair-thin 2dp monochrome progress line when controls are hidden (zero-clutter idle state)
-                if (!showControls && durationMs > 0L) {
+                // Hair-thin 2dp monochrome progress line ONLY in portrait when controls are hidden
+                if (!showControls && !isFullscreen && durationMs > 0L) {
                     val isLiveStream = activeReq.id.startsWith("livetv_") || activeReq.metaLine?.startsWith("Live TV", ignoreCase = true) == true
                     if (!isLiveStream) {
                         val idleFrac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -2031,7 +2062,7 @@ fun ZenkaiVideoPlayerScreen(
                                 label = selectedSubtitle?.let { "CC: ${it.language}" } ?: "Subtitles",
                                 onClick = { haptics?.play(HapticCue.TAP); showSubtitleSheet = true },
                             )
-                            if (audioTracks.isNotEmpty() || movieDubs.size > 1) {
+                            if (audioTracks.size > 1 || movieDubs.size > 1) {
                                 PlayerActionPill(icon = Icons.Rounded.Audiotrack, label = "Audio", onClick = { haptics?.play(HapticCue.TAP); showAudioSheet = true })
                             }
                             PlayerActionPill(
@@ -2540,50 +2571,78 @@ fun ZenkaiVideoPlayerScreen(
             }
         }
 
-        // Video Quality Picker
+        // Video Quality Picker (shows MovieBox MP4 variants when MovieBox is active, else ExoPlayer HLS tracks)
         if (showQualitySheet) {
+            val isMbActive = selectedSource?.id?.startsWith("moviebox") == true && movieBoxQualities.size > 1
             MonochromePickerOverlay(title = "Quality", onDismiss = { showQualitySheet = false }) {
-                item(key = "q_auto") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .clickable {
-                                haptics?.play(HapticCue.TAP)
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                    .build()
-                                showQualitySheet = false
+                if (isMbActive) {
+                    items(movieBoxQualities, key = { it.id }) { q ->
+                        val active = activeStreamUrl == q.streamUrl
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    resumePendingMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    activeStreamUrl = q.streamUrl
+                                    activeStreamIsHls = q.streamUrl.contains(".m3u8", ignoreCase = true)
+                                    activeHeaders = q.headers
+                                    showQualitySheet = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(q.name, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                if (q.badge.isNotBlank()) Text(q.badge, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
                             }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Auto", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-                }
-                items(videoQualities, key = { it.id }) { q ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (q.isSelected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
-                            .clickable {
-                                haptics?.play(HapticCue.TAP)
-                                val override = TrackSelectionOverride(q.group.mediaTrackGroup, listOf(q.trackIndex))
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setOverrideForType(override)
-                                    .build()
-                                showQualitySheet = false
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(q.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            if (q.detail.isNotBlank()) Text(q.detail, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
+                            if (active) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
-                        if (q.isSelected) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                } else {
+                    item(key = "q_auto") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                        .build()
+                                    showQualitySheet = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Auto", color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                    }
+                    items(videoQualities, key = { it.id }) { q ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(if (q.isSelected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    val override = TrackSelectionOverride(q.group.mediaTrackGroup, listOf(q.trackIndex))
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .setOverrideForType(override)
+                                        .build()
+                                    showQualitySheet = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(q.label, color = Color.White, fontFamily = ZenkaiInterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                if (q.detail.isNotBlank()) Text(q.detail, color = ZenkaiTokens.TextSubtitle, fontFamily = ZenkaiInterFontFamily, fontSize = 11.sp)
+                            }
+                            if (q.isSelected) Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -2613,10 +2672,11 @@ fun ZenkaiVideoPlayerScreen(
                                 haptics?.play(HapticCue.TAP)
                                 manualAudioSelected = true
                                 val override = TrackSelectionOverride(tr.group.mediaTrackGroup, listOf(tr.trackIndex))
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon().setOverrideForType(override).build()
-                                val k = "${tr.label} ${tr.detail}".lowercase()
-                                if (k.contains("eng") || k == "en" || k.contains("english")) isDub = true
-                                else if (k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")) isDub = false
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                    .setOverrideForType(override)
+                                    .build()
                                 showAudioSheet = false
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3092,14 +3152,17 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioTrack> {
         if (group.type == C.TRACK_TYPE_AUDIO) {
             for (t in 0 until group.length) {
                 val fmt = group.getTrackFormat(t)
-                val rawLang = fmt.language?.takeIf { it.isNotBlank() && it != "und" }
-                val langName = rawLang?.let(SubtitleRepository::normalizeLanguage) ?: "Track ${result.size + 1}"
+                val rawLang = fmt.language?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                val rawLabel = fmt.label?.takeIf { it.isNotBlank() }
+                // Skip completely unlabeled/placeholder single tracks so fake "Track 1" never appears
+                if (rawLang == null && rawLabel == null) continue
+                val langName = rawLang?.let(SubtitleRepository::normalizeLanguage).orEmpty()
                 val channels = when (fmt.channelCount) {
                     1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"
                     else -> if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
                 }
                 val codec = fmt.sampleMimeType?.substringAfter('/')?.uppercase().orEmpty()
-                val label = fmt.label?.takeIf { it.isNotBlank() } ?: langName
+                val label = rawLabel ?: langName
                 result.add(
                     PlayerAudioTrack(
                         id = "audio_${groupIdx}_$t",
@@ -3113,7 +3176,7 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioTrack> {
             }
         }
     }
-    return result
+    return result.distinctBy { "${it.label.lowercase()}|${it.detail.lowercase()}" }
 }
 
 @Composable
