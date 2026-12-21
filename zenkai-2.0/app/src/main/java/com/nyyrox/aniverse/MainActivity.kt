@@ -20,6 +20,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -575,7 +576,16 @@ private fun ZenkaiAppShell(
                 exit = fadeOut(tween(160)) + slideOutVertically(ZenkaiMotion.NavSlide) { it / 6 },
             ) {
                 val recentQueries by searchViewModel.recentQueries.collectAsState()
-                Box(modifier = Modifier.fillMaxSize().background(ZenkaiTokens.Background)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ZenkaiTokens.Background)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
                     SettingsRoute(
                         homeConfigViewModel = homeConfigViewModel,
                         appearanceViewModel = appearanceViewModel,
@@ -612,7 +622,13 @@ private fun ZenkaiAppShell(
                             directStreamUrl = ch.streamUrl,
                         )
                     },
-                    modifier = Modifier.hazeSource(hazeState),
+                    modifier = Modifier
+                        .hazeSource(hazeState)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 )
             }
 
@@ -633,7 +649,13 @@ private fun ZenkaiAppShell(
                         selectedTab = ZenkaiNavTab.Settings
                     },
                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
-                    modifier = Modifier.hazeSource(hazeState),
+                    modifier = Modifier
+                        .hazeSource(hazeState)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 )
             }
 

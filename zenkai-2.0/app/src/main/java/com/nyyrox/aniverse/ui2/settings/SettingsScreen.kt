@@ -238,6 +238,7 @@ fun SettingsContent(
                     onOpenLiveTv = onOpenLiveTv,
                     onOpenSportsLive = onOpenSportsLive,
                     onOpenExtensions = { route = SettingsRouteTarget.SubPage(SettingsPageId.EXTENSIONS, fromProfile = true) },
+                    onOpenDownloads = onOpenDownloads,
                 )
             }
             SettingsRouteTarget.AllSettings -> {

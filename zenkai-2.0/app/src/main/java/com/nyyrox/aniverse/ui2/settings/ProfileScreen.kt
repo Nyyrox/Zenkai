@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
@@ -110,6 +111,7 @@ fun ProfileScreen(
     onOpenLiveTv: () -> Unit = {},
     onOpenSportsLive: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalZenkaiHaptics.current
@@ -297,7 +299,12 @@ fun ProfileScreen(
                             onClick = { haptics?.play(HapticCue.TAP); onOpenExtensions() },
                             modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.weight(1f))
+                        ProfileQuickCard(
+                            title = "Downloads",
+                            icon = Icons.Outlined.Download,
+                            onClick = { haptics?.play(HapticCue.TAP); onOpenDownloads() },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
