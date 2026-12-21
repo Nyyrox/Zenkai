@@ -51,6 +51,19 @@ import kotlinx.coroutines.withContext
 
 enum class MusicRepeatMode { OFF, ALL, ONE }
 
+fun upgradeMusicArtUrl(url: String?, targetSize: Int = 1080): String? {
+    if (url.isNullOrBlank()) return url
+    return when {
+        url.contains("googleusercontent.com") -> url
+            .replace(Regex("""=w\d+-h\d+[^&]*"""), "=w$targetSize-h$targetSize-l90-rj")
+            .replace(Regex("""=s\d+[^&]*"""), "=s$targetSize")
+        url.contains("ytimg.com") -> url
+            .replace("/hqdefault.jpg", "/maxresdefault.jpg")
+            .replace("/mqdefault.jpg", "/sddefault.jpg")
+        else -> url
+    }
+}
+
 @Immutable
 data class MusicTrack(
     val id: String,
@@ -59,10 +72,12 @@ data class MusicTrack(
     val imageUrl: String?,
     val durationSeconds: Int? = null,
 ) {
+    val highResImageUrl: String? get() = upgradeMusicArtUrl(imageUrl, 1080)
+
     fun toSongItem(): SongItem = SongItem(
         id = id,
         title = title,
-        thumbnail = imageUrl.orEmpty(),
+        thumbnail = highResImageUrl.orEmpty(),
         artists = listOf(ArtistRef(name = artist, id = "")),
         album = null,
         durationSeconds = durationSeconds,
@@ -201,7 +216,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             id = item.id,
             title = item.title,
             artist = item.subtitle.ifBlank { "Music" },
-            imageUrl = item.imageUrl,
+            imageUrl = upgradeMusicArtUrl(item.imageUrl, 1080),
         )
         val mappedQueue = if (queue.isNotEmpty()) {
             queue.map {
@@ -209,7 +224,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     id = it.id,
                     title = it.title,
                     artist = it.subtitle.ifBlank { "Music" },
-                    imageUrl = it.imageUrl,
+                    imageUrl = upgradeMusicArtUrl(it.imageUrl, 1080),
                 )
             }
         } else {

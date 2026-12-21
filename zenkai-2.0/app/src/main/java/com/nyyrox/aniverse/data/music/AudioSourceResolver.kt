@@ -116,12 +116,12 @@ object AudioSourceResolver {
                     .thenBy { it.bitrateKbps }
                     .thenBy { priorityRank(it) }
                 AudioQuality.MP4 -> compareBy<AudioCandidate> { reliabilityTier(it) }
+                    .thenBy { priorityRank(it) }
                     .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
                     .thenByDescending { it.bitrateKbps }
-                    .thenBy { priorityRank(it) }
                 else -> compareBy<AudioCandidate> { reliabilityTier(it) }
-                    .thenByDescending { it.bitrateKbps }
                     .thenBy { priorityRank(it) }
+                    .thenByDescending { it.bitrateKbps }
             }
             deduped.sortedWith(comparator)
         }

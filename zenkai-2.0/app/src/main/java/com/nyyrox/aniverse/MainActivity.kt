@@ -432,6 +432,7 @@ private fun ZenkaiAppShell(
                                 ZenkaiHubMoreScreen(
                                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
                                     monochromeVerified = monochromeVerified,
+                                    hazeState = hazeState,
                                     onOpenMedia = { media ->
                                         if (media == Media.MUSIC) {
                                             showMusicExplore = true
@@ -557,6 +558,7 @@ private fun ZenkaiAppShell(
             ) {
                 MusicExploreScreen(
                     hasMiniPlayer = musicState.hasTrack || (activePlayerRequest != null && isVideoMinimized),
+                    hazeState = hazeState,
                     onBack = { showMusicExplore = false },
                     onPlayTrack = { track, list, idx ->
                         activePlayerRequest = null

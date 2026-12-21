@@ -53,6 +53,8 @@ import com.nyyrox.aniverse.ui2.motion.press3D
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTheme
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 /**
  * Zenkai Hub / More tab (opened from the Zenkai mark in the 4th bottom nav slot).
@@ -63,6 +65,7 @@ import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
 fun ZenkaiHubMoreScreen(
     hasMiniPlayer: Boolean = false,
     monochromeVerified: Boolean = false,
+    hazeState: HazeState? = null,
     onOpenMedia: (Media) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenExtensions: () -> Unit,
@@ -75,6 +78,7 @@ fun ZenkaiHubMoreScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier)
             .background(ZenkaiTokens.Background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(

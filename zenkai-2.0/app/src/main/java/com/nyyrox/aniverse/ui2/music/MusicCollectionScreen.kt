@@ -473,7 +473,7 @@ private fun SongItem.toMusicTrack(fallbackArt: String? = null): MusicTrack = Mus
     id = id,
     title = title,
     artist = artists.joinToString(", ") { it.name }.ifBlank { "Artist" },
-    imageUrl = thumbnail?.takeIf { it.isNotBlank() } ?: fallbackArt,
+    imageUrl = upgradeMusicArtUrl(thumbnail?.takeIf { it.isNotBlank() } ?: fallbackArt, 1080),
     durationSeconds = durationSeconds,
 )
 

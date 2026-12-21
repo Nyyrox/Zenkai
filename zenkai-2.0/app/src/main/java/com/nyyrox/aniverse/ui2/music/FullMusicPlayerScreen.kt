@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,9 +71,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import android.os.Build
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -346,7 +351,7 @@ fun FullMusicPlayerScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             AsyncImage(
-                                model = track.imageUrl,
+                                model = track.highResImageUrl,
                                 contentDescription = track.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -358,17 +363,44 @@ fun FullMusicPlayerScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Track info
+            // Track info with inline audio quality badge (FLAC / OPUS / 320k)
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = track.title,
+                        color = Color.White,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    state.qualityBadge?.let { badge ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable {
+                                    haptics?.play(HapticCue.TAP)
+                                    showSourcesSheet = true
+                                }
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = badge.uppercase(),
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.4.sp,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = state.errorMessage ?: track.artist,
@@ -837,24 +869,78 @@ private fun LyricsPanel(
             ) {
                 itemsIndexed(lyrics.synced) { index, line: SyncedLyricLine ->
                     val isActive = index == activeIndex
+                    val distance = kotlin.math.abs(index - activeIndex)
+                    val targetAlpha = when {
+                        isActive -> 1.0f
+                        distance == 1 -> 0.46f
+                        distance == 2 -> 0.28f
+                        else -> 0.16f
+                    }
                     val alpha by animateFloatAsState(
-                        targetValue = if (isActive) 1.0f else 0.38f,
+                        targetValue = targetAlpha,
                         animationSpec = tween(220),
                         label = "lyricAlpha",
                     )
-                    Text(
-                        text = line.text,
-                        color = Color.White.copy(alpha = alpha),
-                        fontSize = if (isActive) 22.sp else 19.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                        lineHeight = 28.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { onSeek(line.startMillis) },
+                    val blurDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isActive) {
+                        (distance * 1.6f).coerceAtMost(5.5f).dp
+                    } else 0.dp
+                    val lineScale by animateFloatAsState(
+                        targetValue = if (isActive) 1.03f else 0.96f,
+                        animationSpec = ZenkaiMotion.Morph,
+                        label = "lyricScale",
                     )
+
+                    val annotated = if (isActive && line.words.isNotEmpty()) {
+                        buildAnnotatedString {
+                            line.words.forEachIndexed { wIdx, word ->
+                                val wordAlpha = when {
+                                    positionMs >= word.endMillis -> 1.0f
+                                    positionMs <= word.startMillis -> 0.36f
+                                    else -> {
+                                        val span = (word.endMillis - word.startMillis).coerceAtLeast(1L)
+                                        val frac = ((positionMs - word.startMillis).toFloat() / span).coerceIn(0f, 1f)
+                                        0.36f + (0.64f * frac)
+                                    }
+                                }
+                                withStyle(SpanStyle(color = Color.White.copy(alpha = wordAlpha))) {
+                                    append(word.text)
+                                }
+                                if (wIdx < line.words.lastIndex) append(" ")
+                            }
+                        }
+                    } else null
+
+                    val textModifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            scaleX = lineScale
+                            scaleY = lineScale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                        }
+                        .then(if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSeek(line.startMillis) }
+
+                    if (annotated != null) {
+                        Text(
+                            text = annotated,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 30.sp,
+                            modifier = textModifier,
+                        )
+                    } else {
+                        Text(
+                            text = line.text,
+                            color = Color.White.copy(alpha = alpha),
+                            fontSize = if (isActive) 23.sp else 19.sp,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                            lineHeight = if (isActive) 30.sp else 26.sp,
+                            modifier = textModifier,
+                        )
+                    }
                 }
                 lyrics.source?.let { src ->
                     item {

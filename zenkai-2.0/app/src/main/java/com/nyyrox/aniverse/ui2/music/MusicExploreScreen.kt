@@ -50,14 +50,18 @@ import coil3.compose.AsyncImage
 import com.metrolist.innertubex.pages.AlbumItem
 import com.metrolist.innertubex.pages.ArtistItem
 import com.metrolist.innertubex.pages.PlaylistItem
+import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.data.music.MusicRepository
+import com.nyyrox.aniverse.ui2.components.ZenkaiChip
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
 import com.nyyrox.aniverse.ui2.theme.ZenkaiTokens
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 /**
  * Dedicated Music Explore page powered by MusicRepository.getHome() & getCharts().
@@ -68,9 +72,22 @@ private data class MusicExploreSection(
     val items: List<YTItem>,
 )
 
+private val MusicGenres = listOf(
+    "All",
+    "Anime OST",
+    "J-Pop",
+    "Hip-Hop",
+    "Lo-Fi",
+    "Pop",
+    "R&B",
+    "Rock",
+    "Bollywood",
+)
+
 @Composable
 fun MusicExploreScreen(
     hasMiniPlayer: Boolean = false,
+    hazeState: HazeState? = null,
     onBack: () -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>, Int) -> Unit,
     onOpenCollection: (MusicCollectionRequest) -> Unit,
@@ -81,21 +98,33 @@ fun MusicExploreScreen(
     val monochromeVerified by MonochromeSessionManager.hasValidSession.collectAsState()
 
     var reloadToken by remember { mutableIntStateOf(0) }
+    var selectedGenre by remember { mutableStateOf("All") }
     var isLoading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var sections by remember { mutableStateOf<List<MusicExploreSection>>(emptyList()) }
 
-    LaunchedEffect(reloadToken) {
+    LaunchedEffect(reloadToken, selectedGenre) {
         isLoading = true
         errorMsg = null
-        val homeRes = MusicRepository.getHome()
-        val chartsRes = MusicRepository.getCharts()
         val combined = mutableListOf<MusicExploreSection>()
-        homeRes.getOrNull()?.sections?.forEach { s ->
-            if (s.items.isNotEmpty()) combined.add(MusicExploreSection(s.title ?: "Featured", s.items))
-        }
-        chartsRes.getOrNull()?.sections?.forEach { s ->
-            if (s.items.isNotEmpty()) combined.add(MusicExploreSection(s.title ?: "Charts", s.items))
+        if (selectedGenre == "All") {
+            val homeRes = MusicRepository.getHome()
+            val chartsRes = MusicRepository.getCharts()
+            homeRes.getOrNull()?.sections?.forEach { s ->
+                if (s.items.isNotEmpty()) combined.add(MusicExploreSection(s.title ?: "Featured", s.items))
+            }
+            chartsRes.getOrNull()?.sections?.forEach { s ->
+                if (s.items.isNotEmpty()) combined.add(MusicExploreSection(s.title ?: "Charts", s.items))
+            }
+        } else {
+            val songRes = MusicRepository.search("$selectedGenre songs", SearchFilter.SONGS)
+            val playlistRes = MusicRepository.search("$selectedGenre playlist", SearchFilter.COMMUNITY_PLAYLISTS)
+            songRes.getOrNull()?.items?.takeIf { it.isNotEmpty() }?.let {
+                combined.add(MusicExploreSection("$selectedGenre Songs", it))
+            }
+            playlistRes.getOrNull()?.items?.takeIf { it.isNotEmpty() }?.let {
+                combined.add(MusicExploreSection("$selectedGenre Playlists", it))
+            }
         }
         if (combined.isEmpty()) {
             errorMsg = "Couldn't load music explore feed."
@@ -108,6 +137,7 @@ fun MusicExploreScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier)
             .background(ZenkaiTokens.Background)
             .statusBarsPadding(),
     ) {
@@ -150,6 +180,23 @@ fun MusicExploreScreen(
                 IconButton(onClick = { haptics?.play(HapticCue.TAP); reloadToken++ }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
                 }
+            }
+        }
+
+        // Genre filter chips
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = ZenkaiTokens.ScreenSidePadding, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(MusicGenres, key = { it }) { genre ->
+                ZenkaiChip(
+                    label = genre,
+                    selected = selectedGenre == genre,
+                    onClick = {
+                        haptics?.play(HapticCue.TAP)
+                        selectedGenre = genre
+                    },
+                )
             }
         }
 
@@ -279,7 +326,7 @@ private fun MusicExploreCard(
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = item.thumbnail,
+            model = upgradeMusicArtUrl(item.thumbnail, 600),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier

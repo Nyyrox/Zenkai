@@ -96,6 +96,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -899,13 +900,13 @@ fun ZenkaiVideoPlayerScreen(
             .addInterceptor { chain ->
                 val orig = chain.request()
                 val reqUrl = orig.url.toString().lowercase()
-                val isFlix = reqUrl.contains("flixcloud") || reqUrl.contains("parse-flixcloud") ||
-                    reqUrl.contains("rundowncdn") || reqUrl.contains("enc-dec.app") ||
+                val isFlixCdn = reqUrl.contains("flixcloud") ||
+                    reqUrl.contains("rundowncdn") ||
                     reqUrl.contains("atomic4cdn") || reqUrl.contains("vividcdn") ||
                     reqUrl.contains("fallencdn") || reqUrl.contains("eclipseharbor")
                 val builder = orig.newBuilder()
                     .header("Accept", "*/*")
-                if (isFlix) {
+                if (isFlixCdn) {
                     builder.header("Referer", "https://flixcloud.cc/")
                     builder.header("Origin", "https://flixcloud.cc")
                 }
@@ -1095,6 +1096,8 @@ fun ZenkaiVideoPlayerScreen(
     val playerViewport: @Composable (Modifier) -> Unit = { vpModifier ->
         var vpWidth by remember { mutableIntStateOf(1) }
         var vpHeight by remember { mutableIntStateOf(1) }
+        val vpWidthState by rememberUpdatedState(vpWidth)
+        val vpHeightState by rememberUpdatedState(vpHeight)
         var dragMode by remember { mutableStateOf<String?>(null) } // "horiz", "bright", "vol"
         var dragStartPosMs by remember { mutableLongStateOf(0L) }
         var accumDragX by remember { mutableFloatStateOf(0f) }
@@ -1142,7 +1145,7 @@ fun ZenkaiVideoPlayerScreen(
                         },
                     )
                 }
-                .pointerInput(exoPlayer, activeStreamUrl, vpWidth, vpHeight, prefs, isFullscreen, isMinimized) {
+                .pointerInput(exoPlayer, activeStreamUrl, prefs, isFullscreen, isMinimized) {
                     var startX = 0f
                     var totalX = 0f
                     var totalY = 0f
@@ -1182,7 +1185,7 @@ fun ZenkaiVideoPlayerScreen(
                                     scope.launch { collapseAnim.animateTo(0f, ZenkaiMotion.Morph) }
                                 }
                             } else if (dragMode == "horiz" && prefs.gestureSeek && exoPlayer.duration > 0L) {
-                                val deltaMs = (accumDragX / vpWidth * 90_000f).toLong()
+                                val deltaMs = (accumDragX / vpWidthState * 90_000f).toLong()
                                 val target = (dragStartPosMs + deltaMs).coerceIn(0L, exoPlayer.duration)
                                 exoPlayer.seekTo(target)
                             }
@@ -1230,9 +1233,9 @@ fun ZenkaiVideoPlayerScreen(
                                 if (abs(totalX) < 16f && abs(totalY) < 16f) return@detectDragGestures
                                 dragMode = if (abs(totalX) > abs(totalY) * 1.25f) {
                                     if (prefs.gestureSeek) "horiz" else "none"
-                                } else if (startX < vpWidth * 0.44f) {
+                                } else if (startX < vpWidthState * 0.44f) {
                                     if (prefs.gestureBrightness) "bright" else "none"
-                                } else if (startX > vpWidth * 0.56f) {
+                                } else if (startX > vpWidthState * 0.56f) {
                                     if (prefs.gestureVolume) "vol" else "none"
                                 } else {
                                     "none"
