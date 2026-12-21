@@ -215,7 +215,7 @@ object ReAnimeResolver {
         url: String,
         body: String,
         jsonMedia: okhttp3.MediaType,
-        attempts: Int = 2,
+        attempts: Int = 3,
     ): JSONObject? {
         repeat(attempts) { attempt ->
             val res = runCatching {
@@ -230,7 +230,7 @@ object ReAnimeResolver {
                 }
             }.getOrNull()
             if (res != null) return res
-            if (attempt < attempts - 1) Thread.sleep(450L)
+            if (attempt < attempts - 1) Thread.sleep(700L)
         }
         return null
     }
@@ -322,26 +322,10 @@ object ReAnimeResolver {
             val rawStream = decResult.optString("stream")
             if (rawStream.isBlank() || !rawStream.startsWith("http")) return@withContext null
             val wPayload = decResult.optJSONObject("context")?.optString("w_payload").orEmpty()
-
-            val manifestUrl = if (wPayload.isBlank()) {
-                rawStream
-            } else {
-                val parsedUrl = "https://enc-dec.app/api/parse-flixcloud?url=" +
-                    URLEncoder.encode(rawStream, "UTF-8") +
-                    "&w_payload=" + URLEncoder.encode(wPayload, "UTF-8")
-                // Verify parse-flixcloud actually answers with a valid #EXTM3U; fall back to rawStream if it fails
-                val parseOk = runCatching {
-                    val probeReq = Request.Builder()
-                        .url(parsedUrl)
-                        .addHeader("User-Agent", USER_AGENT)
-                        .build()
-                    client.newCall(probeReq).execute().use { resp ->
-                        if (!resp.isSuccessful) false
-                        else resp.body?.string()?.trimStart()?.startsWith("#EXTM3U") == true
-                    }
-                }.getOrDefault(false)
-                if (parseOk) parsedUrl else rawStream
-            }
+            // raw_stream from FlixCloud is encrypted ("sRespVX9...") — ExoPlayer MUST always use parse-flixcloud!
+            val manifestUrl = "https://enc-dec.app/api/parse-flixcloud?url=" +
+                URLEncoder.encode(rawStream, "UTF-8") +
+                "&w_payload=" + URLEncoder.encode(wPayload, "UTF-8")
 
             val subtitles = mutableListOf<SubtitleTrack>()
             if (subtitlesArray != null) {

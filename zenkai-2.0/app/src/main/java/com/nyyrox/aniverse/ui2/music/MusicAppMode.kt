@@ -77,6 +77,7 @@ import com.nyyrox.aniverse.R
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.data.music.MusicRepository
 import com.nyyrox.aniverse.ui2.components.ZenkaiChip
+import com.nyyrox.aniverse.ui2.components.ZenkaiMediaOptionsSheet
 import com.nyyrox.aniverse.ui2.motion.HapticCue
 import com.nyyrox.aniverse.ui2.motion.LocalZenkaiHaptics
 import com.nyyrox.aniverse.ui2.theme.ZenkaiInterFontFamily
@@ -843,16 +844,22 @@ private fun MusicModeTrackRow(
             Text(track.title, color = ZenkaiTokens.TextPrimaryCard, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, color = ZenkaiTokens.TextSubtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(Icons.Rounded.MoreVert, "Options", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(20.dp))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color(0xFF18181A)) {
-                DropdownMenuItem(text = { Text("Play now", color = Color.White) }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White) }, onClick = { menu = false; onPlay() })
-                DropdownMenuItem(text = { Text("Play next", color = Color.White) }, leadingIcon = { Icon(Icons.Rounded.QueueMusic, null, tint = Color.White) }, onClick = { menu = false; onPlayNext() })
-                DropdownMenuItem(text = { Text("Add to queue", color = Color.White) }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Color.White) }, onClick = { menu = false; onAddToQueue() })
-            }
+        IconButton(onClick = { menu = true }) {
+            Icon(Icons.Rounded.MoreVert, "Options", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(20.dp))
         }
+    }
+    if (menu) {
+        ZenkaiMediaOptionsSheet(
+            title = track.title,
+            subtitle = track.artist,
+            artworkUrl = track.highResImageUrl,
+            onDismiss = { menu = false },
+            onPlayNext = onPlayNext,
+            onPlayNow = onPlay,
+            onAddToQueue = onAddToQueue,
+            onStartRadio = onPlay,
+            onAddToLibrary = onAddToQueue,
+        )
     }
 }
 

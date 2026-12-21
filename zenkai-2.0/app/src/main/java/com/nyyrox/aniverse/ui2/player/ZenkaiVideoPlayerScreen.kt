@@ -693,7 +693,11 @@ fun ZenkaiVideoPlayerScreen(
                 if (primary != null && primary.streamUrl.startsWith("http")) {
                     primary
                 } else if (isFlix) {
-                    // Explicit client-side FlixCloud retry (matches original Zenkai PlayerScreen behavior)
+                    val srcIdLower = selectedSource?.id?.lowercase().orEmpty()
+                    val isDubOnlyCheck = isDub && (srcIdLower.contains("megaplay") || srcIdLower.contains("vidstream"))
+                    if (isDubOnlyCheck) {
+                        errorMessage = "No dub found. Switch to another server."
+                    }
                     ReAnimeResolver.resolveStream(aniId, activeReq.episode, audio, activeReq.title, preferredServer = "FlixCloud")
                         ?: if (isDub) ReAnimeResolver.resolveStream(aniId, activeReq.episode, "sub", activeReq.title, preferredServer = "FlixCloud") else null
                 } else {
@@ -982,8 +986,35 @@ fun ZenkaiVideoPlayerScreen(
                 }
             }
             override fun onTracksChanged(tracks: Tracks) {
-                audioTracks = extractAudioTracks(tracks)
+                val parsedAudio = extractAudioTracks(tracks)
+                audioTracks = parsedAudio
                 videoQualities = extractVideoQualities(tracks)
+                if (activeReq.media == Media.ANIME && parsedAudio.isNotEmpty()) {
+                    val target = if (isDub) {
+                        parsedAudio.firstOrNull { tr ->
+                            val k = "${tr.label} ${tr.detail}".lowercase()
+                            k.contains("eng") || k == "en" || k.contains("english") || k.contains("dub")
+                        }
+                    } else {
+                        parsedAudio.firstOrNull { tr ->
+                            val k = "${tr.label} ${tr.detail}".lowercase()
+                            k.contains("jpn") || k == "ja" || k.contains("japan") || k.contains("native")
+                        }
+                    }
+                    if (target != null && !target.isSelected) {
+                        val params = exoPlayer.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(
+                                androidx.media3.common.TrackSelectionOverride(target.group.mediaTrackGroup, listOf(target.trackIndex)),
+                            )
+                            .build()
+                        exoPlayer.trackSelectionParameters = params
+                    } else if (isDub && target == null && parsedAudio.size >= 1) {
+                        val srcIdLower = selectedSource?.id?.lowercase().orEmpty()
+                        if (parsedAudio.size > 1 || srcIdLower.contains("megaplay") || srcIdLower.contains("vidstream")) {
+                            errorMessage = "No dub found. Switch to another server."
+                        }
+                    }
+                }
             }
             override fun onCues(cueGroup: CueGroup) {
                 cueText = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
