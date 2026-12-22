@@ -453,7 +453,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         try {
             lastUpdateCheckAtMs = System.currentTimeMillis()
             if (!dismissedUpdateThisSession && !storageMgr.isUpdateReminderSnoozed()) {
-                val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
+                val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = false)
                 val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
                 if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
                     pendingUpdateRelease = latest
@@ -479,12 +479,12 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         if (vm.isAppInForeground &&
             pendingUpdateRelease == null &&
             !dismissedUpdateThisSession &&
-            (System.currentTimeMillis() - lastUpdateCheckAtMs) >= 5 * 60 * 1000L
+            (System.currentTimeMillis() - lastUpdateCheckAtMs) >= 6 * 60 * 60 * 1000L
         ) {
             try {
                 lastUpdateCheckAtMs = System.currentTimeMillis()
                 if (!com.nyyrox.aniverse.data.StorageManager(context).isUpdateReminderSnoozed()) {
-                    val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = true)
+                    val latest = com.nyyrox.aniverse.data.update.GithubReleaseExtractor.fetchLatestRelease(context, forceRefresh = false)
                     val currentVer = com.nyyrox.aniverse.BuildConfig.VERSION_NAME
                     if (latest != null && latest.tag.isNotBlank() && isNewerVersion(latest.tag, currentVer)) {
                         pendingUpdateRelease = latest
