@@ -233,6 +233,26 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             }
         }
     }
+    var promptedNotificationsOnce by rememberSaveable { mutableStateOf(false) }
+    val needsNotificationPermission = currentRoute == "notifications" || currentRoute == "downloads" || isPlayerRoute
+    LaunchedEffect(needsNotificationPermission) {
+        if (needsNotificationPermission && !promptedNotificationsOnce && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                promptedNotificationsOnce = true
+                (context as? android.app.Activity)?.let { act ->
+                    androidx.core.app.ActivityCompat.requestPermissions(
+                        act,
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                        1001
+                    )
+                }
+            }
+        }
+    }
     val isRootRoute = listOf("home", "library", "more", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
     val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 

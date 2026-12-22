@@ -152,13 +152,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         com.styropyr0.prismal.internal.PrismalAgslAssets.bind(applicationContext.assets)
     }
 
-    // Initialize notification channel and request notification permission on Android 13+
+    // Initialize notification channel; runtime POST_NOTIFICATIONS prompt is deferred until needed.
     ZenkaiNotificationHelper.createNotificationChannel(this)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
-        }
-    }
 
         try {
             registerReceiver(
