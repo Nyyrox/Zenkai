@@ -153,8 +153,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         com.styropyr0.prismal.internal.PrismalAgslAssets.bind(applicationContext.assets)
     }
 
-    com.nyyrox.aniverse.party.WatchRoomRepository.init(applicationContext)
-
     // Initialize notification channel and request notification permission on Android 13+
     ZenkaiNotificationHelper.createNotificationChannel(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
