@@ -134,7 +134,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     com.lagradost.cloudstream3.initClient(applicationContext)
     com.nyyrox.aniverse.data.supabase.SupabaseManager.init(this)
     com.nyyrox.aniverse.party.WatchRoomRepository.init(this, com.nyyrox.aniverse.party.AniverseSupabaseConfig)
-    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.postDelayed({ keepSplash = false }, 250)
     enableEdgeToEdge()
     WindowCompat.setDecorFitsSystemWindows(window, false)

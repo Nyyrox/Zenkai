@@ -219,6 +219,20 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         currentRoute.startsWith("movie_player_ext:") ||
         currentRoute.startsWith("manga_reader:") ||
         currentRoute.startsWith("novel_reader:")
+    // Keep screen awake only while actively watching or reading.
+    DisposableEffect(isPlayerRoute) {
+        val window = (context as? android.app.Activity)?.window
+        if (isPlayerRoute) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (isPlayerRoute) {
+                window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
     val isRootRoute = listOf("home", "library", "more", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
     val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 
