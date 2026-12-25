@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -972,9 +973,9 @@ fun DownloadAnimeOptionsSheet(
                             if (nextProv != null) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .mochyPress { selectedProvider = nextProv }
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color.White)
-                                        .clickable { selectedProvider = nextProv }
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text("Switch to ${nextProv.name}", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -982,8 +983,8 @@ fun DownloadAnimeOptionsSheet(
                             }
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
                                     .clickable { rescanNonce++ }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1597,7 +1598,7 @@ private fun GlassOption(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     edgeWidth: Dp = if (selected) 1.2.dp else 1.dp,
     contentAlignment: Alignment = Alignment.Center,
     contentPadding: PaddingValues = PaddingValues(12.dp),

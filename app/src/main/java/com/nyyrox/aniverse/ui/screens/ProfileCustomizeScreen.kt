@@ -1,4 +1,5 @@
 ﻿package com.nyyrox.aniverse.ui.screens
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -483,9 +484,9 @@ fun ProfileCustomizeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardElevated)
-                            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             // Mini Banner Preview (only while editing the banner)
@@ -606,7 +607,7 @@ fun ProfileCustomizeScreen(
                                             color = textMuted
                                         )
                                         Text(
-                                            text = "${getHunterRank(sheetEffectiveLevel).name} · ${HUNTER_TITLES.firstOrNull { it.title == editTitle }?.badgeIcon.orEmpty()} $editTitle",
+                                            text = "${getHunterRank(sheetEffectiveLevel).name} · $editTitle",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = getHunterRank(sheetEffectiveLevel).color
@@ -699,7 +700,7 @@ fun ProfileCustomizeScreen(
                                     textStyle = inputStyle,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     singleLine = true
                                 )
 
@@ -710,7 +711,7 @@ fun ProfileCustomizeScreen(
                                     textStyle = inputStyle,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     singleLine = true
                                 )
 
@@ -723,7 +724,7 @@ fun ProfileCustomizeScreen(
                                     textStyle = inputStyle.copy(lineHeight = 20.sp),
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     minLines = 3,
                                     maxLines = 4
                                 )
@@ -749,12 +750,12 @@ fun ProfileCustomizeScreen(
                                 )
 
                                 val quotePresets = listOf(
-                                    "Watching the best seasonal anime 🍿",
-                                    "Shonen fan forever ⚔️",
-                                    "Binge watching is my cardio ⚡",
-                                    "Living in my own anime universe 🌸",
-                                    "Top tier anime lists & chill 🎌",
-                                    "Domain Expansion. 🤞"
+                                    "Watching the best seasonal anime",
+                                    "Shonen fan forever",
+                                    "Binge watching is my cardio",
+                                    "Living in my own anime universe",
+                                    "Top tier anime lists & chill",
+                                    "Domain Expansion."
                                 )
 
                                 LazyRow(
@@ -802,7 +803,7 @@ fun ProfileCustomizeScreen(
                                                 if (canAvatar) {
                                                     avatarPickerLauncher.launch("image/*")
                                                 } else {
-                                                    Toast.makeText(context, "🔒 Custom Avatar upload unlocks at Level 5 (D-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Custom Avatar upload unlocks at Level 5 (D-Rank Hunter)!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -819,7 +820,7 @@ fun ProfileCustomizeScreen(
                                             text = when {
                                                 isUploadingAvatar -> "Uploading..."
                                                 canAvatar -> "Upload custom photo"
-                                                else -> "Upload photo (🔒 Lv 5)"
+                                                else -> "Upload photo (Lv 5)"
                                             },
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -886,7 +887,7 @@ fun ProfileCustomizeScreen(
                                                     CircleShape
                                                 )
                                                 .zenkaiFocus(CircleShape)
-                                                .clickable { editAvatarUrl = url },
+                                                .mochyPress { editAvatarUrl = url },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             SubcomposeAsyncImage(
@@ -950,11 +951,11 @@ fun ProfileCustomizeScreen(
                                         val isNone = editFrameId == "none" || editFrameId.isBlank()
                                         Column(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (isNone) Color(0xFF24242A) else Color.Transparent)
-                                                .border(1.dp, if (isNone) colors.accent else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
-                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                .clickable { editFrameId = "none" }
+                                                .border(1.dp, if (isNone) colors.accent else Color(0x26FFFFFF), RoundedCornerShape(14.dp))
+                                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                                .mochyPress { editFrameId = "none" }
                                                 .padding(6.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
@@ -975,16 +976,16 @@ fun ProfileCustomizeScreen(
 
                                         Column(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (isSelected) Color(0xFF24242A) else Color.Transparent)
                                                 .border(
                                                     1.dp,
                                                     if (isSelected) colors.accent else if (!isUnlocked) Color(0x18FFFFFF) else Color(0x26FFFFFF),
-                                                    RoundedCornerShape(12.dp)
+                                                    RoundedCornerShape(14.dp)
                                                 )
                                                 .clickable {
                                                     if (!isUnlocked) {
-                                                        Toast.makeText(context, "🔒 Requires Hunter Level $reqLvl to unlock!", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, "Requires Hunter Level $reqLvl to unlock!", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         editFrameId = frame.id
                                                     }
@@ -1070,7 +1071,7 @@ fun ProfileCustomizeScreen(
                                                 if (canBanner) {
                                                     bannerPickerLauncher.launch("image/*")
                                                 } else {
-                                                    Toast.makeText(context, "🔒 Custom Banner upload unlocks at Level 10 (C-Rank Hunter)!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Custom Banner upload unlocks at Level 10 (C-Rank Hunter)!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1087,7 +1088,7 @@ fun ProfileCustomizeScreen(
                                             text = when {
                                                 isUploadingBanner -> "Uploading..."
                                                 canBanner -> "Upload banner"
-                                                else -> "Upload banner (🔒 Lv 10)"
+                                                else -> "Upload banner (Lv 10)"
                                             },
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1155,7 +1156,7 @@ fun ProfileCustomizeScreen(
                                                     RoundedCornerShape(8.dp)
                                                 )
                                                 .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                                                .clickable { editBannerUrl = url }
+                                                .mochyPress { editBannerUrl = url }
                                         ) {
                                             SubcomposeAsyncImage(
                                                 model = url,
@@ -1216,17 +1217,17 @@ fun ProfileCustomizeScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
                                         .border(
                                             1.dp,
                                             if (isEquipped) colors.accent else Color(0x24FFFFFF),
-                                            RoundedCornerShape(12.dp)
+                                            RoundedCornerShape(14.dp)
                                         )
-                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                        .clickable {
+                                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                        .mochyPress {
                                             if (!unlocked) {
-                                                Toast.makeText(context, "🔒 Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Requires Hunter Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 editColorId = col.id
                                             }
@@ -1295,12 +1296,12 @@ fun ProfileCustomizeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x10FFFFFF))
-                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x20FFFFFF), RoundedCornerShape(10.dp))
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x20FFFFFF), RoundedCornerShape(14.dp))
                                         .clickable {
                                             if (!unlocked) {
-                                                Toast.makeText(context, "🔒 Requires Hunter Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Requires Hunter Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 editFontId = f.id
                                             }
@@ -1354,13 +1355,13 @@ fun ProfileCustomizeScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
-                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                        .clickable {
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(14.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                        .mochyPress {
                                             if (!unlocked) {
-                                                Toast.makeText(context, "🔒 Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 editEffectId = eff.id
                                             }
@@ -1421,13 +1422,13 @@ fun ProfileCustomizeScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(12.dp))
-                                        .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                        .clickable {
+                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(14.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                        .mochyPress {
                                             if (!unlocked) {
-                                                Toast.makeText(context, "🔒 Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Requires Hunter Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 editTitle = t.title
                                             }
@@ -1441,7 +1442,7 @@ fun ProfileCustomizeScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${t.badgeIcon} ${t.title}",
+                                                text = "${t.title}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = textPrimary,

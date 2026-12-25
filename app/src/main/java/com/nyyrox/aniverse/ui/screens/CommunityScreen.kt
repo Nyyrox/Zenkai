@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -600,7 +601,7 @@ private fun CmMediaBlock(m: CmSeg.Media) {
             modifier = Modifier
                 .width(230.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black.copy(alpha = 0.55f))
                 .clickable { viewer = true },
             contentAlignment = Alignment.Center
@@ -620,7 +621,7 @@ private fun CmMediaBlock(m: CmSeg.Media) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 100.dp, max = 240.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .clickable { viewer = true }
         )
         if (viewer) CmImageViewer(m.url) { viewer = false }
@@ -711,7 +712,7 @@ private fun CmMenuRow(icon: ImageVector, label: String, tint: Color, bg: Color =
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
@@ -742,7 +743,7 @@ private fun CmMessageMenu(
     val colors = LocalAppColors.current
     val isDark = LocalIsDark.current
     var armed by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(25.dp)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             modifier = Modifier
@@ -771,7 +772,7 @@ private fun CmMessageMenu(
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (r.e in myReacts) colors.accent.copy(alpha = 0.15f) else Color.Transparent)
                                     .clickable { onReact(r.e) },
                                 contentAlignment = Alignment.Center
@@ -1254,8 +1255,8 @@ fun CommunityScreen(
 
                 Column(
                     modifier = Modifier
+                        .mochyPress { showChannelSheet = true }
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { showChannelSheet = true }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -1288,8 +1289,8 @@ fun CommunityScreen(
                     Spacer(Modifier.width(10.dp))
                     Row(
                         modifier = Modifier
+                            .mochyPress { showPulseSheet = true }
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable { showPulseSheet = true }
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1328,19 +1329,6 @@ fun CommunityScreen(
                 }
 
                 Spacer(Modifier.weight(1f))
-
-                // Leaderboard / Ranking Trophy Button - Clean Transparent Icon
-                IconButton(
-                    onClick = { showLeaderboardSheet = true },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        Icons.Default.EmojiEvents,
-                        contentDescription = "Rankings & Leaderboard",
-                        tint = Color(0xFFFFD700),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
 
                 // Room Pulse / Active Chatters Button - Clean Transparent Icon
                 IconButton(
@@ -1445,9 +1433,9 @@ fun CommunityScreen(
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(CM_CRIMSON.copy(alpha = 0.14f))
-                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
+                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.28f), RoundedCornerShape(20.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1478,9 +1466,9 @@ fun CommunityScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(cardElevated)
-                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                                     .clickable { inputText = starter }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
@@ -1697,7 +1685,7 @@ fun CommunityScreen(
                                                     }
                                                 )
                                             }
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(flashBg)
                                             .combinedClickable(
                                                 onClick = {},
@@ -1820,9 +1808,9 @@ fun CommunityScreen(
                                                     .then(
                                                         if (mentionsMe) {
                                                             Modifier
-                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .clip(RoundedCornerShape(14.dp))
                                                                 .background(CM_CRIMSON.copy(alpha = 0.12f))
-                                                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                                                .border(1.dp, CM_CRIMSON.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                                         } else Modifier
                                                     )
@@ -2122,9 +2110,9 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 7.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(previewSurface)
-                                .border(0.8.dp, previewBorder, RoundedCornerShape(12.dp))
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(14.dp))
                                 .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2147,9 +2135,9 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 7.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(previewSurface)
-                                .border(0.8.dp, previewBorder, RoundedCornerShape(10.dp))
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -2199,9 +2187,9 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 7.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(previewSurface)
-                                .border(0.8.dp, previewBorder, RoundedCornerShape(10.dp))
+                                .border(0.8.dp, previewBorder, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -2322,9 +2310,9 @@ fun CommunityScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
+                            .clip(RoundedCornerShape(25.dp))
                             .background(composerBg)
-                            .border(1.dp, composerBorder, RoundedCornerShape(28.dp))
+                            .border(1.dp, composerBorder, RoundedCornerShape(25.dp))
                             .padding(start = 6.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2350,8 +2338,8 @@ fun CommunityScreen(
                         Box(
                             modifier = Modifier
                                 .padding(start = 2.dp, end = 2.dp)
+                                .mochyPress { showGifPicker = true }
                                 .clip(CircleShape)
-                                .clickable { showGifPicker = true }
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2486,22 +2474,7 @@ fun CommunityScreen(
         )
     }
 
-    // ------------------------------------------------------------- Hall of Hunters Leaderboard Sheet
-    if (showLeaderboardSheet) {
-        com.nyyrox.aniverse.ui.components.CommunityLeaderboardSheet(
-            onDismiss = { showLeaderboardSheet = false },
-            onOpenUserProfile = { username ->
-                showLeaderboardSheet = false
-                onOpenUserProfile?.invoke(username)
-            },
-            onOpenAscension = {
-                showLeaderboardSheet = false
-                onOpenAscension?.invoke()
-            },
-            myUserId = userProfile.id,
-            myUsername = myUsername
-        )
-    }
+    // Leaderboard moved to Zenkai Hub -> Ranks tab.
 
     // ------------------------------------------------------------- Room Pulse Sheet
     if (showPulseSheet) {
@@ -2568,9 +2541,9 @@ fun CommunityScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(100.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(cardElevated)
-                        .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                         .padding(12.dp)
                 ) {
                     BasicTextField(
@@ -2633,7 +2606,7 @@ fun CommunityScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSel) ch.tint.copy(alpha = 0.14f) else Color.Transparent)
                             .clickable {
                                 selectedChannelId = ch.id
@@ -2779,7 +2752,7 @@ private fun OnlineEmojiPickerModal(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF1D1F27))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2848,9 +2821,9 @@ private fun OnlineEmojiPickerModal(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .mochyPress { onSelectEmote(emote) }
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White.copy(alpha = 0.04f))
-                                .clickable { onSelectEmote(emote) }
                                 .padding(4.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -3145,8 +3118,8 @@ private fun RoomPulseContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                     .padding(12.dp)
             ) {
                 Text(
@@ -3174,9 +3147,9 @@ private fun RoomPulseContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardElevated)
-                            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                             .clickable {
                                 animeId.toIntOrNull()?.let { onAnimeClick(it) }
                             }
@@ -3222,8 +3195,8 @@ private fun RoomPulseContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                     .padding(12.dp)
             ) {
                 Text(
@@ -3252,9 +3225,9 @@ private fun RoomPulseContent(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF5865F2).copy(alpha = 0.12f))
-                    .border(1.dp, Color(0xFF5865F2).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF5865F2).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                     .clickable {
                         try {
                             context.startActivity(
@@ -3273,9 +3246,9 @@ private fun RoomPulseContent(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF229ED9).copy(alpha = 0.12f))
-                    .border(1.dp, Color(0xFF229ED9).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF229ED9).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                     .clickable {
                         try {
                             context.startActivity(
@@ -3294,9 +3267,9 @@ private fun RoomPulseContent(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(cardElevated)
-                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                     .clickable {
                         try {
                             context.startActivity(
@@ -3390,9 +3363,9 @@ private fun TagShowSheetContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(cardElevated)
-                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3453,9 +3426,9 @@ private fun TagShowSheetContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardElevated)
-                            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                             .clickable { onSelectAnime(anime) }
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically

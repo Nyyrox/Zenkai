@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.player
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -388,8 +389,8 @@ fun SubtitlesModal(
                     ) {
                         Row(
                             modifier = Modifier
+                                .mochyPress { onOpenSettings() }
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onOpenSettings() }
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -427,9 +428,8 @@ fun SubtitlesModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF141417))
-                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1C1C1F))
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -492,9 +492,9 @@ fun SubtitlesModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .mochyPress { onTurnOffCaptions() }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isOff) Color(0x18FFFFFF) else Color.Transparent)
-                                .clickable { onTurnOffCaptions() }
                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -527,7 +527,7 @@ fun SubtitlesModal(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (isExpanded) Color(0x18FFFFFF) else Color.Transparent)
                                     .clickable {
                                         expandedLanguages[language] = !isExpanded
@@ -629,9 +629,9 @@ fun SubtitlesModal(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp))
                             .clickable { onUploadClick() }
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center
@@ -653,9 +653,9 @@ fun SubtitlesModal(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp))
                             .clickable { onOpenDialoguePanel() }
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center
@@ -946,26 +946,16 @@ fun CaptionSettingsModal(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(38.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isSelected) Color(0x22FFFFFF) else Color.Transparent)
-                                                .clickable { activeTab = tab }
-                                                .padding(horizontal = 8.dp),
+                                                .height(40.dp)
+                                                .mochyPress { activeTab = tab }
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) Color.White else Color.Transparent)
+                                                .padding(horizontal = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (isSelected) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(3.5.dp)
-                                                        .height(18.dp)
-                                                        .clip(RoundedCornerShape(2.dp))
-                                                        .background(Color.White)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                            }
                                             Text(
                                                 text = tab.title,
-                                                color = if (isSelected) Color.White else Color(0xFF9EA3B2),
+                                                color = if (isSelected) Color.Black else Color(0xFF9A9AA0),
                                                 fontSize = 13.5.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                             )
@@ -1017,15 +1007,15 @@ fun CaptionSettingsModal(
                                 val isSelected = activeTab == tab
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) Color(0x26FFFFFF) else Color(0x0CFFFFFF))
-                                        .clickable { activeTab = tab }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        .mochyPress { activeTab = tab }
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White else Color(0xFF1C1C1F))
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = tab.title,
-                                        color = if (isSelected) Color.White else Color(0xFF9EA3B2),
+                                        color = if (isSelected) Color.Black else Color(0xFF9A9AA0),
                                         fontSize = 13.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -1081,9 +1071,9 @@ private fun PresetsTabContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x14FFFFFF))
-                .clickable { onToggleCaptions(!isCaptionsEnabled) }
+                .mochyPress { onToggleCaptions(!isCaptionsEnabled) }
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF1C1C1F))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1097,7 +1087,7 @@ private fun PresetsTabContent(
                 )
                 Text(
                     text = if (isCaptionsEnabled) "Captions currently visible" else "Captions turned off",
-                    color = Color(0xFF888E9E),
+                    color = Color(0xFF9A9AA0),
                     fontSize = 11.5.sp
                 )
             }
@@ -1105,10 +1095,10 @@ private fun PresetsTabContent(
                 checked = isCaptionsEnabled,
                 onCheckedChange = onToggleCaptions,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFF10B981),
-                    uncheckedThumbColor = Color(0xFFAAAAAA),
-                    uncheckedTrackColor = Color(0x33FFFFFF)
+                    checkedThumbColor = Color(0xFF141416),
+                    checkedTrackColor = Color.White,
+                    uncheckedThumbColor = Color(0xFF9A9AA0),
+                    uncheckedTrackColor = Color(0xFF232326)
                 )
             )
         }
@@ -1119,16 +1109,15 @@ private fun PresetsTabContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "STYLE PRESETS",
-                color = Color(0xFF888E9E),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
+                text = "Style presets",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Tap any style to apply",
-                color = Color(0xFF6B7280),
-                fontSize = 11.sp
+                text = "Tap to apply",
+                color = Color(0xFF9A9AA0),
+                fontSize = 11.5.sp
             )
         }
 
@@ -1170,33 +1159,17 @@ private fun PresetCardItem(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        if (isSelected) Color(0xFF222226) else Color(0xFF161619),
-                        if (isSelected) Color(0xFF141417) else Color(0xFF0D0D10)
-                    )
-                )
-            )
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) Color.White else Color(0x22FFFFFF),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (isSelected) Color(0xFF232326) else Color(0xFF1C1C1F))
+            .mochyPress(onClick = onClick)
     ) {
         // Mini Simulated Video Viewport
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF060607), Color(0xFF121215))
-                    )
-                )
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(Color(0xFF121214))
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1364,9 +1337,9 @@ private fun FontTabContent(
                     val isSelected = selectedCategory.equals(cat, ignoreCase = true)
                     Box(
                         modifier = Modifier
+                            .mochyPress { onSelectCategory(cat) }
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) Color(0x28FFFFFF) else Color(0x0EFFFFFF))
-                            .clickable { onSelectCategory(cat) }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1451,9 +1424,9 @@ private fun FontTabContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .mochyPress { selectAndDownload() }
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isSelected) Color(0x18FFFFFF) else Color.Transparent)
-                        .clickable { selectAndDownload() }
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -1804,8 +1777,8 @@ private fun BoxTabContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onConfigChange(captionConfig.copy(hasBgBox = !captionConfig.hasBgBox)) }
+                .mochyPress { onConfigChange(captionConfig.copy(hasBgBox = !captionConfig.hasBgBox)) }
+                .clip(RoundedCornerShape(14.dp))
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1917,9 +1890,9 @@ private fun SyncTabContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF141417))
-                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(14.dp))
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {

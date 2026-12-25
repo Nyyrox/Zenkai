@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -456,7 +457,7 @@ fun PublicProfileScreen(
                                     .fillMaxSize()
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(Color(0x33E50914), Color(0xFF111318), pageBg)
+                                            listOf(Color(0x1FFFFFFF), Color(0xFF111318), pageBg)
                                         )
                                     )
                             )
@@ -857,9 +858,9 @@ fun PublicProfileScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .mochyPress { showInsightsDialog = true }
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF141418))
-                                        .clickable { showInsightsDialog = true }
                                         .padding(vertical = 11.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -873,9 +874,9 @@ fun PublicProfileScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .mochyPress { showCollectionDialog = true }
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF141418))
-                                        .clickable { showCollectionDialog = true }
                                         .padding(vertical = 11.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -961,7 +962,7 @@ fun PublicProfileScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(Color(0xFF141418))
                                 .padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -970,9 +971,9 @@ fun PublicProfileScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .mochyPress { profileSectionTab = 0 }
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(if (actSelected) Color.White else Color.Transparent)
-                                    .clickable { profileSectionTab = 0 }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -989,9 +990,9 @@ fun PublicProfileScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .mochyPress { profileSectionTab = 1 }
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(if (wlSelected) Color.White else Color.Transparent)
-                                    .clickable { profileSectionTab = 1 }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1047,7 +1048,7 @@ fun PublicProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF0D0D10))
                                 .padding(vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1187,7 +1188,7 @@ fun PublicProfileScreen(
                                             .background(bg)
                                             .border(1.dp, if (isSelected) accent else borderColor, RoundedCornerShape(999.dp))
                                             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                                            .clickable { selectedTab = index }
+                                            .mochyPress { selectedTab = index }
                                             .padding(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
                                         Text(
@@ -1214,9 +1215,9 @@ fun PublicProfileScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 24.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(cardElevated)
-                                        .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                                         .padding(24.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1239,9 +1240,9 @@ fun PublicProfileScreen(
                             modifier = Modifier
                                 .padding(horizontal = 4.dp)
                                 .offset(y = (-36).dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                .clickable {
+                                .clip(RoundedCornerShape(14.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     onAnimeClick?.invoke(item.animeId)
                                 }
                         ) {
@@ -1249,7 +1250,7 @@ fun PublicProfileScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(0.7f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(cardElevated)
                             ) {
                                 AsyncImage(
@@ -1354,9 +1355,9 @@ fun PublicProfileScreen(
                                     val sel = hubSubTab == idx
                                     Box(
                                         modifier = Modifier
+                                            .mochyPress { hubSubTab = idx }
                                             .clip(CircleShape)
                                             .background(if (sel) accent else Color(0xFF141418))
-                                            .clickable { hubSubTab = idx }
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
@@ -1581,7 +1582,7 @@ fun PublicProfileScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             val rawPart = c.targetId.split(":").lastOrNull()?.trim() ?: return@clickable
                                             val numId = rawPart.toIntOrNull()
@@ -1705,7 +1706,7 @@ fun PublicProfileScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .clickable {
                                                     socialModalKind = null
                                                     vm.openPublicProfile(item.uname?.takeIf { it.isNotBlank() } ?: item.uid)
@@ -1764,7 +1765,7 @@ fun PublicProfileScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .clickable {
                                                     socialModalKind = null
                                                     vm.openPublicProfile(u.uname?.takeIf { it.isNotBlank() } ?: u.uid)
@@ -1799,7 +1800,7 @@ fun PublicProfileScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF0E0E12))
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1821,7 +1822,7 @@ fun PublicProfileScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     showInsightsDialog = false
                                     openSocialList("likes")

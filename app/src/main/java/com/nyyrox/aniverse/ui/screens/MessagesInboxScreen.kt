@@ -44,6 +44,7 @@ fun MessagesInboxScreen(
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit = {},
+    showHeader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
@@ -66,27 +67,30 @@ fun MessagesInboxScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isDark) Color.Black else pageBg)
+            .background(if (!showHeader) Color(0xFF141416) else if (isDark) Color.Black else pageBg)
+            .then(if (!showHeader) Modifier.padding(top = 12.dp) else Modifier)
     ) {
         // ── Top Bar ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = textPrimary)
+        if (showHeader) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = textPrimary)
+                }
+                Text(
+                    text = "Messages",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                    color = textPrimary,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            Text(
-                text = "Messages",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Black,
-                color = textPrimary,
-                letterSpacing = 1.sp,
-                modifier = Modifier.weight(1f)
-            )
         }
 
         // ── Search Bar ──

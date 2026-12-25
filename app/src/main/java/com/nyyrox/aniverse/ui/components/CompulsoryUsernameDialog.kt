@@ -180,9 +180,9 @@ fun CompulsoryUsernameCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(25.dp))
             .background(Color(0xFF0F1117))
-            .border(BorderStroke(1.dp, Color(0x30FFFFFF)), RoundedCornerShape(24.dp))
+            .border(BorderStroke(1.dp, Color(0x30FFFFFF)), RoundedCornerShape(25.dp))
             .padding(horizontal = 24.dp, vertical = 28.dp)
     ) {
         Column(
@@ -261,9 +261,9 @@ fun CompulsoryUsernameCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 14.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0x22EF4444))
-                            .border(BorderStroke(1.dp, Color(0x66EF4444)), RoundedCornerShape(12.dp))
+                            .border(BorderStroke(1.dp, Color(0x66EF4444)), RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

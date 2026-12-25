@@ -5,14 +5,20 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.nyyrox.aniverse.MainActivity
 import com.nyyrox.aniverse.R
 
@@ -33,6 +39,8 @@ class PlayerNotificationService : MediaSessionService() {
         const val ACTION_ATTACH = "com.nyyrox.aniverse.action.ATTACH_PLAYER"
         const val ACTION_DETACH = "com.nyyrox.aniverse.action.DETACH_PLAYER"
         const val ACTION_UPDATE = "com.nyyrox.aniverse.action.UPDATE_PLAYER"
+        const val CMD_FAVORITE  = "com.nyyrox.aniverse.cmd.FAVORITE"
+        const val CMD_REPEAT    = "com.nyyrox.aniverse.cmd.REPEAT"
 
         // Legacy compatibility aliases
         const val ACTION_START        = ACTION_ATTACH
@@ -64,6 +72,7 @@ class PlayerNotificationService : MediaSessionService() {
                 val realPlayer = ActivePlayerHolder.player
                 val currentSession = mediaSession
                 if (currentSession != null && realPlayer != null && boundPlayer === realPlayer) {
+                    currentSession.setCustomLayout(buildCustomButtons())
                     onUpdateNotification(currentSession, true)
                 } else {
                     rebuildSession(force = false)
@@ -158,8 +167,39 @@ class PlayerNotificationService : MediaSessionService() {
 
         val newSession = MediaSession.Builder(this, targetPlayer)
             .setSessionActivity(returnToAppIntent)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    when (customCommand.customAction) {
+                        CMD_FAVORITE -> ActivePlayerHolder.onToggleFavorite?.invoke()
+                        CMD_REPEAT -> ActivePlayerHolder.onCycleRepeat?.invoke()
+                    }
+                    session.setCustomLayout(buildCustomButtons())
+                    onUpdateNotification(session, true)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            })
             .build()
 
+        newSession.setCustomLayout(buildCustomButtons())
         mediaSession = newSession
         boundPlayer = realPlayer
         addSession(newSession)
@@ -167,6 +207,26 @@ class PlayerNotificationService : MediaSessionService() {
         if (realPlayer != null) {
             onUpdateNotification(newSession, true)
         }
+    }
+
+    private fun buildCustomButtons(): List<CommandButton> {
+        if (!ActivePlayerHolder.isMusicPlayback) return emptyList()
+        val favBtn = CommandButton.Builder(
+            if (ActivePlayerHolder.isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+        )
+            .setDisplayName(if (ActivePlayerHolder.isFavorite) "Unlike" else "Like")
+            .setSessionCommand(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+            .build()
+        val repIcon = when (ActivePlayerHolder.repeatMode) {
+            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+            else -> CommandButton.ICON_REPEAT_OFF
+        }
+        val repBtn = CommandButton.Builder(repIcon)
+            .setDisplayName("Repeat")
+            .setSessionCommand(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+            .build()
+        return listOf(favBtn, repBtn)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession

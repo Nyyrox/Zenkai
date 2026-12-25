@@ -1,4 +1,5 @@
 package com.nyyrox.aniverse.ui.screens
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import kotlinx.coroutines.isActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
@@ -750,7 +751,7 @@ fun NovelReaderScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 12.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
+                                        .clip(RoundedCornerShape(14.dp)),
                                     contentScale = ContentScale.FillWidth
                                 )
                             } else {
@@ -859,7 +860,7 @@ fun NovelReaderScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(16.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
+                                        .clip(RoundedCornerShape(14.dp)),
                                     contentScale = ContentScale.Fit
                                 )
                             } else {
@@ -1360,7 +1361,7 @@ fun NovelReaderScreen(
                                 .clip(CircleShape)
                                 .background(if (isAutoScrolling) OttPrimary else Color(0x28FFFFFF))
                                 .zenkaiFocus(shape = CircleShape)
-                                .clickable { isAutoScrolling = !isAutoScrolling }
+                                .mochyPress { isAutoScrolling = !isAutoScrolling }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1432,7 +1433,8 @@ fun NovelReaderScreen(
                 ModalBottomSheet(
                     onDismissRequest = { showSettingsSheet = false },
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = Color(0xFF12151E),
+                    containerColor = Color(0xFF141416),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     contentColor = Color.White
                 ) {
                     Column(
@@ -1461,8 +1463,8 @@ fun NovelReaderScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isScroll) settings.theme.accentColor.copy(alpha = 0.22f) else Color(0x14FFFFFF))
+                                        .clip(CircleShape)
+                                        .background(if (isScroll) Color.White else Color(0xFF1C1C1F))
                                         .clickable {
                                             if (!isScroll) vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = true))
                                         }
@@ -1473,14 +1475,14 @@ fun NovelReaderScreen(
                                         text = "Continuous Scroll",
                                         fontSize = 12.sp,
                                         fontWeight = if (isScroll) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isScroll) Color.White else OttTextSecondary
+                                        color = if (isScroll) Color.Black else Color(0xFF9A9AA0)
                                     )
                                 }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (!isScroll) settings.theme.accentColor.copy(alpha = 0.22f) else Color(0x14FFFFFF))
+                                        .clip(CircleShape)
+                                        .background(if (!isScroll) Color.White else Color(0xFF1C1C1F))
                                         .clickable {
                                             if (isScroll) vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = false))
                                         }
@@ -1491,7 +1493,7 @@ fun NovelReaderScreen(
                                         text = "Paged (Flip)",
                                         fontSize = 12.sp,
                                         fontWeight = if (!isScroll) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (!isScroll) Color.White else OttTextSecondary
+                                        color = if (!isScroll) Color.Black else Color(0xFF9A9AA0)
                                     )
                                 }
                             }
@@ -1505,8 +1507,8 @@ fun NovelReaderScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Auto Scroll Speed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                                    Text("%.1fx".format(java.util.Locale.US, autoScrollSpeed), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = settings.theme.accentColor)
+                                    Text("Auto Scroll Speed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A9AA0))
+                                    Text("%.1fx".format(java.util.Locale.US, autoScrollSpeed), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                                 Slider(
                                     value = autoScrollSpeed,
@@ -1514,9 +1516,9 @@ fun NovelReaderScreen(
                                     valueRange = 0.5f..6.0f,
                                     steps = 10,
                                     colors = SliderDefaults.colors(
-                                        thumbColor = settings.theme.accentColor,
-                                        activeTrackColor = settings.theme.accentColor,
-                                        inactiveTrackColor = Color(0x26FFFFFF)
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.20f)
                                     )
                                 )
                             } else {
@@ -1525,8 +1527,8 @@ fun NovelReaderScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Page Flip Interval", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                                    Text("${autoFlipSeconds}s", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = settings.theme.accentColor)
+                                    Text("Page Flip Interval", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A9AA0))
+                                    Text("${autoFlipSeconds}s", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                                 Slider(
                                     value = autoFlipSeconds.toFloat(),
@@ -1534,9 +1536,9 @@ fun NovelReaderScreen(
                                     valueRange = 2f..20f,
                                     steps = 8,
                                     colors = SliderDefaults.colors(
-                                        thumbColor = settings.theme.accentColor,
-                                        activeTrackColor = settings.theme.accentColor,
-                                        inactiveTrackColor = Color(0x26FFFFFF)
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.20f)
                                     )
                                 )
                             }
@@ -1556,8 +1558,8 @@ fun NovelReaderScreen(
                                     val isSelected = settings.pageStyle == style
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSelected) settings.theme.accentColor.copy(alpha = 0.2f) else Color(0x14FFFFFF))
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) Color.White else Color(0xFF1C1C1F))
                                             .clickable {
                                                 vm.updateNovelReaderSettings(settings.copy(pageStyle = style))
                                             }
@@ -1568,7 +1570,7 @@ fun NovelReaderScreen(
                                             text = style.displayName,
                                             fontSize = 11.5.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color.White else OttTextSecondary
+                                            color = if (isSelected) Color.Black else Color(0xFF9A9AA0)
                                         )
                                     }
                                 }
@@ -1591,7 +1593,7 @@ fun NovelReaderScreen(
                                         modifier = Modifier
                                             .width(100.dp)
                                             .height(44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(th.backgroundColor)
                                             .clickable {
                                                 vm.updateNovelReaderSettings(settings.copy(theme = th))
@@ -1810,7 +1812,7 @@ fun NovelReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0x16FFFFFF))
                                 .clickable {
                                     showSettingsSheet = false
@@ -1863,7 +1865,8 @@ fun NovelReaderScreen(
             ModalBottomSheet(
                 onDismissRequest = { showChapterDrawer = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = Color(0xFF10131B),
+                containerColor = Color(0xFF141416),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 contentColor = Color.White
             ) {
                 Column(
@@ -1890,8 +1893,8 @@ fun NovelReaderScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isCurrent) Color(0x25E50914) else Color(0x0EFFFFFF))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isCurrent) Color(0xFF232326) else Color(0xFF1C1C1F))
                                     .clickable {
                                         showChapterDrawer = false
                                         onSelectChapter(ch.slug)
@@ -1903,7 +1906,7 @@ fun NovelReaderScreen(
                                     text = ch.title,
                                     fontSize = 12.5.sp,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isCurrent) Color(0xFFFF8A8A) else Color.White,
+                                    color = if (isCurrent) Color.White else Color(0xFF9A9AA0),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1919,7 +1922,8 @@ fun NovelReaderScreen(
             ModalBottomSheet(
                 onDismissRequest = { showTtsSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = Color(0xFF12151E),
+                containerColor = Color(0xFF141416),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 contentColor = Color.White
             ) {
                 Column(
@@ -1950,9 +1954,9 @@ fun NovelReaderScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
+                                    .mochyPress { ttsController.openSystemTtsSettings() }
                                     .clip(OttPillShape)
                                     .background(Color(0x1EFFFFFF))
-                                    .clickable { ttsController.openSystemTtsSettings() }
                                     .padding(horizontal = 10.dp, vertical = 7.dp)
                             ) {
                                 Text(
@@ -2154,7 +2158,7 @@ fun NovelReaderScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 if (isSelected) settings.theme.accentColor.copy(alpha = 0.22f)
                                                 else Color(0x10FFFFFF)

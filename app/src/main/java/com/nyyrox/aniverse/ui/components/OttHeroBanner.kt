@@ -341,7 +341,7 @@ fun OttHeroBanner(
                                     rotationZ = tiltRotationZ
                                     cameraDistance = 12f * density
                                 }
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .winterSnowCap(18.dp)
                                 .border(
                                     width = if (isCenter) 1.5.dp else 1.dp,
@@ -361,9 +361,9 @@ fun OttHeroBanner(
                                             )
                                         )
                                     },
-                                    shape = RoundedCornerShape(18.dp)
+                                    shape = RoundedCornerShape(20.dp)
                                 )
-                                .zenkaiFocus(shape = RoundedCornerShape(18.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(20.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -627,51 +627,7 @@ fun OttHeroBanner(
             }
         }
 
-                Spacer(Modifier.height(10.dp))
-
-                // Interactive Morphing Hero Dots
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    repeat(featuredList.size) { idx ->
-                        val isActive = idx == activeIndex
-                        val dotWidth by animateDpAsState(
-                            targetValue = if (isActive) 22.dp else 6.dp,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            label = "hero_dot_width_$idx"
-                        )
-                        val dotColor by animateColorAsState(
-                            targetValue = if (isActive) OttPrimary else Color(0x4DFFFFFF),
-                            animationSpec = tween(300),
-                            label = "hero_dot_color_$idx"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .height(6.dp)
-                                .width(dotWidth)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(dotColor)
-                                .zenkaiFocus(shape = RoundedCornerShape(3.dp))
-                                .clickable {
-                                    val currentVirtual = pagerState.currentPage
-                                    val currentVirtualBase = currentVirtual - (currentVirtual % featuredList.size)
-                                    val targetVirtual = currentVirtualBase + idx
-                                    scope.launch {
-                                        pagerState.animateScrollToPage(
-                                            page = targetVirtual,
-                                            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
-                                        )
-                                    }
-                                }
-                        )
-                    }
-                }
+                
             }
         }
     }

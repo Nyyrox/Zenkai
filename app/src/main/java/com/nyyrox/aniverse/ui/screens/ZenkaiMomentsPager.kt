@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
 import kotlin.math.abs
@@ -1150,9 +1151,9 @@ fun ZenkaiMomentsPager(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .fillMaxWidth(0.56f)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(Color(0xE6101014))
-                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -1164,7 +1165,7 @@ fun ZenkaiMomentsPager(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(0.72f)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                     )
                                 }
                                 Text(
@@ -1213,7 +1214,7 @@ fun ZenkaiMomentsPager(
                                     .fillMaxWidth()
                                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000), Color(0xE6000000))))
                                     .navigationBarsPadding()
-                                    .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 78.dp)
+                                    .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 96.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1225,7 +1226,7 @@ fun ZenkaiMomentsPager(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .clickable { moment.animeId.toIntOrNull()?.let { onAnimeClick?.invoke(it) } }
                                                 .padding(vertical = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1702,9 +1703,9 @@ fun ZenkaiMomentsPager(
                                 val sel = aspectMode == mode
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .mochyPress { aspectMode = mode }
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (sel) Color.White else Color(0xFF1E1E24))
-                                        .clickable { aspectMode = mode }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     Text(
@@ -1801,7 +1802,7 @@ fun ZenkaiMomentsPager(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF1E1E24))
                                 .clickable {
                                     reportMomentId = null

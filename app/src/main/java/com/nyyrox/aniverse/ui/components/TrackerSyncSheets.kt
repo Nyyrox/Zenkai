@@ -154,7 +154,7 @@ fun AniListSyncModalSheet(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF02A9FF)),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
@@ -176,7 +176,7 @@ fun AniListSyncModalSheet(
                         vm.disconnectAniList()
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
@@ -225,7 +225,7 @@ fun AniListSyncModalSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(480.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White)
                         ) {
                             InAppTrackerWebView(
@@ -252,7 +252,7 @@ fun AniListSyncModalSheet(
                             placeholder = { Text("e.g. your_anilist_name", color = Color(0xFF64748B), fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF02A9FF),
                                 unfocusedBorderColor = Color(0x22FFFFFF),
@@ -281,7 +281,7 @@ fun AniListSyncModalSheet(
                             },
                             enabled = usernameInput.isNotBlank() && !isConnecting,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF02A9FF)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
@@ -306,7 +306,7 @@ fun AniListSyncModalSheet(
                             placeholder = { Text("Paste AniList Token here", color = Color(0xFF64748B), fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF02A9FF),
                                 unfocusedBorderColor = Color(0x22FFFFFF),
@@ -335,7 +335,7 @@ fun AniListSyncModalSheet(
                             },
                             enabled = tokenInput.isNotBlank() && !isConnecting,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF02A9FF)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
@@ -444,7 +444,7 @@ fun MalSyncModalSheet(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E51A2)),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
@@ -466,7 +466,7 @@ fun MalSyncModalSheet(
                         vm.disconnectMal()
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
@@ -523,7 +523,7 @@ fun MalSyncModalSheet(
                             placeholder = { Text("e.g. your_mal_username", color = Color(0xFF64748B), fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF2E51A2),
                                 unfocusedBorderColor = Color(0x22FFFFFF),
@@ -552,7 +552,7 @@ fun MalSyncModalSheet(
                             },
                             enabled = usernameInput.isNotBlank() && !isConnecting,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E51A2)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
@@ -569,7 +569,7 @@ fun MalSyncModalSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(460.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White)
                         ) {
                             InAppTrackerWebView(
@@ -596,7 +596,7 @@ fun MalSyncModalSheet(
                             placeholder = { Text("Paste MAL Token here", color = Color(0xFF64748B), fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF2E51A2),
                                 unfocusedBorderColor = Color(0x22FFFFFF),
@@ -625,7 +625,7 @@ fun MalSyncModalSheet(
                             },
                             enabled = tokenInput.isNotBlank() && !isConnecting,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E51A2)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)

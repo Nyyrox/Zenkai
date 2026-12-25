@@ -1,0 +1,17 @@
+JioTV Go — Upstream Attribution
+================================
+
+Component: jiotv_go (pinned release v3.22.0, android-arm64)
+SHA-256:   cbd0aa985f10806f409960078b4604011e2da6c3526a6c31421f082d5edcdf88
+Upstream:  https://github.com/JioTV-Go/jiotv_go
+Reference: https://github.com/JioTV-Go/jiotv_go_app
+License:   Creative Commons Attribution 4.0 International (CC-BY-4.0)
+           https://creativecommons.org/licenses/by/4.0/
+
+Copyright (c) JioTV Go contributors.
+
+This binary is redistributed unmodified from the official JioTV Go v3.22.0
+GitHub release solely as a local user-controlled tool inside Zenkai. Zenkai
+does not claim ownership of JioTV Go or any third-party stream content.
+For DMCA or upstream inquiries, contact the original repository maintainers
+at https://github.com/JioTV-Go/jiotv_go.

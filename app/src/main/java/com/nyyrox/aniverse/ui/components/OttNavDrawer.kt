@@ -461,9 +461,9 @@ private fun DrawerRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp)
-                .zenkaiFocus(RoundedCornerShape(18.dp), scaleOnFocus = 1.03f, interactionSource = source)
+                .zenkaiFocus(RoundedCornerShape(20.dp), scaleOnFocus = 1.03f, interactionSource = source)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(rowBg)
                 .clickable(interactionSource = source, indication = null) {
                     com.nyyrox.aniverse.util.AppHaptics.tick(context)
@@ -475,7 +475,7 @@ private fun DrawerRow(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(p.text.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -796,7 +796,7 @@ private fun SidebarNavRow(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.text.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
         ) {

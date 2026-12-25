@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -177,7 +178,7 @@ private fun AiringSkeleton(p: HomePalette) {
                     modifier = Modifier
                         .width(64.dp)
                         .height(68.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .airingShimmer(p)
                 )
             }
@@ -197,7 +198,7 @@ private fun AiringSkeleton(p: HomePalette) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(106.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .airingShimmer(p)
                 )
             }
@@ -384,7 +385,7 @@ private fun AiringContent(
                     .clip(CircleShape)
                     .background(if (p.dark) Color(0x1FFFFFFF) else Color(0x10000000))
                     .zenkaiFocus(shape = CircleShape)
-                    .clickable { vm.loadAiring() },
+                    .mochyPress { vm.loadAiring() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -418,11 +419,11 @@ private fun AiringContent(
                     modifier = Modifier
                         .width(66.dp)
                         .height(72.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(pillBg)
-                        .border(1.dp, pillBorder, RoundedCornerShape(16.dp))
-                        .zenkaiFocus(shape = RoundedCornerShape(16.dp))
-                        .clickable { selectedDayIndex = index }
+                        .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                        .mochyPress { selectedDayIndex = index }
                         .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -601,7 +602,7 @@ private fun AiringCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = Modifier
@@ -614,7 +615,7 @@ private fun AiringCard(
                 shape = cardShape
             )
             .zenkaiFocus(shape = cardShape)
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(12.dp)
     ) {
         Row(
@@ -627,7 +628,7 @@ private fun AiringCard(
                 contentDescription = anime.title,
                 modifier = Modifier
                     .size(width = 66.dp, height = 88.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.Crop
             )
 

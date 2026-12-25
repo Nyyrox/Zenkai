@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.widget.Toast
@@ -1568,7 +1569,7 @@ fun MoviePlayerScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 if (!userLockedServer) Color.White.copy(alpha = 0.14f)
                                                 else Color.White.copy(alpha = 0.05f)
@@ -1605,7 +1606,7 @@ fun MoviePlayerScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(
                                                     if (isSel) Color.White.copy(alpha = 0.14f)
                                                     else Color.White.copy(alpha = 0.05f)
@@ -1688,7 +1689,7 @@ fun MoviePlayerScreen(
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(Color.White)
                                                 .clickable(enabled = !isSearchingManual) {
                                                     runManualSearch(manualSearchQuery)
@@ -1730,22 +1731,36 @@ fun MoviePlayerScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .mochyPress { pickManualCandidate(cand) }
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .background(Color.White.copy(alpha = 0.06f))
-                                                    .clickable { pickManualCandidate(cand) }
                                                     .padding(10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                if (cand.posterUrl.startsWith("http")) {
-                                                    AsyncImage(
-                                                        model = cand.posterUrl,
-                                                        contentDescription = null,
-                                                        modifier = Modifier
-                                                            .width(38.dp)
-                                                            .height(54.dp)
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                    )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(38.dp)
+                                                        .height(54.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color.White.copy(alpha = 0.08f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (cand.posterUrl.startsWith("http")) {
+                                                        AsyncImage(
+                                                            model = cand.posterUrl,
+                                                            contentDescription = null,
+                                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            Icons.Default.Search,
+                                                            contentDescription = null,
+                                                            tint = Color.White.copy(alpha = 0.45f),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
                                                 }
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
@@ -1925,9 +1940,9 @@ fun MoviePlayerScreen(
                                             }
                                             Box(
                                                 modifier = Modifier
+                                                    .mochyPress { openManualSearchDialog() }
                                                     .clip(RoundedCornerShape(20.dp))
                                                     .background(Color(0xFF2A2A32))
-                                                    .clickable { openManualSearchDialog() }
                                                     .padding(horizontal = 14.dp, vertical = 9.dp)
                                             ) {
                                                 Text("Search Match", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1939,9 +1954,9 @@ fun MoviePlayerScreen(
                                             if (fallback != null) {
                                                 Box(
                                                     modifier = Modifier
+                                                        .mochyPress { switchToServer(fallback.id) }
                                                         .clip(RoundedCornerShape(20.dp))
                                                         .background(Color(0xFF222226))
-                                                        .clickable { switchToServer(fallback.id) }
                                                         .padding(horizontal = 16.dp, vertical = 9.dp)
                                                 ) {
                                                     Text("Switch to ${fallback.label}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1965,8 +1980,26 @@ fun MoviePlayerScreen(
                             CinePlayerView(
                                 props = CinePlayerProps(
                                     title = details?.title ?: "Playing",
-                                    episode = if (isTv) currentEpisode else 1,
+                                    episode = if (isTv) currentEpisode else 0,
                                     episodeTitle = if (isTv) epName else details?.tagline?.takeIf { it.isNotBlank() },
+                                    episodeItems = if (isTv) {
+                                        remember(episodes) {
+                                            episodes.map { ep ->
+                                                com.nyyrox.aniverse.player.CinePlayerEpisodeItem(
+                                                    number = ep.episodeNumber,
+                                                    title = ep.name,
+                                                    stillUrl = ep.stillUrl,
+                                                    overview = ep.overview
+                                                )
+                                            }
+                                        }
+                                    } else emptyList(),
+                                    logoUrl = details?.logo?.takeIf { it.isNotBlank() },
+                                    overview = if (isTv) null else details?.overview?.takeIf { it.isNotBlank() },
+                                    metaYear = details?.year?.takeIf { it.isNotBlank() },
+                                    metaRating = details?.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(it) },
+                                    metaGenres = details?.genres?.map { it.name }.orEmpty(),
+                                    metaCast = details?.cast?.take(4)?.map { it.name }.orEmpty(),
                                     nextEpisodeTitle = nextEpObj?.name,
                                     nextEpisodeImage = nextEpObj?.stillUrl?.takeIf { it.isNotBlank() }
                                         ?: details?.backdropUrl
@@ -2027,7 +2060,7 @@ fun MoviePlayerScreen(
                                     } else null,
                                     initialTimeMs = if (partyController != null && partyController?.isHost == false) 0L else savedPos,
                                     anilistId = syntheticPlayerId,
-                                    season = currentSeason,
+                                    season = if (isTv) currentSeason else 0,
                                     maxEpisode = if (isTv) maxEpisodeInSeason else 1,
                                     hasPreviousEpisode = hasPrevEp,
                                     onPreviousEpisode = {
@@ -2249,9 +2282,9 @@ fun MoviePlayerScreen(
                                             if (fallback != null) {
                                                 Box(
                                                     modifier = Modifier
+                                                        .mochyPress { switchToServer(fallback.id) }
                                                         .clip(RoundedCornerShape(20.dp))
                                                         .background(Color(0xFF222226))
-                                                        .clickable { switchToServer(fallback.id) }
                                                         .padding(horizontal = 16.dp, vertical = 9.dp)
                                                 ) {
                                                     Text("Switch to ${fallback.label}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2442,7 +2475,8 @@ fun MoviePlayerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(end = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -2490,7 +2524,7 @@ fun MoviePlayerScreen(
                                         .background(playerSurface)
                                         .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                         .zenkaiFocus(RoundedCornerShape(20.dp))
-                                        .clickable { pageServerMenuOpen = true }
+                                        .mochyPress { pageServerMenuOpen = true }
                                         .padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2517,7 +2551,7 @@ fun MoviePlayerScreen(
                                 DropdownMenu(
                                     expanded = pageServerMenuOpen,
                                     onDismissRequest = { pageServerMenuOpen = false },
-                                    modifier = Modifier.background(menuBg)
+                                    modifier = Modifier.background(Color(0xFF141416))
                                 ) {
                                     val installedExtServerIds = remember(installedExtensions) {
                                         installedExtensions.map { it.serverId.lowercase() }.toSet()
@@ -2551,8 +2585,8 @@ fun MoviePlayerScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0x16FFFFFF))
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF1C1C1F))
                                                 .padding(3.dp),
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -2564,9 +2598,9 @@ fun MoviePlayerScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(if (selTab) playerTextPrimary else Color.Transparent)
-                                                        .clickable { serverTabPage = tabIdx }
+                                                        .mochyPress { serverTabPage = tabIdx }
+                                                        .clip(CircleShape)
+                                                        .background(if (selTab) Color.White else Color.Transparent)
                                                         .padding(vertical = 6.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -2574,7 +2608,7 @@ fun MoviePlayerScreen(
                                                         text = tabLabel,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (selTab) playerBg else playerTextMuted,
+                                                        color = if (selTab) Color.Black else Color(0xFF9A9AA0),
                                                         maxLines = 1
                                                     )
                                                 }
@@ -2588,7 +2622,7 @@ fun MoviePlayerScreen(
                                                 text = {
                                                     Text(
                                                         text = "Downloaded (Offline)",
-                                                        color = if (isOfflineSel) Color(0xFF4ADE80) else playerTextPrimary,
+                                                        color = if (isOfflineSel) Color.White else Color(0xFF9A9AA0),
                                                         fontSize = 13.sp,
                                                         fontWeight = if (isOfflineSel) FontWeight.Bold else FontWeight.Medium
                                                     )
@@ -2603,7 +2637,7 @@ fun MoviePlayerScreen(
                                             text = {
                                                 Text(
                                                     text = "Auto (Auto-failover)",
-                                                    color = if (!userLockedServer) Color(0xFF4ADE80) else playerTextPrimary,
+                                                    color = if (!userLockedServer) Color.White else Color(0xFF9A9AA0),
                                                     fontSize = 13.sp,
                                                     fontWeight = if (!userLockedServer) FontWeight.Bold else FontWeight.Normal
                                                 )
@@ -2691,7 +2725,7 @@ fun MoviePlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable { handleDownloadClick() }
+                                    .mochyPress { handleDownloadClick() }
                                     .padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2724,7 +2758,7 @@ fun MoviePlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable { loadDirectStream() }
+                                    .mochyPress { loadDirectStream() }
                                     .padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2742,7 +2776,7 @@ fun MoviePlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable { openManualSearchDialog() }
+                                    .mochyPress { openManualSearchDialog() }
                                     .padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2759,7 +2793,7 @@ fun MoviePlayerScreen(
                                 .background(playerSurface)
                                 .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                 .zenkaiFocus(RoundedCornerShape(20.dp))
-                                .clickable { showPageCastSheet = true }
+                                .mochyPress { showPageCastSheet = true }
                                 .padding(horizontal = 11.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2843,12 +2877,12 @@ fun MoviePlayerScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(if (isSel) mirrorAccent.copy(alpha = 0.16f) else Color(0xFF16161C))
                                             .border(
                                                 1.dp,
                                                 if (isSel) mirrorAccent else Color(0xFF23232C),
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
                                             .clickable {
                                                 selectedQuality = opt.quality
@@ -2954,9 +2988,9 @@ fun MoviePlayerScreen(
                             Box {
                                 Row(
                                     modifier = Modifier
+                                        .mochyPress { seasonMenuOpen = true }
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(playerSurfaceElevated)
-                                        .clickable { seasonMenuOpen = true }
                                         .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -3004,9 +3038,9 @@ fun MoviePlayerScreen(
                             Box {
                                 Row(
                                     modifier = Modifier
+                                        .mochyPress { rangeMenuOpen = true }
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(playerSurfaceElevated)
-                                        .clickable { rangeMenuOpen = true }
                                         .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -3141,9 +3175,9 @@ fun MoviePlayerScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(48.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (isCurrent) activeBg else playerSurfaceElevated)
-                                                .border(if (isCurrent) 1.5.dp else 1.dp, if (isCurrent) activeBg else playerBorder, RoundedCornerShape(10.dp))
+                                                .border(if (isCurrent) 1.5.dp else 1.dp, if (isCurrent) activeBg else playerBorder, RoundedCornerShape(14.dp))
                                                 .clickable {
                                                     if (partyController?.isPartyGuest == true) {
                                                         Toast.makeText(context, "Only the party host can change episodes", Toast.LENGTH_SHORT).show()
@@ -3296,12 +3330,12 @@ fun MoviePlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (isActiveSeason) playerSurfaceElevated else playerSurface)
                                     .border(
                                         if (isActiveSeason) 1.2.dp else 0.8.dp,
                                         if (isActiveSeason) playerTextPrimary else playerBorder,
-                                        RoundedCornerShape(10.dp)
+                                        RoundedCornerShape(14.dp)
                                     )
                                     .clickable {
                                         if (partyController?.isPartyGuest == true) {
@@ -3374,12 +3408,12 @@ fun MoviePlayerScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(playerSurfaceElevated)
                                             .border(
                                                 if (isCurItem) 1.5.dp else 0.8.dp,
                                                 if (isCurItem) playerTextPrimary else playerBorder,
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
                                     ) {
                                         AsyncImage(
@@ -3829,8 +3863,8 @@ fun MoviePlayerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .mochyPress { includeErrorLogs = !includeErrorLogs }
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { includeErrorLogs = !includeErrorLogs }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

@@ -100,13 +100,13 @@ fun AvatarCropDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(
                         Brush.verticalGradient(
                             listOf(Color(0xFF141720), Color(0xFF0C0E14))
                         )
                     )
-                    .border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(24.dp))
+                    .border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(25.dp))
                     .padding(20.dp)
             ) {
                 Column(
@@ -192,7 +192,7 @@ fun AvatarCropDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(Color.Black)
                             .pointerInput(Unit) {
                                 detectTransformGestures { _, pan, zoom, _ ->

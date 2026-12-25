@@ -50,19 +50,19 @@ val OttCardBottomGradient = Brush.verticalGradient(
     0.0f to Color.Transparent, 0.5f to Color(0x80040406), 1.0f to Color(0xF5040406)
 )
 
-// ---- Old "blood" palette, restored for unmigrated screens (BrowseScreen etc.). Real brand red = LocalAppColors.current.brand. ----
-@Deprecated("Use LocalAppColors.current.brand") val OttBloodPrimary = Color(0xFFFF1E27) // Arterial vivid blood red
-@Deprecated("Use LocalAppColors.current.brand") val OttBloodDark = Color(0xFF8A0303)    // Deep coagulated crimson
-@Deprecated("Use LocalAppColors.current.bg") val OttBloodBg = Color(0xFF080204)         // Dark obsidian blood
-@Deprecated("Use LocalAppColors.current.surface") val OttBloodSurface = Color(0xFF160508)
-@Deprecated("Use LocalAppColors.current.glass.border") val OttBloodBorder = Color(0x50FF1E27)
+// ---- Old "blood" names kept for unmigrated screens (BrowseScreen etc.), now greyscale. ----
+@Deprecated("Use LocalAppColors.current.brand") val OttBloodPrimary = Color(0xFF6E6E73)
+@Deprecated("Use LocalAppColors.current.brand") val OttBloodDark = Color(0xFF2C2C2E)   
+@Deprecated("Use LocalAppColors.current.bg") val OttBloodBg = Color(0xFF000000)        
+@Deprecated("Use LocalAppColors.current.surface") val OttBloodSurface = Color(0xFF101010)
+@Deprecated("Use LocalAppColors.current.glass.border") val OttBloodBorder = Color(0x506E6E73)
 @Deprecated("Use LocalAppColors.current.brand")
-val OttBloodGradient = Brush.horizontalGradient(listOf(Color(0xFF8A0303), Color(0xFFFF1E27), Color(0xFFC4121A)))
+val OttBloodGradient = Brush.horizontalGradient(listOf(Color(0xFF2C2C2E), Color(0xFF6E6E73), Color(0xFF48484A)))
 @Deprecated("Use LocalAppColors.current.brand")
 val OttBloodFlowGradient = Brush.linearGradient(
     listOf(
-        Color(0xFF8A0303), Color(0xFFFF1E27), Color(0xFFC4121A),
-        Color(0xFF5A0207), Color(0xFFFF2A32), Color(0xFF8A0303)
+        Color(0xFF2C2C2E), Color(0xFF6E6E73), Color(0xFF48484A),
+        Color(0xFF1C1C1E), Color(0xFF7C7C80), Color(0xFF2C2C2E)
     )
 )
 
@@ -105,7 +105,11 @@ fun AniverseTheme(
 
     CompositionLocalProvider(LocalDensity provides normalizedDensity) {
         ThemeEngineProvider(settings) {
-            MaterialTheme(colorScheme = materialScheme(), typography = ZenkaiAppTypography, content = content)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val haptics = androidx.compose.runtime.remember(context) { ZenkaiHaptics.create(context) }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalHapticFeedback provides haptics) {
+                MaterialTheme(colorScheme = materialScheme(), typography = ZenkaiAppTypography, content = content)
+            }
         }
     }
 }

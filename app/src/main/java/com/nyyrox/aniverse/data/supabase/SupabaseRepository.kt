@@ -1616,7 +1616,7 @@ class SupabaseRepository {
                                                 banner = cleanJsonString(item, "banner"),
                                                 score = if (item.has("score") && !item.isNull("score")) item.optInt("score") else null,
                                                 episodes = if (item.has("episodes") && !item.isNull("episodes")) item.optInt("episodes") else null,
-                                                status = cleanJsonString(item, "status") ?: "watching",
+                                                status = cleanJsonString(item, "status") ?: "plan_to_watch",
                                                 progressEpisode = if (item.has("progress") && !item.isNull("progress")) item.optInt("progress") else null,
                                                 addedAt = cleanJsonString(item, "addedAt") ?: System.currentTimeMillis().toString(),
                                                 updatedAt = cleanJsonString(item, "updatedAt") ?: System.currentTimeMillis().toString()

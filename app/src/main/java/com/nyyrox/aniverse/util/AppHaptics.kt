@@ -20,6 +20,8 @@ object AppHaptics {
      */
     fun tick(context: Context?) {
         if (context == null) return
+        val lvl = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level
+        if (lvl <= 0) return
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -31,13 +33,15 @@ object AppHaptics {
 
             if (!vibrator.hasVibrator()) return
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(10L, 25))
+            val safeLvl = lvl.coerceIn(1, 3)
+            val millis = longArrayOf(0L, 10L, 18L, 28L)[safeLvl]
+            val strength = intArrayOf(0, 60, 140, 255)[safeLvl]
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(millis, strength))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(8L)
+                vibrator.vibrate(millis)
             }
         } catch (_: Throwable) {}
     }
@@ -47,13 +51,7 @@ object AppHaptics {
      */
     fun viewTick(view: View?) {
         if (view == null) return
-        try {
-            view.performHapticFeedback(
-                HapticFeedbackConstants.KEYBOARD_TAP,
-                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-            )
-        } catch (_: Throwable) {
-            tick(view.context)
-        }
+        if (com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level <= 0) return
+        tick(view.context)
     }
 }

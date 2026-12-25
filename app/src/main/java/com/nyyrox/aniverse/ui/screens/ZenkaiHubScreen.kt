@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import com.nyyrox.aniverse.ui.components.winter.winterSnowCap
 import com.nyyrox.aniverse.ui.components.winter.WinterSnowfall
 import android.content.Intent
@@ -182,6 +183,7 @@ fun ZenkaiHubScreen(
     onOpenUserProfile: ((String) -> Unit)? = null,
     onOpenAscension: (() -> Unit)? = null,
     onOpenCustomize: (() -> Unit)? = null,
+    onNavigate: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -189,7 +191,7 @@ fun ZenkaiHubScreen(
 
     var activeSection by remember { mutableIntStateOf(initialTab) }
     if (activeSection == 1) {
-        Box(modifier) {
+        Box(modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
             CommunityScreen(
                 vm = vm,
                 onBack = { activeSection = 0 },
@@ -246,7 +248,7 @@ fun ZenkaiHubScreen(
     }
 
     suspend fun loadFeed(silent: Boolean = false) {
-        if (hubTab == 2 || hubTab == 3) return
+        if (hubTab == 2 || hubTab == 3 || hubTab == 4 || hubTab == 5) return
         val request = ++feedRequest
         // Do not show Saved posts under Feed (or the reverse) while loading.
         if (loadedTab != hubTab) {
@@ -368,144 +370,8 @@ fun ZenkaiHubScreen(
                     .background(OledBlack)
                     .statusBarsPadding()
             ) {
-        // Top Header: Back + Zenkai Hub + New Post
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = {
-                    if (hubTab != 0 && hubTab != initialHubTab) hubTab = 0 else onBack()
-                },
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(OledSurface)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MonoWhite,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_zenkai_notification),
-                    contentDescription = "Zenkai",
-                    tint = MonoWhite,
-                    modifier = Modifier.size(26.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Zenkai Hub",
-                    color = MonoWhite,
-                    fontFamily = FontFamily(Font(R.font.chakra_petch, FontWeight.Bold)),
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MonoWhite)
-                    .clickable {
-                        if (currentUserId.isNullOrBlank()) {
-                            Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showComposer = true
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    tint = OledBlack,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Post",
-                    color = OledBlack,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Monochrome Switcher: Hub Feed | Community Chat
-        Row(
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(OledSurface)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MonoWhite)
-                    .clickable { activeSection = 0 }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Whatshot,
-                        contentDescription = null,
-                        tint = OledBlack,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Hub Feed",
-                        color = OledBlack,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { activeSection = 1 }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Forum,
-                        contentDescription = null,
-                        tint = MonoSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Community Chat",
-                        color = MonoSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
+        // Reserve vertical space for the persistent Feed | Chats | Ranks capsule + sub-pills (drawn on top of all tabs)
+        Spacer(Modifier.height(112.dp))
 
         Spacer(Modifier.height(10.dp))
 
@@ -565,9 +431,9 @@ fun ZenkaiHubScreen(
                 val activeLabel = HUB_SORTS.firstOrNull { it.first == sort }?.second ?: "Hot"
                 Row(
                     modifier = Modifier
+                        .mochyPress { filterMenuOpen = true }
                         .clip(RoundedCornerShape(20.dp))
                         .background(OledSurface)
-                        .clickable { filterMenuOpen = true }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -626,8 +492,8 @@ fun ZenkaiHubScreen(
         ) {
             when {
                 isLoading && posts.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MonoWhite, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                    Box(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
+                        com.nyyrox.aniverse.ui.theme.MochyListRowSkeleton(count = 6)
                     }
                 }
                 loadError != null && posts.isEmpty() && userResults.isEmpty() -> {
@@ -685,7 +551,7 @@ fun ZenkaiHubScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(OledCard)
                                         .padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -702,9 +568,9 @@ fun ZenkaiHubScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .mochyPress { onOpenUserProfile?.invoke(handle) }
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(OledSurface)
-                                                .clickable { onOpenUserProfile?.invoke(handle) }
                                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -872,89 +738,356 @@ fun ZenkaiHubScreen(
             WinterSnowfall(Modifier.matchParentSize(), flakes = 16, strength = 0.4f)
         }
 
-        // Floating Hub Bottom Bar: Feed | Moments | [ + ] | Saved | Profile
-        val activePillIndex = when (hubTab) {
-            0 -> 0
-            3 -> 1
-            1 -> 3
-            2 -> 4
-            else -> 0
+        val topSectionIndex = when (hubTab) {
+            4 -> 1 // Chats -> Community Chat + Zenka AI pinned + DMs
+            5 -> 2 // Ranks -> standalone Mochy leaderboard
+            else -> 0 // Feed (includes Moments & Saved pills)
         }
-        val onSelectHubPill: (Int) -> Unit = { idx ->
-            when (idx) {
-                0 -> hubTab = 0
-                1 -> hubTab = 3
-                2 -> {
-                    if (currentUserId.isNullOrBlank()) {
-                        Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
-                    } else {
-                        showComposer = true
+
+        // Chats tab: Mochy surface tokens (#000 / #141416 / #1C1C1F, no borders, no all-caps eyebrows)
+        if (hubTab == 4) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp, start = 18.dp, end = 18.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Highlighted Zenka AI row (22dp radius, #1C1C1F raised surface)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .mochyPress { onNavigate?.invoke("zenka_ai") }
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF1C1C1F))
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x1AFFFFFF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_robot_chatbot),
+                            contentDescription = "Zenka AI",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Zenka AI",
+                            color = Color(0xEBFFFFFF),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.45).sp
+                        )
+                        Text(
+                            "Pinned · Anime recommendations & help",
+                            color = Color(0xFF9A9AA0),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
                     }
                 }
-                3 -> hubTab = 1
-                4 -> hubTab = 2
+
+                // Community Chat (primary) & Watch Party rooms
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF141416))
+                            .clickable {
+                                if (onNavigate != null) onNavigate("community_chat")
+                                else activeSection = 1
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            "Community Chat",
+                            color = Color(0xEBFFFFFF),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Join live chat",
+                            color = Color(0xFF9A9AA0),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .mochyPress { onNavigate?.invoke("party") }
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF141416))
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            "Watch Rooms",
+                            color = Color(0xEBFFFFFF),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Sync playback",
+                            color = Color(0xFF9A9AA0),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // Direct Messages grouped card (#141416, 28dp radius, no border)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(25.dp))
+                        .background(Color(0xFF141416))
+                ) {
+                    MessagesInboxScreen(
+                        vm = vm,
+                        showHeader = false,
+                        onBack = { hubTab = 0 },
+                        onOpenChat = { partnerId -> onNavigate?.invoke("direct_chat:$partnerId") },
+                        onOpenUserProfile = { uname -> onOpenUserProfile?.invoke(uname) }
+                    )
+                }
             }
         }
 
-        Box(
+        // Ranks tab — real Hall of Hunters leaderboard in exact Mochy dark tokens
+        if (hubTab == 5) {
+            var rankedUsers by remember { mutableStateOf<List<com.nyyrox.aniverse.data.ranking.RankedUser>>(emptyList()) }
+            var ranksLoading by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) {
+                ranksLoading = true
+                rankedUsers = runCatching {
+                    com.nyyrox.aniverse.data.ranking.RankingRepository.fetchLeaderboard(forceRefresh = false)
+                }.getOrDefault(emptyList())
+                ranksLoading = false
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp, start = 18.dp, end = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Ranks",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-1.44).sp
+                    )
+                    Text(
+                        text = "Hall of Hunters leaderboard",
+                        color = Color(0xFF9A9AA0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (ranksLoading && rankedUsers.isEmpty()) {
+                    com.nyyrox.aniverse.ui.theme.MochyListRowSkeleton(count = 7)
+                } else if (rankedUsers.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(25.dp))
+                            .background(Color(0xFF141416))
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No leaderboard entries yet",
+                            color = Color(0xFF9A9AA0),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 112.dp)
+                    ) {
+                        items(rankedUsers.size, key = { rankedUsers[it].id }) { idx ->
+                            val user = rankedUsers[idx]
+                            val pos = idx + 1
+                            val rowBg = if (pos <= 3) Color(0xFF1C1C1F) else Color(0xFF141416)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .mochyPress { onOpenUserProfile?.invoke(user.username) }
+                                    .clip(RoundedCornerShape(if (pos <= 3) 20.dp else 14.dp))
+                                    .background(rowBg)
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$pos",
+                                    color = if (pos <= 3) Color.White else Color(0xFF9A9AA0),
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-1.3).sp,
+                                    modifier = Modifier.width(34.dp)
+                                )
+                                AsyncImage(
+                                    model = user.avatarUrl,
+                                    contentDescription = user.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF232326))
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = user.name.ifBlank { user.username },
+                                        color = Color(0xEBFFFFFF),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.4).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "@${user.username} · Lv ${user.level}",
+                                        color = Color(0xFF9A9AA0),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${user.totalXp} XP",
+                                    color = if (pos <= 3) Color.White else Color(0xFF9A9AA0),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Persistent Mochy top capsule drawn LAST so it stays visible above Feed, Chats, and Ranks.
+        Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0.0f to Color.Black,
+                        0.82f to Color.Black.copy(alpha = 0.94f),
+                        1.0f to Color.Transparent
+                    )
+                )
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 18.dp, end = 18.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(Color(0xEB101014))
-                    .border(0.75.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF141416))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val tabItems = listOf(
-                    Triple(0, Icons.Default.Whatshot, "Feed"),
-                    Triple(1, Icons.Default.Movie, "Moments"),
-                    Triple(2, Icons.Default.Add, "Post"),
-                    Triple(3, if (hubTab == 1) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Saved"),
-                    Triple(4, Icons.Default.Person, "Profile")
-                )
-                tabItems.forEach { (idx, icon, label) ->
-                    if (idx == 2) {
+                listOf("Feed", "Chats", "Ranks").forEachIndexed { idx, label ->
+                    val selected = topSectionIndex == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) Color(0x1AFFFFFF) else Color.Transparent)
+                            .clickable { hubTab = when (idx) { 1 -> 4; 2 -> 5; else -> 0 } },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else Color(0xFF9A9AA0),
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (topSectionIndex == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(0 to "All", 3 to "Moments", 1 to "Saved").forEach { (t, lbl) ->
+                        val active = hubTab == t
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .height(36.dp)
+                                .mochyPress { hubTab = t }
                                 .clip(CircleShape)
-                                .background(MonoWhite)
-                                .clickable { onSelectHubPill(2) },
+                                .background(if (active) Color(0xFFFFFFFF) else Color(0xFF141416))
+                                .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(icon, contentDescription = "Create post", tint = OledBlack, modifier = Modifier.size(22.dp))
-                        }
-                    } else {
-                        val selected = activePillIndex == idx
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectHubPill(idx) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (selected) MonoWhite else MonoMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = label,
-                                color = if (selected) MonoWhite else MonoMuted,
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                text = lbl,
+                                color = if (active) Color.Black else Color(0xFF9A9AA0),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.25).sp
                             )
                         }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable {
+                                if (currentUserId.isNullOrBlank()) {
+                                    Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showComposer = true
+                                }
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "New post", tint = Color.Black, modifier = Modifier.size(16.dp))
+                        Text("Post", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp)
                     }
                 }
             }
@@ -1085,7 +1218,7 @@ fun ZenkaiHubScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             likesModalPostId = null
                                             onOpenUserProfile?.invoke(liker.uname?.takeIf { it.isNotBlank() } ?: liker.uid)
@@ -1227,7 +1360,7 @@ fun ZenkaiHubScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(OledSurface)
                                 .clickable {
                                     pendingReportPost = null
@@ -1290,9 +1423,9 @@ fun ZenkaiHubScreen(
                 ) {
                     Box(
                         modifier = Modifier
+                            .mochyPress { pendingDeletePost = null }
                             .clip(CircleShape)
                             .background(OledSurface)
-                            .clickable { pendingDeletePost = null }
                             .padding(horizontal = 16.dp, vertical = 9.dp)
                     ) {
                         Text("Cancel", color = MonoWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1400,7 +1533,7 @@ internal fun OledHubPostCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenProfile),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1618,7 +1751,7 @@ internal fun OledHubPostCard(
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(OledSurface)
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1668,7 +1801,7 @@ internal fun OledHubPostCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(OledSurface)
                                 .clickable { onImageClick(url) }
                         )
@@ -1681,21 +1814,6 @@ internal fun OledHubPostCard(
 
         // Action Row (Compact animated monochrome pills, zero colored borders)
         val isLiked = myVote == 1
-        val heartScale by animateFloatAsState(
-            targetValue = if (isLiked) 1.15f else 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label = "heartScale"
-        )
-        val likeBg by animateColorAsState(
-            targetValue = if (isLiked) Color(0x2AF43F5E) else OledSurface,
-            animationSpec = tween(180),
-            label = "likeBg"
-        )
-        val likeFg by animateColorAsState(
-            targetValue = if (isLiked) Color(0xFFF43F5E) else MonoSecondary,
-            animationSpec = tween(180),
-            label = "likeFg"
-        )
         val saveBg by animateColorAsState(
             targetValue = if (isSaved) MonoWhite else OledSurface,
             animationSpec = tween(180),
@@ -1713,44 +1831,21 @@ internal fun OledHubPostCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(likeBg)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = likeFg,
-                        modifier = Modifier
-                            .size(15.dp)
-                            .clickable { onVote(1) }
-                            .graphicsLayer {
-                                scaleX = heartScale
-                                scaleY = heartScale
-                            }
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "${post.score}",
-                        color = likeFg,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            if (post.score > 0) onShowLikes() else onVote(1)
-                        }
-                    )
-                }
+                com.nyyrox.aniverse.ui.components.MochyLikeButton(
+                    liked = isLiked,
+                    count = post.score,
+                    onClick = { onVote(1) },
+                    onCountClick = if (post.score > 0) onShowLikes else null,
+                    size = 18.dp
+                )
 
                 Spacer(Modifier.width(8.dp))
 
                 Row(
                     modifier = Modifier
+                        .mochyPress { commentsOpenTrigger++ }
                         .clip(CircleShape)
                         .background(OledSurface)
-                        .clickable { commentsOpenTrigger++ }
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1892,8 +1987,8 @@ internal fun OledHubPostCard(
                 modifier = Modifier
                     .size(22.dp)
                     .graphicsLayer {
-                        translationX = -38f
-                        translationY = burstFloatY - 22f
+                        translationX = -14.dp.toPx()
+                        translationY = (burstFloatY - 22f).dp.toPx() / 2.75f
                         rotationZ = -18f
                     }
             )
@@ -1904,8 +1999,8 @@ internal fun OledHubPostCard(
                 modifier = Modifier
                     .size(18.dp)
                     .graphicsLayer {
-                        translationX = 40f
-                        translationY = burstFloatY - 28f
+                        translationX = 15.dp.toPx()
+                        translationY = (burstFloatY - 28f).dp.toPx() / 2.75f
                         rotationZ = 16f
                     }
             )
@@ -1927,7 +2022,7 @@ internal fun OledHubPostCard(
             tint = Color(0xFFF43F5E),
             modifier = Modifier
                 .size(76.dp)
-                .graphicsLayer { translationY = burstFloatY * 0.35f }
+                .graphicsLayer { translationY = burstFloatY.dp.toPx() * 0.13f }
         )
     }
     }
@@ -1957,9 +2052,9 @@ private fun HubPostBodyText(text: String) {
             val secret = m.groupValues[1]
             Box(
                 modifier = Modifier
+                    .mochyPress { revealed = !revealed }
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (revealed) OledSurface else Color(0xFF1F2128))
-                    .clickable { revealed = !revealed }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
@@ -2080,9 +2175,9 @@ private fun HubComposerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
+                        .mochyPress { isNsfw = !isNsfw }
                         .clip(CircleShape)
                         .background(if (isNsfw) Color(0x33F43F5E) else OledSurface)
-                        .clickable { isNsfw = !isNsfw }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Text(
@@ -2104,7 +2199,7 @@ private fun HubComposerSheet(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(64.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(OledSurface)
                         )
                     }
@@ -2120,9 +2215,9 @@ private fun HubComposerSheet(
             ) {
                 Row(
                     modifier = Modifier
+                        .mochyPress { picker.launch("image/*") }
                         .clip(CircleShape)
                         .background(OledSurface)
-                        .clickable { picker.launch("image/*") }
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2405,7 +2500,7 @@ internal fun HubPostFullscreenDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             likesDialogPostId = null
                                             onDismiss()
@@ -2460,8 +2555,8 @@ internal fun HubPostFullscreenDialog(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { showDeleteConfirm = false }
+                                    .mochyPress { showDeleteConfirm = false }
+                                    .clip(RoundedCornerShape(14.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -2471,7 +2566,7 @@ internal fun HubPostFullscreenDialog(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable {
                                         showDeleteConfirm = false
                                         val t = vm.supabaseRepo.getAuthToken() ?: return@clickable
@@ -2635,7 +2730,7 @@ internal fun TopHubPostsHomeRow(
                         modifier = Modifier
                             .width(284.dp)
                             .height(138.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(shimmerBrush)
                     )
                 }
@@ -2659,9 +2754,9 @@ internal fun TopHubPostsHomeRow(
                             modifier = Modifier
                                 .width(284.dp)
                                 .height(150.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(Color.White.copy(alpha = 0.05f))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
                                 .clickable { onOpenPost(p) }
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2669,7 +2764,7 @@ internal fun TopHubPostsHomeRow(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { onOpenUserProfile(p.uid) },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2741,7 +2836,7 @@ internal fun TopHubPostsHomeRow(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(64.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF141418))
                                     )
                                 }

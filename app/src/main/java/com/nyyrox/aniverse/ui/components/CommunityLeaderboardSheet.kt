@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -442,7 +443,7 @@ private fun PodiumCard(
     Box(
         modifier = modifier
             .height(cardHeight)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.verticalGradient(
                     colors = if (rankNumber == 1) {
@@ -459,7 +460,7 @@ private fun PodiumCard(
                 } else {
                     Brush.verticalGradient(listOf(badgeBorder.copy(alpha = 0.6f), Color(0x18FFFFFF)))
                 },
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(20.dp)
             )
             .clickable { onUserClick(user.username) }
             .padding(8.dp),
@@ -612,9 +613,9 @@ private fun LeaderboardRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 3.5.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .mochyPress { onUserClick(user.username) }
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.Transparent)
-            .clickable { onUserClick(user.username) }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

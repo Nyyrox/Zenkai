@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
+import androidx.compose.foundation.layout.aspectRatio
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.gestures.scrollBy
 
@@ -757,16 +759,42 @@ fun MangaReaderScreen(
             }
     ) {
         if (loading) {
+            val cachedPoster = info?.poster?.takeIf { it.isNotBlank() }
+                ?: vm.pendingMangaPosterHint?.takeIf { it.isNotBlank() }
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CircularProgressIndicator(color = OttPrimary, strokeWidth = 3.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.56f)
+                            .aspectRatio(0.7f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF141416)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!cachedPoster.isNullOrBlank()) {
+                            AsyncImage(
+                                model = cachedPoster,
+                                contentDescription = info?.title ?: vm.pendingMangaTitleHint ?: "Manga",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth(0.56f)
+                            .clip(CircleShape),
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.16f)
+                    )
                     Text(
-                        text = "Extracting Manga Pages...",
-                        color = OttSecondary,
-                        fontSize = 13.sp
+                        text = "Loading pages…",
+                        color = Color(0xFF9A9AA0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -785,7 +813,7 @@ fun MangaReaderScreen(
                                 .clip(OttPillShape)
                                 .background(Color(0x33FFFFFF))
                                 .zenkaiFocus(shape = OttPillShape)
-                                .clickable {
+                                .mochyPress {
                                     saveCurrentProgress()
                                     onBack()
                                 }
@@ -795,10 +823,10 @@ fun MangaReaderScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(OttPillShape)
-                                .background(OttPrimary)
-                                .zenkaiFocus(shape = OttPillShape)
-                                .clickable { retryKey++ }
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .zenkaiFocus(shape = CircleShape)
+                                .mochyPress { retryKey++ }
                                 .padding(horizontal = 20.dp, vertical = 10.dp)
                         ) {
                             Text(text = "Retry", color = Color.Black, fontWeight = FontWeight.Bold)
@@ -930,7 +958,7 @@ fun MangaReaderScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 32.dp, horizontal = 24.dp)
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(OttSurfaceElevated)
                                             
                                             .clickable {
@@ -1352,10 +1380,10 @@ fun MangaReaderScreen(
                             // 3. Chapters Drawer Button
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x2EFFFFFF))
-                                    .zenkaiFocus(shape = RoundedCornerShape(10.dp))
-                                    .clickable { showChapterSheet = true }
+                                    .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                    .mochyPress { showChapterSheet = true }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
                                 Row(
@@ -1458,10 +1486,9 @@ fun MangaReaderScreen(
                             // Active Page Highlight Badge (turns sky blue with bookmark icon if current page is bookmarked)
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isCurPageBookmarked) Color(0x3338BDF8) else OttPrimary.copy(alpha = 0.22f))
-                                    
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    .clip(CircleShape)
+                                    .background(if (isCurPageBookmarked) Color(0xFF232326) else Color(0xFF1C1C1F))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
@@ -1472,15 +1499,15 @@ fun MangaReaderScreen(
                                         Icon(
                                             Icons.Default.Bookmark,
                                             contentDescription = null,
-                                            tint = Color(0xFF38BDF8),
+                                            tint = Color.White,
                                             modifier = Modifier.size(12.dp)
                                         )
                                     }
                                     Text(
                                         text = "${currentPageIndex + 1}",
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (isCurPageBookmarked) Color(0xFF38BDF8) else OttPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -1507,9 +1534,9 @@ fun MangaReaderScreen(
                                     },
                                     valueRange = 0f..maxPageIdx.toFloat(),
                                     colors = SliderDefaults.colors(
-                                        thumbColor = if (isCurPageBookmarked) Color(0xFF38BDF8) else OttPrimary,
-                                        activeTrackColor = OttPrimary,
-                                        inactiveTrackColor = Color(0x33FFFFFF)
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.20f)
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1595,7 +1622,7 @@ fun MangaReaderScreen(
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (isAutoScrolling) OttPrimary else Color(0x28FFFFFF))
                                     .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                                    .clickable { isAutoScrolling = !isAutoScrolling }
+                                    .mochyPress { isAutoScrolling = !isAutoScrolling }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1671,9 +1698,10 @@ fun MangaReaderScreen(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
+                            .mochyPress { isAutoScrolling = !isAutoScrolling }
                             .clip(CircleShape)
                             .background(Color(0x33FFFFFF))
-                            .clickable { isAutoScrolling = !isAutoScrolling },
+                            ,
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1743,9 +1771,10 @@ fun MangaReaderScreen(
                     Box(
                         modifier = Modifier
                             .size(24.dp)
+                            .mochyPress { isAutoScrolling = false }
                             .clip(CircleShape)
                             .background(Color(0x22FFFFFF))
-                            .clickable { isAutoScrolling = false },
+                            ,
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1762,9 +1791,9 @@ fun MangaReaderScreen(
             ModalBottomSheet(
                 onDismissRequest = { showChapterSheet = false },
                 sheetState = rememberModalBottomSheetState(),
-                containerColor = Color(0xEB0E121B),
-                scrimColor = Color(0x66000000),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                containerColor = Color(0xFF141416),
+                scrimColor = Color(0x80000000),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 dragHandle = {
                     Box(
                         modifier = Modifier
@@ -1819,7 +1848,7 @@ fun MangaReaderScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         when {
                                             isSelected -> Color(0x3338BDF8)
@@ -1850,7 +1879,7 @@ fun MangaReaderScreen(
                                             Icon(
                                                 Icons.Default.Bookmark,
                                                 contentDescription = "Bookmarked",
-                                                tint = Color(0xFF38BDF8),
+                                                tint = Color.White,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -1858,11 +1887,7 @@ fun MangaReaderScreen(
                                             text = "Chapter ${ch.number}",
                                             fontSize = 13.sp,
                                             fontWeight = if (isSelected || isChBookmarked) FontWeight.Bold else FontWeight.Normal,
-                                            color = when {
-                                                isSelected -> OttPrimary
-                                                isChBookmarked -> Color(0xFF38BDF8)
-                                                else -> Color.White
-                                            },
+                                            color = if (isSelected || isChBookmarked) Color.White else Color(0xFF9A9AA0),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1972,7 +1997,8 @@ private fun MangaReaderSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF10131A),
+        containerColor = Color(0xFF141416),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp
     ) {
         Column(
@@ -1982,11 +2008,11 @@ private fun MangaReaderSettingsSheet(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Text("Reader Settings", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Reader Settings", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
 
             // 1. Reading Mode & Direction Selector
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Reading Mode & Direction", fontSize = 12.sp, color = Color(0xFF8A8FA8))
+                Text("Reading Mode & Direction", fontSize = 12.sp, color = Color(0xFF9A9AA0))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1999,9 +2025,9 @@ private fun MangaReaderSettingsSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isWebtoon) OttPrimary.copy(alpha = 0.18f) else Color(0x14FFFFFF))
-                            .clickable { onSelectReadMode(MangaReaderMode.VERTICAL_WEBTOON) }
+                            .mochyPress { onSelectReadMode(MangaReaderMode.VERTICAL_WEBTOON) }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isWebtoon) Color.White else Color(0xFF1C1C1F))
                             .padding(vertical = 12.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2012,20 +2038,20 @@ private fun MangaReaderSettingsSheet(
                             Icon(
                                 imageVector = Icons.Default.SwapVert,
                                 contentDescription = null,
-                                tint = if (isWebtoon) OttPrimary else Color.White,
+                                tint = if (isWebtoon) Color.Black else Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Webtoon",
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isWebtoon) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isWebtoon) OttPrimary else Color.White,
+                                color = if (isWebtoon) Color.Black else Color.White,
                                 maxLines = 1
                             )
                             Text(
                                 text = "Vertical",
                                 fontSize = 9.5.sp,
-                                color = OttSecondary,
+                                color = if (isWebtoon) Color.Black.copy(alpha = 0.65f) else Color(0xFF9A9AA0),
                                 maxLines = 1
                             )
                         }
@@ -2035,9 +2061,9 @@ private fun MangaReaderSettingsSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isRtl) OttPrimary.copy(alpha = 0.18f) else Color(0x14FFFFFF))
-                            .clickable { onSelectReadMode(MangaReaderMode.HORIZONTAL_RTL) }
+                            .mochyPress { onSelectReadMode(MangaReaderMode.HORIZONTAL_RTL) }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isRtl) Color.White else Color(0xFF1C1C1F))
                             .padding(vertical = 12.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2048,20 +2074,20 @@ private fun MangaReaderSettingsSheet(
                             Icon(
                                 imageVector = Icons.Default.SwapHoriz,
                                 contentDescription = null,
-                                tint = if (isRtl) OttPrimary else Color.White,
+                                tint = if (isRtl) Color.Black else Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Manga (RTL)",
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isRtl) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isRtl) OttPrimary else Color.White,
+                                color = if (isRtl) Color.Black else Color.White,
                                 maxLines = 1
                             )
                             Text(
                                 text = "Right to Left",
                                 fontSize = 9.5.sp,
-                                color = OttSecondary,
+                                color = if (isRtl) Color.Black.copy(alpha = 0.65f) else Color(0xFF9A9AA0),
                                 maxLines = 1
                             )
                         }
@@ -2071,9 +2097,9 @@ private fun MangaReaderSettingsSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isLtr) OttPrimary.copy(alpha = 0.18f) else Color(0x14FFFFFF))
-                            .clickable { onSelectReadMode(MangaReaderMode.HORIZONTAL_LTR) }
+                            .mochyPress { onSelectReadMode(MangaReaderMode.HORIZONTAL_LTR) }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isLtr) Color.White else Color(0xFF1C1C1F))
                             .padding(vertical = 12.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2084,20 +2110,20 @@ private fun MangaReaderSettingsSheet(
                             Icon(
                                 imageVector = Icons.Default.SwapHoriz,
                                 contentDescription = null,
-                                tint = if (isLtr) OttPrimary else Color.White,
+                                tint = if (isLtr) Color.Black else Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Paged (LTR)",
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isLtr) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isLtr) OttPrimary else Color.White,
+                                color = if (isLtr) Color.Black else Color.White,
                                 maxLines = 1
                             )
                             Text(
                                 text = "Left to Right",
                                 fontSize = 9.5.sp,
-                                color = OttSecondary,
+                                color = if (isLtr) Color.Black.copy(alpha = 0.65f) else Color(0xFF9A9AA0),
                                 maxLines = 1
                             )
                         }
@@ -2113,12 +2139,12 @@ private fun MangaReaderSettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Auto Scroll Speed", fontSize = 12.sp, color = Color(0xFF8A8FA8))
+                        Text("Auto Scroll Speed", fontSize = 12.sp, color = Color(0xFF9A9AA0))
                         Text(
                             "%.1fx".format(java.util.Locale.US, autoScrollSpeed),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = OttPrimary
+                            color = Color.White
                         )
                     }
                     Slider(
@@ -2127,9 +2153,9 @@ private fun MangaReaderSettingsSheet(
                         valueRange = 0.5f..6.0f,
                         steps = 10,
                         colors = SliderDefaults.colors(
-                            thumbColor = OttPrimary,
-                            activeTrackColor = OttPrimary,
-                            inactiveTrackColor = Color(0x26FFFFFF)
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.20f)
                         )
                     )
                 } else {
@@ -2138,12 +2164,12 @@ private fun MangaReaderSettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Page Flip Interval", fontSize = 12.sp, color = Color(0xFF8A8FA8))
+                        Text("Page Flip Interval", fontSize = 12.sp, color = Color(0xFF9A9AA0))
                         Text(
                             "${autoFlipSeconds}s",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = OttPrimary
+                            color = Color.White
                         )
                     }
                     Slider(
@@ -2152,9 +2178,9 @@ private fun MangaReaderSettingsSheet(
                         valueRange = 2f..20f,
                         steps = 8,
                         colors = SliderDefaults.colors(
-                            thumbColor = OttPrimary,
-                            activeTrackColor = OttPrimary,
-                            inactiveTrackColor = Color(0x26FFFFFF)
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.20f)
                         )
                     )
                 }
@@ -2162,24 +2188,24 @@ private fun MangaReaderSettingsSheet(
 
             // 2. Background Selector
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Background", fontSize = 12.sp, color = Color(0xFF8A8FA8))
+                Text("Background", fontSize = 12.sp, color = Color(0xFF9A9AA0))
                 val bgLabels = listOf("Black", "Dark", "Sepia", "White")
-                val bgSwatches = listOf(Color.Black, Color(0xFF0C0E14), Color(0xFF2C1F0E), Color(0xFFF5F0E8))
+                val bgSwatches = listOf(Color.Black, Color(0xFF141416), Color(0xFF2C1F0E), Color(0xFFF5F0E8))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     bgLabels.forEachIndexed { i, label ->
                         val sel = bgColorIndex == i
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .mochyPress { onBgColorChange(i) }
+                                .clip(CircleShape)
                                 .background(bgSwatches[i])
-                                .clickable { onBgColorChange(i) }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
                                 fontSize = 11.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                 color = if (i >= 3) Color(0xFF1A1A1A) else Color.White
                             )
                         }
@@ -2189,22 +2215,22 @@ private fun MangaReaderSettingsSheet(
 
             // 3. Page Gap Selector
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Page Gap", fontSize = 12.sp, color = Color(0xFF8A8FA8))
+                Text("Page Gap", fontSize = 12.sp, color = Color(0xFF9A9AA0))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf("None", "Small", "Medium").forEachIndexed { i, label ->
                         val sel = pageGapIndex == i
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) OttPrimary.copy(alpha = 0.18f) else Color(0x14FFFFFF))
-                                .clickable { onPageGapChange(i) }
+                                .mochyPress { onPageGapChange(i) }
+                                .clip(CircleShape)
+                                .background(if (sel) Color.White else Color(0xFF1C1C1F))
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = label,
                                 fontSize = 11.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (sel) OttPrimary else Color(0xFFCCCCCC)
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (sel) Color.Black else Color(0xFF9A9AA0)
                             )
                         }
                     }
@@ -2274,7 +2300,7 @@ private fun MangaPageItem(
                     modifier = if (isWebtoon) Modifier.fillMaxWidth().height(260.dp) else Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = OttPrimary, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
                 }
             },
             onError = {
@@ -2299,13 +2325,13 @@ private fun MangaPageItem(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x22FFFFFF))
+                            .background(Color(0xFF1C1C1F))
                             .padding(horizontal = 24.dp, vertical = 18.dp)
                     ) {
                         Icon(
                             Icons.Default.Refresh,
                             contentDescription = "Retry",
-                            tint = OttPrimary,
+                            tint = Color.White,
                             modifier = Modifier.size(28.dp)
                         )
                         Text(

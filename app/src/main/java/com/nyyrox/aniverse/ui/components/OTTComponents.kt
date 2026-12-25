@@ -1,5 +1,13 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.input.pointer.pointerInput
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
@@ -104,9 +112,6 @@ import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
 import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
 import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
 import com.nyyrox.aniverse.ui.components.decorations.AvatarDecorationRenderer
-import com.styropyr0.prismal.components.PrismalGlassBottomTabs
-import com.styropyr0.prismal.components.PrismalGlassBottomTab
-import com.styropyr0.prismal.components.LocalPrismalBottomTabHighlightedIndex
 import com.styropyr0.prismal.specular.PrismalSpecular
 import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.LocalPrismalBackdrop
@@ -816,38 +821,146 @@ private data class NavTabItem(
 
 private val DockTabs = listOf(
     NavTabItem("home", icon = Icons.Default.Home, label = "Home"),
+    NavTabItem("search", icon = Icons.Default.Search, label = "Search"),
+    NavTabItem("hub", label = "Hub", iconRes = R.drawable.ic_zenkai_notification),
     NavTabItem("library", icon = Icons.Default.VideoLibrary, label = "Library"),
-    NavTabItem("zenka_ai", label = "Zenkai AI", iconRes = R.drawable.ic_robot_chatbot),
     NavTabItem("more", icon = Icons.Default.GridView, label = "More")
 )
 
+/** Frosted surface for the dock (Mochy tokens: #131313 glass base, 1dp white 5% edge). */
 @Composable
-private fun DockTabContent(
-    tab: NavTabItem,
-    selected: Boolean,
-    p: HomePalette,
-    userAvatarUrl: String?,
-    avatarDecorationId: String?,
-    avatarFrameId: String?,
-    showLabel: Boolean = true
-) {
-    AvatarOrIcon(tab, selected, p, userAvatarUrl, avatarDecorationId, avatarFrameId, avatarSize = 22.dp, iconSize = 20.dp)
-    if (showLabel) {
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = tab.label,
-            fontSize = 10.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) p.text else p.textMuted,
-            maxLines = 1
+private fun Modifier.dockFrost(p: HomePalette, shape: Shape): Modifier {
+    val haze = LocalAppHazeState.current
+    val base = Color(0xFF131313)
+    val rim = Color(0x0DFFFFFF) // white 5%
+    val fill = if (haze != null) {
+        Modifier.hazeEffect(
+            state = haze,
+            style = HazeStyle(
+                backgroundColor = base,
+                tint = HazeTint(base.copy(alpha = 0.72f)),
+                blurRadius = 24.dp,
+                noiseFactor = 0.06f
+            )
         )
+    } else {
+        Modifier.background(base.copy(alpha = 0.94f))
+    }
+    return this.clip(shape).then(fill).border(1.dp, rim, shape)
+}
+
+/** Letters pull into focus one after another: blurred and low, then sharp and level. */
+@Composable
+private fun FrostLabel(text: String, color: Color) {
+    val progress = remember(text) { Animatable(0f) }
+    LaunchedEffect(text) { progress.animateTo(1f, tween(420, easing = LinearEasing)) }
+    Row {
+        text.forEachIndexed { i, ch ->
+            Text(
+                text = ch.toString(),
+                color = color,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    val start = 0.5f * i / text.length
+                    val t = ((progress.value - start) / 0.5f).coerceIn(0f, 1f)
+                    alpha = t
+                    translationY = (1f - t) * 5.dp.toPx()
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val r = (1f - t) * 6.dp.toPx()
+                        renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Decal) else null
+                    }
+                }
+            )
+        }
     }
 }
 
 /**
- * Bottom dock: a tab pill (Anime / Schedule / Manga / Novel) plus a separate round search button, like the
- * Apple Music bar. [collapsed] shrinks the pill into one round button showing only the current tab; tapping it or
- * scrolling back up springs it open. Glass on -> liquid glass, off -> flat themed surface; both follow light / dark.
+ * The frosted tab pill. The active tab widens to show its label; tap a tab, or slide a finger along the bar
+ * and let go to switch.
+ */
+@Composable
+private fun FrostTabBar(
+    tabs: List<NavTabItem>,
+    activeIndex: Int,
+    p: HomePalette,
+    userAvatarUrl: String?,
+    avatarDecorationId: String?,
+    avatarFrameId: String?,
+    onNavigate: (String) -> Unit
+) {
+    val haptics = rememberZkHaptics()
+    var scrubIndex by remember { mutableIntStateOf(-1) }
+    val shown = if (scrubIndex >= 0) scrubIndex else activeIndex
+    val latestActive by rememberUpdatedState(activeIndex)
+    val latestNavigate by rememberUpdatedState(onNavigate)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .dockFrost(p, CircleShape)
+            .padding(6.dp)
+            .pointerInput(tabs) {
+                fun indexAt(x: Float) = (x / size.width * tabs.size).toInt().coerceIn(0, tabs.lastIndex)
+                fun hover(x: Float) {
+                    val next = indexAt(x)
+                    if (next != scrubIndex) {
+                        scrubIndex = next
+                        haptics.tick()
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { hover(it.x) },
+                    onDragEnd = {
+                        val target = scrubIndex
+                        scrubIndex = -1
+                        if (target >= 0 && target != latestActive) latestNavigate(tabs[target].route)
+                    },
+                    onDragCancel = { scrubIndex = -1 },
+                    onHorizontalDrag = { change, _ -> hover(change.position.x) }
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEachIndexed { index, tab ->
+            val selected = index == shown
+            val weight by animateFloatAsState(
+                targetValue = if (selected) 1.85f else 1f,
+                animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
+                label = "tabWeight"
+            )
+            val pill by animateColorAsState(
+                targetValue = if (selected) Color(0x1AFFFFFF) else Color.Transparent,
+                label = "tabPill"
+            )
+            Row(
+                modifier = Modifier
+                    .weight(weight.coerceAtLeast(0.5f))
+                    .fillMaxHeight()
+                    .zkPressable(pressedScale = 0.9f) { onNavigate(tab.route) }
+                    .zenkaiFocus(CircleShape)
+                    .clip(CircleShape)
+                    .background(pill),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarOrIcon(tab, selected, p, userAvatarUrl, avatarDecorationId, avatarFrameId, avatarSize = 24.dp, iconSize = 22.dp)
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    FrostLabel(tab.label, p.text)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Bottom dock: a frosted tab pill plus a separate round Hub button. [collapsed] shrinks the pill into one round
+ * button showing only the current tab; tapping it or scrolling back up springs it open.
  */
 @Composable
 fun OttBottomDock(
@@ -865,14 +978,17 @@ fun OttBottomDock(
 ) {
     val p = rememberHomePalette()
     val tabs = DockTabs
-    // Profile lives in the top bar now; on the profile screen the pill keeps the last tab it showed.
-    val found = tabs.indexOfFirst { it.route == currentRoute }
+    val normalizedRoute = when {
+        currentRoute == "community" || currentRoute.startsWith("hub:") -> "hub"
+        currentRoute.startsWith("search") || currentRoute.startsWith("browse") -> "search"
+        currentRoute.startsWith("watchlist") || currentRoute.startsWith("library") -> "library"
+        else -> currentRoute
+    }
+    val found = tabs.indexOfFirst { it.route == normalizedRoute }
     var lastIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(found) { if (found >= 0) lastIndex = found }
     val activeIndex = if (found >= 0) found else lastIndex
     val activeTab = tabs[activeIndex]
-    val glassOn = p.glassOn
-    val ambientBackdrop = backdrop ?: com.styropyr0.prismal.LocalPrismalBackdrop.current ?: com.styropyr0.prismal.sources.emptyGlassSource()
 
     val f by animateFloatAsState(
         targetValue = if (collapsed) 0f else 1f,
@@ -884,7 +1000,7 @@ fun OttBottomDock(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         Box(
@@ -894,145 +1010,34 @@ fun OttBottomDock(
             // Full pill: scales down toward the bottom-left button while it fades out.
             if (f > 0.01f) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.08f, 1f)
-                            val sc = 0.2f + 0.8f * f.coerceIn(0f, 1f)
-                            scaleX = sc
-                            scaleY = sc
-                            alpha = ((f - 0.05f) / 0.7f).coerceIn(0f, 1f)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (glassOn) {
-                        val baseConfig = LocalConfiguration.current
-                        val themedConfig = remember(baseConfig, p.dark) {
-                            android.content.res.Configuration(baseConfig).apply {
-                                uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                                    (if (p.dark) android.content.res.Configuration.UI_MODE_NIGHT_YES
-                                    else android.content.res.Configuration.UI_MODE_NIGHT_NO)
-                            }
-                        }
-                        CompositionLocalProvider(LocalConfiguration provides themedConfig) {
-                        PrismalGlassBottomTabs(
-                            selectedTabIndex = { activeIndex },
-                            onTabSelected = { idx ->
-                                if (idx in tabs.indices) onNavigate(tabs[idx].route)
-                            },
-                            backdrop = ambientBackdrop,
-                            tabsCount = tabs.size,
-                            specular = { PrismalSpecular.Default },
-                            tintDropletContent = false,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val highlightedIndex = LocalPrismalBottomTabHighlightedIndex.current
-                            for ((index, tab) in tabs.withIndex()) {
-                                val isSelected = highlightedIndex() == index
-                                PrismalGlassBottomTab(onClick = { onNavigate(tab.route) }) {
-                                    DockTabContent(tab, isSelected, p, userAvatarUrl, avatarDecorationId, avatarFrameId)
-                                }
-                            }
-                        }
-                        }
-                    } else {
-                        FlatDockBar(
-                            tabs = tabs,
-                            activeIndex = activeIndex,
-                            p = p,
-                            userAvatarUrl = userAvatarUrl,
-                            avatarDecorationId = avatarDecorationId,
-                            avatarFrameId = avatarFrameId,
-                            onNavigate = onNavigate
-                        )
+                    modifier = Modifier.graphicsLayer {
+                        transformOrigin = TransformOrigin(0.08f, 1f)
+                        val sc = 0.2f + 0.8f * f.coerceIn(0f, 1f)
+                        scaleX = sc
+                        scaleY = sc
+                        alpha = ((f - 0.05f) / 0.7f).coerceIn(0f, 1f)
                     }
+                ) {
+                    FrostTabBar(tabs, activeIndex, p, userAvatarUrl, avatarDecorationId, avatarFrameId, onNavigate)
                 }
             }
 
             // Collapsed: just the current tab.
             if (f < 0.99f) {
                 Box(
-                    modifier = Modifier.graphicsLayer {
-                        val sc = 0.6f + 0.4f * (1f - f.coerceIn(0f, 1f))
-                        scaleX = sc
-                        scaleY = sc
-                        alpha = ((0.8f - f) / 0.6f).coerceIn(0f, 1f)
-                    }
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val sc = 0.6f + 0.4f * (1f - f.coerceIn(0f, 1f))
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = ((0.8f - f) / 0.6f).coerceIn(0f, 1f)
+                        }
+                        .size(60.dp)
+                        .zkPressable(pressedScale = 0.9f, onClick = onExpand)
+                        .dockFrost(p, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    GlassCircleButton(p, ambientBackdrop, 64.dp, onExpand) {
-                        DockTabContent(activeTab, true, p, userAvatarUrl, avatarDecorationId, avatarFrameId, showLabel = false)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.width(10.dp))
-
-        // Zenkai Hub: round button next to the bottom nav pill
-        GlassCircleButton(p, ambientBackdrop, 64.dp, onCommunityClick) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_zenkai_notification),
-                contentDescription = "Zenkai Hub",
-                tint = p.text,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-    }
-}
-
-/** Flat, cheap dock used when glassmorphism is off. Uses the palette, so light theme works too. */
-@Composable
-private fun FlatDockBar(
-    tabs: List<NavTabItem>,
-    activeIndex: Int,
-    p: HomePalette,
-    userAvatarUrl: String?,
-    avatarDecorationId: String?,
-    avatarFrameId: String?,
-    onNavigate: (String) -> Unit
-) {
-    val animatedIndex by animateFloatAsState(
-        targetValue = activeIndex.toFloat(),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "flat_dock_spring"
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (p.dark) Modifier else Modifier.shadow(4.dp, RoundedCornerShape(32.dp)))
-            .ottGlass(p, RoundedCornerShape(32.dp))
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val itemWidth = maxWidth / tabs.size
-            val pillPaddingH = 3.dp
-
-            Box(
-                modifier = Modifier
-                    .offset(x = (itemWidth * animatedIndex) + pillPaddingH)
-                    .width(itemWidth - pillPaddingH * 2)
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (p.dark) Color(0x1CFFFFFF) else Color(0x12000000))
-                    .border(0.75.dp, if (p.dark) Color(0x28FFFFFF) else Color(0x18000000), RoundedCornerShape(24.dp))
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    Column(
-                        modifier = Modifier
-                            .width(itemWidth)
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable { onNavigate(tab.route) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        DockTabContent(tab, index == activeIndex, p, userAvatarUrl, avatarDecorationId, avatarFrameId)
-                    }
+                    AvatarOrIcon(activeTab, true, p, userAvatarUrl, avatarDecorationId, avatarFrameId, avatarSize = 24.dp, iconSize = 22.dp)
                 }
             }
         }
@@ -1135,9 +1140,8 @@ fun OttPosterCard(
                 .onGloballyPositioned { coords ->
                     cardBounds = coords.boundsInWindow()
                 }
-                .clip(OttCardShape)
-                .background(Color(0xFF131620))
-                .border(1.dp, Color(0x22FFFFFF), OttCardShape)
+                .clip(RoundedCornerShape(25.dp))
+                .background(Color(0xFF121214))
         ) {
             AsyncImage(
                 model = anime.cover,
@@ -1163,10 +1167,10 @@ fun OttPosterCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0x8A000000))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = anime.format ?: "HD",
@@ -1178,21 +1182,21 @@ fun OttPosterCard(
                 )
             }
 
-            // Score Pill (Top Right) — glass pill with frosted bg
+            // Score Pill (Top Right)
             anime.score?.let { score ->
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0x8A000000))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.Star,
                         contentDescription = null,
-                        tint = OttAccentGold,
+                        tint = Color.White,
                         modifier = Modifier.size(10.dp)
                     )
                     Spacer(Modifier.width(2.5.dp))
@@ -1721,7 +1725,7 @@ fun OttGenrePill(
             .clip(OttPillShape)
             .background(if (isSelected) Color.White else Color(0x18FFFFFF))
             .zenkaiFocus(shape = OttPillShape)
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1863,14 +1867,14 @@ fun OttEpisodeCardItem(
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .scale(pressScale)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(if (isSelected) Color(0x321E2335) else Color(0x16131824))
             .border(
                 1.dp,
                 if (isSelected) Color(0x55FFFFFF) else Color(0x18FFFFFF),
-                RoundedCornerShape(18.dp)
+                RoundedCornerShape(20.dp)
             )
-            .zenkaiFocus(shape = RoundedCornerShape(18.dp), interactionSource = interactionSource)
+            .zenkaiFocus(shape = RoundedCornerShape(20.dp), interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1883,9 +1887,9 @@ fun OttEpisodeCardItem(
         Box(
             modifier = Modifier
                 .size(118.dp, 66.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color(0x18FFFFFF))
-                .border(0.8.dp, Color(0x25FFFFFF), RoundedCornerShape(12.dp))
+                .border(0.8.dp, Color(0x25FFFFFF), RoundedCornerShape(14.dp))
         ) {
             AsyncImage(
                 model = episodeStill?.takeIf { it.isNotBlank() } ?: anime.banner?.takeIf { it.isNotBlank() } ?: anime.cover,
@@ -2008,7 +2012,7 @@ fun OttEpisodeCardItem(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .zenkaiFocus(shape = RoundedCornerShape(6.dp))
-                        .clickable(onClick = onDownload)
+                        .mochyPress(onClick = onDownload)
                         .padding(vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2037,7 +2041,7 @@ fun OttEpisodeCardItem(
                 .clip(CircleShape)
                 .background(if (isSelected) OttPrimary else Color.White)
                 .zenkaiFocus(shape = CircleShape)
-                .clickable(onClick = onClick),
+                .mochyPress(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             Icon(

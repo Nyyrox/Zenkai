@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.view.LayoutInflater
 import android.view.View
 import androidx.annotation.OptIn
@@ -803,9 +804,9 @@ fun ShortsTvScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(ShortsTokens.ChipBg)
-                            .border(1.dp, ShortsTokens.Border, RoundedCornerShape(12.dp))
+                            .border(1.dp, ShortsTokens.Border, RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -896,7 +897,7 @@ fun ShortsTvScreen(
                                     Column(
                                         modifier = Modifier
                                             .width(104.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .clickable {
                                                 selectedShowForEpisodes = h.toCatalogItem()
                                                 resumeEpisodeIndex = h.episodeIndex
@@ -911,7 +912,7 @@ fun ShortsTvScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(144.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(ShortsTokens.ChipBg)
                                         ) {
                                             AsyncImage(
@@ -940,9 +941,9 @@ fun ShortsTvScreen(
                                                     .align(Alignment.TopEnd)
                                                     .padding(4.dp)
                                                     .size(18.dp)
+                                                    .mochyPress { MovieBoxResolver.removeShortsHistory(context, h.subjectId) }
                                                     .clip(CircleShape)
                                                     .background(Color(0xAA000000))
-                                                    .clickable { MovieBoxResolver.removeShortsHistory(context, h.subjectId) }
                                                     .padding(2.dp)
                                             )
                                             Box(
@@ -1751,9 +1752,9 @@ private fun QualitySheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .mochyPress { onSelect(resKey) }
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (sel) ShortsTokens.Crimson else ShortsTokens.ChipBg)
-                        .clickable { onSelect(resKey) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -1783,7 +1784,7 @@ private fun EpisodeSheet(
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = (activeIndex - activeIndex % columns).coerceAtLeast(0)
     )
-    val cellShape = RoundedCornerShape(12.dp)
+    val cellShape = RoundedCornerShape(14.dp)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2016,9 +2017,9 @@ fun MovieBoxCatalogScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(ShortsTokens.ChipBg)
-                .border(1.dp, ShortsTokens.Border, RoundedCornerShape(12.dp))
+                .border(1.dp, ShortsTokens.Border, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)

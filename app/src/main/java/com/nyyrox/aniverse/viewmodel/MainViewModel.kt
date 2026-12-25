@@ -1007,9 +1007,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (tmdbEpisodeStills.containsKey(key)) return
 
-        val known = findKnownAnime(animeId) ?: return
+        val known = findKnownAnime(animeId)
+        if (known != null) {
+            loadTmdbEpisodeStill(known, episode)
+            return
+        }
 
-        loadTmdbEpisodeStill(known, episode)
+        val hist = history.firstOrNull { it.animeId == animeId } ?: return
+        viewModelScope.launch {
+            try {
+                val still = withContext(Dispatchers.IO) {
+                    val season = com.nyyrox.aniverse.data.mapping.AnimeSeasonMapper.resolveSeason(hist.title, null)
+                    val mapped = com.nyyrox.aniverse.data.tmdb.TmdbRepository.fetchEpisodesMapped(
+                        anilistId = hist.animeId,
+                        title = hist.title,
+                        romajiTitle = null,
+                        season = season,
+                        totalEpisodes = maxOf(hist.lastEpisode, 24),
+                        format = null
+                    )
+                    mapped[episode]?.stillUrl?.takeIf { it.isNotBlank() }
+                }
+                if (!still.isNullOrBlank()) {
+                    tmdbEpisodeStills = tmdbEpisodeStills + (key to still)
+                    updateHistoryEpisodeStill(animeId, episode, still)
+                }
+            } catch (_: Exception) {}
+        }
 
     }
 

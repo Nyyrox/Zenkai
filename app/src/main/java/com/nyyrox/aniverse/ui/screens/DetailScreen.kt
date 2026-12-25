@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
 import com.nyyrox.aniverse.ui.components.ZenkaStateView
@@ -253,6 +254,10 @@ fun DetailScreen(
     var activeTrailerVideo by remember(animeId) {
         mutableStateOf<com.nyyrox.aniverse.ui.components.TrailerOverlayVideo?>(null)
     }
+    var selectedCharacter by remember(animeId) { mutableStateOf<AnimeCharacter?>(null) }
+    var selectedCastMember by remember(animeId) { mutableStateOf<com.nyyrox.aniverse.data.tmdb.TmdbCastMember?>(null) }
+    var castCredits by remember(animeId) { mutableStateOf<List<com.nyyrox.aniverse.data.movie.MovieItem>>(emptyList()) }
+    var castCreditsLoading by remember(animeId) { mutableStateOf(false) }
 
     val handleBack: () -> Unit = {
         if (coordinator != null && (coordinator.phase == SharedTransitionPhase.PRESENTED || coordinator.phase == SharedTransitionPhase.FORWARD)) {
@@ -1111,10 +1116,10 @@ fun DetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(p.flatFill)
-                                .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                .border(0.75.dp, p.glassBorder, RoundedCornerShape(14.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                                 .pressable(0.98f) { isServerDropdownExpanded = true }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1513,7 +1518,7 @@ fun DetailScreen(
                                         val isCurrent = epNum == selectedEpisode
                                         val isEpFiller = fillerInfo.isFiller(epNum)
                                         val isEpMixed = fillerInfo.isMixed(epNum)
-                                        val cellShape = RoundedCornerShape(12.dp)
+                                        val cellShape = RoundedCornerShape(14.dp)
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1656,7 +1661,9 @@ fun DetailScreen(
                                 }
                             }
                             itemsIndexed(shownCharacters, key = { i, c -> "ch_${c.id}_$i" }) { i, c ->
-                                Box(Modifier.staggerIn(i, seen, "ch_$i")) { CharacterRow(char = c, p = p) }
+                                Box(Modifier.staggerIn(i, seen, "ch_$i")) {
+                                    CharacterRow(char = c, p = p, onClick = { selectedCharacter = c })
+                                }
                             }
                         }
                     }
@@ -1678,10 +1685,21 @@ fun DetailScreen(
                         if (tmdbCast.isNotEmpty()) {
                             item(key = "cast_h") { SectionHeader("VOICE CAST (TMDB)", tmdbCast.size, p) }
                             itemsIndexed(
-                                tmdbCast.map { Triple(it.name, it.profileUrl, it.character) }.chunked(3),
+                                tmdbCast.chunked(3),
                                 key = { i, _ -> "cast_$i" }
-                            ) { i, row ->
-                                Box(Modifier.staggerIn(i, seen, "pp_${row.firstOrNull()?.first}_$i")) { PeopleRow(row, p) }
+                            ) { i, rowMembers ->
+                                Box(Modifier.staggerIn(i, seen, "pp_${rowMembers.firstOrNull()?.name}_$i")) {
+                                    PeopleRow(
+                                        people = rowMembers.map { Triple(it.name, it.profileUrl, it.character) },
+                                        p = p,
+                                        onItemClick = { idxInRow ->
+                                            val member = rowMembers.getOrNull(idxInRow) ?: return@PeopleRow
+                                            selectedCastMember = member
+                                            castCredits = emptyList()
+                                            castCreditsLoading = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1922,6 +1940,218 @@ fun DetailScreen(
     }
 
     // === DIALOGS & BOTTOM SHEETS ===
+    if (selectedCharacter != null) {
+        val ch = selectedCharacter!!
+        ModalBottomSheet(
+            onDismissRequest = { selectedCharacter = null },
+            containerColor = Color(0xFF141416),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AsyncImage(
+                        model = ch.image,
+                        contentDescription = ch.name,
+                        modifier = Modifier
+                            .width(82.dp)
+                            .height(114.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF1C1C1F)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = ch.name,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        if (!ch.nativeName.isNullOrBlank()) {
+                            Text(
+                                text = ch.nativeName,
+                                fontSize = 13.sp,
+                                color = Color(0xFF9A9AA0)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1C1C1F))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = ch.role.lowercase().replaceFirstChar { it.uppercase() },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                if (!ch.voiceActorName.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF1C1C1F))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = ch.voiceActorImage,
+                            contentDescription = ch.voiceActorName,
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF121214)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ch.voiceActorName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Japanese Voice Actor",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF9A9AA0)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(selectedCastMember?.id) {
+        val m = selectedCastMember
+        if (m != null) {
+            castCreditsLoading = true
+            castCredits = com.nyyrox.aniverse.data.movie.MovieRepository.getPersonCredits(m.id)
+            castCreditsLoading = false
+        }
+    }
+
+    if (selectedCastMember != null) {
+        val member = selectedCastMember!!
+        ModalBottomSheet(
+            onDismissRequest = { selectedCastMember = null },
+            containerColor = Color(0xFF141416),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(520.dp)
+                    .padding(horizontal = 18.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AsyncImage(
+                        model = member.profileUrl,
+                        contentDescription = member.name,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1C1C1F)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = member.name,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!member.character.isNullOrBlank()) {
+                            Text(
+                                text = "as ${member.character}",
+                                fontSize = 12.sp,
+                                color = Color(0xFF9A9AA0),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "Credits (${castCredits.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF9A9AA0)
+                )
+                Spacer(Modifier.height(10.dp))
+
+                if (castCreditsLoading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                    }
+                } else if (castCredits.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No credits found", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(castCredits.size, key = { "${castCredits[it].type}_${castCredits[it].id}_$it" }) { idx ->
+                            val item = castCredits[idx]
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(25.dp))
+                                    .background(Color(0xFF121214))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.68f)
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(Color(0xFF1C1C1F))
+                                ) {
+                                    AsyncImage(
+                                        model = item.posterUrl,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showWatchlistStatusDialog) {
         val watchlistItem = vm.getWatchlistItem(anime.id)
         val isItemSaved = watchlistItem != null
@@ -2050,7 +2280,7 @@ fun DetailScreen(
                 }
             },
             containerColor = p.sheet,
-            shape = RoundedCornerShape(22.dp)
+            shape = RoundedCornerShape(20.dp)
         )
     }
 
@@ -2094,7 +2324,7 @@ fun DetailScreen(
                 }
             },
             containerColor = p.sheet,
-            shape = RoundedCornerShape(22.dp)
+            shape = RoundedCornerShape(20.dp)
         )
     }
 
@@ -2155,11 +2385,11 @@ fun DetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
-                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                .clickable {
+                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(14.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     selectedSourceMode = "AUTO"
                                     detailStorage.setAutoServerEnabled(true)
                                     selectedProvider = availableDirectServers.firstOrNull() ?: SUB_PROVIDERS.first()
@@ -2185,11 +2415,11 @@ fun DetailScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
-                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
-                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(14.dp))
+                                    .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                    .mochyPress {
                                         selectedSourceMode = "EXTENSION"
                                         detailStorage.setAutoServerEnabled(false)
                                         selectedProvider = extProv
@@ -2216,11 +2446,11 @@ fun DetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
-                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                .clickable {
+                                .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(14.dp))
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     selectedSourceMode = "DIRECT"
                                     detailStorage.setAutoServerEnabled(false)
                                     selectedProvider = prov
@@ -2247,11 +2477,11 @@ fun DetailScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
-                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(12.dp))
-                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .border(1.dp, if (active) p.accentA else p.glassBorder, RoundedCornerShape(14.dp))
+                                    .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                    .mochyPress {
                                         selectedSourceMode = "TMDB"
                                         detailStorage.setAutoServerEnabled(false)
                                         selectedProvider = tmdbProv
@@ -2539,7 +2769,7 @@ internal fun RichEpisodeCard(
     isMovie: Boolean = false
 ) {
     val context = LocalContext.current
-    val thumbShape = RoundedCornerShape(16.dp)
+    val thumbShape = RoundedCornerShape(14.dp)
     val seenKey = "ep_$epNum"
 
     // Entrance: one progress value drives alpha, scale, tilt and rise (plays once per card).
@@ -2617,7 +2847,7 @@ internal fun RichEpisodeCard(
                 translationY = ty
                 cameraDistance = 12f * density
             }
-            .zenkaiFocus(shape = RoundedCornerShape(16.dp), interactionSource = source)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp), interactionSource = source)
             .clickable(interactionSource = source, indication = null) {
                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                 onClick()
@@ -2779,12 +3009,19 @@ internal fun RichEpisodeCard(
 
 /** Character row: portrait, role, native name and voice actor in one glance. No card, just spacing. */
 @Composable
-private fun CharacterRow(char: AnimeCharacter, p: HomePalette) {
+private fun CharacterRow(
+    char: AnimeCharacter,
+    p: HomePalette,
+    onClick: (() -> Unit)? = null
+) {
     val isMain = char.role.equals("MAIN", ignoreCase = true)
     Row(
         modifier = Modifier
             .padding(horizontal = 18.dp)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         AsyncImage(
@@ -2793,7 +3030,7 @@ private fun CharacterRow(char: AnimeCharacter, p: HomePalette) {
             modifier = Modifier
                 .width(66.dp)
                 .height(92.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.skeleton),
             contentScale = ContentScale.Crop
         )
@@ -2874,7 +3111,7 @@ internal fun PeopleRow(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 140.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .then(
                         if (onItemClick != null) Modifier.clickable { onItemClick(idx) }
                         else Modifier
@@ -2935,7 +3172,7 @@ internal fun VideoItem(video: TmdbVideo, featured: Boolean, p: HomePalette, onCl
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(p.skeleton)
             ) {
                 AsyncImage(
@@ -2985,7 +3222,7 @@ internal fun VideoItem(video: TmdbVideo, featured: Boolean, p: HomePalette, onCl
                 modifier = Modifier
                     .width(136.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(p.skeleton)
             ) {
                 AsyncImage(
@@ -3055,7 +3292,7 @@ private fun RelationRow(rel: MediaRelation, p: HomePalette, vm: MainViewModel) {
             modifier = Modifier
                 .width(58.dp)
                 .aspectRatio(0.72f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.skeleton),
             contentScale = ContentScale.Crop
         )
@@ -3171,7 +3408,7 @@ internal fun DetailLoadingCard(
     LaunchedEffect(Unit) { enter.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
     // The overlay poster lands on this card's full-size bounds, so don't start it shrunken.
     val flown = remember { reportBounds && coordinator?.phase == SharedTransitionPhase.FORWARD }
-    val cardShape = RoundedCornerShape(28.dp)
+    val cardShape = RoundedCornerShape(25.dp)
 
     Box(
         modifier = Modifier

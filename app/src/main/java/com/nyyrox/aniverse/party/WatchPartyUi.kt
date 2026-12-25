@@ -100,15 +100,15 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
-private val BgDark = Color(0xFF0E0F12)
-private val CardBg = Color(0xFF1A1C21)
-private val SurfaceGrey = Color(0xFF22252C)
-private val BubbleSelfGrey = Color(0xFF323640)
-private val BubblePeerGrey = Color(0xFF1D1F25)
-private val BorderDark = Color(0xFF2D303A)
-private val BorderLightGrey = Color(0xFF434856)
-private val TextDim = Color(0xFF9396A1)
-private val RedAccent = Color(0xFFE11D48)
+private val BgDark = Color(0xFF141416)
+private val CardBg = Color(0xFF1C1C1F)
+private val SurfaceGrey = Color(0xFF1C1C1F)
+private val BubbleSelfGrey = Color(0xFF232326)
+private val BubblePeerGrey = Color(0xFF1C1C1F)
+private val BorderDark = Color(0xFF232326)
+private val BorderLightGrey = Color(0xFF232326)
+private val TextDim = Color(0xFF9A9AA0)
+private val RedAccent = Color(0xFFFFFFFF)
 private val EMOJIS = listOf("🔥", "😱", "❤️", "😂", "👏", "⚡", "🍿", "⚔️")
 
 // ───────────────────────── Entry Chip & Floating Reactions ─────────────────────────
@@ -118,21 +118,20 @@ fun PartyEntryChip(party: WatchPartyController?, busy: Boolean, onClick: () -> U
     val peers = party?.room?.peers?.collectAsState()?.value.orEmpty()
     Row(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(CircleShape)
             .background(CardBg)
-            .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
             .clickable(enabled = !busy, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-        else Icon(Icons.Default.Groups, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        else Icon(Icons.Default.Groups, null, tint = Color.White, modifier = Modifier.size(17.dp))
         Text(
             if (party == null) "Watch Together" else "Party · ${peers.size} watching",
-            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
         )
-        if (party != null) Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF34D399)))
+        if (party != null) Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
     }
 }
 
@@ -224,7 +223,7 @@ private fun StartPartyPane(busy: Boolean, onStart: () -> Unit, onDismiss: () -> 
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(CircleShape)
                 .background(Color.White)
                 .clickable(enabled = !busy, onClick = onStart),
             contentAlignment = Alignment.Center,
@@ -736,7 +735,7 @@ private fun ChatTabContent(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0x1FEB3B5A)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -827,9 +826,9 @@ private fun ChatTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(CardBg)
-                .border(1.dp, BorderDark, RoundedCornerShape(22.dp))
+                .border(1.dp, BorderDark, RoundedCornerShape(20.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
@@ -841,9 +840,9 @@ private fun ChatTabContent(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(SurfaceGrey)
-                            .border(1.dp, BorderDark, RoundedCornerShape(11.dp))
+                            .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
                             .clickable { party.sendReaction(emoji) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -862,9 +861,9 @@ private fun ChatTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(SurfaceGrey)
-                        .border(1.dp, BorderDark, RoundedCornerShape(22.dp))
+                        .border(1.dp, BorderDark, RoundedCornerShape(20.dp))
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -967,7 +966,7 @@ fun LiveStreamChatPanel(
     }
 
     val activeSpeakers = remember(peers) { peers.count { it.isMicActive } }
-    val panelShape = RoundedCornerShape(16.dp)
+    val panelShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = modifier
@@ -1019,7 +1018,7 @@ fun LiveStreamChatPanel(
             // Quick Mic Toggle directly in split chat header
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(
                         when {
                             micActive -> Color(0xFF1F3B2E)
@@ -1030,7 +1029,7 @@ fun LiveStreamChatPanel(
                     .border(
                         1.dp,
                         if (micActive) Color(0xFF34D399) else BorderDark,
-                        RoundedCornerShape(10.dp)
+                        RoundedCornerShape(14.dp)
                     )
                     .clickable {
                         if (micActive) {
@@ -1114,9 +1113,9 @@ fun LiveStreamChatPanel(
                     Box(
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(SurfaceGrey)
-                            .border(1.dp, BorderDark, RoundedCornerShape(10.dp)),
+                            .border(1.dp, BorderDark, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -1264,9 +1263,9 @@ fun LiveStreamChatPanel(
                     modifier = Modifier
                         .weight(1f)
                         .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(SurfaceGrey)
-                        .border(1.dp, if (messageText.isNotBlank()) BorderLightGrey else BorderDark, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (messageText.isNotBlank()) BorderLightGrey else BorderDark, RoundedCornerShape(14.dp))
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -1428,9 +1427,9 @@ fun WatchPartyScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(CardBg)
-                        .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
+                        .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
                         .padding(20.dp),
                 ) {
                     Text("Join with Room Code", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1452,9 +1451,9 @@ fun WatchPartyScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF0C0C0F))
-                                .border(1.dp, BorderDark, RoundedCornerShape(10.dp))
+                                .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
@@ -1481,7 +1480,7 @@ fun WatchPartyScreen(
                         Box(
                             modifier = Modifier
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF222228))
                                 .clickable {
                                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1503,7 +1502,7 @@ fun WatchPartyScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (inputCode.length >= 3 && !isChecking) Color.White else Color(0xFF27272A))
                             .clickable(enabled = inputCode.length >= 3 && !isChecking) {
                                 val rawInput = inputCode.trim()
@@ -1592,9 +1591,9 @@ fun WatchPartyScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(CardBg)
-                            .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
+                            .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
                             .clickable {
                                 if (item.mediaType == "movie" || item.mediaType == "tv") {
                                     openMoviePlayer?.invoke(item.animeId, item.mediaType, item.season, item.episode, null)
@@ -1666,9 +1665,9 @@ fun WatchPartyScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(CardBg)
-                        .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
+                        .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
                         .clickable { onBrowse() }
                         .padding(16.dp),
                     horizontalArrangement = Arrangement.Center,

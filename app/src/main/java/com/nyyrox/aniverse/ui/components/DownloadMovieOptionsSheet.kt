@@ -1046,7 +1046,7 @@ fun DownloadMovieOptionsSheet(
                                 if (nextSrv != null) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(Color.White)
                                             .clickable {
                                                 selectedServerId = nextSrv.first
@@ -1068,8 +1068,8 @@ fun DownloadMovieOptionsSheet(
                                 }
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .border(1.dp, MonoBorder, RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.dp, MonoBorder, RoundedCornerShape(14.dp))
                                         .clickable { rescanNonce++ }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,

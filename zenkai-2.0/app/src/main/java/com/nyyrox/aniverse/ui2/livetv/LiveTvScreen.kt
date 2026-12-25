@@ -116,15 +116,21 @@ fun LiveTvScreen(
             resolvingId = match.id
             scope.launch {
                 val sources = runCatching { StreamFreeRepository.resolveSources(match) }.getOrDefault(emptyList())
+                var playableUrl = sources.firstOrNull { it.format == "HLS" && it.url.startsWith("http") }?.url
+                if (playableUrl.isNullOrBlank()) {
+                    val embedCand = sources.firstOrNull { it.format == "EMBED" && it.url.startsWith("http") }?.url
+                    if (!embedCand.isNullOrBlank()) {
+                        playableUrl = StreamFreeRepository.resolveBackupEmbedToM3u8(context, embedCand)
+                    }
+                }
                 resolvingId = null
-                val first = sources.firstOrNull { it.url.startsWith("http") }
-                if (first != null) {
+                if (!playableUrl.isNullOrBlank()) {
                     onPlayChannel(
                         LiveTvChannel(
                             name = match.name,
                             group = match.league.ifBlank { match.categoryDisplay },
                             logoUrl = match.thumbnailUrl.takeIf { it.isNotBlank() },
-                            streamUrl = first.url,
+                            streamUrl = playableUrl,
                         ),
                     )
                 } else {

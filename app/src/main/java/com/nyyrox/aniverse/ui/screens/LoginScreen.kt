@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -214,9 +215,9 @@ fun LoginScreen(
                 Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(Color(0x0CFFFFFF))
-                    .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(24.dp))
+                    .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(25.dp))
                     .padding(horizontal = 22.dp, vertical = 28.dp)
             ) {
                 Column(
@@ -255,9 +256,9 @@ fun LoginScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 16.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x18FF453A))
-                                    .border(1.dp, Color(0x40FF453A), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0x40FF453A), RoundedCornerShape(14.dp))
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Row(
@@ -509,7 +510,7 @@ fun LoginScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0x1502A9FF),
                                 contentColor = Color.White
@@ -541,7 +542,7 @@ fun LoginScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0x152E51A2),
                                 contentColor = Color.White
@@ -588,8 +589,8 @@ fun LoginScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             modifier = Modifier
+                                .mochyPress { isSignUp = !isSignUp }
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { isSignUp = !isSignUp }
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                     }

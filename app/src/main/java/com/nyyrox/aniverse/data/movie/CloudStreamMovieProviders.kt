@@ -3157,12 +3157,24 @@ internal object CloudStreamMovieProviders {
                         if (title.isBlank()) return@mapNotNull null
                         val yr = Regex("""\b(19\d{2}|20\d{2})\b""").find(title)?.groupValues?.get(1)?.toIntOrNull()
                         val itemType = if (Regex("""(?i)\b(?:season|s0*\d+|episodes?)\b""").containsMatchIn(title)) "tv" else targetType
+                        val imgEl = el.selectFirst("img")
+                            ?: el.closest("article, .movie-card, .thumb, .item, li")?.selectFirst("img")
+                        val rawPoster = imgEl?.let { img ->
+                            img.attr("abs:data-src").ifBlank { img.attr("abs:data-lazy-src") }.ifBlank { img.attr("abs:src") }
+                                .ifBlank { img.attr("data-src") }.ifBlank { img.attr("src") }
+                        }.orEmpty().trim()
+                        val poster = when {
+                            rawPoster.startsWith("//") -> "https:$rawPoster"
+                            rawPoster.startsWith("/") -> "$base$rawPoster"
+                            else -> rawPoster
+                        }
                         MovieManualCandidate(
                             id = href,
                             title = title.take(120),
                             url = href,
                             year = yr,
                             type = itemType,
+                            posterUrl = poster,
                             sourceServerId = normServer
                         )
                     }
@@ -3188,12 +3200,23 @@ internal object CloudStreamMovieProviders {
                 val fullUrl = if (perm.startsWith("http")) perm else "$base/${perm.trimStart('/')}"
                 val yr = Regex("""\b(19\d{2}|20\d{2})\b""").find(title)?.groupValues?.get(1)?.toIntOrNull()
                 val itemType = if (Regex("""(?i)\b(?:season|s0*\d+|episodes?)\b""").containsMatchIn(title)) "tv" else targetType
+                val rawPoster = doc.optString("post_thumbnail")
+                    .ifBlank { doc.optString("thumbnail") }
+                    .ifBlank { doc.optString("poster") }
+                    .ifBlank { doc.optString("image") }
+                    .trim()
+                val poster = when {
+                    rawPoster.startsWith("//") -> "https:$rawPoster"
+                    rawPoster.startsWith("/") -> "$base$rawPoster"
+                    else -> rawPoster
+                }
                 out += MovieManualCandidate(
                     id = fullUrl,
                     title = title.take(120),
                     url = fullUrl,
                     year = yr,
                     type = itemType,
+                    posterUrl = poster,
                     sourceServerId = normServer,
                     imdbId = doc.optString("imdb_id").takeIf { it.startsWith("tt", true) }
                 )

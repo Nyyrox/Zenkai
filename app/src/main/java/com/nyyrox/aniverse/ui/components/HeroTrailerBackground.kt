@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -574,9 +575,9 @@ fun TrailerPlayerOverlay(
                             }
                             Box(
                                 modifier = Modifier
+                                    .mochyPress { onDismiss() }
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(Color.White.copy(alpha = 0.14f))
-                                    .clickable { onDismiss() }
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 Text("Close", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

@@ -12,6 +12,9 @@ enum class MusicFlag(val key: String, val default: Boolean) {
 
     // Playback
     SkipSilence("skip_silence", false),
+    PersistentQueue("persist_queue", true),
+    SkipOnError("skip_on_error", false),
+    HideExplicit("hide_explicit", false),
 
     // Content preferences
     HideRecents("hide_recents", false),

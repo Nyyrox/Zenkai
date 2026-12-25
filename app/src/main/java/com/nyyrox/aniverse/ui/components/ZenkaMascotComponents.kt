@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -452,7 +453,7 @@ fun ZenkaStateView(
                         .clip(RoundedCornerShape(999.dp))
                         .background(animatedAccent)
                         .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                        .clickable(onClick = onPrimaryAction)
+                        .mochyPress(onClick = onPrimaryAction)
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -484,7 +485,7 @@ fun ZenkaStateView(
                                 RoundedCornerShape(999.dp)
                             )
                             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                            .clickable(onClick = onSecondaryAction)
+                            .mochyPress(onClick = onSecondaryAction)
                             .padding(horizontal = 18.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)

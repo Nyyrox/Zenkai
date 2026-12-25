@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
+import com.metrolist.innertubex.extraction.AudioQuality
 import android.content.Context
 import android.view.ViewGroup
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
@@ -192,7 +194,7 @@ private fun PlayingHalo(tint: Color) {
         Modifier
             .size(48.dp)
             .graphicsLayer { alpha = glow * 0.55f; scaleX = 1.12f; scaleY = 1.12f }
-            .clip(RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(tint)
     )
 }
@@ -393,10 +395,10 @@ fun MusicEdgeMiniOverlay(
                         translationX = dragX.value
                         alpha = 1f - (dragX.value / 700f).coerceIn(0f, 0.5f)
                     }
-                    .shadow(18.dp, RoundedCornerShape(26.dp), ambientColor = tint, spotColor = tint)
-                    .clip(RoundedCornerShape(26.dp))
+                    .shadow(18.dp, RoundedCornerShape(25.dp), ambientColor = tint, spotColor = tint)
+                    .clip(RoundedCornerShape(25.dp))
                     .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.38f), Color(0xF50A0A0C), Color(0xFA0A0A0C))))
-                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(26.dp))
+                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(25.dp))
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
@@ -424,8 +426,9 @@ fun MusicEdgeMiniOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .mochyPress { expanded = false; onOpenMusic() }
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { expanded = false; onOpenMusic() },
+                            ,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val artPulse by animateFloatAsState(
@@ -548,11 +551,11 @@ internal fun MiniPlayer(
 
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
-    val shape = RoundedCornerShape(26.dp)
+    val shape = CircleShape
 
     Box(
         modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 18.dp)
             .graphicsLayer {
                 translationX = offsetX.value
                 translationY = offsetY.value
@@ -561,8 +564,8 @@ internal fun MiniPlayer(
                 rotationZ = offsetX.value / size.width.coerceAtLeast(1f) * 6f
             }
             .clip(shape)
-            .background(Color(0xFF0B0B0D))
-            .border(1.dp, Color(0x22FFFFFF), shape)
+            .background(Color(0xFF131313))
+            .border(1.dp, Color(0x0DFFFFFF), shape)
             .pointerInput(Unit) {
                 var axis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
                 var accX = 0f
@@ -636,7 +639,7 @@ internal fun MiniPlayer(
                     Art(
                         song.thumbnail,
                         Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .onGloballyPositioned { coords ->
                                 onArtBoundsPositioned(coords.boundsInRoot())
                             }
@@ -645,7 +648,7 @@ internal fun MiniPlayer(
                                 scaleY = artScale
                                 alpha = if (hideArt) 0f else 1f
                             },
-                        RoundedCornerShape(13.dp),
+                        CircleShape,
                     )
                 }
 
@@ -705,7 +708,7 @@ internal fun MiniPlayer(
             }
             MiniProgressLine(
                 accent = Color.White,
-                modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 7.dp).clip(RoundedCornerShape(50)),
+                modifier = Modifier.padding(start = 28.dp, end = 28.dp, bottom = 4.dp).clip(CircleShape),
             )
         }
     }
@@ -768,6 +771,7 @@ internal fun NowPlayingScreen(
 
     // Shared-element morph is owned by MusicScreen (0 = full player, 1 = mini player).
     val effectiveMorph: () -> Float = { if (showLyrics) 0f else morph.coerceIn(0f, 1f) }
+    val latestHideArt by rememberUpdatedState(hideArt)
     val chromeAlpha: () -> Float = { 1f - (effectiveMorph() * 1.8f).coerceAtMost(1f) }
     fun settleDrag(commit: Boolean) {
         if (showLyrics) {
@@ -1051,6 +1055,22 @@ internal fun NowPlayingScreen(
                             label = "pressScale",
                         )
 
+                        SongVideoToggle(
+                            video = state.isVideoMode,
+                            onSelect = { wantVideo ->
+                                if (wantVideo != state.isVideoMode) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    MusicRepository.toggleVideoMode()
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        val cardAspect by animateFloatAsState(
+                            targetValue = if (state.isVideoMode) state.videoAspect.coerceAtLeast(1f) else 1f,
+                            animationSpec = tween(320, easing = FastOutSlowInEasing),
+                            label = "cardAspect",
+                        )
+
                         AnimatedContent(
                             targetState = song,
                             contentKey = { it.id },
@@ -1070,8 +1090,8 @@ internal fun NowPlayingScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.80f)
-                                    .aspectRatio(1f)
+                                    .fillMaxWidth()
+                                    .aspectRatio(if (cardSong.id == song.id) cardAspect else 1f)
                                     // measured BEFORE graphicsLayer so the bounds are the untransformed slot
                                     .onGloballyPositioned {
                                         if (cardSong.id == song.id) {
@@ -1085,9 +1105,9 @@ internal fun NowPlayingScreen(
                                         val base = artScale * pressScale
                                         scaleX = base
                                         scaleY = base
-                                        alpha = if (isCur && hideArt) 0f else 1f
+                                        alpha = if (isCur && latestHideArt) 0f else 1f
                                     }
-                                    .clip(RoundedCornerShape(24.dp))
+                                    .clip(RoundedCornerShape(25.dp))
                                     .pointerInput(cardSong.id, isFavorite) {
                                         detectTapGestures(
                                             onPress = {
@@ -1122,7 +1142,16 @@ internal fun NowPlayingScreen(
                                         }
                                     },
                             ) {
-                                Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(24.dp))
+                                Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(25.dp))
+                                if (cardSong.id == song.id && state.isVideoMode) {
+                                    // TextureView, unlike SurfaceView, follows the card's clip, scale and fade.
+                                    androidx.compose.ui.viewinterop.AndroidView(
+                                        factory = { android.view.TextureView(it) },
+                                        update = { MusicRepository.videoPlayer?.setVideoTextureView(it) },
+                                        onRelease = { MusicRepository.videoPlayer?.clearVideoTextureView(it) },
+                                        modifier = Modifier.align(Alignment.Center).aspectRatio(state.videoAspect),
+                                    )
+                                }
                                 if (cardSong.id == song.id && doubleTapHeartAlpha.value > 0.01f) {
                                     Icon(
                                         imageVector = Icons.Default.Favorite,
@@ -1202,6 +1231,22 @@ internal fun NowPlayingScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    state.currentAudioSource?.let { src ->
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0x1FFFFFFF),
+                        ) {
+                            Text(
+                                text = if (state.isVideoMode) "Video · InnerTube" else src.audioSource.label.uppercase(),
+                                color = Color(0xDDFFFFFF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                     state.error?.let {
                         Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
@@ -1225,8 +1270,20 @@ internal fun NowPlayingScreen(
                 },
             )
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                Text(formatDuration(position.toLong()), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp, color = Color(0x99FFFFFF))
-                Text(formatDuration(state.durationMs), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp, color = Color(0x99FFFFFF))
+                Text(
+                    formatDuration(position.toLong()),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    color = Color(0x88FFFFFF),
+                )
+                Text(
+                    formatDuration(state.durationMs),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    color = Color(0x88FFFFFF),
+                )
             }
 
             Row(
@@ -1334,9 +1391,9 @@ internal fun NowPlayingScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF0A0A0C))
-                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(16.dp))
+                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
                             .clickable { MusicRepository.playSong(upNext, state.queue) }
                             .padding(14.dp),
                     ) {
@@ -1373,9 +1430,9 @@ internal fun NowPlayingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF0A0A0C))
-                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -1400,7 +1457,7 @@ internal fun NowPlayingScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable(enabled = !aId.isNullOrBlank()) {
                                         if (!aId.isNullOrBlank()) {
                                             onOpenArtist(ArtistItem(id = aId, title = artRef.name, thumbnail = song.thumbnail))
@@ -1428,9 +1485,9 @@ internal fun NowPlayingScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF0A0A0C))
-                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(16.dp))
+                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
                             .padding(16.dp),
                     ) {
                         Text("More Songs Like This", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1439,8 +1496,8 @@ internal fun NowPlayingScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { MusicRepository.playSong(sim, similarSongs) }
+                                    .mochyPress { MusicRepository.playSong(sim, similarSongs) }
+                                    .clip(RoundedCornerShape(14.dp))
                                     .padding(vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1501,9 +1558,9 @@ internal fun NowPlayingScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(Color(0xFF0E0E11))
-                    .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(24.dp))
+                    .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(25.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1582,6 +1639,8 @@ internal fun NowPlayingScreen(
             onDismiss = { showPlaylistSheet = false },
         )
     }
+    MonochromeAutoVerify(enabled = state.audioQuality != AudioQuality.LOW && !showMonochromeVerifySheet)
+
     if (showMonochromeVerifySheet) {
         MonochromeVerifySheet(
             onDismiss = { showMonochromeVerifySheet = false },
@@ -1626,7 +1685,7 @@ internal fun NowPlayingScreen(
                     colors = ListItemDefaults.colors(containerColor = Color(0x14FFFFFF)),
                     modifier = Modifier
                         .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             showAudioSourcesSheet = false
                             showMonochromeVerifySheet = true
@@ -1657,7 +1716,7 @@ internal fun NowPlayingScreen(
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     MusicRepository.switchAudioSource(src)
@@ -1686,8 +1745,8 @@ internal fun NowPlayingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { lyricsFocusBlur = !lyricsFocusBlur }
+                        .mochyPress { lyricsFocusBlur = !lyricsFocusBlur }
+                        .clip(RoundedCornerShape(14.dp))
                         .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -1732,7 +1791,7 @@ internal fun NowPlayingScreen(
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     MusicRepository.selectLyrics(option)
                                     showLyricsOptionsSheet = false
@@ -1891,81 +1950,92 @@ private fun CapsuleSeekBar(
     onScrub: (Float) -> Unit,
     onScrubEnd: () -> Unit,
 ) {
-    var isDragging by remember { mutableStateOf(false) }
-    var barWidthPx by remember { mutableFloatStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    var barWidthPx by remember { mutableIntStateOf(1) }
+    val clamped = progress.coerceIn(0f, 1f)
     val trackHeight by animateDpAsState(
-        if (isDragging) 10.dp else 5.dp,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "trackH",
+        targetValue = if (dragging) 7.dp else 3.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "slimSeekHeight",
     )
     val thumbSize by animateDpAsState(
-        if (isDragging) 18.dp else 0.dp,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "thumbSize",
+        targetValue = if (dragging) 12.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "slimSeekThumb",
     )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
-            .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(Unit) {
+            .height(32.dp)
+            .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(isLoading) {
+                if (isLoading) return@pointerInput
                 detectTapGestures { offset ->
                     onScrubStart()
-                    onScrub((offset.x / barWidthPx).coerceIn(0f, 1f))
+                    onScrub((offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f))
                     onScrubEnd()
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(isLoading) {
+                if (isLoading) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        isDragging = true
+                        dragging = true
                         onScrubStart()
-                        onScrub((offset.x / barWidthPx).coerceIn(0f, 1f))
+                        onScrub((offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f))
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onScrub((change.position.x / barWidthPx.toFloat()).coerceIn(0f, 1f))
                     },
                     onDragEnd = {
-                        isDragging = false
+                        dragging = false
                         onScrubEnd()
                     },
                     onDragCancel = {
-                        isDragging = false
+                        dragging = false
                         onScrubEnd()
                     },
-                ) { change, _ ->
-                    change.consume()
-                    onScrub((change.position.x / barWidthPx).coerceIn(0f, 1f))
-                }
+                )
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x2EFFFFFF)),
-        ) {
-            if (isLoading) {
-                LoadingShimmer(barWidthPx)
-            } else {
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                color = Color.White,
+                trackColor = Color(0x28FFFFFF),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(Color(0x28FFFFFF)),
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxWidth(clamped)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
+                        .clip(CircleShape)
                         .background(Color.White),
                 )
             }
-        }
-
-        if (!isLoading && thumbSize > 0.dp) {
-            Box(
-                Modifier
-                    .offset { IntOffset((barWidthPx * progress.coerceIn(0f, 1f) - thumbSize.toPx() / 2f).roundToInt(), 0) }
-                    .size(thumbSize)
-                    .clip(CircleShape)
-                    .background(Color.White),
-            )
+            if (thumbSize > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val x = ((barWidthPx * clamped) - (thumbSize.toPx() / 2f)).roundToInt()
+                                .coerceIn(0, (barWidthPx - thumbSize.roundToPx()).coerceAtLeast(0))
+                            IntOffset(x, 0)
+                        }
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
         }
     }
 }
@@ -2272,7 +2342,7 @@ private fun SleepTimerSheet(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF17171A)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2305,9 +2375,9 @@ private fun SleepTimerSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF121215))
-                        .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp))
                         .padding(14.dp),
                 ) {
                     Row(
@@ -2346,9 +2416,9 @@ private fun SleepTimerSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(Color(0xFF1A1A1E))
-                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(22.dp))
+                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 MusicRepository.setSleepTimerMinutes(null)
@@ -2385,12 +2455,12 @@ private fun SleepTimerSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) Color.White else Color(0xFF141417))
                                     .border(
                                         1.dp,
                                         if (selected) Color.White else Color(0x16FFFFFF),
-                                        RoundedCornerShape(12.dp),
+                                        RoundedCornerShape(14.dp),
                                     )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2436,7 +2506,7 @@ private fun SleepTimerSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         MusicRepository.setSleepTimerMinutes(null)
@@ -2509,7 +2579,7 @@ private fun QueueBottomSheet(
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
-    val queueListState = rememberLazyListState()
+    val queueListState = rememberLazyListState(state.queueIndex.coerceAtLeast(0))
     val haptic = LocalHapticFeedback.current
 
     val blockSheetDragConnection = remember {
@@ -2540,7 +2610,10 @@ private fun QueueBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Playing Queue (${state.queue.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Hold & drag to reorder", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.TextButton(
+                    onClick = { MusicRepository.clearUpcoming() },
+                    enabled = state.queueIndex < state.queue.lastIndex,
+                ) { Text("Clear upcoming") }
             }
             if (state.queue.isEmpty()) {
                 Text(
@@ -2677,6 +2750,13 @@ private fun QueueBottomSheet(
                     onClick = { MusicRepository.cycleRepeatMode() },
                 )
                 QueueControlTile(
+                    icon = Icons.Default.AllInclusive,
+                    label = "Autoplay",
+                    active = state.autoPlayRelated,
+                    modifier = Modifier.weight(1f),
+                    onClick = { MusicRepository.setAutoPlayRelated(!state.autoPlayRelated) },
+                )
+                QueueControlTile(
                     icon = Icons.Default.Bedtime,
                     label = state.sleepTimerRemainingSec?.let { "${(it + 59) / 60}m" } ?: "Timer",
                     active = state.sleepTimerRemainingSec != null,
@@ -2690,6 +2770,38 @@ private fun QueueBottomSheet(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SongVideoToggle(video: Boolean, onSelect: (Boolean) -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = Color(0x1EFFFFFF),
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf("Song", "Video").forEachIndexed { index, label ->
+                val selected = video == (index == 1)
+                Surface(
+                    onClick = { onSelect(index == 1) },
+                    shape = CircleShape,
+                    color = if (selected) Color.White else Color.Transparent,
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.Black else Color(0xCCFFFFFF),
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun QueueControlTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -2700,7 +2812,7 @@ private fun QueueControlTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (active) Color(0x28FFFFFF) else Color(0x12FFFFFF))
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
@@ -2918,40 +3030,18 @@ private fun PlayPauseHero(
     glow: Color,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "heroScale",
-    )
-    val corner by animateDpAsState(
-        targetValue = if (isPlaying) 36.dp else 16.dp, // circle while playing, squarer when paused
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "heroCorner",
-    )
-    val shape = RoundedCornerShape(corner)
-    Box(
-        modifier = Modifier
-            .size(72.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape)
-            .background(Color.White)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
+    // Material 3 expressive: wide button, rounder when paused.
+    val corner by animateDpAsState(if (isPlaying) 22.dp else 36.dp, label = "heroCorner")
+    FilledIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(width = 96.dp, height = 72.dp),
+        shape = RoundedCornerShape(corner),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
     ) {
-        AnimatedContent(
-            targetState = if (isLoading) 2 else if (isPlaying) 1 else 0,
-            transitionSpec = {
-                (scaleIn(tween(200), 0.5f) + fadeIn(tween(150))) togetherWith (scaleOut(tween(120), 0.5f) + fadeOut(tween(90)))
-            },
-            label = "heroIcon",
-        ) { k ->
-            when (k) {
-                2 -> CircularProgressIndicator(color = Color(0xFF0A0A0A), modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                1 -> Icon(Icons.Default.Pause, "Pause", Modifier.size(36.dp), tint = Color(0xFF0A0A0A))
-                else -> Icon(Icons.Default.PlayArrow, "Play", Modifier.size(38.dp), tint = Color(0xFF0A0A0A))
-            }
+        when {
+            isLoading -> CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+            isPlaying -> Icon(Icons.Default.Pause, "Pause", Modifier.size(36.dp))
+            else -> Icon(Icons.Default.PlayArrow, "Play", Modifier.size(38.dp))
         }
     }
 }
@@ -2965,46 +3055,19 @@ private fun TransportButton(
     modifier: Modifier = Modifier,
     iconSize: androidx.compose.ui.unit.Dp = 30.dp,
     tint: Color = Color.White,
-    showActiveDot: Boolean? = null, // null = no dot (prev/next), true/false = toggle state
+    showActiveDot: Boolean? = null, // null = prev/next, true/false = toggle state
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.8f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "transportScale",
-    )
-    val dot by animateFloatAsState(
-        targetValue = if (showActiveDot == true) 1f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "transportDot",
-    )
-    Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
+    val container = when (showActiveDot) {
+        null -> Color(0x24FFFFFF)
+        true -> Color(0x3DFFFFFF)
+        false -> Color.Transparent
+    }
+    FilledIconButton(
+        onClick = onClick,
+        modifier = modifier.size(if (showActiveDot == null) 56.dp else 48.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = container, contentColor = tint),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = tint,
-            modifier = Modifier
-                .size(iconSize)
-                .graphicsLayer { scaleX = scale; scaleY = scale },
-        )
-        if (showActiveDot != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 3.dp)
-                    .size(4.dp)
-                    .graphicsLayer { scaleX = dot; scaleY = dot; alpha = dot }
-                    .clip(CircleShape)
-                    .background(Color.White),
-            )
-        }
+        Icon(icon, description, Modifier.size(if (showActiveDot == null) 32.dp else iconSize))
     }
 }
 

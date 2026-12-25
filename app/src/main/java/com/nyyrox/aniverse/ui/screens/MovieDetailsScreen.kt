@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
 import com.nyyrox.aniverse.ui.components.ZenkaStateView
@@ -835,9 +836,9 @@ fun MovieDetailsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(p.flatFill)
-                                            .border(0.75.dp, p.accentA.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            .border(0.75.dp, p.accentA.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -894,10 +895,10 @@ fun MovieDetailsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(p.flatFill)
-                                            .border(0.75.dp, p.glassBorder, RoundedCornerShape(12.dp))
-                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
+                                            .border(0.75.dp, p.glassBorder, RoundedCornerShape(14.dp))
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
                                             .pressable(0.98f) { showSourcePickerSheet = true }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1298,7 +1299,7 @@ fun MovieDetailsScreen(
                                         ) {
                                             row.forEach { ep ->
                                                 val isCur = selectedSeason == resumeSeason && ep.episodeNumber == resumeEpisode
-                                                val cellShape = RoundedCornerShape(12.dp)
+                                                val cellShape = RoundedCornerShape(14.dp)
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1811,15 +1812,15 @@ fun MovieDetailsScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
                                                 .border(
                                                     1.dp,
                                                     if (active) p.accentA else p.glassBorder,
-                                                    RoundedCornerShape(12.dp)
+                                                    RoundedCornerShape(14.dp)
                                                 )
-                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                .clickable {
+                                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                                .mochyPress {
                                                     pickerSelectedId = "auto"
                                                     storage.savePreferredMovieServerId(id, type, "auto")
                                                     showSourcePickerSheet = false
@@ -1841,15 +1842,15 @@ fun MovieDetailsScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (active) p.accentA.copy(alpha = 0.16f) else p.flatFill)
                                                 .border(
                                                     1.dp,
                                                     if (active) p.accentA else p.glassBorder,
-                                                    RoundedCornerShape(12.dp)
+                                                    RoundedCornerShape(14.dp)
                                                 )
-                                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                                .clickable {
+                                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                                .mochyPress {
                                                     pickerSelectedId = srv.id
                                                     storage.savePreferredMovieServerId(id, type, srv.id)
                                                     showSourcePickerSheet = false
@@ -1881,8 +1882,9 @@ fun MovieDetailsScreen(
         val actor = selectedCastMember!!
         ModalBottomSheet(
             onDismissRequest = { selectedCastMember = null },
-            containerColor = p.bg,
-            contentColor = p.text
+            containerColor = Color(0xFF141416),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            contentColor = Color.White
         ) {
             Column(
                 modifier = Modifier
@@ -1936,7 +1938,7 @@ fun MovieDetailsScreen(
 
                 if (castCreditsLoading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.CircularProgressIndicator(color = p.accentA, strokeWidth = 2.dp)
+                        androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                     }
                 } else if (castCredits.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1954,7 +1956,7 @@ fun MovieDetailsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(25.dp))
                                     .clickable {
                                         selectedCastMember = null
                                         onMovieClick?.invoke(item.id, item.type, item.title, item.posterUrl)
@@ -1964,8 +1966,8 @@ fun MovieDetailsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(0.68f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(p.skeleton)
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(Color(0xFF121214))
                                 ) {
                                     AsyncImage(
                                         model = item.posterUrl,

@@ -1,5 +1,6 @@
 ﻿package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -326,7 +327,7 @@ fun ZenkaiCommentsSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.06f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -437,7 +438,7 @@ fun ZenkaiCommentsSection(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(25.dp))
                         .background(Color.White.copy(alpha = 0.07f))
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
@@ -541,9 +542,9 @@ fun ZenkaiCommentsSection(
                         val active = sort == key
                         Box(
                             modifier = Modifier
+                                .mochyPress { sort = key }
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (active) activePillBg else Color.White.copy(alpha = 0.06f))
-                                .clickable { sort = key }
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -596,9 +597,9 @@ fun ZenkaiCommentsSection(
                 modifier = modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color.White.copy(alpha = 0.05f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
                     .clickable { showSheet = true }
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
@@ -838,9 +839,9 @@ fun ZenkaiCommentsSection(
                 ) {
                     Box(
                         modifier = Modifier
+                            .mochyPress { pendingDeleteCommentId = null }
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFF1A1C24))
-                            .clickable { pendingDeleteCommentId = null }
                             .padding(horizontal = 16.dp, vertical = 9.dp)
                     ) {
                         Text("Cancel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -985,9 +986,9 @@ fun TopCommentsHomeRow(
                     modifier = Modifier
                         .width(268.dp)
                         .height(126.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.05f))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
                         .clickable {
                             val parts = c.targetId.split(":")
                             val numId = parts.lastOrNull()?.toIntOrNull() ?: return@clickable
@@ -1016,7 +1017,7 @@ fun TopCommentsHomeRow(
                             modifier = Modifier
                                 .width(52.dp)
                                 .height(74.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .clip(RoundedCornerShape(14.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
@@ -1281,7 +1282,7 @@ internal fun ZenkaiCommentBody(
             model = url,
             contentDescription = "GIF",
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .height(140.dp)
                 .fillMaxWidth(0.72f),
             contentScale = ContentScale.Crop

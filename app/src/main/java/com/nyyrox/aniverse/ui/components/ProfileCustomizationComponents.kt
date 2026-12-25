@@ -307,7 +307,7 @@ fun FavoriteAnimeShowcaseCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "⭐ ALL-TIME FAVORITE",
+                            text = "ALL-TIME FAVORITE",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFFBBF24)
@@ -494,7 +494,7 @@ fun AniListAnimePickerSheet(
                                     )
                                     anime.score?.let { score ->
                                         Text(
-                                            text = "⭐ $score%",
+                                            text = "$score%",
                                             color = Color(0xFFFBBF24),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold

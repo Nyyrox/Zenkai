@@ -836,10 +836,15 @@ fun ZenkaiVideoPlayerScreen(
         activeHeaders = emptyMap()
 
         if (!activeReq.directStreamUrl.isNullOrBlank()) {
-            val direct = VideoSourceOption("direct", "Direct Stream", "Stream", activeReq.directStreamUrl!!)
+            val dUrl = activeReq.directStreamUrl!!
+            val isSf = dUrl.contains("strmfree", ignoreCase = true) || activeReq.id.startsWith("livetv_")
+            val directHeaders = if (isSf) com.nyyrox.aniverse.data.movie.StreamFreeRepository.STREAM_HEADERS else emptyMap()
+            val direct = VideoSourceOption("direct", if (isSf) "Live Stream" else "Direct Stream", "HLS", dUrl, directHeaders)
             sources = listOf(direct)
             selectedSource = direct
             activeStreamUrl = direct.streamUrl
+            activeStreamIsHls = dUrl.contains(".m3u8", ignoreCase = true) || isSf
+            activeHeaders = directHeaders
             resolving = false
             return@LaunchedEffect
         }
@@ -1146,6 +1151,7 @@ fun ZenkaiVideoPlayerScreen(
                     builder.header("Referer", "https://flixcloud.cc/")
                     builder.header("Origin", "https://flixcloud.cc")
                 } else if (reqUrl.contains("strmfree")) {
+                    builder.header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
                     builder.header("Referer", "https://strmfree.pk/")
                     builder.header("Origin", "https://strmfree.pk")
                 }
@@ -1160,7 +1166,7 @@ fun ZenkaiVideoPlayerScreen(
                 // playlists so ExoPlayer fetches the real key from fetch*.flixcloud.cc instead of 404ing on enc-dec.app/api/key.bin!
                 val ct = resp.header("Content-Type").orEmpty().lowercase()
                 when {
-                    reqUrl.contains("strmfree") && reqUrl.contains(".m3u8") && resp.isSuccessful -> {
+                    (reqUrl.contains(".m3u8") || ct.contains("mpegurl")) && !reqUrl.contains("parse-flixcloud") && resp.isSuccessful -> {
                         val rawBody = runCatching { resp.body?.string() }.getOrNull()
                         if (rawBody != null && rawBody.contains("#sf=")) {
                             val rewritten = rawBody.lines().joinToString("\n") { line ->

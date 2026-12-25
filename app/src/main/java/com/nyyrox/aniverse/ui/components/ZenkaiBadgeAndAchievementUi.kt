@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
@@ -410,9 +411,9 @@ fun BadgeInfoDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(SheetBg)
-                .border(0.75.dp, SubtleBorder, RoundedCornerShape(22.dp))
+                .border(0.75.dp, SubtleBorder, RoundedCornerShape(20.dp))
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -494,7 +495,7 @@ fun BadgeInfoDialog(
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Close", fontWeight = FontWeight.Bold)
@@ -522,9 +523,9 @@ fun AchievementDetailsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(SheetBg)
-                .border(0.75.dp, SubtleBorder, RoundedCornerShape(22.dp))
+                .border(0.75.dp, SubtleBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp)
         ) {
             Row(
@@ -623,7 +624,7 @@ fun AchievementDetailsDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF1A1A20))
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
@@ -636,7 +637,7 @@ fun AchievementDetailsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF052E24))
                             .padding(12.dp),
                         verticalAlignment = Alignment.Top,
@@ -655,7 +656,7 @@ fun AchievementDetailsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(CardBg)
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -672,7 +673,7 @@ fun AchievementDetailsDialog(
                         onClick = onClaim,
                         enabled = !isClaiming,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(46.dp)
                     ) {
                         if (isClaiming) {
@@ -687,7 +688,7 @@ fun AchievementDetailsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(CardBg)
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -707,7 +708,7 @@ fun AchievementDetailsDialog(
                     Button(
                         onClick = onEquipReward,
                         colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(44.dp)
                     ) {
                         Text("Manage in Badges", fontWeight = FontWeight.Bold)
@@ -796,9 +797,9 @@ fun MyCollectionDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .mochyPress { activeTab = idx }
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) Color.White else Color.Transparent)
-                            .clickable { activeTab = idx }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -856,9 +857,9 @@ fun MyCollectionDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .mochyPress { selectedBadgeInfo = badge }
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(CardBg)
-                                .clickable { selectedBadgeInfo = badge }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -981,9 +982,9 @@ fun MyCollectionDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .mochyPress { selectedAchievement = ach }
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(CardBg)
-                                .clickable { selectedAchievement = ach }
                                 .padding(14.dp)
                         ) {
                             Row(

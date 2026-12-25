@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
 import com.nyyrox.aniverse.ui.components.ZenkaStateView
@@ -439,10 +440,10 @@ fun NovelDetailScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(p.chipBg)
-                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                            .clickable {
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                            .mochyPress {
                                                 onAnimeClick(relAnime.id)
                                             }
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -471,10 +472,10 @@ fun NovelDetailScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(p.chipBg)
-                                            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                            .clickable {
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                            .mochyPress {
                                                 onMangaClick(relManga.id.toString(), relManga.title, relManga.cover)
                                             }
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -670,9 +671,9 @@ fun NovelDetailScreen(
                                     Box(
                                         modifier = Modifier
                                             .height(38.dp)
+                                            .mochyPress { isReversedOrder = !isReversedOrder }
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.chipBg)
-                                            .clickable { isReversedOrder = !isReversedOrder }
                                             .padding(horizontal = 12.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -763,9 +764,9 @@ fun NovelDetailScreen(
                                         val curEnd = ((selectedChunkIndex + 1) * NOVEL_CHUNK_SIZE).coerceAtMost(displayChapters.size)
                                         Row(
                                             modifier = Modifier
+                                                .mochyPress { showChunkDropdown = true }
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(p.chipBg)
-                                                .clickable { showChunkDropdown = true }
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1034,9 +1035,9 @@ fun NovelDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 18.dp, vertical = 8.dp)
+                                        .mochyPress { synopsisExpanded = !synopsisExpanded }
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(p.chipBg)
-                                        .clickable { synopsisExpanded = !synopsisExpanded }
                                         .padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -1143,9 +1144,10 @@ fun NovelDetailScreen(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
+                                .mochyPress { handleBack() }
                                 .clip(CircleShape)
                                 .background(p.chipBg)
-                                .clickable { handleBack() },
+                                ,
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1176,9 +1178,10 @@ fun NovelDetailScreen(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
+                                .mochyPress { vm.toggleNovelBookmark(novelSlug) }
                                 .clip(CircleShape)
                                 .background(p.chipBg)
-                                .clickable { vm.toggleNovelBookmark(novelSlug) },
+                                ,
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1210,7 +1213,7 @@ private fun NovelRelatedMediaTile(
             modifier = Modifier
                 .width(115.dp)
                 .height(168.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmer(p)
         ) {
             AsyncImage(
@@ -1334,7 +1337,7 @@ private fun NovelDetailLoadingSkeleton(
 
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-    val cardShape = RoundedCornerShape(28.dp)
+    val cardShape = RoundedCornerShape(25.dp)
 
     Box(
         modifier = Modifier
@@ -1510,7 +1513,7 @@ private fun NovelSkeletonBar(modifier: Modifier, sweep: Float) {
     val p = rememberHomePalette()
     Box(
         modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(8.dp))
             .background(p.text.copy(alpha = 0.08f))
             .drawBehind {
                 val w = size.width

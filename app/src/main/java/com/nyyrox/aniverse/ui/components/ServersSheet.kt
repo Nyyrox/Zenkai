@@ -59,13 +59,13 @@ import com.nyyrox.aniverse.data.config.ServerExtensionManager
 import com.nyyrox.aniverse.data.config.ZenkaiPluginManager
 import kotlinx.coroutines.launch
 
-private val SrvMonoObsidian = Color(0xFF09090B)
-private val SrvMonoSurface = Color(0xFF111114)
-private val SrvMonoRecessed = Color(0xFF0C0C0F)
-private val SrvMonoBorder = Color(0x28FFFFFF)
-private val SrvMonoBorderSubtle = Color(0x16FFFFFF)
-private val SrvMonoMuted = Color(0xFF8E8E98)
-private val SrvMonoSilver = Color(0xFFD4D4DC)
+private val SrvMonoObsidian = Color(0xFF141416)
+private val SrvMonoSurface = Color(0xFF1C1C1F)
+private val SrvMonoRecessed = Color(0xFF121214)
+private val SrvMonoBorder = Color(0xFF232326)
+private val SrvMonoBorderSubtle = Color(0xFF232326)
+private val SrvMonoMuted = Color(0xFF9A9AA0)
+private val SrvMonoSilver = Color(0xFFFFFFFF)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,7 +149,7 @@ fun ServersSheet(
                     if (showUpdatesOption && hasAnyUpdate) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White)
                                 .clickable {
                                     scope.launch {
@@ -260,7 +260,7 @@ fun ServersSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable {
                         val next = !showUpdatesOption
                         ServerExtensionManager.setShowUpdatesOption(context, next)

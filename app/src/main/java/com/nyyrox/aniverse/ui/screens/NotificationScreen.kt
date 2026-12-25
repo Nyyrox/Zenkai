@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.nyyrox.aniverse.ui.screens
 
 import android.content.Context
@@ -213,99 +214,30 @@ fun NotificationScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top Header Bar ──────────────────────────────────────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "NOTIFICATIONS",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (unreadCount > 0) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE11D48))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "$unreadCount new",
-                                    color = Color.White,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+            androidx.compose.material3.TopAppBar(
+                title = {
+                    Column {
+                        Text("Notifications", color = Color.White, fontSize = 22.sp)
+                        if (unreadCount > 0) Text("$unreadCount unread", color = OttTextMuted, fontSize = 12.sp)
                     }
-                    Text(
-                        text = "System updates & community announcements",
-                        color = OttTextMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                    }
+                },
+                actions = {
                     if (unreadCount > 0) {
-                        IconButton(
-                            onClick = { vm.markAllNotificationsAsRead() },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DoneAll,
-                                contentDescription = "Mark all read",
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(18.dp)
-                            )
+                        IconButton(onClick = { vm.markAllNotificationsAsRead() }) {
+                            Icon(Icons.Default.DoneAll, "Mark all read", tint = Color.White)
                         }
                     }
-
-                    IconButton(
-                        onClick = { vm.loadNotifications() },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    IconButton(onClick = { vm.loadNotifications() }) {
+                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White)
                     }
-                }
-            }
+                },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+            )
 
             // Divider below header
             Box(
@@ -597,9 +529,9 @@ fun NotificationCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(130.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF0F121C))
-                            .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+                            .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp)),
                         contentScale = ContentScale.Crop
                     )
                 }
@@ -775,9 +707,9 @@ fun NotificationDetailsDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xFF131722))
-                    .border(1.2.dp, typeBadgeColor.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .border(1.2.dp, typeBadgeColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                     .clickable(enabled = false) {}
                     .padding(20.dp)
             ) {
@@ -955,7 +887,7 @@ fun NotificationDetailsDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(44.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF10B981),
                                         contentColor = Color.Black
@@ -977,9 +909,9 @@ fun NotificationDetailsDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0x2210B981))
-                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1015,7 +947,7 @@ fun NotificationDetailsDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(44.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFF38BDF8),
                                     contentColor = Color.Black
@@ -1031,7 +963,7 @@ fun NotificationDetailsDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(44.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFF38BDF8),
                                     contentColor = Color.Black
@@ -1068,7 +1000,7 @@ fun NotificationDetailsDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(42.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                                 ) {

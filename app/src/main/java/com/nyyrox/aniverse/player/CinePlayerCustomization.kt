@@ -1424,7 +1424,7 @@ fun CineButtonContainer(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "glassPress"
     )
-    val shape = if (isCircle) CircleShape else RoundedCornerShape(12.dp)
+    val shape = if (isCircle) CircleShape else RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
             .scale(pressScale)
@@ -1703,32 +1703,19 @@ fun ApplyCineDialogBlurAndInsets(blurRadiusPx: Int = 16) {
 
 /** YouTube-inspired pure translucent black frosted container (lightweight on low-end devices). */
 fun Modifier.cineFrostedSurface(
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     isBlurBehindActive: Boolean = false
 ): Modifier = this
     .clip(shape)
-    .background(
-        Brush.verticalGradient(
-            if (isBlurBehindActive) {
-                listOf(Color(0xC9060607), Color(0xDF020203))
-            } else {
-                listOf(Color(0xDF070708), Color(0xEE030304))
-            }
-        )
-    )
-    .border(
-        0.75.dp,
-        Brush.verticalGradient(listOf(Color(0x2BFFFFFF), Color(0x10FFFFFF))),
-        shape
-    )
+    .background(Color(0xFF141416).copy(alpha = if (isBlurBehindActive) 0.90f else 0.97f))
 
-/** Frosted panel matching pure black translucent surface with zero blue cast. */
+/** Mochy-style pure dark translucent panel with zero drop shadows. */
 fun Modifier.glassPanel(radius: Dp = 24.dp): Modifier = composed {
     val shape = RoundedCornerShape(radius)
     val blur = rememberCrossWindowBlur()
     this
-        .shadow(16.dp, shape, clip = false)
-        .cineFrostedSurface(shape = shape, isBlurBehindActive = blur)
+        .clip(shape)
+        .background(Color(0xFF141416).copy(alpha = if (blur) 0.90f else 0.97f))
 }
 
 

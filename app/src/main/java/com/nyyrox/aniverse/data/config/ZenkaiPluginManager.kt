@@ -791,11 +791,29 @@ object ZenkaiPluginManager {
 
     /** Normalize GitHub blob URLs to raw.githubusercontent.com */
     fun normalizeRemoteUrl(url: String): String {
-        val trimmed = url.trim()
+        var trimmed = url.trim().trim('"', '\'', '`', ' ')
+        if (trimmed.isBlank()) return ""
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true) &&
+            (trimmed.contains("github.com") || trimmed.contains("githubusercontent.com") || trimmed.contains("gitlab.com") || trimmed.contains(".json"))
+        ) {
+            trimmed = "https://$trimmed"
+        }
         // github.com/<user>/<repo>/blob/<branch>/<path> -> raw.githubusercontent.com/<user>/<repo>/<branch>/<path>
-        val ghBlobRegex = Regex("""https?://github\.com/([^/]+)/([^/]+)/blob/(.+)""", RegexOption.IGNORE_CASE)
+        val ghBlobRegex = Regex("""https?://github\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)""", RegexOption.IGNORE_CASE)
         ghBlobRegex.matchEntire(trimmed)?.let { m ->
             return "https://raw.githubusercontent.com/${m.groupValues[1]}/${m.groupValues[2]}/${m.groupValues[3]}"
+        }
+        // gitlab.com/<group>/<repo>/-/blob/<branch>/<path> -> /-/raw/
+        val glBlobRegex = Regex("""(https?://gitlab\.com/.+)/-/blob/(.+)""", RegexOption.IGNORE_CASE)
+        glBlobRegex.matchEntire(trimmed)?.let { m ->
+            return "${m.groupValues[1]}/-/raw/${m.groupValues[2]}"
+        }
+        // github.com/<user>/<repo> (bare repo URL) -> raw main/repo.json
+        val ghRepoRootRegex = Regex("""https?://github\.com/([^/]+)/([^/#?]+)/?""", RegexOption.IGNORE_CASE)
+        ghRepoRootRegex.matchEntire(trimmed)?.let { m ->
+            val repo = m.groupValues[2].removeSuffix(".git")
+            return "https://raw.githubusercontent.com/${m.groupValues[1]}/$repo/main/repo.json"
         }
         return trimmed
     }

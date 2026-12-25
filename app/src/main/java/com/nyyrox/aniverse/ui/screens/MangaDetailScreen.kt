@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -567,8 +568,8 @@ fun MangaDetailScreen(
                                         modifier = Modifier
                                             .width(135.dp)
                                             .height(195.dp)
-                                            .shadow(16.dp, RoundedCornerShape(16.dp), clip = false)
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .shadow(16.dp, RoundedCornerShape(14.dp), clip = false)
+                                            .clip(RoundedCornerShape(14.dp))
                                             .shimmer(p)
                                     ) {
                                         AsyncImage(
@@ -693,11 +694,11 @@ fun MangaDetailScreen(
                                                     modifier = Modifier
                                                         .size(7.dp)
                                                         .graphicsLayer { alpha = redBlinkAlpha }
-                                                        .background(Color(0xFFFF3B30), CircleShape)
+                                                        .background(if (p.dark) Color.White else Color.Black, CircleShape)
                                                 )
                                                 Text(
                                                     text = "Anime Ep. $nextEp airing in ${formatAiringCountdown(nextTime)}",
-                                                    color = Color(0xFFFF5252),
+                                                    color = p.textSub,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
@@ -853,7 +854,7 @@ fun MangaDetailScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(p.chipBg)
                                                 .clickable {
                                                     info?.relatedAnimeId?.let { onAnimeClick(it) }
@@ -897,7 +898,7 @@ fun MangaDetailScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(p.chipBg)
                                                 .clickable {
                                                     info?.relatedAnimeId?.let { onAnimeClick(it) }
@@ -1275,7 +1276,7 @@ fun MangaDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(p.chipBg.copy(alpha = 0.65f))
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
@@ -1335,9 +1336,9 @@ fun MangaDetailScreen(
 
                                     Row(
                                         modifier = Modifier
+                                            .mochyPress { showChunkDropdown = true }
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(p.chipBg)
-                                            .clickable { showChunkDropdown = true }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1451,9 +1452,9 @@ fun MangaDetailScreen(
 
                                     Box(
                                         modifier = Modifier
+                                            .mochyPress { selectedChunkIndex = idx }
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(chunkPillBg)
-                                            .clickable { selectedChunkIndex = idx }
                                             .padding(horizontal = 14.dp, vertical = 7.dp)
                                     ) {
                                         Text(
@@ -1481,10 +1482,7 @@ fun MangaDetailScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (p.dark) Color(0x18FFFFFF) else p.flatFill)
-                                        .border(BorderStroke(1.dp, if (p.dark) Color(0x22FFFFFF) else p.glassBorder), RoundedCornerShape(8.dp))
-                                        .clickable {
+                                        .mochyPress {
                                             val targetChapters = filteredChapters.filter { ch ->
                                                 !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
                                             }.take(10)
@@ -1492,21 +1490,20 @@ fun MangaDetailScreen(
                                                 vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = p.text, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = p.text, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(5.dp))
                                         Text("Download 10", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.text)
                                     }
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (p.dark) Color(0x18FFFFFF) else p.flatFill)
-                                        .border(BorderStroke(1.dp, if (p.dark) Color(0x22FFFFFF) else p.glassBorder), RoundedCornerShape(8.dp))
-                                        .clickable {
+                                        .mochyPress {
                                             val targetChapters = filteredChapters.filter { ch ->
                                                 !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
                                             }
@@ -1514,7 +1511,9 @@ fun MangaDetailScreen(
                                                 vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.DownloadDone, contentDescription = null, tint = p.text, modifier = Modifier.size(13.dp))
@@ -1565,17 +1564,17 @@ fun MangaDetailScreen(
                                         }
                                     }
 
-                                    val cardBg = if (p.dark) Color(0xFF14161E) else p.flatFill
-                                    val cardBorder = if (p.dark) Color(0x18FFFFFF) else p.glassBorder
+                                    val cardBg = if (p.dark) {
+                                        if (isRead) Color(0xFF141416) else Color(0xFF1C1C1F)
+                                    } else p.flatFill
 
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .mochyPress { onReadChapter(currentMangaId, chapter.chapterId) }
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(cardBg)
-                                            .border(BorderStroke(1.dp, cardBorder), RoundedCornerShape(10.dp))
-                                            .clickable { onReadChapter(currentMangaId, chapter.chapterId) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1700,7 +1699,7 @@ fun MangaDetailScreen(
                             .size(38.dp)
                             .clip(CircleShape)
                             .zenkaiFocus(shape = CircleShape)
-                            .clickable { onBack() },
+                            .mochyPress { onBack() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1772,14 +1771,14 @@ private fun RelatedMediaTile(
     Column(
         modifier = Modifier
             .width(115.dp)
-            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .width(115.dp)
                 .height(168.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmer(p)
         ) {
             AsyncImage(
@@ -1896,8 +1895,8 @@ private fun MangaServerFinderView(
         ) {
             Box(
                 modifier = Modifier
+                    .mochyPress { onBack() }
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable { onBack() }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -2011,17 +2010,16 @@ private fun MangaServerFinderView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-                            .clickable { onSelectShow(show) }
+                            .zenkaiFocus(shape = RoundedCornerShape(25.dp))
+                            .mochyPress { onSelectShow(show) }
                     ) {
-                        // Poster Card (NO borders, clean glass shadow)
+                        // Poster Card (Mochy 25dp, zero borders/shadows)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(2f / 3f)
-                                .shadow(8.dp, RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(p.flatFill)
+                                .clip(RoundedCornerShape(25.dp))
+                                .background(Color(0xFF121214))
                         ) {
                             val cardImg = show.poster ?: poster
                             if (!cardImg.isNullOrBlank()) {
@@ -2046,15 +2044,15 @@ private fun MangaServerFinderView(
                                         )
                                     )
                             )
-                            // Top Left Rating Badge (★ 8.7) - Matching Image 3
+                            // Top Left Rating Badge
                             if (!show.rating.isNullOrBlank()) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(6.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xD9000000))
-                                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                                        .padding(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xCC000000))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -2062,7 +2060,7 @@ private fun MangaServerFinderView(
                                     ) {
                                         Text(
                                             text = "★",
-                                            color = Color(0xFFFF4757),
+                                            color = Color.White,
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Black
                                         )
@@ -2079,17 +2077,16 @@ private fun MangaServerFinderView(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .padding(8.dp)
+                                    .clip(CircleShape)
                                     .background(Color(0xCC000000))
-                                    .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = "MANGA",
+                                    text = "Manga",
                                     color = Color.White,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -2190,7 +2187,7 @@ private fun MangaDetailLoadingSkeleton(
 
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-    val cardShape = RoundedCornerShape(28.dp)
+    val cardShape = RoundedCornerShape(25.dp)
 
     Box(
         modifier = Modifier
@@ -2372,7 +2369,7 @@ private fun MangaSkeletonBar(modifier: Modifier, sweep: Float) {
     val p = rememberHomePalette()
     Box(
         modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(8.dp))
             .background(p.text.copy(alpha = 0.08f))
             .drawBehind {
                 val w = size.width

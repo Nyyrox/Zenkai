@@ -1400,8 +1400,13 @@ class WeebCentralRepository(
             val titleRegex = Regex("<h1[^>]*>([\\s\\S]*?)</h1>", RegexOption.IGNORE_CASE)
             val title = titleRegex.find(html)?.groupValues?.get(1)?.let { cleanHtmlText(it) } ?: "Unknown"
 
-            val posterRegex = Regex("<img[^>]+src=[\"'](https://[^\"']+\\.(?:jpg|jpeg|png|webp))[\"'][^>]*>", RegexOption.IGNORE_CASE)
-            val poster = posterRegex.find(html)?.groupValues?.get(1)
+            val ogImage = Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["'](https://[^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+                ?.takeUnless { isNonCoverImageUrl(it) }
+            val posterRegex = Regex("""<img[^>]+(?:src|data-src)=["'](https://[^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["'][^>]*>""", RegexOption.IGNORE_CASE)
+            val poster = ogImage ?: posterRegex.findAll(html)
+                .map { it.groupValues[1] }
+                .firstOrNull { !isNonCoverImageUrl(it) }
 
             val descRegex = Regex("<(?:p|div)[^>]*class=[\"'][^\"']*(?:description|synopsis)[^\"']*[\"'][^>]*>([\\s\\S]*?)</(?:p|div)>", RegexOption.IGNORE_CASE)
             val description = descRegex.find(html)?.groupValues?.get(1)?.let { cleanHtmlText(it) }.orEmpty()
@@ -1629,6 +1634,17 @@ class WeebCentralRepository(
         return cards
     }
 
+    private fun isNonCoverImageUrl(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains("logo") ||
+            low.contains("favicon") ||
+            low.contains("brand") ||
+            low.contains("avatar") ||
+            low.contains("/assets/") ||
+            low.contains("/icons/") ||
+            low.endsWith(".svg")
+    }
+
     private fun parseSeriesCardsFromHtml(html: String): List<MangaCard> {
         val cards = mutableListOf<MangaCard>()
         val seen = mutableSetOf<String>()
@@ -1638,8 +1654,10 @@ class WeebCentralRepository(
             val slug = match.groupValues[3]
             val inner = match.groupValues[4]
             if (seriesId.isNotBlank() && !seen.contains(seriesId)) {
-                val posterRegex = Regex("<img[^>]+src=[\"'](https://[^\"']+\\.(?:jpg|jpeg|png|webp))[\"']", RegexOption.IGNORE_CASE)
-                val poster = posterRegex.find(inner)?.groupValues?.get(1)
+                val posterRegex = Regex("""<(?:img|source)[^>]+(?:src|data-src|srcset)=["'](https://[^"'\s]+(?:\.(?:jpg|jpeg|png|webp)|/manga/|/covers/)[^"'\s]*)["']""", RegexOption.IGNORE_CASE)
+                val poster = posterRegex.findAll(inner)
+                    .map { it.groupValues[1].substringBefore(" ") }
+                    .firstOrNull { !isNonCoverImageUrl(it) }
                 val altRegex = Regex("<img[^>]+alt=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
                 val rawTitle = altRegex.find(inner)?.groupValues?.get(1)?.ifBlank { null } ?: cleanHtmlText(inner)
                 val title = rawTitle.replace(Regex("\\s+cover$", RegexOption.IGNORE_CASE), "").trim()

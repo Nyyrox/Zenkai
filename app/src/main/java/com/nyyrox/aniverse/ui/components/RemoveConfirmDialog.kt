@@ -151,8 +151,8 @@ fun RemoveConfirmDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp)),
-                            shape = RoundedCornerShape(12.dp),
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp)),
+                            shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, colors.glass.border),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = colors.textPrimary
@@ -176,8 +176,8 @@ fun RemoveConfirmDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp)),
-                            shape = RoundedCornerShape(12.dp),
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp)),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFFEF4444),
                                 contentColor = Color.White

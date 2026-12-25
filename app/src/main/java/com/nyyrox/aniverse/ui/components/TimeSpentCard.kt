@@ -115,9 +115,9 @@ fun TimeSpentSectionCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
         // Header Row: Title and Timeframe Selector Tabs
@@ -171,7 +171,7 @@ fun TimeSpentSectionCard(
                     val isSelected = selectedTab == tab
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(
                                 if (isSelected) Color(0xFFE11D48) else Color.Transparent
                             )
@@ -357,9 +357,9 @@ fun TimeSpentSectionCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0x14FFFFFF))
-                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(14.dp))
                         .clickable { showResetDialog = true }
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
@@ -395,9 +395,9 @@ private fun ActivityStatTile(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color(0x10FFFFFF))
-            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
             .padding(10.dp)
     ) {
         Column {
@@ -486,9 +486,9 @@ fun PublicTimeSpentShowcase(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
         Row(
@@ -541,7 +541,7 @@ fun PublicTimeSpentShowcase(
                     val isSelected = selectedTab == tab
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(
                                 if (isSelected) Color(0xFFE11D48) else Color.Transparent
                             )

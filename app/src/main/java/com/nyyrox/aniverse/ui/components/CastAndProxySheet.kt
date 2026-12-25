@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -149,9 +150,9 @@ fun CastAndProxySheet(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(CastMonoSurface)
-                            .border(0.8.dp, CastMonoBorder, RoundedCornerShape(12.dp)),
+                            .border(0.8.dp, CastMonoBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -191,7 +192,7 @@ fun CastAndProxySheet(
             // Active Cast Remote Card
             if (castState.isConnected) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = CastMonoSurface,
                     border = BorderStroke(1.dp, CastMonoBorder)
                 ) {
@@ -305,7 +306,7 @@ fun CastAndProxySheet(
 
             if (!castState.errorMessage.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = CastMonoSurface,
                     border = BorderStroke(1.dp, CastMonoBorder)
                 ) {
@@ -320,7 +321,7 @@ fun CastAndProxySheet(
 
             // Chromecast Device Picker
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = CastMonoSurface,
                 border = BorderStroke(1.dp, CastMonoBorderSubtle)
             ) {
@@ -344,9 +345,9 @@ fun CastAndProxySheet(
                         )
                         Row(
                             modifier = Modifier
+                                .mochyPress { ZenkaiCastManager.startDiscovery(context) }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0x18FFFFFF))
-                                .clickable { ZenkaiCastManager.startDiscovery(context) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -386,9 +387,9 @@ fun CastAndProxySheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (route.isSelected) Color(0x1FFFFFFF) else CastMonoRecessed)
-                                    .border(0.7.dp, if (route.isSelected) Color.White else CastMonoBorderSubtle, RoundedCornerShape(12.dp))
+                                    .border(0.7.dp, if (route.isSelected) Color.White else CastMonoBorderSubtle, RoundedCornerShape(14.dp))
                                     .clickable {
                                         if (route.isSelected && castState.isConnected) {
                                             if (currentMedia != null) {
@@ -449,7 +450,7 @@ fun CastAndProxySheet(
 
             // In-App Wi-Fi Proxy (LAN Bridge) Controls
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = CastMonoSurface,
                 border = BorderStroke(1.dp, CastMonoBorderSubtle)
             ) {
@@ -518,9 +519,9 @@ fun CastAndProxySheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(CastMonoRecessed)
-                                .border(0.7.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
+                                .border(0.7.dp, CastMonoBorderSubtle, RoundedCornerShape(14.dp))
                                 .clickable { WifiProxyService.requestIgnoreBatteryOptimizations(context) }
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -547,9 +548,9 @@ fun CastAndProxySheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(CastMonoRecessed)
-                                .border(1.dp, CastMonoBorderSubtle, RoundedCornerShape(12.dp))
+                                .border(1.dp, CastMonoBorderSubtle, RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -567,8 +568,8 @@ fun CastAndProxySheet(
                                 )
                                 Row(
                                     modifier = Modifier
+                                        .mochyPress { StreamProxyServer.refreshStats() }
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { StreamProxyServer.refreshStats() }
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -589,9 +590,9 @@ fun CastAndProxySheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0x0DFFFFFF))
-                                        .border(0.8.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
+                                        .border(0.8.dp, CastMonoBorderSubtle, RoundedCornerShape(14.dp))
                                         .clickable { copyToClipboard(context, "Zenkai Wi-Fi Proxy URL", candidate) }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -619,7 +620,7 @@ fun CastAndProxySheet(
                                         copyToClipboard(context, "Zenkai Wi-Fi Proxy URL", hubUrl)
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, CastMonoBorder),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                                 ) {
@@ -634,7 +635,7 @@ fun CastAndProxySheet(
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = CastMonoObsidian)
                                 ) {
                                     Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -650,9 +651,9 @@ fun CastAndProxySheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(CastMonoRecessed)
-                                .border(1.dp, CastMonoBorder, RoundedCornerShape(12.dp))
+                                .border(1.dp, CastMonoBorder, RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -677,7 +678,7 @@ fun CastAndProxySheet(
                                     copyToClipboard(context, "Zenkai Stream URL", currentStreamLanUrl)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = CastMonoObsidian)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -728,9 +729,9 @@ private fun TelemetryChip(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(CastMonoRecessed)
-            .border(0.6.dp, CastMonoBorderSubtle, RoundedCornerShape(10.dp))
+            .border(0.6.dp, CastMonoBorderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {

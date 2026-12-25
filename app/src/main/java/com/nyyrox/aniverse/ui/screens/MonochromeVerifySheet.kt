@@ -1,5 +1,8 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.offset
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
@@ -44,15 +47,23 @@ import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@SuppressLint("SetJavaScriptEnabled")
-@OptIn(ExperimentalMaterial3Api::class)
+/** Runs the check passively off screen without interrupting playback with a modal dialog. */
 @Composable
-internal fun MonochromeVerifySheet(
-    onDismiss: () -> Unit,
+internal fun MonochromeAutoVerify(enabled: Boolean) {
+    val valid by MonochromeSessionManager.hasValidSession.collectAsState()
+    if (valid || !enabled) return
+    // ponytail: off screen rather than a headless service; nothing is auto-clicked
+    TurnstileWebView(Modifier.offset(x = (-2000).dp).size(300.dp, 110.dp))
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun TurnstileWebView(
+    modifier: Modifier,
+    onStatus: (String, Boolean) -> Unit = { _, _ -> },
     onVerified: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    var statusText by remember { mutableStateOf("Waiting for Monochrome check...") }
     var isExchanging by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -67,7 +78,7 @@ internal fun MonochromeVerifySheet(
                 val token = raw?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
                 if (token.length > 10 && !isExchanging) {
                     isExchanging = true
-                    statusText = "Activating lossless session..."
+                    onStatus("Activating lossless session...", true)
                     scope.launch {
                         val ok = MonochromeSessionManager.exchangeTurnstileToken(
                             turnstileToken = token,
@@ -76,10 +87,9 @@ internal fun MonochromeVerifySheet(
                         if (ok) {
                             MusicRepository.refreshCurrentTrackSource()
                             onVerified()
-                            onDismiss()
                         } else {
                             isExchanging = false
-                            statusText = "Verification failed, please try again"
+                            onStatus("Verification failed, please try again", false)
                         }
                     }
                 }
@@ -93,6 +103,37 @@ internal fun MonochromeVerifySheet(
             webViewRef = null
         }
     }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundColor(AndroidColor.TRANSPARENT)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = WebViewClient()
+                loadUrl(MonochromeSessionManager.CHALLENGE_URL)
+                webViewRef = this
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MonochromeVerifySheet(
+    onDismiss: () -> Unit,
+    onVerified: () -> Unit = {},
+) {
+    var statusText by remember { mutableStateOf("Checking...") }
+    var isExchanging by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -136,24 +177,10 @@ internal fun MonochromeVerifySheet(
                     .background(Color(0xFF141519)),
                 contentAlignment = Alignment.Center,
             ) {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            setBackgroundColor(AndroidColor.TRANSPARENT)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webViewClient = WebViewClient()
-                            loadUrl(MonochromeSessionManager.CHALLENGE_URL)
-                            webViewRef = this
-                        }
-                    },
+                TurnstileWebView(
                     modifier = Modifier.fillMaxWidth().height(110.dp),
+                    onStatus = { text, busy -> statusText = text; isExchanging = busy },
+                    onVerified = { onVerified(); onDismiss() },
                 )
                 if (isExchanging) {
                     Box(

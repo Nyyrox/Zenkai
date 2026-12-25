@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -381,7 +382,7 @@ fun PluginsSheet(
                             Column(
                                 modifier = Modifier
                                     .zenkaiFocus(shape = RoundedCornerShape(6.dp))
-                                    .clickable { selectedTab = idx }
+                                    .mochyPress { selectedTab = idx }
                                     .padding(top = 8.dp, bottom = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
@@ -545,7 +546,7 @@ fun PluginsSheet(
                         openedRepo = target
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Open repository", fontWeight = FontWeight.SemiBold)
                 }
@@ -630,7 +631,7 @@ private fun PluginArtworkIcon(
     size: Dp = 42.dp,
     accentTinted: Boolean = false
 ) {
-    val shape = RoundedCornerShape(11.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
             .size(size)
@@ -798,8 +799,8 @@ private fun RepositoriesOverviewTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showRecExpanded = !showRecExpanded }
+                                .mochyPress { showRecExpanded = !showRecExpanded }
+                                .clip(RoundedCornerShape(14.dp))
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -832,9 +833,9 @@ private fun RepositoriesOverviewTab(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(MonoSurface)
-                                            .border(1.dp, MonoHairline, RoundedCornerShape(12.dp))
+                                            .border(1.dp, MonoHairline, RoundedCornerShape(14.dp))
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -885,9 +886,9 @@ private fun RepositoriesOverviewTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MonoRecessed)
-                            .border(1.dp, MonoHairline, RoundedCornerShape(12.dp))
+                            .border(1.dp, MonoHairline, RoundedCornerShape(14.dp))
                             .clickable {
                                 showDirExpanded = !showDirExpanded
                                 if (showDirExpanded && dirRepos.isEmpty()) {
@@ -924,9 +925,9 @@ private fun RepositoriesOverviewTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(MonoSurface)
-                                    .border(1.dp, MonoHairline, RoundedCornerShape(12.dp))
+                                    .border(1.dp, MonoHairline, RoundedCornerShape(14.dp))
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -970,9 +971,9 @@ private fun RepositoriesOverviewTab(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(11.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(MonoSurface)
-                                            .border(1.dp, MonoHairline, RoundedCornerShape(11.dp))
+                                            .border(1.dp, MonoHairline, RoundedCornerShape(14.dp))
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1274,7 +1275,7 @@ private fun RepositoryPluginsBrowser(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MonoRecessed)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1316,7 +1317,7 @@ private fun RepositoryPluginsBrowser(
                     val active = cat in selectedCategories
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (active) SheetBrand else MonoRecessed)
                             .clickable {
                                 selectedCategories = if (active) selectedCategories - cat else selectedCategories + cat
@@ -1563,7 +1564,7 @@ private fun InstalledAndBuiltinTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MonoRecessed)
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1599,9 +1600,9 @@ private fun InstalledAndBuiltinTab(
                         val active = categoryFilter == cat
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .mochyPress { categoryFilter = cat }
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) SheetBrand else MonoRecessed)
-                                .clickable { categoryFilter = cat }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
@@ -1842,7 +1843,7 @@ private fun EngineAndKeysTab(
                         Toast.makeText(context, "Engine settings saved", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save Engine Settings", fontWeight = FontWeight.SemiBold)
@@ -1994,7 +1995,7 @@ private fun AddRepositoryModalSheet(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     if (isWorking) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = SheetOnBrand)
@@ -2126,7 +2127,7 @@ private fun PluginDetailsBottomSheet(
                             Button(
                                 onClick = { onUpdateExtension(liveInstalled.serverId) },
                                 colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Update", fontWeight = FontWeight.SemiBold)
@@ -2135,7 +2136,7 @@ private fun PluginDetailsBottomSheet(
                             Button(
                                 onClick = { onBrowseExtension(liveInstalled) },
                                 colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Open Extension", fontWeight = FontWeight.SemiBold)
@@ -2162,7 +2163,7 @@ private fun PluginDetailsBottomSheet(
                             enabled = !isBusy,
                             onClick = { onInstallEntry(catalogEntry) },
                             colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
                             if (isBusy) {
@@ -2293,7 +2294,7 @@ private fun PluginOverrideRuleDialog(
                     Toast.makeText(context, "Saved hot-swap rule for ${state.spec.name}", Toast.LENGTH_SHORT).show()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text("Save", fontWeight = FontWeight.SemiBold)
             }

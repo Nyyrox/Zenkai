@@ -102,7 +102,7 @@ fun HeroBannerSkeleton() {
                     .height(230.dp)
                     .offset(x = (-115).dp)
                     .alpha(0.4f),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             )
 
             // Right Card Peek
@@ -112,7 +112,7 @@ fun HeroBannerSkeleton() {
                     .height(230.dp)
                     .offset(x = 115.dp)
                     .alpha(0.4f),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             )
 
             // Center Primary Card
@@ -120,7 +120,7 @@ fun HeroBannerSkeleton() {
                 modifier = Modifier
                     .width(185.dp)
                     .height(270.dp),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(20.dp)
             )
         }
 
@@ -407,7 +407,7 @@ fun AiringListSkeleton() {
             ) {
                 ShimmerBox(
                     modifier = Modifier.size(70.dp, 95.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(14.dp)
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {

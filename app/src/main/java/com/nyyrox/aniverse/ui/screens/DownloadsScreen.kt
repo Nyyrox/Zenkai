@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.os.Build
 import com.nyyrox.aniverse.ui.components.ZenkaCharacterPortrait
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
@@ -364,7 +365,7 @@ fun DownloadsScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0x22FFFFFF))
                                         .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                                        .clickable {
+                                        .mochyPress {
                                             if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
@@ -395,7 +396,7 @@ fun DownloadsScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0x22FFFFFF))
                                             .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                                            .clickable {
+                                            .mochyPress {
                                                 if (anyDownloading) vm.pauseAllDownloads() else vm.resumeAllDownloads()
                                             }
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -412,7 +413,7 @@ fun DownloadsScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
                                             .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                                            .clickable { vm.cancelAllDownloads() }
+                                            .mochyPress { vm.cancelAllDownloads() }
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
@@ -458,7 +459,7 @@ fun DownloadsScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0x22FFFFFF))
                                         .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                                        .clickable { vm.retryAllFailedDownloads() }
+                                        .mochyPress { vm.retryAllFailedDownloads() }
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text("Retry All", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -754,7 +755,7 @@ private fun BatteryOptimizationBanner(
                 ) {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
                             .clickable(onClick = onEnable)
                             .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -869,7 +870,7 @@ private fun TaskGroupCard(
 ) {
     Column(modifier.fillMaxWidth().animateContentSize().surface(glass, tint = tint).padding(12.dp)) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onToggle),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onToggle),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
@@ -925,8 +926,8 @@ private fun DownloadTabs(
             Row(
                 Modifier
                     .weight(1f)
+                    .mochyPress { onSelect(i) }
                     .clip(OttPillShape)
-                    .clickable { onSelect(i) }
                     .padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -973,13 +974,13 @@ private fun LibraryItemCard(
 
     Column(modifier.fillMaxWidth().surface(glass).padding(12.dp)) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { expanded = !expanded },
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(width = 54.dp, height = 76.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0x20FFFFFF)),
                 contentAlignment = Alignment.Center
             ) {
@@ -1052,9 +1053,9 @@ private fun ChildRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color(0x0EFFFFFF))
-            .border(BorderStroke(1.dp, Color(0x12FFFFFF)), RoundedCornerShape(10.dp))
+            .border(BorderStroke(1.dp, Color(0x12FFFFFF)), RoundedCornerShape(14.dp))
             .clickable(onClick = onOpen)
             .padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1497,7 +1498,7 @@ private fun EmptyDownloadsView(type: String, glass: Boolean) {
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 16.dp)
             .fillMaxWidth()
-            .surface(glass, RoundedCornerShape(24.dp))
+            .surface(glass, RoundedCornerShape(25.dp))
             .padding(horizontal = 24.dp, vertical = 28.dp)
     ) {
         ZenkaCharacterPortrait(
@@ -1554,7 +1555,7 @@ fun IosDeleteConfirmationDialog(
                         detectTapGestures { }
                     }
                     .iosGlass(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(20.dp),
                         backgroundColor = Color(0xF0111114),
                         borderWidth = 1.dp
                     )

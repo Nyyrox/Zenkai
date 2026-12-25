@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.MochyTokens
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.Crossfade
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
 import com.nyyrox.aniverse.ui.components.ZenkaStateView
@@ -487,10 +489,9 @@ private fun MangaHero(
                     onClick = { onBookmark(currentManga) },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x33FFFFFF),
+                        containerColor = Color(0x28FFFFFF),
                         contentColor = Color.White
                     ),
-                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -509,10 +510,9 @@ private fun MangaHero(
                     onClick = { onMangaClick(currentManga.id, currentManga.title, currentManga.poster) },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x33FFFFFF),
+                        containerColor = Color(0x28FFFFFF),
                         contentColor = Color.White
                     ),
-                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -572,21 +572,21 @@ private fun MangaContinueRow(
     val items = remember(history) { history.distinctBy { it.mangaId }.take(8) }
     SectionHeader("Continue Reading", p)
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = MochyTokens.Gutter, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         itemsIndexed(items, key = { i, h -> "cont_${h.mangaId}_$i" }) { _, item ->
             Column(
                 modifier = Modifier
                     .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
-                    .zenkaiFocus(shape = RoundedCornerShape(16.dp))
-                    .clickable { onReadClick(item.mangaId, item.chapterId) }
+                    .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                    .mochyPress { onReadClick(item.mangaId, item.chapterId) }
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .shimmer(p)
                 ) {
                     AsyncImage(
@@ -683,7 +683,7 @@ private fun Top10MangaRow(
                     .width(if (idx >= 9) 196.dp else 164.dp)
                     .height(184.dp)
                     .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-                    .clickable { onMangaClick(manga.id, manga.title, manga.poster) }
+                    .mochyPress { onMangaClick(manga.id, manga.title, manga.poster) }
             ) {
                 // Giant Outline / Number
                 Text(
@@ -729,7 +729,7 @@ private fun MangaRail(
     val st = rememberLazyListState()
     LazyRow(
         state = st,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = MochyTokens.Gutter, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         itemsIndexed(list, key = { i, m -> "rail_${m.id}_$i" }) { idx, manga ->
@@ -754,7 +754,7 @@ private fun MangaBookmarkRail(
 ) {
     val items = remember(bookmarks) { bookmarks.distinctBy { it.mangaId } }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = MochyTokens.Gutter, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         itemsIndexed(items, key = { i, b -> "bm_${b.mangaId}_$i" }) { _, bm ->
@@ -783,14 +783,14 @@ private fun PosterTile(
     Column(
         modifier = modifier
             .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
-            .zenkaiFocus(shape = RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(200.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmer(p)
         ) {
             AsyncImage(
@@ -804,9 +804,9 @@ private fun PosterTile(
         Text(
             text = title,
             color = p.text,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+            minLines = 2,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (!meta.isNullOrBlank()) {
@@ -830,27 +830,9 @@ private fun SectionHeader(
     p: HomePalette,
     subtitle: String? = null
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)
-    ) {
-        Text(
-            text = title,
-            color = p.text,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = p.textMuted,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Normal
-            )
-        }
+    Column(Modifier.fillMaxWidth().padding(start = MochyTokens.Gutter, end = MochyTokens.Gutter, top = 24.dp, bottom = 12.dp)) {
+        Text(title, color = p.text, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+        if (!subtitle.isNullOrBlank()) Text(subtitle, color = p.textMuted, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -865,12 +847,12 @@ private fun MangaFeedSkeleton(p: HomePalette) {
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .height(HeroCardH)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmer(p)
         )
         Spacer(Modifier.height(28.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = MochyTokens.Gutter),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(4) {
@@ -879,7 +861,7 @@ private fun MangaFeedSkeleton(p: HomePalette) {
                         Modifier
                             .fillMaxWidth()
                             .height(200.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .shimmer(p)
                     )
                     Spacer(Modifier.height(8.dp))

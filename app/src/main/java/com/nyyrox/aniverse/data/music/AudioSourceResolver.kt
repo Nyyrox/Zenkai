@@ -22,7 +22,7 @@ enum class AudioSource(
     val label: String,
     val qualityTag: String,
 ) {
-    MONOCHROME("monochrome", "Monochrome Lossless", "FLAC · 16/24-bit"),
+    MONOCHROME("monochrome", "Lossless", "FLAC · 16/24-bit"),
     JIOSAAVN("jiosaavn", "JioSaavn Hi-Quality", "320 kbps M4A"),
     INNERTUBEX("innertubex", "YouTube Music (InnerTubeX)", "160 kbps Opus"),
     YOUTUBE_IOS("youtube_ios", "YouTube iOS Direct", "143 kbps Opus / M4A"),
@@ -68,10 +68,11 @@ object AudioSourceResolver {
         client: OkHttpClient,
         sourcePriority: List<AudioSource> = AudioSource.defaultPriority,
         prewarmIfNeeded: Boolean = true,
+        includeMonochrome: Boolean = true,
     ): List<AudioCandidate> = withContext(Dispatchers.IO) {
         coroutineScope {
             val monochromeDef = async {
-                if (quality == AudioQuality.LOW || !MonochromeSessionManager.hasActiveSession()) {
+                if (!includeMonochrome || quality == AudioQuality.LOW || !MonochromeSessionManager.hasActiveSession()) {
                     emptyList()
                 } else {
                     listOfNotNull(MonochromeSessionManager.searchAndOpenFlac(song, client))
@@ -130,15 +131,15 @@ object AudioSourceResolver {
 
             val comparator = when (quality) {
                 AudioQuality.LOW -> compareBy<AudioCandidate> { reliabilityTier(it) }
-                    .thenBy { it.bitrateKbps }
                     .thenBy { priorityRank(it) }
+                    .thenBy { it.bitrateKbps }
                 AudioQuality.MP4 -> compareBy<AudioCandidate> { reliabilityTier(it) }
+                    .thenBy { priorityRank(it) }
                     .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
                     .thenByDescending { it.bitrateKbps }
-                    .thenBy { priorityRank(it) }
                 else -> compareBy<AudioCandidate> { reliabilityTier(it) }
-                    .thenByDescending { it.bitrateKbps }
                     .thenBy { priorityRank(it) }
+                    .thenByDescending { it.bitrateKbps }
             }
             deduped.sortedWith(comparator)
         }

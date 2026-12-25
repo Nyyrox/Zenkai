@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -223,7 +224,7 @@ fun BrowseScreen(
                     Row(
                         modifier = Modifier
                             .height(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(p.chipBg)
                             .padding(2.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -231,10 +232,10 @@ fun BrowseScreen(
                         val isAniList = selectedSource == "AniList"
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (isAniList) p.rating else Color.Transparent)
-                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
-                                .clickable {
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     if (!isAniList) {
                                         selectedSource = "AniList"
                                         triggerSearch(1)
@@ -253,10 +254,10 @@ fun BrowseScreen(
 
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (selectedSource == "TMDB") p.rating else Color.Transparent)
-                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
-                                .clickable {
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     if (selectedSource != "TMDB") {
                                         selectedSource = "TMDB"
                                         triggerSearch(1)
@@ -275,10 +276,10 @@ fun BrowseScreen(
 
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (selectedSource == "Shorts") p.rating else Color.Transparent)
-                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
-                                .clickable { selectedSource = "Shorts" }
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress { selectedSource = "Shorts" }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -484,22 +485,21 @@ fun BrowseScreen(
                         val isSel = selectedSort == sortKey
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSel) p.rating else p.chipBg)
-                                .border(1.dp, if (isSel) p.rating else Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                                .clip(CircleShape)
+                                .background(if (isSel) Color.White else Color(0xFF1C1C1F))
                                 .clickable {
                                     if (selectedSort != sortKey) {
                                         selectedSort = sortKey
                                         triggerSearch(1)
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = sortLabel,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSel) Color.White else p.text
+                                color = if (isSel) Color.Black else Color(0xFF9A9AA0)
                             )
                         }
                     }
@@ -519,22 +519,21 @@ fun BrowseScreen(
                         val displayLabel = if (genre == "All genres") "All Genres" else genre
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSel) p.rating else p.chipBg)
-                                .border(1.dp, if (isSel) p.rating else Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                                .clip(CircleShape)
+                                .background(if (isSel) Color.White else Color(0xFF1C1C1F))
                                 .clickable {
                                     if (selectedGenre != genre) {
                                         selectedGenre = genre
                                         triggerSearch(1)
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = displayLabel,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSel) Color.White else p.text
+                                color = if (isSel) Color.Black else Color(0xFF9A9AA0)
                             )
                         }
                     }
@@ -645,7 +644,7 @@ fun BrowseScreen(
                     isGridView -> {
                         // Premium Glass Poster Grid
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 140.dp),
+                            columns = GridCells.Adaptive(minSize = 108.dp),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -738,36 +737,26 @@ private fun ModernFilterPill(
     p: HomePalette,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (isSelected) p.rating else p.chipBg)
-            .border(1.dp, if (isSelected) p.rating else Color(0x18FFFFFF), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isSelected) Color.White else p.textSub,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-            Text(
-                text = label,
-                fontSize = 11.5.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) Color.White else p.textSub
-            )
-        }
-    }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        if (isSelected) 20.dp else 8.dp,
+        androidx.compose.animation.core.spring(dampingRatio = 0.5f), label = "corner"
+    )
+    androidx.compose.material3.FilterChip(
+        selected = isSelected,
+        onClick = {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        label = { Text(label, fontSize = 13.sp) },
+        leadingIcon = icon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(18.dp)) } },
+        shape = RoundedCornerShape(corner),
+        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+            containerColor = p.chipBg, labelColor = p.text, iconColor = p.textSub,
+            selectedContainerColor = p.accentA, selectedLabelColor = p.onAccent,
+            selectedLeadingIconColor = p.onAccent
+        )
+    )
 }
 
 /**
@@ -782,17 +771,16 @@ internal fun BrowseModernPosterTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(25.dp))
+            .zenkaiFocus(shape = RoundedCornerShape(25.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.70f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(p.chipBg)
-                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(25.dp))
+                .background(Color(0xFF121214))
         ) {
             AsyncImage(
                 model = anime.cover,
@@ -818,10 +806,10 @@ internal fun BrowseModernPosterTile(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.7f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = anime.displayFormat,
@@ -837,10 +825,10 @@ internal fun BrowseModernPosterTile(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.75f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -926,20 +914,19 @@ internal fun BrowseModernListItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.chipBg)
-            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp))
-            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(8.dp),
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF141416))
+            .zenkaiFocus(shape = RoundedCornerShape(22.dp))
+            .mochyPress(onClick = onClick)
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Thumbnail
         Box(
             modifier = Modifier
                 .size(width = 76.dp, height = 108.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF1E2026))
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF1C1C1F))
         ) {
             AsyncImage(
                 model = anime.cover,
@@ -948,19 +935,20 @@ internal fun BrowseModernListItem(
                 contentScale = ContentScale.Crop
             )
 
-            // Crimson Rank Capsule
+            // Monochrome Rank Capsule
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .clip(RoundedCornerShape(bottomEnd = 6.dp))
-                    .background(p.rating)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "#$rank",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black
                 )
             }
         }

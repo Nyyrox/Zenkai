@@ -246,13 +246,58 @@ object StreamFreeRepository {
                     for (i in 0 until backupArr.length()) {
                         val b = backupArr.optJSONObject(i) ?: continue
                         val bUrl = b.optString("url").trim()
-                        if (bUrl.startsWith("http") && bUrl.contains(".m3u8")) {
-                            out.add(LiveSportSource(b.optString("name").ifBlank { "Backup" }, bUrl, b.optString("quality").ifBlank { "HD" }, "HLS"))
-                        }
+                        if (!bUrl.startsWith("http")) continue
+                        val fmt = if (bUrl.contains(".m3u8", ignoreCase = true)) "HLS" else "EMBED"
+                        out.add(LiveSportSource(b.optString("name").ifBlank { "Backup" }, bUrl, b.optString("quality").ifBlank { "HD" }, fmt))
                     }
                 }
             }
             out
         }
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    suspend fun resolveBackupEmbedToM3u8(context: android.content.Context, embedUrl: String): String? {
+        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var webView: android.webkit.WebView? = null
+        mainHandler.post {
+            runCatching {
+                val wv = android.webkit.WebView(context.applicationContext)
+                webView = wv
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.mediaPlaybackRequiresUserGesture = false
+                wv.settings.userAgentString = MOBILE_UA
+                wv.settings.setSupportMultipleWindows(false)
+                wv.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: android.webkit.WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                    ): android.webkit.WebResourceResponse? {
+                        val u = request?.url?.toString().orEmpty()
+                        if (u.contains(".m3u8", ignoreCase = true) && !deferred.isCompleted) {
+                            deferred.complete(u)
+                        }
+                        val low = u.lowercase()
+                        if (low.contains("aclib") || low.contains("pop") || low.contains("wpnxis") || low.contains("ueuee")) {
+                            return android.webkit.WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                }
+                wv.loadUrl(embedUrl, mapOf("Referer" to "$BASE_URL/"))
+            }.onFailure {
+                if (!deferred.isCompleted) deferred.complete(null)
+            }
+        }
+        val resolved = kotlinx.coroutines.withTimeoutOrNull(10_000L) { deferred.await() }
+        mainHandler.post {
+            runCatching {
+                webView?.stopLoading()
+                webView?.destroy()
+            }
+        }
+        return resolved
     }
 }

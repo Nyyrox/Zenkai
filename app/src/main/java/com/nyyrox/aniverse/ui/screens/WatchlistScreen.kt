@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 
 import androidx.compose.foundation.background
@@ -662,88 +663,27 @@ fun WatchlistScreen(
 
             item {
 
-                Row(
-
-                    modifier = Modifier
-
-                        .fillMaxWidth()
-
-                        .clip(RoundedCornerShape(16.dp))
-
-                        .background(colors.surface)
-
-                        .border(1.dp, colors.glass.border, RoundedCornerShape(16.dp))
-
-                        .padding(4.dp),
-
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-
+                androidx.compose.material3.TabRow(
+                    selectedTabIndex = selectedMediaTab.ordinal,
+                    containerColor = Color.Transparent,
+                    contentColor = colors.textPrimary
                 ) {
-
                     MediaTab.entries.forEach { tab ->
-
                         val count = when (tab) {
-
                             MediaTab.ANIME -> vm.watchlist.size
-
                             MediaTab.MOVIES -> vm.movieBookmarks.size
-
                             MediaTab.MANGA -> vm.mangaBookmarks.size
-
                             MediaTab.NOVELS -> vm.novelHistoryList.size
-
                         }
-
-                        val isSelected = selectedMediaTab == tab
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
-                                .border(1.dp, if (isSelected) colors.textPrimary else Color.Transparent, RoundedCornerShape(12.dp))
-                                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                .clickable { selectedMediaTab = tab }
-                                .padding(vertical = 8.dp),
-
-                            contentAlignment = Alignment.Center
-
-                        ) {
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-
-                                Text(
-
-                                    text = tab.label,
-
-                                    fontSize = 13.sp,
-
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-
-                                    color = if (isSelected) colors.textPrimary else colors.textMuted
-
-                                )
-
-                                Spacer(Modifier.width(5.dp))
-
-                                Text(
-
-                                    text = "($count)",
-
-                                    fontSize = 11.sp,
-
-                                    fontWeight = FontWeight.Normal,
-
-                                    color = if (isSelected) colors.textPrimary else colors.textMuted
-
-                                )
-
-                            }
-
-                        }
-
+                        androidx.compose.material3.Tab(
+                            selected = selectedMediaTab == tab,
+                            onClick = { selectedMediaTab = tab },
+                            modifier = Modifier.zenkaiFocus(shape = RoundedCornerShape(14.dp)),
+                            unselectedContentColor = colors.textMuted,
+                            text = { Text(tab.label, fontSize = 13.sp, maxLines = 1) },
+                            icon = { Text("$count", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                        )
                     }
-
                 }
 
             }
@@ -796,7 +736,7 @@ fun WatchlistScreen(
                                         .background(if (isSelected) colors.textPrimary else colors.surface)
                                         .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, CircleShape)
                                         .zenkaiFocus(shape = CircleShape)
-                                        .clickable { selectedStatusFilter = status }
+                                        .mochyPress { selectedStatusFilter = status }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
 
@@ -1019,9 +959,9 @@ fun WatchlistScreen(
                                 val isSelected = selectedMovieStatusFilter == status
                                 Box(
                                     modifier = Modifier
+                                        .mochyPress { selectedMovieStatusFilter = status }
                                         .clip(RoundedCornerShape(100))
                                         .background(if (isSelected) colors.textPrimary else colors.surfaceElevated)
-                                        .clickable { selectedMovieStatusFilter = status }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
                                     Text(
@@ -1065,9 +1005,9 @@ fun WatchlistScreen(
                                                 Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clip(RoundedCornerShape(14.dp))
                                                         .background(colors.surface)
-                                                        .border(1.dp, colors.glass.border, RoundedCornerShape(12.dp))
+                                                        .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
                                                         .clickable { onMovieClick(m.id, m.type) }
                                                 ) {
                                                     Box(
@@ -1138,9 +1078,9 @@ fun WatchlistScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                                                            .mochyPress { statusDialogMovieItem = m }
                                                             .clip(RoundedCornerShape(6.dp))
                                                             .background(colors.surfaceElevated)
-                                                            .clickable { statusDialogMovieItem = m }
                                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                                     ) {
                                                         Text(
@@ -1326,11 +1266,11 @@ fun WatchlistScreen(
 
                                 .fillMaxWidth()
 
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
 
                                 .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
 
-                                .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(12.dp))
+                                .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(14.dp))
 
                                 .clickable {
 
@@ -1432,9 +1372,9 @@ fun WatchlistScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
-                            .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(12.dp))
+                            .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(14.dp))
                             .clickable {
                                 vm.updateMovieBookmarkStatus(mItem.id, mItem.type, st)
                                 statusDialogMovieItem = null
@@ -1512,7 +1452,7 @@ fun ContinueWatchingCard(
         modifier = Modifier
             .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable { onPlay() }
+            .mochyPress { onPlay() }
     ) {
 
         Box(
@@ -1713,7 +1653,7 @@ fun ContinueMangaCard(
         modifier = Modifier
             .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable { onRead() }
+            .mochyPress { onRead() }
     ) {
 
         Box(
@@ -1862,7 +1802,7 @@ fun ContinueNovelCard(
         modifier = Modifier
             .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable { onRead() }
+            .mochyPress { onRead() }
     ) {
 
         Box(
@@ -2017,11 +1957,11 @@ fun CleanAnimeGridCard(
 
             .fillMaxWidth()
 
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
 
             .background(colors.surface)
 
-            .border(1.dp, colors.glass.border, RoundedCornerShape(16.dp))
+            .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
 
             .padding(8.dp)
 
@@ -2033,9 +1973,9 @@ fun CleanAnimeGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                .clickable { onClick() }
+                .clip(RoundedCornerShape(14.dp))
+                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                .mochyPress { onClick() }
         ) {
 
             AsyncImage(
@@ -2199,7 +2139,7 @@ fun CleanAnimeGridCard(
                     .background(colors.surfaceElevated)
                     .border(1.dp, colors.glass.border, CircleShape)
                     .zenkaiFocus(shape = CircleShape)
-                    .clickable { onChangeStatus() }
+                    .mochyPress { onChangeStatus() }
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -2222,7 +2162,7 @@ fun CleanAnimeGridCard(
                     .clip(CircleShape)
                     .background(colors.textPrimary)
                     .zenkaiFocus(shape = CircleShape)
-                    .clickable { onIncrementProgress() },
+                    .mochyPress { onIncrementProgress() },
                 contentAlignment = Alignment.Center
             ) {
 
@@ -2266,11 +2206,11 @@ fun CleanMangaBookmarkCard(
 
             .fillMaxWidth()
 
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
 
             .background(colors.surface)
 
-            .border(1.dp, colors.glass.border, RoundedCornerShape(16.dp))
+            .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
 
             .padding(8.dp)
 
@@ -2280,9 +2220,9 @@ fun CleanMangaBookmarkCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                .clickable { onClick() }
+                .clip(RoundedCornerShape(14.dp))
+                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                .mochyPress { onClick() }
         ) {
 
             AsyncImage(
@@ -2407,11 +2347,11 @@ fun CleanNovelCard(
 
             .fillMaxWidth()
 
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
 
             .background(colors.surface)
 
-            .border(1.dp, colors.glass.border, RoundedCornerShape(16.dp))
+            .border(1.dp, colors.glass.border, RoundedCornerShape(14.dp))
 
             .padding(8.dp)
 
@@ -2421,9 +2361,9 @@ fun CleanNovelCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                .clickable { onClick() }
+                .clip(RoundedCornerShape(14.dp))
+                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                .mochyPress { onClick() }
         ) {
 
             AsyncImage(
@@ -2720,9 +2660,9 @@ fun WatchlistStatusSelectorDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (isSelected) colors.surfaceElevated else Color.Transparent)
-                        .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(12.dp))
+                        .border(1.dp, if (isSelected) colors.textPrimary else colors.glass.border, RoundedCornerShape(14.dp))
                         .clickable { selectedStatus = st }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

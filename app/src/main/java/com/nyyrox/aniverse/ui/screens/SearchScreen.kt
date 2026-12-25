@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -559,9 +560,9 @@ fun SearchScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .mochyPress { activeShortShow = item }
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(p.chipBg.copy(alpha = 0.65f))
-                                                    .clickable { activeShortShow = item }
                                                     .padding(10.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -573,7 +574,7 @@ fun SearchScreen(
                                                     modifier = Modifier
                                                         .width(68.dp)
                                                         .height(96.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clip(RoundedCornerShape(14.dp))
                                                         .background(p.chipBg)
                                                 )
                                                 Column(
@@ -678,7 +679,7 @@ private fun SearchResultAnimeItem(
             contentDescription = anime.title,
             modifier = Modifier
                 .size(width = 70.dp, height = 96.dp)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop
         )
 
@@ -801,7 +802,7 @@ private fun SearchResultMovieItem(
             contentDescription = movie.title,
             modifier = Modifier
                 .size(width = 70.dp, height = 96.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.chipBg),
             contentScale = ContentScale.Crop
         )
@@ -920,7 +921,7 @@ private fun SearchResultMangaItem(
             contentDescription = manga.title,
             modifier = Modifier
                 .size(width = 70.dp, height = 96.dp)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop
         )
 
@@ -1021,7 +1022,7 @@ private fun SearchResultNovelItem(
             contentDescription = novel.title,
             modifier = Modifier
                 .size(width = 70.dp, height = 96.dp)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop
         )
 

@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,9 +95,9 @@ fun ZenkaiHubBetaScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(oledCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(25.dp))
                     .padding(22.dp)
             ) {
                 Box(
@@ -142,9 +143,9 @@ fun ZenkaiHubBetaScreen(
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .mochyPress { onOpenHub() }
                             .clip(CircleShape)
                             .background(monoWhite)
-                            .clickable { onOpenHub() }
                             .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -166,9 +167,9 @@ fun ZenkaiHubBetaScreen(
 
                     Row(
                         modifier = Modifier
+                            .mochyPress { onOpenCommunity() }
                             .clip(CircleShape)
                             .background(oledSurface)
-                            .clickable { onOpenCommunity() }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically

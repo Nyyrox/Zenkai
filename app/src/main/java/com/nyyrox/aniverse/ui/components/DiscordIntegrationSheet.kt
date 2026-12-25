@@ -198,7 +198,7 @@ fun DiscordIntegrationSheet(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5865F2)),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
@@ -462,7 +462,7 @@ fun DiscordIntegrationSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF131722))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

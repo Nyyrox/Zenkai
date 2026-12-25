@@ -379,12 +379,12 @@ private fun RailIconButton(
         modifier = modifier
             .size(38.dp)
             .zenkaiFocus(
-                shape = RoundedCornerShape(11.dp),
+                shape = RoundedCornerShape(14.dp),
                 scaleOnFocus = 1.07f,
                 focusBorderColor = if (palette.dark) Color.White else palette.text,
                 interactionSource = source
             )
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (focused) Color(0x26FFFFFF) else Color(0x12FFFFFF))
             .clickable(interactionSource = source, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -427,13 +427,13 @@ private fun RailNavButton(
         modifier = modifier
             .fillMaxWidth()
             .zenkaiFocus(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 scaleOnFocus = 1.03f,
                 focusBorderColor = if (palette.dark) Color.White else palette.text,
                 focusFillColor = Color.Transparent,
                 interactionSource = source
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(interactionSource = source, indication = null, onClick = onClick)
             .padding(horizontal = if (collapsed) 8.dp else 11.dp, vertical = 10.dp),

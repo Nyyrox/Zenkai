@@ -3,6 +3,8 @@ package com.nyyrox.aniverse.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,6 +46,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.pages.SongItem
 import com.nyyrox.aniverse.R
+import com.nyyrox.aniverse.ui.components.ZkSwitch
+import com.nyyrox.aniverse.ui.components.rememberZkHaptics
+import com.nyyrox.aniverse.ui.components.zkColors
 import com.nyyrox.aniverse.data.music.DlStatus
 import com.nyyrox.aniverse.data.music.DownloadRepository
 import com.nyyrox.aniverse.data.music.AudioSource
@@ -86,7 +91,7 @@ internal fun MusicSettingsScreen(onDismiss: () -> Unit) {
         onDismissRequest = { if (page != null) pageName = null else onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color(0xFF000000)) {
+        Surface(Modifier.fillMaxSize(), color = zkColors.bg) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ if (page != null) pageName = null else onDismiss() }) {
@@ -132,7 +137,7 @@ private fun RootPage(query: String, onQuery: (String) -> Unit, open: (Page) -> U
             OutlinedTextField(
                 value = query, onValueChange = onQuery, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 placeholder = { Text("Search settings") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Default.Close, "Clear") } },
@@ -184,6 +189,9 @@ private fun settingsFor(page: Page): List<Setting> = when (page) {
         Setting("Sleep timer", "Stop playback after a while", { SleepRow() }),
         Setting("Playback speed", "0.5x – 2x", { SpeedRow() }),
         flagSetting(Icons.Default.GraphicEq, "Skip silence", "Jump over quiet gaps in tracks", MusicFlag.SkipSilence),
+        flagSetting(Icons.Default.Restore, "Remember queue", "Restore your queue when the app reopens", MusicFlag.PersistentQueue),
+        flagSetting(Icons.Default.SkipNext, "Skip unavailable songs", "Move on when a track cannot play", MusicFlag.SkipOnError),
+        flagSetting(Icons.Default.Explicit, "No explicit in autoplay", "Keep explicit songs out of suggestions", MusicFlag.HideExplicit),
         Setting("Auto-play similar tracks", "Queue related songs when playing a single track", {
             val on = playerSlice { it.autoPlayRelated }
             SwitchRow(Icons.Default.AutoAwesome, "Auto-play similar tracks", "Queue related songs when playing a single track", on) { MusicRepository.setAutoPlayRelated(it) }
@@ -319,28 +327,29 @@ private fun SourcePriorityCard() {
 @Composable
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp)).background(zkColors.card),
         content = content,
     )
 }
 
 @Composable
-private fun RowDivider() = HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+private fun RowDivider() = HorizontalDivider(thickness = 2.dp, color = zkColors.bg)
 
 /** Gentle press-in so every row feels alive; the scale is read in the draw phase only. */
 @Composable
 private fun Modifier.settingsPressable(onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.975f else 1f, tween(120), label = "press")
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium), label = "press")
+    val haptics = rememberZkHaptics()
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .clickable(interactionSource = src, indication = null) { haptics.tap(); onClick() }
 }
 
 @Composable
-private fun IconBadge(icon: ImageVector, tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)), Alignment.Center) {
+private fun IconBadge(icon: ImageVector, tint: androidx.compose.ui.graphics.Color = zkColors.ink) {
+    Box(Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.12f)), Alignment.Center) {
         Icon(icon, null, Modifier.size(20.dp), tint = tint)
     }
 }
@@ -365,7 +374,7 @@ private fun SwitchRow(icon: ImageVector, title: String, desc: String?, checked: 
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             if (desc != null) Text(desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked, onChange)
+        ZkSwitch(checked, onChange)
     }
 }
 
@@ -451,7 +460,7 @@ private fun fmtBytes(b: Long): String = when {
 private fun DownloadSummary() {
     val (count, bytes) = downloadTotals()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(18.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Default.DownloadForOffline, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)

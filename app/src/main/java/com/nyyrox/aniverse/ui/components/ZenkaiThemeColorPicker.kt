@@ -64,12 +64,10 @@ private val CURATED_CUSTOM_COMBOS = listOf(
     CustomComboPreset("Abyss Mint", Color(0xFF6366F1), Color(0xFF10B981)),
     CustomComboPreset("Sunset Blaze", Color(0xFFFF5E62), Color(0xFFF59E0B)),
     CustomComboPreset("Electric Rose", Color(0xFF3B82F6), Color(0xFFEC4899)),
-    CustomComboPreset("Cyber Mint", Color(0xFF14B8A6), Color(0xFF38BDF8)),
-    CustomComboPreset("Crimson Gold", Color(0xFFEF4444), Color(0xFFFBBF24))
+    CustomComboPreset("Cyber Mint", Color(0xFF14B8A6), Color(0xFF38BDF8))
 )
 
 private val SPECTRUM_SWATCHES = listOf(
-    Color(0xFFFF1E27),
     Color(0xFFEF4444),
     Color(0xFFF97316),
     Color(0xFFF59E0B),
@@ -168,8 +166,9 @@ fun ZenkaiThemeColorPicker(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AnimeTheme.entries.forEach { preset ->
-                val selected = !settings.useCustomColors && settings.theme == preset
+            AnimeTheme.entries.filter { it != AnimeTheme.ZENKAI_CRIMSON }.forEach { preset ->
+                val current = if (settings.theme == AnimeTheme.ZENKAI_CRIMSON) AnimeTheme.OLED_STEALTH else settings.theme
+                val selected = !settings.useCustomColors && current == preset
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(13.dp))

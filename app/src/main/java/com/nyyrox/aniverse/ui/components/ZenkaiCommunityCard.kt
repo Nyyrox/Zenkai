@@ -124,8 +124,8 @@ fun ZenkaiCommunityCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .offset(y = (-10).dp)
-            .clip(RoundedCornerShape(22.dp))
-            .shadow(12.dp, RoundedCornerShape(22.dp), spotColor = cardBrand.copy(alpha = 0.38f))
+            .clip(RoundedCornerShape(20.dp))
+            .shadow(12.dp, RoundedCornerShape(20.dp), spotColor = cardBrand.copy(alpha = 0.38f))
             .winterSnowCap(22.dp)
             // Read the pulse while drawing, so the card does not recompose every frame.
             .drawWithContent {

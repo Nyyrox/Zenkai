@@ -187,9 +187,9 @@ fun ZenkaAiSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(150.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(colors.surfaceElevated)
-                    .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                    .border(1.dp, colors.glass.border, RoundedCornerShape(20.dp))
             ) {
                 if (!settings.bannerUrl.isNullOrBlank()) {
                     AsyncImage(
@@ -256,7 +256,7 @@ fun ZenkaAiSettingsScreen(
                     onClick = { avatarPicker.launch("image/*") },
                     enabled = !isUploadingAvatar,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
                 ) {
                     if (isUploadingAvatar) {
@@ -271,7 +271,7 @@ fun ZenkaAiSettingsScreen(
                     onClick = { bannerPicker.launch("image/*") },
                     enabled = !isUploadingBanner,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
                 ) {
                     if (isUploadingBanner) {
@@ -293,7 +293,7 @@ fun ZenkaAiSettingsScreen(
                     placeholder = { Text("Haru", color = colors.textMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
@@ -483,7 +483,7 @@ fun ZenkaAiSettingsScreen(
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,

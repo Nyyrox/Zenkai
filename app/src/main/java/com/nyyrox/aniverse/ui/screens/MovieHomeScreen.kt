@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -583,7 +584,7 @@ fun MovieHomeScreen(
                                             .clip(RoundedCornerShape(999.dp))
                                             .then(if (isSel) Modifier.background(p.accentBrush) else Modifier.background(p.chipBg))
                                             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                                            .clickable {
+                                            .mochyPress {
                                                 if (isSel) selectGenre(null) else selectGenre(genre)
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp)

@@ -104,9 +104,9 @@ fun ImageCropDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF0E1016))
-                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(22.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(20.dp))
                 .padding(16.dp)
         ) {
             Row(
@@ -252,7 +252,7 @@ fun ImageCropDialog(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.08f))
                         .clickable(onClick = onDismiss)
                         .padding(vertical = 11.dp),
@@ -264,7 +264,7 @@ fun ImageCropDialog(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (bitmap != null) colors.accent else Color.White.copy(alpha = 0.15f))
                         .clickable(enabled = bitmap != null) {
                             val bmp = bitmap ?: return@clickable

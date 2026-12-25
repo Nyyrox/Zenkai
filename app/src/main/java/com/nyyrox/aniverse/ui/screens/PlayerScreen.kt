@@ -2,6 +2,7 @@
 
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -1683,7 +1684,7 @@ fun PlayerScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (isSel) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f))
                                         .clickable {
                                             showAnimeServerDialog = false
@@ -1917,6 +1918,17 @@ fun PlayerScreen(
                             title = anime.title,
                         episode = playingEpisode,
                         episodeTitle = tmdbEpisodes[playingEpisode]?.name,
+                        episodeItems = remember(maxEpisode, tmdbEpisodes) {
+                            (1..maxEpisode).map { epNum ->
+                                val meta = tmdbEpisodes[epNum]
+                                com.nyyrox.aniverse.player.CinePlayerEpisodeItem(
+                                    number = epNum,
+                                    title = meta?.name,
+                                    stillUrl = meta?.stillUrl,
+                                    overview = meta?.overview
+                                )
+                            }
+                        },
                         nextEpisodeTitle = tmdbEpisodes[playingEpisode + 1]?.name,
                         nextEpisodeImage = tmdbEpisodes[playingEpisode + 1]?.stillUrl?.takeIf { it.isNotBlank() }
                             ?: tmdbEpisodes[1]?.stillUrl?.takeIf { it.isNotBlank() }
@@ -2388,7 +2400,7 @@ fun PlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable { showShareMomentDialog = !showShareMomentDialog }
+                                    .mochyPress { showShareMomentDialog = !showShareMomentDialog }
                                     .padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2410,256 +2422,90 @@ fun PlayerScreen(
 
                         // Server Switcher Chip (includes Downloaded (Offline) when episode is downloaded)
                         var pageServerMenuOpen by remember { mutableStateOf(false) }
-                        val menuBg = if (isDark) Color(0xFF1C1C1C) else Color.White
                         Box {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(playerSurface)
-                                    .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
-                                    .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable { pageServerMenuOpen = true }
-                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1C1C1F))
+                                    .zenkaiFocus(CircleShape)
+                                    .mochyPress { pageServerMenuOpen = true }
+                                    .padding(horizontal = 13.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isPlayingOffline) Icons.Default.DownloadDone else Icons.Default.Dns,
                                     contentDescription = "Switch Server",
-                                    tint = if (isPlayingOffline) Color(0xFF4ADE80) else playerTextPrimary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = if (isPlayingOffline) "Downloaded" else currentProvider.name,
-                                    fontSize = 12.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = playerTextPrimary,
+                                    color = Color.White,
                                     maxLines = 1
                                 )
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = playerTextMuted, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF9A9AA0), modifier = Modifier.size(16.dp))
                             }
-                            DropdownMenu(
+                            val dropdownAnimeExts = if (partyController != null) {
+                                emptyList()
+                            } else {
+                                com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType = "anime")
+                            }
+                            val extIdsSet = dropdownAnimeExts.map { it.serverId.lowercase() }.toHashSet()
+                            val preInstalledAnimeServers = buildAnimeServerOptions(inParty = partyController != null)
+                                .filterNot { it.serverId.lowercase() in extIdsSet }
+                            AnimePlayerServerDropdown(
                                 expanded = pageServerMenuOpen,
                                 onDismissRequest = { pageServerMenuOpen = false },
-                                modifier = Modifier
-                                    .background(menuBg)
-                                    .width(268.dp)
-                            ) {
-                                val dropdownAnimeExts = if (partyController != null) {
-                                    emptyList()
-                                } else {
-                                    com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMovieProviders(mediaType = "anime")
-                                }
-                                val isExtActive = dropdownAnimeExts.any { it.serverId.equals(currentProvider.id, ignoreCase = true) }
-                                var serverTabPage by remember(pageServerMenuOpen) { mutableStateOf(if (isExtActive) 1 else 0) }
-                                val extIdsSet = dropdownAnimeExts.map { it.serverId.lowercase() }.toHashSet()
-                                val preInstalledAnimeServers = buildAnimeServerOptions(inParty = partyController != null)
-                                    .filterNot { it.serverId.lowercase() in extIdsSet }
-
-                                // 2-side slider switcher: Pre-Installed | Extensions
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0x16FFFFFF))
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    listOf(
-                                        0 to "Pre-Installed",
-                                        1 to "Extensions (${dropdownAnimeExts.size})"
-                                    ).forEach { (tabIdx, tabLabel) ->
-                                        val selTab = serverTabPage == tabIdx
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (selTab) playerTextPrimary else Color.Transparent)
-                                                .clickable { serverTabPage = tabIdx }
-                                                .padding(vertical = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = tabLabel,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (selTab) playerBg else playerTextMuted,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (serverTabPage == 0) {
-                                    if (isCurrentEpDownloaded && downloadedEpInfo != null) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "Downloaded (Offline)",
-                                                    color = if (isPlayingOffline) Color(0xFF4ADE80) else playerTextPrimary,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (isPlayingOffline) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            },
-                                            onClick = {
-                                                pageServerMenuOpen = false
-                                                playOfflineMode = true
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Auto (Best Anime Server)",
-                                                color = if (!isPlayingOffline && isAutoServer) Color(0xFF4ADE80) else playerTextPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (!isPlayingOffline && isAutoServer) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            pageServerMenuOpen = false
-                                            if (partyController?.isPartyGuest == true) {
-                                                android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                playOfflineMode = false
-                                                isAutoServer = true
-                                                storageManager.setAutoServerEnabled(true)
-                                                loadUnifiedDirectStream(requestedServerKey = null, targetDub = isDubSelected, strictServer = false)
-                                            }
-                                        }
-                                    )
-                                    preInstalledAnimeServers.forEach { opt ->
-                                        val isSel = !isPlayingOffline && !isAutoServer && (currentProvider.id.equals(opt.serverId, ignoreCase = true) || currentProvider.name.equals(opt.serverName, ignoreCase = true))
-                                        val audioTag = when {
-                                            opt.serverName.equals("ACDN", ignoreCase = true) -> "MULTI"
-                                            isDubSelected -> "DUB"
-                                            else -> "SUB"
-                                        }
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(
-                                                        text = opt.serverName,
-                                                        color = if (isSel) playerTextPrimary else playerTextSecondary,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                                    )
-                                                    Text(
-                                                        text = audioTag,
-                                                        color = if (isSel) Color(0xFF4ADE80) else playerTextMuted,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                pageServerMenuOpen = false
-                                                if (partyController?.isPartyGuest == true) {
-                                                    android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    playOfflineMode = false
-                                                    isAutoServer = false
-                                                    storageManager.setAutoServerEnabled(false)
-                                                    storageManager.savePreferredServerId(opt.serverId)
-                                                    vm.setPreferredServer(opt.serverId)
-                                                    partyController?.localServer(opt.serverId)
-                                                    loadUnifiedDirectStream(requestedServerKey = opt.serverId, targetDub = isDubSelected, strictServer = true)
-                                                }
-                                            }
-                                        )
-                                    }
-                                } else {
-                                    if (dropdownAnimeExts.isEmpty()) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "No anime extensions installed",
-                                                    color = playerTextMuted,
-                                                    fontSize = 12.sp
-                                                )
-                                            },
-                                            onClick = { pageServerMenuOpen = false }
-                                        )
+                                dropdownAnimeExts = dropdownAnimeExts,
+                                preInstalledAnimeServers = preInstalledAnimeServers,
+                                currentProviderId = currentProvider.id,
+                                currentProviderName = currentProvider.name,
+                                isPlayingOffline = isPlayingOffline,
+                                isAutoServer = isAutoServer,
+                                isCurrentEpDownloaded = isCurrentEpDownloaded && downloadedEpInfo != null,
+                                isDubSelected = isDubSelected,
+                                onSelectOffline = {
+                                    pageServerMenuOpen = false
+                                    playOfflineMode = true
+                                },
+                                onSelectAuto = {
+                                    pageServerMenuOpen = false
+                                    if (partyController?.isPartyGuest == true) {
+                                        android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
                                     } else {
-                                        dropdownAnimeExts.forEach { ext ->
-                                            val isSel = !isPlayingOffline && !isAutoServer && currentProvider.id.equals(ext.serverId, ignoreCase = true)
-                                            val shortBadge = when (ext.kind) {
-                                                com.nyyrox.aniverse.data.config.ExtensionKind.ANIYOMI_EXT -> "AY"
-                                                com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN -> "CS3"
-                                                com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON -> "STR"
-                                                else -> "JS"
-                                            }
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        if (ext.iconUrl.isNotBlank()) {
-                                                            coil3.compose.AsyncImage(
-                                                                model = ext.iconUrl,
-                                                                contentDescription = ext.name,
-                                                                modifier = Modifier
-                                                                    .size(20.dp)
-                                                                    .clip(RoundedCornerShape(5.dp))
-                                                            )
-                                                        } else {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(20.dp)
-                                                                    .clip(RoundedCornerShape(5.dp))
-                                                                    .background(Color(0x22FFFFFF)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Text(
-                                                                    text = shortBadge,
-                                                                    fontSize = 8.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = playerTextPrimary
-                                                                )
-                                                            }
-                                                        }
-                                                        Text(
-                                                            text = ext.name,
-                                                            color = if (isSel) playerTextPrimary else playerTextSecondary,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                            modifier = Modifier.weight(1f),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = shortBadge,
-                                                            color = if (isSel) Color(0xFF4ADE80) else playerTextMuted,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(5.dp))
-                                                                .background(Color(0x18FFFFFF))
-                                                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    pageServerMenuOpen = false
-                                                    playOfflineMode = false
-                                                    isAutoServer = false
-                                                    storageManager.setAutoServerEnabled(false)
-                                                    storageManager.savePreferredServerId(ext.serverId)
-                                                    vm.setPreferredServer(ext.serverId)
-                                                    loadUnifiedDirectStream(requestedServerKey = ext.serverId, targetDub = isDubSelected, strictServer = true)
-                                                }
-                                            )
-                                        }
+                                        playOfflineMode = false
+                                        isAutoServer = true
+                                        storageManager.setAutoServerEnabled(true)
+                                        loadUnifiedDirectStream(requestedServerKey = null, targetDub = isDubSelected, strictServer = false)
                                     }
+                                },
+                                onSelectPreInstalled = { opt ->
+                                    pageServerMenuOpen = false
+                                    if (partyController?.isPartyGuest == true) {
+                                        android.widget.Toast.makeText(context, "Server is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        playOfflineMode = false
+                                        isAutoServer = false
+                                        storageManager.setAutoServerEnabled(false)
+                                        storageManager.savePreferredServerId(opt.serverId)
+                                        vm.setPreferredServer(opt.serverId)
+                                        partyController?.localServer(opt.serverId)
+                                        loadUnifiedDirectStream(requestedServerKey = opt.serverId, targetDub = isDubSelected, strictServer = true)
+                                    }
+                                },
+                                onSelectExtension = { ext ->
+                                    pageServerMenuOpen = false
+                                    playOfflineMode = false
+                                    isAutoServer = false
+                                    storageManager.setAutoServerEnabled(false)
+                                    storageManager.savePreferredServerId(ext.serverId)
+                                    vm.setPreferredServer(ext.serverId)
+                                    loadUnifiedDirectStream(requestedServerKey = ext.serverId, targetDub = isDubSelected, strictServer = true)
                                 }
-                            }
+                            )
                         }
 
                         // Sub / Dub Quick Switch
@@ -2670,7 +2516,7 @@ fun PlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable {
+                                    .mochyPress {
                                         if (partyController?.isPartyGuest == true) {
                                             android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
                                         } else {
@@ -2698,7 +2544,7 @@ fun PlayerScreen(
                                 .background(playerSurface)
                                 .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                 .zenkaiFocus(RoundedCornerShape(20.dp))
-                                .clickable {
+                                .mochyPress {
                                     if (!isCurrentEpDownloaded && !isCurrentEpDownloading) {
                                         targetDownloadEpisode = currentEpisode
                                         targetDownloadTitle = tmdbEpisodes[currentEpisode]?.name
@@ -2749,7 +2595,7 @@ fun PlayerScreen(
                                     .background(playerSurface)
                                     .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                     .zenkaiFocus(RoundedCornerShape(20.dp))
-                                    .clickable {
+                                    .mochyPress {
                                         val seed = animeManualQuery.ifBlank { anime.title }
                                         animeManualQuery = seed
                                         showAnimeManualSearchDialog = true
@@ -2780,7 +2626,7 @@ fun PlayerScreen(
                                 .background(playerSurface)
                                 .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                 .zenkaiFocus(RoundedCornerShape(20.dp))
-                                .clickable { showPageCastSheet = true }
+                                .mochyPress { showPageCastSheet = true }
                                 .padding(horizontal = 11.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2843,9 +2689,9 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(Color(0xFF0E0E12))
-                                .border(1.dp, playerBorder, RoundedCornerShape(18.dp))
+                                .border(1.dp, playerBorder, RoundedCornerShape(20.dp))
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -2908,9 +2754,9 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF070709))
-                                        .border(1.dp, Color(0xFF27272E), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFF27272E), RoundedCornerShape(14.dp))
                                 ) {
                                     val density = androidx.compose.ui.platform.LocalDensity.current
                                     val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -3036,7 +2882,7 @@ fun PlayerScreen(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (selected) Color(0xFFF43F5E) else Color(0xFF18181F))
                                                 .clickable {
                                                     previewingClip = false
@@ -3068,7 +2914,7 @@ fun PlayerScreen(
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF18181F))
                                             .clickable {
                                                 val p = activeExoPlayer
@@ -3100,7 +2946,7 @@ fun PlayerScreen(
                                         enabled = validRange,
                                         onClick = { momentStep = 1 },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF43F5E), contentColor = Color.White),
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.height(44.dp)
                                     ) {
                                         Text("Continue ->", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
@@ -3196,9 +3042,9 @@ fun PlayerScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(playerSurface)
-                                .border(1.dp, playerBorder, RoundedCornerShape(12.dp))
+                                .border(1.dp, playerBorder, RoundedCornerShape(14.dp))
                                 .clickable { toggleZenkaiPlayer() }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
@@ -3253,7 +3099,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 12.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(playerSurface)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -3378,9 +3224,9 @@ fun PlayerScreen(
                             Box {
                                 Row(
                                     modifier = Modifier
+                                        .mochyPress { rangeMenuOpen = true }
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(playerSurfaceElevated)
-                                        .clickable { rangeMenuOpen = true }
                                         .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -3508,9 +3354,9 @@ fun PlayerScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(48.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(if (isCurrent) activeBg else inactiveBg)
-                                                .border(if (isCurrent) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
+                                                .border(if (isCurrent) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
                                                 .clickable {
                                                     if (partyController?.isPartyGuest == true) {
                                                         android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
@@ -3902,7 +3748,7 @@ fun PlayerScreen(
                 }
             },
             containerColor = c.surfaceElevated,
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(14.dp)
         )
     }
 
@@ -4424,7 +4270,7 @@ private fun PlayerAnimeManualSearchDialog(
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
                             .clickable(enabled = !isSearching) { onSearch(query.trim()) }
                             .padding(horizontal = 12.dp, vertical = 14.dp),
@@ -4451,9 +4297,9 @@ private fun PlayerAnimeManualSearchDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .mochyPress { onPickCandidate(cand) }
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White.copy(alpha = 0.06f))
-                                .clickable { onPickCandidate(cand) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -4622,7 +4468,7 @@ private fun PlayerMonochromeAction(
 
     val activeBg = if (isDark) Color.White else Color.Black
     val activeFg = if (isDark) Color.Black else Color.White
-    val inactiveBg = if (isDark) Color(0xFF141416) else Color(0xFFF4F4F5)
+    val inactiveBg = if (isDark) Color(0xFF26262B) else Color(0xFFE8E8EC)
     val inactiveFg = if (isDark) Color.White else Color.Black
     val borderColor = if (active) activeBg else (if (isDark) Color(0x26FFFFFF) else Color(0x1C000000))
 
@@ -4632,15 +4478,14 @@ private fun PlayerMonochromeAction(
     ) {
         Box(
             modifier = Modifier
-                .size(46.dp)
-                .zenkaiFocus(CircleShape, scaleOnFocus = 1.08f, interactionSource = interactionSource)
+                .size(width = 56.dp, height = 40.dp)
+                .zenkaiFocus(RoundedCornerShape(20.dp), scaleOnFocus = 1.08f, interactionSource = interactionSource)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(if (active) 12.dp else 20.dp))
                 .background(if (active) activeBg else inactiveBg)
-                .border(1.dp, borderColor, CircleShape)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
@@ -4735,9 +4580,9 @@ private fun MonochromeSegmentedControl(
     Row(
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(containerBg)
-            .border(1.dp, containerBorder, RoundedCornerShape(22.dp))
+            .border(1.dp, containerBorder, RoundedCornerShape(20.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -4749,7 +4594,7 @@ private fun MonochromeSegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(19.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .then(
                         if (isDisabled) {
                             Modifier
@@ -5245,9 +5090,9 @@ internal fun PlayerWatchOrderSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(surfaceElevated.copy(alpha = 0.65f))
-                        .border(0.8.dp, borderCol, RoundedCornerShape(10.dp))
+                        .border(0.8.dp, borderCol, RoundedCornerShape(14.dp))
                         .clickable { onOpenRelation(rel) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -5389,8 +5234,8 @@ internal fun PlayerOverview(
                     fontWeight = FontWeight.SemiBold,
                     color = textPrimary,
                     modifier = Modifier
+                        .mochyPress { epExpanded = !epExpanded }
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { epExpanded = !epExpanded }
                         .padding(vertical = 8.dp)
                 )
             }
@@ -5413,9 +5258,9 @@ internal fun PlayerOverview(
                 modifier = Modifier
                     .width(104.dp)
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(surfaceElevated)
-                    .border(1.dp, borderCol, RoundedCornerShape(10.dp))
+                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -5507,8 +5352,8 @@ internal fun PlayerOverview(
                     fontWeight = FontWeight.SemiBold,
                     color = textPrimary,
                     modifier = Modifier
+                        .mochyPress { aboutExpanded = !aboutExpanded }
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { aboutExpanded = !aboutExpanded }
                         .padding(vertical = 8.dp)
                 )
             }
@@ -5565,5 +5410,204 @@ private fun ServerRow(name: String, badge: String, selected: Boolean, onClick: (
             TagChip(badge, textSecondary, Color.Transparent, borderCol)
         }
         Hairline()
+    }
+}
+
+@Composable
+private fun AnimePlayerServerDropdown(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    dropdownAnimeExts: List<com.nyyrox.aniverse.data.config.InstalledExtensionPlugin>,
+    preInstalledAnimeServers: List<com.nyyrox.aniverse.data.extractor.StreamServerOption>,
+    currentProviderId: String,
+    currentProviderName: String,
+    isPlayingOffline: Boolean,
+    isAutoServer: Boolean,
+    isCurrentEpDownloaded: Boolean,
+    isDubSelected: Boolean,
+    onSelectOffline: () -> Unit,
+    onSelectAuto: () -> Unit,
+    onSelectPreInstalled: (com.nyyrox.aniverse.data.extractor.StreamServerOption) -> Unit,
+    onSelectExtension: (com.nyyrox.aniverse.data.config.InstalledExtensionPlugin) -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = Modifier
+            .background(Color(0xFF141416))
+            .width(268.dp)
+    ) {
+        val isExtActive = dropdownAnimeExts.any { it.serverId.equals(currentProviderId, ignoreCase = true) }
+        var serverTabPage by remember(expanded) { mutableIntStateOf(if (isExtActive) 1 else 0) }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF1C1C1F))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                0 to "Pre-Installed",
+                1 to "Extensions (${dropdownAnimeExts.size})"
+            ).forEach { (tabIdx, tabLabel) ->
+                val selTab = serverTabPage == tabIdx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .mochyPress { serverTabPage = tabIdx }
+                        .clip(CircleShape)
+                        .background(if (selTab) Color.White else Color.Transparent)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tabLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selTab) Color.Black else Color(0xFF9A9AA0),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (serverTabPage == 0) {
+            if (isCurrentEpDownloaded) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Downloaded (Offline)",
+                            color = if (isPlayingOffline) Color.White else Color(0xFF9A9AA0),
+                            fontSize = 13.sp,
+                            fontWeight = if (isPlayingOffline) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    onClick = onSelectOffline
+                )
+            }
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "Auto (Best Anime Server)",
+                        color = if (!isPlayingOffline && isAutoServer) Color.White else Color(0xFF9A9AA0),
+                        fontSize = 13.sp,
+                        fontWeight = if (!isPlayingOffline && isAutoServer) FontWeight.Bold else FontWeight.Normal
+                    )
+                },
+                onClick = onSelectAuto
+            )
+            preInstalledAnimeServers.forEach { opt ->
+                val isSel = !isPlayingOffline && !isAutoServer &&
+                    (currentProviderId.equals(opt.serverId, ignoreCase = true) || currentProviderName.equals(opt.serverName, ignoreCase = true))
+                val audioTag = when {
+                    opt.serverName.equals("ACDN", ignoreCase = true) -> "MULTI"
+                    isDubSelected -> "DUB"
+                    else -> "SUB"
+                }
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = opt.serverName,
+                                color = if (isSel) Color.White else Color(0xFF9A9AA0),
+                                fontSize = 13.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = audioTag,
+                                color = if (isSel) Color.White else Color(0xFF77777D),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    onClick = { onSelectPreInstalled(opt) }
+                )
+            }
+        } else {
+            if (dropdownAnimeExts.isEmpty()) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "No anime extensions installed",
+                            color = Color(0xFF9A9AA0),
+                            fontSize = 12.sp
+                        )
+                    },
+                    onClick = onDismissRequest
+                )
+            } else {
+                dropdownAnimeExts.forEach { ext ->
+                    val isSel = !isPlayingOffline && !isAutoServer && currentProviderId.equals(ext.serverId, ignoreCase = true)
+                    val shortBadge = when (ext.kind) {
+                        com.nyyrox.aniverse.data.config.ExtensionKind.ANIYOMI_EXT -> "AY"
+                        com.nyyrox.aniverse.data.config.ExtensionKind.CS3_PLUGIN -> "CS3"
+                        com.nyyrox.aniverse.data.config.ExtensionKind.STREMIO_ADDON -> "STR"
+                        else -> "JS"
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (ext.iconUrl.isNotBlank()) {
+                                    coil3.compose.AsyncImage(
+                                        model = ext.iconUrl,
+                                        contentDescription = ext.name,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Color(0xFF1C1C1F)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = shortBadge,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = ext.name,
+                                    color = if (isSel) Color.White else Color(0xFF9A9AA0),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = shortBadge,
+                                    color = if (isSel) Color.White else Color(0xFF9A9AA0),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1C1C1F))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        },
+                        onClick = { onSelectExtension(ext) }
+                    )
+                }
+            }
+        }
     }
 }

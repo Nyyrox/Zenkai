@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -138,8 +139,11 @@ enum class DiscoverTab(val label: String, val noun: String) {
     ANIME("Anime", "Anime"),
     MOVIES("Movies", "Movies"),
     SERIES("Series", "Series"),
+    SHORTS("Shorts", "Short Drama"),
+    LIVE_TV("Live Sports", "Live Sports"),
     MANGA("Manga", "Manga"),
     NOVEL("Novel", "Novels"),
+    MUSIC("Music", "Music"),
     EXTENSIONS("Extensions", "Extensions")
 }
 
@@ -279,7 +283,7 @@ private fun genresFor(tab: DiscoverTab): List<String> = when (tab) {
     DiscoverTab.ANIME, DiscoverTab.MANGA -> ANIME_MANGA_GENRES
     DiscoverTab.MOVIES -> MovieRepository.MOVIE_GENRES.map { it.name }
     DiscoverTab.SERIES -> MovieRepository.TV_GENRES.map { it.name }
-    DiscoverTab.NOVEL, DiscoverTab.EXTENSIONS -> emptyList()
+    DiscoverTab.NOVEL, DiscoverTab.SHORTS, DiscoverTab.LIVE_TV, DiscoverTab.MUSIC, DiscoverTab.EXTENSIONS -> emptyList()
 }
 
 /** label -> API value */
@@ -310,6 +314,7 @@ private fun sortsFor(tab: DiscoverTab): List<String> = when (tab) {
     DiscoverTab.MOVIES, DiscoverTab.SERIES -> listOf("Popularity", "Rating", "Newest")
     DiscoverTab.MANGA -> listOf("Popularity", "Trending", "Rating", "Newest")
     DiscoverTab.NOVEL -> listOf("Popularity", "Latest")
+    DiscoverTab.SHORTS, DiscoverTab.LIVE_TV, DiscoverTab.MUSIC -> listOf("Popularity")
     DiscoverTab.EXTENSIONS -> listOf("Popularity", "Rating", "Newest")
 }
 
@@ -332,14 +337,20 @@ private fun searchHint(tab: DiscoverTab) = when (tab) {
     DiscoverTab.SERIES -> "Search series…"
     DiscoverTab.MANGA -> "Search manga, manhwa, manhua…"
     DiscoverTab.NOVEL -> "Search novels…"
+    DiscoverTab.SHORTS -> "Search short dramas…"
+    DiscoverTab.LIVE_TV -> "Search live sports & events…"
+    DiscoverTab.MUSIC -> "Search songs, artists, albums…"
     DiscoverTab.EXTENSIONS -> "Search across installed extensions…"
 }
 
 private fun tabFromArg(arg: String) = when (arg.lowercase()) {
     "movie", "movies" -> DiscoverTab.MOVIES
     "tv", "series" -> DiscoverTab.SERIES
+    "short", "shorts", "short_drama", "shorts_tv" -> DiscoverTab.SHORTS
+    "live", "livetv", "live_tv" -> DiscoverTab.LIVE_TV
     "manga" -> DiscoverTab.MANGA
     "novel", "novels" -> DiscoverTab.NOVEL
+    "music", "audio", "songs" -> DiscoverTab.MUSIC
     "ext", "extension", "extensions" -> DiscoverTab.EXTENSIONS
     else -> DiscoverTab.ANIME
 }
@@ -468,7 +479,7 @@ private suspend fun discoverFetch(
         )
     }
 
-    DiscoverTab.EXTENSIONS -> DiscoverPage(emptyList(), false)
+    DiscoverTab.SHORTS, DiscoverTab.LIVE_TV, DiscoverTab.MUSIC, DiscoverTab.EXTENSIONS -> DiscoverPage(emptyList(), false)
 }
 
 private fun Anime.toDiscoverItem(): DiscoverItem {
@@ -737,7 +748,7 @@ fun DiscoverScreen(
 
     // Initial load / reload whenever tab, filters, source or query changes.
     LaunchedEffect(tab, filters, novelSource, query, reloadNonce) {
-        if (tab == DiscoverTab.EXTENSIONS) return@LaunchedEffect
+        if (tab == DiscoverTab.EXTENSIONS || tab == DiscoverTab.SHORTS || tab == DiscoverTab.LIVE_TV || tab == DiscoverTab.MUSIC) return@LaunchedEffect
         val stdKey = listOf(tab, filters, novelSource, query.trim(), reloadNonce)
         if (session.lastLoadedStandardKeyState.value == stdKey &&
             (state.items.isNotEmpty() || state.error == null)
@@ -958,7 +969,7 @@ fun DiscoverScreen(
         filterMap[tab] = newFilters
     }
 
-    val showFilterUi = tab != DiscoverTab.NOVEL && tab != DiscoverTab.EXTENSIONS
+    val showFilterUi = tab != DiscoverTab.NOVEL && tab != DiscoverTab.SHORTS && tab != DiscoverTab.LIVE_TV && tab != DiscoverTab.MUSIC && tab != DiscoverTab.EXTENSIONS
     val profile = LocalZenkaiDeviceProfile.current
 
     Box(modifier = Modifier.fillMaxSize().background(p.pageBrush)) {
@@ -1057,7 +1068,19 @@ fun DiscoverScreen(
             }
 
             // ── Content ───────────────────────────────────────────────────
-            LazyVerticalGrid(
+            if (tab == DiscoverTab.SHORTS) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    ShortsTvScreen(onBack = { tab = DiscoverTab.ANIME })
+                }
+            } else if (tab == DiscoverTab.LIVE_TV) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LiveTvScreen(onBack = { tab = DiscoverTab.ANIME })
+                }
+            } else if (tab == DiscoverTab.MUSIC) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    MusicScreen(onBack = { tab = DiscoverTab.ANIME })
+                }
+            } else LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(profile.adaptiveColumns),
                 modifier = Modifier.fillMaxSize(),
@@ -1265,8 +1288,8 @@ fun DiscoverScreen(
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
+                                        .mochyPress { selectExtension(null) }
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { selectExtension(null) }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -1337,8 +1360,8 @@ fun DiscoverScreen(
                                 if (showFilterUi) {
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { showSheet = true }
+                                            .mochyPress { showSheet = true }
+                                            .clip(RoundedCornerShape(14.dp))
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1512,7 +1535,7 @@ private fun DiscoverTabPill(label: String, selected: Boolean, c: DiscoverColors,
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1586,7 +1609,7 @@ private fun DiscoverChip(label: String, selected: Boolean, c: DiscoverColors, on
                 else Modifier.border(1.dp, c.outline, shape)
             )
             .zenkaiFocus(shape = shape)
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1606,9 +1629,9 @@ private fun DiscoverSortMenu(current: String, options: List<String>, c: Discover
     Box {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .zenkaiFocus(shape = RoundedCornerShape(10.dp))
-                .clickable { open = true }
+                .clip(RoundedCornerShape(14.dp))
+                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                .mochyPress { open = true }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2024,7 +2047,7 @@ private fun ExtensionFilterChip(
     c: DiscoverColors,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(14.dp)
     val chipAccent = DiscoverCrimson
     val chipOnAccent = com.nyyrox.aniverse.ui.components.contrastOnAccent(chipAccent)
     Box(
@@ -2032,7 +2055,7 @@ private fun ExtensionFilterChip(
             .clip(shape)
             .background(if (selected) chipAccent else c.fill)
             .zenkaiFocus(shape = shape)
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -2096,13 +2119,13 @@ private fun ExtensionGroupedCarouselRow(
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(section.items, key = { "${it.serverId}_${it.url}" }) { item ->
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(14.dp)
                 Column(
                     modifier = Modifier
                         .width(114.dp)
                         .clip(shape)
                         .zenkaiFocus(shape = shape)
-                        .clickable { onItemClick(item) }
+                        .mochyPress { onItemClick(item) }
                 ) {
                     Box(
                         modifier = Modifier

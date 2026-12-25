@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -593,9 +594,9 @@ fun DirectChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
+                            .clip(RoundedCornerShape(25.dp))
                             .background(Color(0xFF191C24))
-                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(26.dp))
+                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(25.dp))
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -879,9 +880,9 @@ fun DirectChatScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF161F30))
-                                .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(14.dp))
                                 .clickable {
                                     val m = targetMsg
                                     messageForActions = null
@@ -910,9 +911,9 @@ fun DirectChatScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x22EF4444))
-                                    .border(1.dp, Color(0x55EF4444), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0x55EF4444), RoundedCornerShape(14.dp))
                                     .clickable {
                                         val m = targetMsg
                                         messageForActions = null
@@ -1102,12 +1103,12 @@ fun DirectChatMessageItem(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (callLog.status == "ended") Color(0x1F10B981) else Color(0x1FEF4444))
                                     .border(
                                         1.dp,
                                         if (callLog.status == "ended") Color(0x4410B981) else Color(0x44EF4444),
-                                        RoundedCornerShape(10.dp)
+                                        RoundedCornerShape(14.dp)
                                     )
                                     .clickable(enabled = !isCurrentUser && onCallBack != null) {
                                         onCallBack?.invoke()
@@ -1163,9 +1164,9 @@ fun DirectChatMessageItem(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF1A202C))
-                                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
                                         .clickable {
                                             if (animeRec.animeId > 0) onAnimeClick(animeRec.animeId)
                                         }
@@ -1219,7 +1220,7 @@ fun DirectChatMessageItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 120.dp, max = 220.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF141721)),
                                     contentScale = ContentScale.Fit
                                 )
@@ -1242,7 +1243,7 @@ fun DirectChatMessageItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 120.dp, max = 260.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF141721)),
                                     contentScale = ContentScale.Fit
                                 )
@@ -1384,9 +1385,9 @@ fun DirectChatAnimePickerModal(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .mochyPress { onAnimeSelected(anime) }
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF1C2230))
-                                .clickable { onAnimeSelected(anime) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

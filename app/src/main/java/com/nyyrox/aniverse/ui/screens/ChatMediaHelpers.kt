@@ -338,9 +338,9 @@ fun GifPickerModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(120.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF1E2330))
-                                .border(1.dp, Color(0x20FFFFFF), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0x20FFFFFF), RoundedCornerShape(14.dp))
                                 .clickable { onSelectGif(item) }
                         ) {
                             AsyncImage(

@@ -313,7 +313,7 @@ class StorageManager(context: Context) {
             val item = list[index]
             val currentProg = maxOf(item.progressEpisode, episode)
             var newStatus = item.status
-            if (newStatus == "plan_to_watch") {
+            if (newStatus == "plan_to_watch" && currentProg >= 2) {
                 newStatus = "watching"
             }
             if (totalEpisodes != null && currentProg >= totalEpisodes && totalEpisodes > 0) {
@@ -384,7 +384,7 @@ class StorageManager(context: Context) {
             val item = list[index]
             val newProgress = item.progressEpisode + 1
             var newStatus = item.status
-            if (newStatus == "plan_to_watch") {
+            if (newStatus == "plan_to_watch" && newProgress >= 1) {
                 newStatus = "watching"
             }
             if (item.episodes != null && item.episodes > 0 && newProgress >= item.episodes) {

@@ -57,6 +57,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -253,7 +255,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             }
         }
     }
-    val isRootRoute = listOf("home", "library", "more", "browse", "airing", "party", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute
+    val isRootRoute = listOf("home", "search", "hub", "community", "library", "watchlist", "more", "profile").contains(currentRoute) && !isDetailOverlayOpen && !isPlayerRoute && currentRoute != "music"
     val isFullscreenOverlayRoute = isPlayerRoute || currentRoute == "login" || currentRoute == "splash"
 
     val detailId = if (currentRoute.startsWith("detail:")) {
@@ -368,10 +370,11 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
             navStack = listOf(tab)
             when (tab) {
                 "home" -> if (vm.trending.isEmpty()) vm.loadHome()
+                "search", "browse" -> {}
+                "hub", "community" -> {}
                 "movies" -> {}
                 "manga" -> vm.loadMangaHome()
                 "novel" -> vm.loadNovelHome()
-                "browse" -> {}
                 "airing" -> if (vm.airing.isEmpty()) vm.loadAiring()
                 "party" -> {}
                 "more" -> {}
@@ -732,8 +735,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         val appBackdropLayer = com.styropyr0.prismal.sources.rememberPrismalGlassLayer()
         val glassEnabled = rememberGlassEnabled()
         val lightweightBlur = rememberLightweightBlurSupported()
-        val appHazeState = remember(glassEnabled, lightweightBlur) {
-            if (!glassEnabled && lightweightBlur) HazeState() else null
+        // the frosted dock needs a backdrop whether or not liquid glass is on
+        val appHazeState = remember(lightweightBlur) {
+            if (lightweightBlur) HazeState() else null
         }
 
         CompositionLocalProvider(
@@ -824,11 +828,17 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         } else {
                             currentRoute
                         }
+                        // Shared-axis page change: forward slides left, back slides right.
+                        val lastDepth = remember { intArrayOf(navStack.size) }
+                        val direction = remember(baseRoute) {
+                            (if (navStack.size >= lastDepth[0]) 1 else -1).also { lastDepth[0] = navStack.size }
+                        }
                         AnimatedContent(
                             targetState = baseRoute,
                             transitionSpec = {
-                                (fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
-                                    (fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)))
+                                val spec = tween<androidx.compose.ui.unit.IntOffset>(350, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                                (slideInHorizontally(spec) { direction * it / 8 } + fadeIn(tween(250, 80))) togetherWith
+                                    (androidx.compose.animation.slideOutHorizontally(spec) { -direction * it / 8 } + fadeOut(tween(90)))
                             },
                             label = "route_transition"
                         ) { screen ->
@@ -948,7 +958,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         initialTab = initialTab,
                                         initialExtensionId = searchExtArg,
                                         session = vm.discoverSearchSession,
-                                        onBack = { pop() },
+                                        onBack = if (navStack.size > 1) { { pop() } } else null,
                                         onAnimeClick = { vm.openAnimeDetail(it) },
                                         onMovieClick = { id, type, title, poster ->
                                             vm.openMovieDetail(id, type, title, poster)
@@ -1011,6 +1021,17 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
+                                screen == "community_chat" -> {
+                                    CommunityScreen(
+                                        vm = vm,
+                                        onBack = { pop() },
+                                        onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
+                                        onOpenUserProfile = { uname -> push("public_profile:$uname") },
+                                        onOpenAscension = { push("ascension") },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
                                 screen == "community" || screen == "hub" || screen.startsWith("hub:") -> {
                                     ZenkaiHubScreen(
                                         vm = vm,
@@ -1021,7 +1042,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onAnimeClick = { animeId -> vm.openAnimeDetail(animeId) },
                                         onOpenUserProfile = { uname -> push("public_profile:$uname") },
                                         onOpenAscension = { push("ascension") },
-                                        onOpenCustomize = { push("customize_profile:0") }
+                                        onOpenCustomize = { push("customize_profile:0") },
+                                        onNavigate = { push(it) }
                                     )
                                 }
 
@@ -1126,10 +1148,15 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                 }
 
                                 screen == "moviebox_hub" -> {
-                                    com.nyyrox.aniverse.ui.screens.MovieBoxCatalogScreen(
-                                        onBack = { pop() },
-                                        onOpenTmdb = { id, type -> push("movie_detail:$id:$type") }
-                                    )
+                                    val isAdultUser = remember { com.nyyrox.aniverse.util.UserPreferences.isAdultCached(context) }
+                                    if (isAdultUser) {
+                                        com.nyyrox.aniverse.ui.screens.MovieBoxCatalogScreen(
+                                            onBack = { pop() },
+                                            onOpenTmdb = { id, type -> push("movie_detail:$id:$type") }
+                                        )
+                                    } else {
+                                        LaunchedEffect(Unit) { pop() }
+                                    }
                                 }
 
                                 screen == "zenka_ai" -> {
@@ -1679,8 +1706,16 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         }
                     }
 
-                    // Fixed Glassmorphic Bottom Dock on mobile only (Tablets & TVs use left ZenkaiAdaptiveRail)
-                    if (isRootRoute && !deviceProfile.usesRail) {
+                    // Fixed Glassmorphic Bottom Dock on mobile only (smoothly slides away when keyboard/IME opens)
+                    val isImeVisible = WindowInsets.ime.getBottom(
+                        androidx.compose.ui.platform.LocalDensity.current
+                    ) > 0
+                    val dockImeProgress by animateFloatAsState(
+                        targetValue = if (isImeVisible) 0f else 1f,
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        label = "dockImeHide"
+                    )
+                    if (isRootRoute && !deviceProfile.usesRail && dockImeProgress > 0.01f) {
                         OttBottomDock(
                             currentRoute = currentRoute,
                             onNavigate = { switchTab(it) },
@@ -1692,7 +1727,14 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             onExpand = { chrome.expandBottom() },
                             onCommunityClick = { push("community") },
                             onSearchClick = { push("search") },
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .graphicsLayer {
+                                    translationY = (1f - dockImeProgress) * 110.dp.toPx()
+                                    alpha = dockImeProgress
+                                    scaleX = 0.94f + 0.06f * dockImeProgress
+                                    scaleY = 0.94f + 0.06f * dockImeProgress
+                                }
                         )
                     }
 
@@ -1703,7 +1745,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                         label = "topChromeVisible"
                     )
-                    if (!deviceProfile.usesRail && isRootRoute && currentRoute != "profile" && currentRoute != "browse" && topChromeProgress > 0.01f) {
+                    val isHubRoute = currentRoute == "hub" || currentRoute == "community" || currentRoute.startsWith("hub:")
+                    if (!deviceProfile.usesRail && isRootRoute && !isHubRoute && currentRoute != "profile" && currentRoute != "browse" && topChromeProgress > 0.01f) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)

@@ -1,16 +1,27 @@
 package com.nyyrox.aniverse.data.movie
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.nyyrox.aniverse.player.ZenkaiPlayerEngine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -219,106 +230,167 @@ object StreamFreeRepository {
         withContext(Dispatchers.IO) {
             val encCat = URLEncoder.encode(match.category, "UTF-8").replace("+", "%20")
             val encKey = URLEncoder.encode(match.streamKey, "UTF-8").replace("+", "%20")
-            val defaultVariant = "${match.streamKey}1080p"
-            val encVar = URLEncoder.encode(defaultVariant, "UTF-8").replace("+", "%20")
-            val embedUrl = "$BASE_URL/embed/$encCat/$encVar"
 
             coroutineScope {
-                val htmlDef = async { httpGet(embedUrl) }
-                val keyDef = async { httpGet("$BASE_URL/get-stream-key/$encKey", referer = embedUrl) }
                 val srcApiDef = async { httpGet("$BASE_URL/api/v1/sources/$encKey") }
+                val keyDef = async { httpGet("$BASE_URL/get-stream-key/$encKey", referer = "$BASE_URL/player/$encCat/$encKey") }
+                val playerHtmlDef = async { httpGet("$BASE_URL/player/$encCat/$encKey") }
 
-                var html = htmlDef.await()
-                if (html.isNullOrBlank()) {
-                    // Fallback: check /api/v1/sources/<key> for exact embed path
-                    val srcRaw = srcApiDef.await()
-                    val firstUrl = runCatching {
-                        JSONObject(srcRaw.orEmpty()).optJSONArray("sources")?.optJSONObject(0)?.optString("url")
-                    }.getOrNull().orEmpty()
-                    if (firstUrl.startsWith("http")) {
-                        val normalized = firstUrl
-                            .replace("strmfree.st", "strmfree.pk")
-                            .replace("streamfree.top", "strmfree.pk")
-                        html = httpGet(normalized)
-                    }
-                } else {
-                    srcApiDef.cancel()
-                }
-
+                val out = mutableListOf<MovieBoxResolver.MovieBoxLiveSource>()
+                val srcRaw = srcApiDef.await()
+                val srcArr = srcRaw?.let { runCatching { JSONObject(it).optJSONArray("sources") }.getOrNull() }
                 val gskRaw = keyDef.await()
                 val gskJson = gskRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+
                 if (gskJson?.optBoolean("is_external") == true) {
                     val ext = gskJson.optString("external_url").trim()
                     if (ext.startsWith("http")) {
-                        return@coroutineScope listOf(
+                        out.add(
                             MovieBoxResolver.MovieBoxLiveSource(
-                                title = "External HD",
+                                title = "Direct HD",
                                 url = ext,
                                 resolution = "Auto",
                                 format = "HLS"
                             )
                         )
                     }
-                }
-
-                val serverName = gskJson?.optString("server_name").orEmpty().ifBlank { "origin" }
-                val prefix = when (serverName) {
-                    "externalcdn" -> "/live-externalcdn"
-                    "origin" -> "/live"
-                    else -> "/live-cdn"
-                }
-
-                val oxMatch = html?.let { Regex("""const\s+_0x\s*=\s*(\{.*?\});""").find(it) }
-                val oxJson = oxMatch?.groupValues?.getOrNull(1)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (oxJson == null || oxJson.length() == 0) {
-                    Log.w(TAG, "No _0x token map for ${match.streamKey}")
-                    return@coroutineScope emptyList()
-                }
-
-                val out = mutableListOf<MovieBoxResolver.MovieBoxLiveSource>()
-                val keys = oxJson.keys().asSequence().toList()
-                for (variantKey in keys) {
-                    val p = oxJson.optJSONObject(variantKey) ?: continue
-                    val t = p.optString("_t")
-                    val ta = p.optString("_ta")
-                    val e = p.optString("_e")
-                    val s = p.optString("_s")
-                    val sa = p.optString("_sa")
-                    if (t.isBlank() || e.isBlank()) continue
-
-                    val encVariant = URLEncoder.encode(variantKey, "UTF-8").replace("+", "%20")
-                    val m3uUrl = "$BASE_URL$prefix/$encVariant/index.m3u8?_t=$t&_ta=$ta&_e=$e&_s=$s&_sa=$sa"
-                    val suffix = variantKey.removePrefix(match.streamKey)
-                    val resMatch = Regex("""(\d{3,4})p(\d*)""").find(suffix)
-                    val resNum = resMatch?.groupValues?.getOrNull(1).orEmpty()
-                    val srvNum = resMatch?.groupValues?.getOrNull(2).orEmpty()
-                    val label = buildString {
-                        if (resNum.isNotBlank()) append("${resNum}p") else append(suffix.ifBlank { "Auto" })
-                        if (srvNum.isNotBlank()) append(" · Server $srvNum")
+                } else if (srcArr != null && srcArr.length() > 0) {
+                    val serverName = gskJson?.optString("server_name").orEmpty().ifBlank { "origin" }
+                    val prefix = when (serverName) {
+                        "externalcdn" -> "/live-externalcdn"
+                        "origin" -> "/live"
+                        else -> "/live-cdn"
                     }
-                    out.add(
-                        MovieBoxResolver.MovieBoxLiveSource(
-                            title = label,
-                            url = m3uUrl,
-                            resolution = resNum.ifBlank { "Auto" },
-                            format = "HLS"
-                        )
-                    )
+
+                    data class ActiveSrc(val quality: String, val embedUrl: String, val variantKey: String)
+                    val activeList = mutableListOf<ActiveSrc>()
+                    for (i in 0 until srcArr.length()) {
+                        val item = srcArr.optJSONObject(i) ?: continue
+                        if (item.has("live") && !item.optBoolean("live", true)) continue
+                        val rawUrl = item.optString("url").trim()
+                        if (!rawUrl.startsWith("http")) continue
+                        val normalizedEmbed = rawUrl
+                            .replace("strmfree.st", "strmfree.pk")
+                            .replace("streamfree.top", "strmfree.pk")
+                        val variantKey = normalizedEmbed.substringAfterLast("/").substringBefore("?").trim()
+                        val qualityLabel = item.optString("quality").ifBlank { "HD" }
+                        activeList.add(ActiveSrc(qualityLabel, normalizedEmbed, variantKey))
+                    }
+
+                    if (activeList.isNotEmpty()) {
+                        val firstEmbedHtml = httpGet(activeList.first().embedUrl)
+                        val oxMatch = firstEmbedHtml?.let { Regex("""const\s+_0x\s*=\s*(\{.*?\});""").find(it) }
+                        val oxJson = oxMatch?.groupValues?.getOrNull(1)?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+                        for ((idx, src) in activeList.withIndex()) {
+                            var tokenObj = oxJson?.optJSONObject(src.variantKey)
+                            if (tokenObj == null && idx > 0) {
+                                val altHtml = httpGet(src.embedUrl)
+                                val altOx = altHtml?.let { Regex("""const\s+_0x\s*=\s*(\{.*?\});""").find(it) }
+                                    ?.groupValues?.getOrNull(1)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                tokenObj = altOx?.optJSONObject(src.variantKey)
+                            }
+                            if (tokenObj == null) continue
+
+                            val t = tokenObj.optString("_t")
+                            val ta = tokenObj.optString("_ta")
+                            val e = tokenObj.optString("_e")
+                            val s = tokenObj.optString("_s")
+                            val sa = tokenObj.optString("_sa")
+                            if (t.isBlank() || e.isBlank()) continue
+
+                            val encVariant = URLEncoder.encode(src.variantKey, "UTF-8").replace("+", "%20")
+                            val m3uUrl = "$BASE_URL$prefix/$encVariant/index.m3u8?_t=$t&_ta=$ta&_e=$e&_s=$s&_sa=$sa"
+                            val playlistBody = httpGet(m3uUrl, referer = src.embedUrl)
+                            if (playlistBody.isNullOrBlank() || !playlistBody.contains("#EXTM3U")) {
+                                Log.w(TAG, "Skipping non-live variant ${src.variantKey}")
+                                continue
+                            }
+
+                            val resMatch = Regex("""(\d{3,4})p""").find(src.variantKey)
+                            val resNum = resMatch?.groupValues?.getOrNull(1).orEmpty()
+                            val label = if (activeList.size > 1) "Direct ${src.quality} · ${idx + 1}" else "Direct ${src.quality}"
+                            out.add(
+                                MovieBoxResolver.MovieBoxLiveSource(
+                                    title = label,
+                                    url = m3uUrl,
+                                    resolution = resNum.ifBlank { src.quality },
+                                    format = "HLS"
+                                )
+                            )
+                        }
+                    }
                 }
 
-                // Order: prefer 1080p Server 1, then 720p, then 540p, then backup servers, then 2160p
-                out.sortedWith(
-                    compareBy<MovieBoxResolver.MovieBoxLiveSource> {
-                        when {
-                            it.title == "1080p" -> 0
-                            it.title == "720p" -> 1
-                            it.title == "540p" -> 2
-                            it.title == "2160p" -> 3
-                            else -> 4
+                // Also append BACKUP_SOURCES from /player/<cat>/<key> (Willow HD/SD, Willow 2, etc.)
+                val playerHtml = playerHtmlDef.await()
+                val backupMatch = playerHtml?.let { Regex("""const\s+BACKUP_SOURCES\s*=\s*(\[.*?\]);""").find(it) }
+                val backupArr = backupMatch?.groupValues?.getOrNull(1)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                if (backupArr != null) {
+                    val nowMs = System.currentTimeMillis()
+                    val allowBackups = match.matchTimestampSec <= 0L || nowMs >= (match.matchTimestampSec * 1000L - 120_000L)
+                    if (allowBackups) {
+                        for (i in 0 until backupArr.length()) {
+                            val b = backupArr.optJSONObject(i) ?: continue
+                            val bName = b.optString("name").trim()
+                            val bQual = b.optString("quality").trim()
+                            val bUrl = b.optString("url").trim()
+                            if (bName.isBlank() || !bUrl.startsWith("http")) continue
+                            val label = if (bQual.isNotBlank()) "$bName $bQual" else bName
+                            out.add(
+                                MovieBoxResolver.MovieBoxLiveSource(
+                                    title = label,
+                                    url = bUrl,
+                                    resolution = bQual.ifBlank { "HD" },
+                                    format = "EMBED"
+                                )
+                            )
                         }
-                    }.thenByDescending { it.resolution.toIntOrNull() ?: 0 }
-                        .thenBy { it.title }
-                )
+                    }
+                }
+                out
             }
         }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun resolveBackupEmbedToM3u8(context: Context, embedUrl: String): String? {
+        val deferred = CompletableDeferred<String?>()
+        val mainHandler = Handler(Looper.getMainLooper())
+        var webView: WebView? = null
+        mainHandler.post {
+            runCatching {
+                val wv = WebView(context.applicationContext)
+                webView = wv
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.mediaPlaybackRequiresUserGesture = false
+                wv.settings.userAgentString = MOBILE_UA
+                wv.settings.setSupportMultipleWindows(false)
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val u = request?.url?.toString().orEmpty()
+                        if (u.contains(".m3u8", ignoreCase = true) && !deferred.isCompleted) {
+                            deferred.complete(u)
+                        }
+                        val low = u.lowercase()
+                        if (low.contains("aclib") || low.contains("pop") || low.contains("wpnxis") || low.contains("ueuee")) {
+                            return WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                }
+                wv.loadUrl(embedUrl, mapOf("Referer" to "$BASE_URL/"))
+            }.onFailure {
+                if (!deferred.isCompleted) deferred.complete(null)
+            }
+        }
+        val resolved = withTimeoutOrNull(10_000L) { deferred.await() }
+        mainHandler.post {
+            runCatching {
+                webView?.stopLoading()
+                webView?.destroy()
+            }
+        }
+        return resolved
+    }
 }

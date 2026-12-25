@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -485,7 +486,7 @@ fun ZenkaiOnboardingOverlay(
                         .background(subtleSurface)
                         .border(1.dp, borderStrokeColor, RoundedCornerShape(999.dp))
                         .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                        .clickable {
+                        .mochyPress {
                             vm.skipFirstTimeSetup()
                             onFinished()
                         }
@@ -581,9 +582,9 @@ fun ZenkaiOnboardingOverlay(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(surfaceCardColor)
-                            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(18.dp))
+                            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(20.dp))
                     ) {
                         Box(
                             modifier = Modifier
@@ -826,7 +827,7 @@ fun ZenkaiOnboardingOverlay(
                                                 RoundedCornerShape(14.dp)
                                             )
                                             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-                                            .clickable {
+                                            .mochyPress {
                                                 selectedInterests = if (checked && selectedInterests.size > 1) {
                                                     selectedInterests - item.id
                                                 } else {
@@ -1208,7 +1209,7 @@ fun ZenkaiOnboardingOverlay(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(accent.copy(alpha = 0.12f))
                                             .padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
@@ -1358,9 +1359,9 @@ fun ZenkaiOnboardingOverlay(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(surfaceCardColor)
-                                                .border(1.dp, borderStrokeColor, RoundedCornerShape(12.dp))
+                                                .border(1.dp, borderStrokeColor, RoundedCornerShape(14.dp))
                                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1483,9 +1484,9 @@ fun ZenkaiOnboardingOverlay(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(subtleSurface)
-                                    .border(1.dp, borderStrokeColor, RoundedCornerShape(12.dp))
+                                    .border(1.dp, borderStrokeColor, RoundedCornerShape(14.dp))
                                     .clickable {
                                         showDirectorySearch = !showDirectorySearch
                                         if (showDirectorySearch && directoryResults.isEmpty()) {
@@ -1563,9 +1564,9 @@ fun ZenkaiOnboardingOverlay(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .background(surfaceCardColor)
-                                                    .border(1.dp, borderStrokeColor, RoundedCornerShape(12.dp))
+                                                    .border(1.dp, borderStrokeColor, RoundedCornerShape(14.dp))
                                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1615,7 +1616,7 @@ fun ZenkaiOnboardingOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(126.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                             )
 
                             TourTipCard(
@@ -1670,7 +1671,7 @@ fun ZenkaiOnboardingOverlay(
                             .background(subtleSurface)
                             .border(1.dp, borderStrokeColor, RoundedCornerShape(999.dp))
                             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                            .clickable { goToStep(step - 1) }
+                            .mochyPress { goToStep(step - 1) }
                             .padding(horizontal = 18.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1697,7 +1698,7 @@ fun ZenkaiOnboardingOverlay(
                         .clip(RoundedCornerShape(999.dp))
                         .background(Brush.horizontalGradient(listOf(accent, accentSecondary.takeIf { it != Color.Transparent } ?: accent)))
                         .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                        .clickable {
+                        .mochyPress {
                             if (step < 5) goToStep(step + 1) else finishAll()
                         }
                         .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -1834,11 +1835,11 @@ private fun SetupChoiceChip(
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .border(1.dp, stroke, RoundedCornerShape(13.dp))
-            .zenkaiFocus(shape = RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick)
+            .border(1.dp, stroke, RoundedCornerShape(14.dp))
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 8.dp)
     ) {
         Text(
@@ -1931,7 +1932,7 @@ private fun ServerExploreCard(
             .background(if (selected) accent.copy(alpha = 0.14f) else cardColor)
             .border(1.dp, if (selected) accent else borderColor, RoundedCornerShape(14.dp))
             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .mochyPress(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2001,9 +2002,9 @@ private fun TourTipCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(cardColor)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

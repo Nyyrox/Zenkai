@@ -7,9 +7,15 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -107,7 +113,8 @@ fun MusicScreen(onBack: () -> Unit) {
         fullArtBounds.width > 1f
 
     val open: (YTItem, List<SongItem>) -> Unit = { item, queue ->
-        if (item is SongItem) MusicRepository.playSong(item, queue.ifEmpty { listOf(item) })
+        if (item is SongItem) // A search hit starts its own radio instead of queuing every other hit.
+        MusicRepository.playSong(item, queue.takeIf { tab != 3 || stack.isNotEmpty() }.orEmpty().ifEmpty { listOf(item) })
         else stack.add(item)
     }
 
@@ -138,7 +145,9 @@ fun MusicScreen(onBack: () -> Unit) {
                         contentKey = { it.key },
                         transitionSpec = {
                             val dir = targetState.depth.compareTo(initialState.depth)
-                            (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { dir * it / 5 }) togetherWith fadeOut(tween(120))
+                            val spec = tween<IntOffset>(350, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                            (slideInHorizontally(spec) { dir * it / 8 } + fadeIn(tween(250, 80))) togetherWith
+                                (slideOutHorizontally(spec) { -dir * it / 8 } + fadeOut(tween(90)))
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -159,48 +168,81 @@ fun MusicScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    AnimatedVisibility(hasSong) {
-                        MiniPlayer(
-                            onExpand = { playerOpen = true },
-                            onArtBoundsPositioned = { miniArtBounds = it },
-                            hideArt = isSharedMorphing,
-                        )
-                    }
-
-                    NavigationBar(
-                        containerColor = Color(0xFF000000),
-                        modifier = Modifier.pointerInput(hasSong) {
-                            if (!hasSong) return@pointerInput
-                            var accY = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { accY = 0f },
-                                onDragEnd = {
-                                    if (accY < -44f) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        playerOpen = true
-                                    }
-                                    accY = 0f
-                                },
-                                onDragCancel = { accY = 0f },
-                            ) { _, dy -> accY += dy }
-                        },
+                    // Floating Monochrome Capsule Dock + Sleek MiniPlayer (Zenkai 2.0 style)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(
-                            "Listen Now" to Icons.Default.PlayCircle,
-                            "Explore" to Icons.Default.GridView,
-                            "Downloads" to Icons.Default.Download,
-                            "Search" to Icons.Default.Search,
-                        ).forEachIndexed { i, (label, icon) ->
-                            NavigationBarItem(
-                                selected = tab == i,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    tab = i
-                                    stack.clear()
-                                },
-                                icon = { Icon(icon, null) },
-                                label = { Text(label, maxLines = 1) },
+                        AnimatedVisibility(hasSong) {
+                            MiniPlayer(
+                                onExpand = { playerOpen = true },
+                                onArtBoundsPositioned = { miniArtBounds = it },
+                                hideArt = isSharedMorphing,
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp)
+                                .height(64.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF131313))
+                                .border(1.dp, Color(0x0DFFFFFF), CircleShape)
+                                .padding(horizontal = 8.dp)
+                                .pointerInput(hasSong) {
+                                    if (!hasSong) return@pointerInput
+                                    var accY = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { accY = 0f },
+                                        onDragEnd = {
+                                            if (accY < -44f) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                playerOpen = true
+                                            }
+                                            accY = 0f
+                                        },
+                                        onDragCancel = { accY = 0f },
+                                    ) { _, dy -> accY += dy }
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            listOf(
+                                "Home" to Icons.Default.Home,
+                                "Explore" to Icons.Default.Search,
+                                "Library" to Icons.Default.LibraryMusic,
+                                "Quick Search" to Icons.Default.PlayCircle,
+                            ).forEachIndexed { i, (label, icon) ->
+                                val sel = tab == i
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(CircleShape)
+                                        .background(if (sel) Color(0x26FFFFFF) else Color.Transparent)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (i == 3 && hasSong && tab == 3) {
+                                                playerOpen = true
+                                            } else {
+                                                tab = i
+                                                stack.clear()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (sel) Color.White else Color(0x8CFFFFFF),
+                                        modifier = Modifier.size(23.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -215,15 +257,13 @@ fun MusicScreen(onBack: () -> Unit) {
                             scope.launch { morphAnim.snapTo(m.coerceIn(0f, 1f)) }
                         },
                         onDragSettle = { commit ->
-                            if (commit) {
-                                playerOpen = false
-                            } else {
-                                scope.launch {
-                                    morphAnim.animateTo(
-                                        0f,
-                                        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
-                                    )
-                                }
+                            playerOpen = !commit
+                            // Always animate here: launched after any pending snapTo, so it wins.
+                            scope.launch {
+                                morphAnim.animateTo(
+                                    if (commit) 1f else 0f,
+                                    spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                                )
                             }
                         },
                         onOpenArtist = { artist ->

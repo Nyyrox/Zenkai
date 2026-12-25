@@ -43,6 +43,7 @@ object MovieBoxResolver {
 
     private const val SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
     private const val SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
+    private const val CLIENT_BUILD_SALT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410oneroom"
     private const val MODERN_USER_AGENT = "com.community.mbox.in/50020142 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
     private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
     private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
@@ -291,6 +292,14 @@ object MovieBoxResolver {
         return "$tsStr,$hash"
     }
 
+    private fun generateXClientBuild(ts: Long): String {
+        val tsSec = ts / 1000L
+        val rand = SecureRandom().nextInt(1000)
+        val base = String.format(java.util.Locale.US, "%d%06d%d", tsSec, 0, rand)
+        val hash = md5Hex((CLIENT_BUILD_SALT + base).toByteArray(Charsets.UTF_8))
+        return "$base.$hash"
+    }
+
     private fun generateClientInfo(devId: String): String {
         return """{"package_name":"com.community.mbox.in","version_name":"4.0.05.1217.03","version_code":50020142,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
     }
@@ -366,6 +375,7 @@ object MovieBoxResolver {
             "x-client-info" to generateClientInfo(effectiveDevId),
             "x-client-status" to "0",
             "x-client-token" to generateXClientToken(ts),
+            "X-Client-Build" to generateXClientBuild(ts),
             "x-device-id" to effectiveDevId,
             "x-request-lang" to "en",
             "x-source" to "moviebox",
@@ -444,7 +454,8 @@ object MovieBoxResolver {
         val title: String,
         val type: String, // "movie" or "tv"
         val releaseDate: String?,
-        val detailPath: String
+        val detailPath: String,
+        val posterUrl: String = ""
     )
 
     private suspend fun searchMovieBox(query: String): List<MbCandidate> = withContext(Dispatchers.IO) {
@@ -465,6 +476,8 @@ object MovieBoxResolver {
             val relDate = sub.optString("releaseDate")
             val detailUrl = sub.optString("detailUrl").ifBlank { item.optString("detailUrl") }
             val detailPath = sub.optString("detailPath").ifBlank { detailUrl.substringAfterLast("/", "") }
+            val coverUrl = sub.optJSONObject("cover")?.optString("url").orEmpty()
+                .ifBlank { item.optJSONObject("cover")?.optString("url").orEmpty() }
 
             if (subId.isNotBlank() && subTitle.isNotBlank()) {
                 list.add(
@@ -473,7 +486,8 @@ object MovieBoxResolver {
                         title = subTitle,
                         type = subType,
                         releaseDate = relDate.takeIf { it.isNotBlank() },
-                        detailPath = detailPath
+                        detailPath = detailPath,
+                        posterUrl = coverUrl
                     )
                 )
             }
@@ -550,8 +564,10 @@ object MovieBoxResolver {
                 val detailPath = sub.optString("detailPath")
                     .ifBlank { sub.optString("detailUrl").substringAfterLast("/", "") }
                     .ifBlank { item.optString("detailPath") }
+                val coverUrl = sub.optJSONObject("cover")?.optString("url").orEmpty()
+                    .ifBlank { item.optJSONObject("cover")?.optString("url").orEmpty() }
                 if (subId.isNotBlank() && subTitle.isNotBlank()) {
-                    out.add(MbCandidate(subId, subTitle, subType, relDate.takeIf { it.isNotBlank() }, detailPath))
+                    out.add(MbCandidate(subId, subTitle, subType, relDate.takeIf { it.isNotBlank() }, detailPath, coverUrl))
                 }
             }
             return resp.code to out
@@ -646,8 +662,8 @@ object MovieBoxResolver {
             low.contains("b164fbfb4347792950bdfbfb563d39d9") ||
             low.contains("/other/2026/10/10/")) return true
         if (low.contains("fzmovies") || low.contains("ailok.pe") || low.contains(".cms") || low.contains("fake")) return true
-        if (duration in 1.0..59.0) return true
-        if (size in 1..(5 * 1024 * 1024) && duration in 1.0..120.0) return true
+        // Any short clip under 30s (regardless of file size) is an update-notification / placeholder video
+        if (duration in 1.0..30.0) return true
         return false
     }
 
@@ -823,6 +839,7 @@ object MovieBoxResolver {
                         url = cand.detailPath.orEmpty(),
                         year = cand.releaseDate?.take(4)?.toIntOrNull(),
                         type = if (cand.type == "tv") "tv" else "movie",
+                        posterUrl = cand.posterUrl,
                         sourceServerId = "moviebox"
                     )
                 }
@@ -937,6 +954,37 @@ object MovieBoxResolver {
             return shared.toFloat() / maxOf(ta.size, tb.size)
         }
 
+        fun editDistance(a: String, b: String): Int {
+            if (a == b) return 0
+            if (a.isEmpty()) return b.length
+            if (b.isEmpty()) return a.length
+            var prev = IntArray(b.length + 1) { it }
+            var curr = IntArray(b.length + 1)
+            for (i in 1..a.length) {
+                curr[0] = i
+                for (j in 1..b.length) {
+                    val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                    curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+                }
+                val tmp = prev; prev = curr; curr = tmp
+            }
+            return prev[b.length]
+        }
+
+        fun fuzzyTokensMatched(tCore: Set<String>, cCore: Set<String>): Boolean {
+            if (tCore.isEmpty() || cCore.isEmpty()) return false
+            return tCore.all { tw ->
+                tw in cCore || cCore.any { cw ->
+                    val maxDist = when {
+                        tw.length >= 8 -> 2
+                        tw.length >= 4 -> 1
+                        else -> 0
+                    }
+                    maxDist > 0 && kotlin.math.abs(tw.length - cw.length) <= maxDist && editDistance(tw, cw) <= maxDist
+                }
+            }
+        }
+
         fun isTargetMatch(candTitle: String): Int {
             val cNorm = normalizeTitle(candTitle)
             if (cNorm.isBlank()) return 0
@@ -958,6 +1006,14 @@ object MovieBoxResolver {
                     best = maxOf(best, 70)
                 } else if (overlap >= 0.75f && cCore.intersect(tCore).size >= minOf(2, tCore.size)) {
                     best = maxOf(best, 65)
+                } else if (fuzzyTokensMatched(tCore, cCore) && kotlin.math.abs(cCore.size - tCore.size) <= 1) {
+                    val normDist = editDistance(cNorm, target)
+                    val maxNormDist = maxOf(2, (target.length * 0.18f).toInt())
+                    if (normDist <= maxNormDist) {
+                        best = maxOf(best, if (normDist <= 1) 92 else 78)
+                    } else if (tCore.size >= 2) {
+                        best = maxOf(best, 70)
+                    }
                 }
             }
             return best
@@ -1048,7 +1104,7 @@ object MovieBoxResolver {
 
         // 3. Discover Dubs (tolerate native subject-api errors so H5 web engine still resolves!)
         val details = runCatching {
-            withTimeoutOrNull(if (matched.detailPath.isNotBlank()) 2000L else 3500L) { getMovieBoxDetails(matched.subjectId) }
+            withTimeoutOrNull(if (matched.detailPath.isNotBlank()) 5000L else 6500L) { getMovieBoxDetails(matched.subjectId) }
         }.getOrNull() ?: MbDetails(
             subjectId = matched.subjectId,
             title = matched.title,
@@ -1224,12 +1280,12 @@ object MovieBoxResolver {
             rawStreams.size < 3 ||
             rawStreams.none { it.resolutionNum <= 720 } ||
             rawStreams.none { it.resolutionNum >= 1080 }
-        if (effectiveDetailPath.isNotBlank() && (needWebStreams || extractedSubtitles.isEmpty())) {
+        if (needWebStreams || extractedSubtitles.isEmpty()) {
             try {
                 val token = bootstrapH5Token() ?: runCatching { bootstrapToken() }.getOrNull().orEmpty()
                 val querySe = if (targetType == "tv") season else 0
                 val queryEp = if (targetType == "tv") episode else 0
-                val encPath = URLEncoder.encode(effectiveDetailPath, "UTF-8")
+                val encPath = if (effectiveDetailPath.isNotBlank()) URLEncoder.encode(effectiveDetailPath, "UTF-8") else ""
 
                 data class MirrorFetch(
                     val domain: String,
@@ -1249,10 +1305,14 @@ object MovieBoxResolver {
                     subPath: String = effectiveDetailPath,
                     collectStreams: Boolean = needWebStreams
                 ): MirrorFetch? =
-                    withTimeoutOrNull(6500L) {
+                    withTimeoutOrNull(9500L) {
                         runCatching {
                             val pageDomain = if (domain.contains("h5-api.aoneroom.com", ignoreCase = true)) H5_WEB_MIRROR_BASE else domain
-                            val refPage = "$pageDomain/spa/videoPlayPage/movies/$subPath?id=$subId&type=/movie/detail"
+                            val refPage = if (subPath.isNotBlank()) {
+                                "$pageDomain/spa/videoPlayPage/movies/$subPath?id=$subId&type=/movie/detail"
+                            } else {
+                                "$pageDomain/"
+                            }
                             val reqHdrs = linkedMapOf(
                                 "User-Agent" to WEB_USER_AGENT,
                                 "Referer" to refPage,
@@ -1266,7 +1326,7 @@ object MovieBoxResolver {
                                 reqHdrs["Authorization"] = "Bearer $token"
                                 reqHdrs["Cookie"] = "token=$token"
                             }
-                            val resp = executeHttp("GET", "$domain$urlPath", headers = reqHdrs, readTimeoutMs = 5500)
+                            val resp = executeHttp("GET", "$domain$urlPath", headers = reqHdrs, readTimeoutMs = 8500)
                             val code = resp.code
                             val text = resp.body
                             if (code !in 200..299 || !text.trimStart().startsWith("{")) return@runCatching null
@@ -1290,11 +1350,11 @@ object MovieBoxResolver {
                                         firstFmt = st.optString("format", "MP4").ifBlank { "MP4" }
                                     }
                                     if (!collectStreams) continue
-                                    if (st.optBoolean("vipLocked", false)) continue
                                     val stUrl = st.optString("url")
                                     val stDur = st.optDouble("duration", 0.0)
                                     val stSize = st.optLong("size", 0L)
                                     if (isFakeStream(stUrl, stDur, stSize)) continue
+                                    if (st.optBoolean("vipLocked", false) && collected.isNotEmpty()) continue
                                     val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
                                     val fallback = st.optInt("resolution", 1080)
                                     val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
@@ -1345,6 +1405,31 @@ object MovieBoxResolver {
                         captionDomain = mf.domain
                     }
                     if (needWebStreams) {
+                        for (rs in mf.streams) {
+                            val keyPair = rs.resolutionNum to rs.codec
+                            if (seenUrls.contains(rs.url) || seenResCodecs.contains(keyPair)) continue
+                            seenUrls.add(rs.url)
+                            seenQualities.add(rs.resolutionNum)
+                            seenResCodecs.add(keyPair)
+                            rawStreams.add(rs)
+                            if (!rs.referer.isNullOrBlank()) activeReferer = rs.referer
+                        }
+                    }
+                }
+
+                if (rawStreams.isEmpty() && targetType == "tv" && season == 1) {
+                    val se0Params = "subjectId=$playSubjectId&se=0&ep=$episode" +
+                        if (encPath.isNotBlank()) "&detailPath=$encPath" else ""
+                    val se0Mirrors = coroutineScope {
+                        listOf(
+                            async { queryMirror(H5_WEB_MIRROR_BASE, "/wefeed-h5api-bff/subject/play?$se0Params&streamSignType=0&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1", "$H5_WEB_MIRROR_BASE/") },
+                            async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/play?$se0Params", "$H5_WEB_MIRROR_BASE/", "https://fmoviesunblocked.net") }
+                        ).awaitAll().filterNotNull()
+                    }
+                    for (mf in se0Mirrors) {
+                        for (cap in mf.captions) {
+                            if (seenSubUrls.add(cap.url)) extractedSubtitles.add(cap)
+                        }
                         for (rs in mf.streams) {
                             val keyPair = rs.resolutionNum to rs.codec
                             if (seenUrls.contains(rs.url) || seenResCodecs.contains(keyPair)) continue
@@ -1421,9 +1506,9 @@ object MovieBoxResolver {
         }
 
         if (targetType == "tv" && rawStreams.isEmpty()) {
-            // 3. Mobile Native CDN fallback (play-info)
+            // 3. Mobile Native CDN fallback (play-info/v2)
             try {
-                val nativeRes = apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$season&ep=$episode")
+                val nativeRes = apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info/v2?isVip=false&subjectId=$playSubjectId&se=$season&ep=$episode")
                 val nativeData = nativeRes.optJSONObject("data")
                 parseExtCaptionsArray(nativeData?.optJSONArray("captions") ?: nativeData?.optJSONArray("subtitles"), extractedSubtitles, seenSubUrls)
                 val rawArr = nativeData?.optJSONArray("streams")
@@ -1454,6 +1539,58 @@ object MovieBoxResolver {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Mobile play-info fallback error: ${e.message}")
+            }
+        }
+
+        // Additional fallback: try play-info/v2?isVip=false, se=0 (for season 1), and download-info
+        if (rawStreams.isEmpty()) {
+            val seList = if (targetType == "tv" && season == 1) listOf(1, 0) else listOf(if (targetType == "tv") season else 0)
+            val epVal = if (targetType == "tv") episode else 0
+            for (seTry in seList) {
+                if (rawStreams.isNotEmpty()) break
+                val endpoints = listOf(
+                    "/wefeed-mobile-bff/subject-api/play-info/v2?isVip=false&subjectId=$playSubjectId&se=$seTry&ep=$epVal",
+                    "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal",
+                    "/wefeed-mobile-bff/subject-api/download-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal"
+                )
+                for (epUrl in endpoints) {
+                    if (seTry == season && epUrl.contains("/play-info?")) continue
+                    if (rawStreams.isNotEmpty()) break
+                    try {
+                        val nativeRes = apiRequest("GET", epUrl)
+                        val nativeData = nativeRes.optJSONObject("data")
+                        parseExtCaptionsArray(nativeData?.optJSONArray("captions") ?: nativeData?.optJSONArray("subtitles"), extractedSubtitles, seenSubUrls)
+                        val arrays = listOfNotNull(
+                            nativeData?.optJSONArray("streams"),
+                            nativeData?.optJSONArray("downloads"),
+                            nativeData?.optJSONArray("list")
+                        )
+                        for (rawArr in arrays) {
+                            for (k in 0 until rawArr.length()) {
+                                val st = rawArr.optJSONObject(k) ?: continue
+                                val stUrl = st.optString("url").ifBlank { st.optString("resourceLink") }
+                                val stDur = st.optDouble("duration", 0.0)
+                                val stSize = st.optLong("size", 0L)
+                                if (isFakeStream(stUrl, stDur, stSize) || seenUrls.contains(stUrl)) continue
+                                val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
+                                val fallback = st.optInt("resolution", 1080)
+                                val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
+                                if (seenQualities.contains(resVal)) continue
+                                seenUrls.add(stUrl)
+                                seenQualities.add(resVal)
+                                rawStreams.add(
+                                    RawStream(
+                                        quality = qualLabel,
+                                        resolutionNum = resVal,
+                                        url = stUrl,
+                                        size = stSize,
+                                        duration = stDur
+                                    )
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
             }
         }
 
@@ -1984,7 +2121,9 @@ object MovieBoxResolver {
         val audioUrl: String? = null,
         val userAgent: String = "",
         val audioUserAgent: String = "",
-        val youtubeVideoId: String? = null
+        val youtubeVideoId: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        val clearKey: String = ""
     )
 
     data class MovieBoxLiveMatch(

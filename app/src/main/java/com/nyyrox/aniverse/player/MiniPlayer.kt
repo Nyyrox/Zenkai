@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.player
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.os.SystemClock
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
@@ -443,7 +444,7 @@ private fun MiniPlayerContent(
                         .weight(1f)
                         .padding(end = 8.dp)
                         .zenkaiFocus(shape = RoundedCornerShape(8.dp))
-                        .clickable { onExpand() }
+                        .mochyPress { onExpand() }
                 ) {
                     Text(
                         text = p.title,
@@ -472,7 +473,7 @@ private fun MiniPlayerContent(
                         modifier = Modifier
                             .size(30.dp)
                             .zenkaiFocus(shape = CircleShape)
-                            .clickable {
+                            .mochyPress {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 PlayerPlaybackPlugin.togglePlayPause(player, context)
                             },
@@ -491,7 +492,7 @@ private fun MiniPlayerContent(
                         modifier = Modifier
                             .size(28.dp)
                             .zenkaiFocus(shape = CircleShape)
-                            .clickable {
+                            .mochyPress {
                                 com.nyyrox.aniverse.util.AppHaptics.tick(context)
                                 MiniPlayerManager.release(context)
                             },

@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.player
 
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.ui.zIndex
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -211,6 +213,14 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -566,41 +576,44 @@ private fun CinePillIndicator(
     modifier: Modifier = Modifier
 ) {
     val f = if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)
-    CxPill(modifier = modifier) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color(0xE6141416))
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+        Box(
+            modifier = Modifier
+                .width(92.dp)
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.20f))
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
-            )
             Box(
                 modifier = Modifier
-                    .width(88.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x40FFFFFF))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(f)
-                        .background(Color.White)
-                )
-            }
-            Text(
-                text = "${(f * 100).toInt()}%",
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                modifier = Modifier.width(34.dp)
+                    .fillMaxHeight()
+                    .fillMaxWidth(f)
+                    .clip(CircleShape)
+                    .background(Color.White)
             )
         }
+        Text(
+            text = "${(f * 100).toInt()}%",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.width(34.dp)
+        )
     }
 }
 
@@ -829,6 +842,12 @@ data class CinePlayerProps(
     val nextEpisodeTitle: String? = null,
     val nextEpisodeImage: String? = null,
     val posterUrl: String? = null,
+    val logoUrl: String? = null,
+    val overview: String? = null,
+    val metaYear: String? = null,
+    val metaRating: String? = null,
+    val metaGenres: List<String> = emptyList(),
+    val metaCast: List<String> = emptyList(),
     val streamUrl: String,
     val isDirectStream: Boolean,
     val isHls: Boolean = false,
@@ -850,6 +869,7 @@ data class CinePlayerProps(
     val anilistId: Int = 0,
     val season: Int = 1,
     val maxEpisode: Int = 1,
+    val episodeItems: List<CinePlayerEpisodeItem> = emptyList(),
     val onSelectEpisode: ((Int) -> Unit)? = null,
     val hasPreviousEpisode: Boolean = false,
     val onPreviousEpisode: () -> Unit = {},
@@ -3956,9 +3976,9 @@ fun CinePlayerView(
                         CinePillIndicator(
                             fraction = currentVolumeFraction,
                             icon = when {
-                                currentVolumeFraction <= 0.01f -> Icons.Default.VolumeOff
-                                currentVolumeFraction < 0.5f -> Icons.Default.VolumeDown
-                                else -> Icons.Default.VolumeUp
+                                currentVolumeFraction <= 0.01f -> androidx.compose.material.icons.Icons.AutoMirrored.Rounded.VolumeOff
+                                currentVolumeFraction < 0.5f -> androidx.compose.material.icons.Icons.AutoMirrored.Rounded.VolumeDown
+                                else -> androidx.compose.material.icons.Icons.AutoMirrored.Rounded.VolumeUp
                             },
                             label = "Volume"
                         )
@@ -3976,7 +3996,11 @@ fun CinePlayerView(
                     ) {
                         CinePillIndicator(
                             fraction = currentBrightnessFraction,
-                            icon = Icons.Default.BrightnessMedium,
+                            icon = when {
+                                currentBrightnessFraction < 0.35f -> androidx.compose.material.icons.Icons.Rounded.BrightnessLow
+                                currentBrightnessFraction < 0.7f -> androidx.compose.material.icons.Icons.Rounded.BrightnessMedium
+                                else -> androidx.compose.material.icons.Icons.Rounded.BrightnessHigh
+                            },
                             label = "Brightness"
                         )
                     }
@@ -4149,100 +4173,104 @@ fun CinePlayerView(
                         )
                     }
 
-                    // 2X Speed Hold Indicator (clean transparent text + chevrons, no pill bg)
+                    // 2X Speed Hold Indicator (Mochy frosted capsule)
                     AnimatedVisibility(
                         visible = isHolding2x && !isInPip,
                         enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f, animationSpec = tween(120)),
                         exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 20.dp)
+                            .padding(top = 18.dp)
                     ) {
+                        val holdPulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "hold2x")
+                        val arrowShift by holdPulse.animateFloat(
+                            initialValue = -2f,
+                            targetValue = 3f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                animation = tween(420),
+                                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                            ),
+                            label = "hold2xShift"
+                        )
+                        val arrowAlpha by holdPulse.animateFloat(
+                            initialValue = 0.55f,
+                            targetValue = 1f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                animation = tween(420),
+                                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                            ),
+                            label = "hold2xAlpha"
+                        )
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC141416))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "2x",
+                                text = "2×",
                                 color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                style = LocalTextStyle.current.copy(
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.85f),
-                                        offset = Offset(1f, 1f),
-                                        blurRadius = 4f
-                                    )
-                                )
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Canvas(modifier = Modifier.size(10.dp)) {
-                                val w = size.width
-                                val h = size.height
-                                for (x0 in floatArrayOf(0f, 0.5f)) {
-                                    drawPath(
-                                        Path().apply {
-                                            moveTo(w * (x0 + 0.04f), h * 0.1f)
-                                            lineTo(w * (x0 + 0.46f), h * 0.5f)
-                                            lineTo(w * (x0 + 0.04f), h * 0.9f)
-                                            close()
-                                        },
-                                        color = Color.White
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Rounded.FastForward,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = arrowAlpha),
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .offset(x = arrowShift.dp)
+                            )
                         }
                     }
 
-                    // Swipe Seek Floating HUD (Appears at Center while dragging)
+                    // Swipe Seek Floating HUD (Mochy frosted capsule at Center while dragging)
                     AnimatedVisibility(
                         visible = isSwipeSeeking && !isInPip,
                         enter = fadeIn(tween(100)) + scaleIn(tween(100)),
                         exit = fadeOut(tween(180)) + scaleOut(tween(180)),
-                        modifier = Modifier.align(Alignment.Center)
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .zIndex(100f)
                     ) {
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 22.dp, vertical = 14.dp),
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xE6141416))
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (swipeSeekDeltaMs >= 0) Icons.Default.Forward10 else Icons.Default.Replay10,
+                                    imageVector = if (swipeSeekDeltaMs >= 0) {
+                                        androidx.compose.material.icons.Icons.Rounded.FastForward
+                                    } else {
+                                        androidx.compose.material.icons.Icons.Rounded.FastRewind
+                                    },
                                     contentDescription = null,
-                                    tint = OttPrimary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "${if (swipeSeekDeltaMs >= 0) "+" else ""}${swipeSeekDeltaMs / 1000}s",
-                                    color = OttPrimary,
+                                    color = Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    style = LocalTextStyle.current.copy(
-                                        shadow = Shadow(
-                                            color = Color.Black.copy(alpha = 0.85f),
-                                            offset = Offset(1f, 1f),
-                                            blurRadius = 4f
-                                        )
-                                    )
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                                 )
                             }
                             Text(
                                 text = "${formatTime(swipeSeekTargetMs, durationMs >= 3600_000L)} / ${formatTime(durationMs, durationMs >= 3600_000L)}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black,
-                                style = LocalTextStyle.current.copy(
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.85f),
-                                        offset = Offset(1f, 1f),
-                                        blurRadius = 4f
-                                    )
-                                )
+                                color = Color(0xFF9A9AA0),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                             )
                         }
                     }
@@ -4383,7 +4411,30 @@ fun CinePlayerView(
                         }
                     }
 
-                    // Floating Lock Pill (tapping anywhere wakes pill; tapping Unlock button unlocks cleanly without accidental touch)
+                    // Cinematic Content Advisory (on stream start) & Pause Metadata Overlay
+                    CinePauseAdvisoryOverlay(
+                        title = title,
+                        season = season,
+                        episode = episode,
+                        episodeTitle = episodeTitle,
+                        isPlaying = isPlaying,
+                        showControls = showControls,
+                        isInitialLoading = isInitialLoading,
+                        hasStartedPlayback = hasStartedPlayback,
+                        isScreenLocked = isScreenLocked,
+                        isInPip = isInPip,
+                        anilistId = anilistId,
+                        isMovie = props.isMovie,
+                        logoUrl = props.logoUrl,
+                        episodeDescription = props.overview,
+                        year = props.metaYear,
+                        rating = props.metaRating,
+                        genres = props.metaGenres,
+                        cast = props.metaCast
+                    )
+
+                    // Floating Lock Pill disabled — lock/unlock now stays in-place in CineMochyBottomBar
+                    if (false) {
                     AnimatedVisibility(
                         visible = isScreenLocked && showUnlockPrompt && !isInPip,
                         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
@@ -4461,6 +4512,7 @@ fun CinePlayerView(
                                 )
                             }
                         }
+                    }
                     }
 
                     // Resumed playback indicator (Clean Transparent Background)
@@ -4825,6 +4877,61 @@ fun CinePlayerView(
                     }
 
                     // 2. Minimal Top Controls (no bloated pill, no permanent info bar)
+                    // Mochy Top Bar (replaces legacy top bar)
+                    CineMochyTopBar(
+                        visible = showControls && !isScreenLocked && !isInPip,
+                        title = title,
+                        season = season,
+                        episode = episode,
+                        isMovie = isMovie,
+                        isSeries = isSeries,
+                        isTrailerMode = isTrailerMode,
+                        isFullscreen = isFullscreen,
+                        isEffectiveLive = isEffectiveLive,
+                        isSettingsOpen = showPlayerSettingsModal,
+                        hasEpisodesSheet = !isTrailerMode && onSelectEpisode != null && maxEpisode > 1,
+                        showEpisodesOverlay = showEpisodesOverlay,
+                        showWatchPartyControls = isFullscreen && !isTrailerMode && props.watchPartyController != null,
+                        isLiveChatAllowed = isLiveChatAllowed,
+                        isLiveChatOpen = isLiveChatOpen,
+                        unreadLiveChatCount = unreadLiveChatCount,
+                        partyMicActive = partyMicActive,
+                        onBack = onBack,
+                        onToggleFullscreen = onToggleFullscreen,
+                        onCollapseToMiniPlayer = onCollapseToMiniPlayer,
+                        onToggleLiveChat = {
+                            isLiveChatOpen = !isLiveChatOpen
+                            controlsTimeoutKey++
+                        },
+                        onTogglePartyMic = {
+                            val liveCtrl = props.watchPartyController
+                            if (liveCtrl != null) {
+                                controlsTimeoutKey++
+                                if (partyMicActive) {
+                                    liveCtrl.setMicEnabled(false)
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) liveCtrl.setMicEnabled(true)
+                                    else liveMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        },
+                        onToggleEpisodes = {
+                            controlsTimeoutKey++
+                            showEpisodesOverlay = !showEpisodesOverlay
+                        },
+                        onOpenSettings = {
+                            activeSettingsTab = PlayerSettingsTab.MAIN
+                            showPlayerSettingsModal = true
+                            controlsTimeoutKey++
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+
+                    if (false) {
                     val topBtnSize = if (glassCompact && !isFullscreen) 32.dp else 36.dp
                     val topIconSize = if (glassCompact && !isFullscreen) 18.dp else 20.dp
                     AnimatedVisibility(
@@ -5038,7 +5145,99 @@ fun CinePlayerView(
                             }
                         }
                     }
+                    }
 
+                    // 3. Mochy Center Controls (borderless spring-shrink icons)
+                    CineMochyCenterControls(
+                        visible = (showControls || isSkipActive) && !isScreenLocked && !isInPip,
+                        isAutoHideTransition = isAutoHideTransition,
+                        isPlaying = isPlaying,
+                        isFullscreen = isFullscreen,
+                        isTabletOrTv = deviceProfile.isTablet || deviceProfile.isTv,
+                        isTrailerMode = isTrailerMode,
+                        isMovie = isMovie,
+                        isEffectiveLive = isEffectiveLive,
+                        isExoSeekable = isExoSeekable,
+                        isPartyGuest = isPartyGuest,
+                        hasPreviousEpisode = hasPreviousEpisode,
+                        hasNextEpisode = hasNextEpisode,
+                        onPreviousEpisode = {
+                            if (isPartyGuest) {
+                                android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                showControls = true
+                                isAutoHideTransition = false
+                                controlsTimeoutKey++
+                                onPreviousEpisode()
+                            }
+                        },
+                        onSeekBack10 = {
+                            if (isPartyGuest) {
+                                android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                showControls = true
+                                isAutoHideTransition = false
+                                controlsTimeoutKey++
+                                PlayerPlaybackPlugin.seekBy(exoPlayer, -10000L)
+                                accumulatedSeekSeconds = if (doubleTapSide == "LEFT") accumulatedSeekSeconds + 10 else 10
+                                doubleTapSide = "LEFT"
+                                doubleTapTriggerKey++
+                                val curKey = doubleTapTriggerKey
+                                scope.launch {
+                                    delay(1200)
+                                    if (doubleTapTriggerKey == curKey) {
+                                        doubleTapSide = null
+                                        accumulatedSeekSeconds = 0
+                                        controlsTimeoutKey++
+                                    }
+                                }
+                            }
+                        },
+                        onTogglePlayPause = {
+                            showControls = true
+                            isAutoHideTransition = false
+                            controlsTimeoutKey++
+                            PlayerPlaybackPlugin.togglePlayPause(exoPlayer, context)
+                        },
+                        onSeekForward10 = {
+                            if (isPartyGuest) {
+                                android.widget.Toast.makeText(context, "Playback timestamp is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                showControls = true
+                                isAutoHideTransition = false
+                                controlsTimeoutKey++
+                                PlayerPlaybackPlugin.seekBy(exoPlayer, 10000L)
+                                accumulatedSeekSeconds = if (doubleTapSide == "RIGHT") accumulatedSeekSeconds + 10 else 10
+                                doubleTapSide = "RIGHT"
+                                doubleTapTriggerKey++
+                                val curKey = doubleTapTriggerKey
+                                scope.launch {
+                                    delay(1200)
+                                    if (doubleTapTriggerKey == curKey) {
+                                        doubleTapSide = null
+                                        accumulatedSeekSeconds = 0
+                                        controlsTimeoutKey++
+                                    }
+                                }
+                            }
+                        },
+                        onNextEpisode = {
+                            if (isPartyGuest) {
+                                android.widget.Toast.makeText(context, "Only the party host can change episodes", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                showControls = true
+                                isAutoHideTransition = false
+                                controlsTimeoutKey++
+                                onNextEpisode()
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .scale(playerCustomization.placement.centerScale)
+                            .offset(y = playerCustomization.placement.centerOffsetY.dp)
+                    )
+
+                    if (false) {
                     // 3. Center Controls — Mobile shows Prev | Play/Pause | Next (double-tap handles seek); Tablet/TV keeps +/-10s
                     AnimatedVisibility(
                         visible = (showControls || isSkipActive) && !isScreenLocked && !isInPip,
@@ -5247,7 +5446,155 @@ fun CinePlayerView(
                             }
                         }
                     }
+                    }
 
+                    // 4. Mochy Bottom Bar
+                    CineMochyBottomBar(
+                        visible = showControls && !isScreenLocked && !isInPip,
+                        isScreenLocked = isScreenLocked,
+                        showUnlockPrompt = showUnlockPrompt,
+                        isAutoHideTransition = isAutoHideTransition,
+                        isFullscreen = isFullscreen,
+                        isEffectiveLive = isEffectiveLive,
+                        isExoSeekable = isExoSeekable,
+                        isTrailerMode = isTrailerMode,
+                        isPartyGuest = isPartyGuest,
+                        currentPositionMs = currentPositionMs,
+                        durationMs = durationMs,
+                        bufferedPositionMs = bufferedPositionMs,
+                        isScrubbing = isScrubbing,
+                        scrubPositionMs = scrubPositionMs,
+                        showTimeRemaining = showTimeRemaining,
+                        playbackSpeed = playbackSpeed,
+                        serverName = serverName,
+                        isCcOrAudioActive = (isCaptionsEnabled && (activeCuesText != null || activeLoadedSubtitleUrl != null || subtitleTracks.any { it.isSelected })) ||
+                            audioTracks.any { it.isSelected } || isDub,
+                        isResizeActive = resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                        hasQualityTracks = qualityTracks.isNotEmpty() || externalQualityTracks.isNotEmpty(),
+                        isQualityManual = (preferredQualityHeight > 0 && externalQualityTracks.isEmpty()) ||
+                            userSelectedHlsInStream > 0 ||
+                            (externalQualityTracks.isNotEmpty() && !isAutoQuality),
+                        liveBehindMs = liveBehindMs,
+                        skipMarkerRanges = remember(skipIntervals) { skipIntervals.map { it.startTimeMs to it.endTimeMs } },
+                        onToggleTimeRemaining = { showTimeRemaining = !showTimeRemaining },
+                        onScrubChange = { frac ->
+                            if (isPartyGuest) {
+                                android.widget.Toast.makeText(context, "Playback scrub is controlled by the party host", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                val effDur = durationMs.takeIf { it > 0L }
+                                    ?: exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                                    ?: 0L
+                                if (effDur > 0L) {
+                                    controlsTimeoutKey++
+                                    isScrubbing = true
+                                    val newScrubMs = (frac * effDur).toLong().coerceIn(0L, effDur)
+                                    scrubPositionMs = newScrubMs
+                                    if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
+                                        val pos = (newScrubMs - subSyncMs).coerceAtLeast(0L)
+                                        val activeCues = findActiveCuesAt(activeLoadedCues, pos)
+                                        activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
+                                    }
+                                }
+                            }
+                        },
+                        onScrubFinish = {
+                            if (isPartyGuest) {
+                                isScrubbing = false
+                            } else {
+                                isScrubbing = false
+                                val p = exoPlayer
+                                if (p != null && p.playbackState == Player.STATE_READY && !p.isCurrentMediaItemSeekable) {
+                                    if (!hasShownUnseekableHint) {
+                                        hasShownUnseekableHint = true
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "This mirror doesn't support seeking — switch mirror in Quality or Server",
+                                            android.widget.Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    controlsTimeoutKey++
+                                } else {
+                                    currentPositionMs = scrubPositionMs
+                                    PlayerPlaybackPlugin.seekTo(p, scrubPositionMs)
+                                    controlsTimeoutKey++
+                                    if (isCaptionsEnabled && activeLoadedCues.isNotEmpty()) {
+                                        val pos = (scrubPositionMs - subSyncMs).coerceAtLeast(0L)
+                                        val activeCues = findActiveCuesAt(activeLoadedCues, pos)
+                                        activeCuesText = if (activeCues.isNotEmpty()) activeCues.map { it.text }.distinct().joinToString("\n") else null
+                                    }
+                                }
+                            }
+                        },
+                        onSeekToLiveEdge = {
+                            controlsTimeoutKey++
+                            exoPlayer?.seekToDefaultPosition()
+                        },
+                        onSuperSkip85s = {
+                            exoPlayer?.let { p ->
+                                val target = (p.currentPosition + 85_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                p.seekTo(target)
+                            }
+                        },
+                        onLockScreen = {
+                            com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                            isScreenLocked = true
+                            showControls = false
+                            showUnlockPrompt = true
+                            unlockPromptTimerKey++
+                        },
+                        onUnlockScreen = {
+                            com.nyyrox.aniverse.util.AppHaptics.tick(context)
+                            isScreenLocked = false
+                            showUnlockPrompt = false
+                            showControls = true
+                            isAutoHideTransition = false
+                            controlsTimeoutKey++
+                        },
+                        onOpenSpeedOrCycle = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            activeSettingsTab = PlayerSettingsTab.SPEED
+                            showPlayerSettingsModal = true
+                        },
+                        onOpenCcAudioSheet = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            showCcAudioSheet = true
+                        },
+                        onOpenServerSheet = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            activeSettingsTab = PlayerSettingsTab.SERVER
+                            showPlayerSettingsModal = true
+                        },
+                        onCycleAspectRatio = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            val nextMode = when (resizeMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            notifyFitChange(nextMode)
+                        },
+                        onOpenQualitySheet = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            activeSettingsTab = PlayerSettingsTab.QUALITY
+                            showPlayerSettingsModal = true
+                        },
+                        onToggleFullscreen = {
+                            showControls = true
+                            controlsTimeoutKey++
+                            onToggleFullscreen()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset { IntOffset(0, (playerCustomization.hudLayout.seekbarDeltaY * 400f).roundToInt()) }
+                            .scale(playerCustomization.hudLayout.seekbarScale)
+                    )
+
+                    if (false) {
                     // 4. Bottom Bar — Compact VLC-style: Seekbar + Single Action Row (Lock, CC&Audio, Server*, Aspect, Quality*, Fullscreen)
                     AnimatedVisibility(
                         visible = showControls && !isScreenLocked && !isInPip,
@@ -5735,6 +6082,7 @@ fun CinePlayerView(
                             }
                         }
                     }
+                    }
 
                     // YouTube-style bottom border loading line
                     AnimatedVisibility(
@@ -5761,6 +6109,23 @@ fun CinePlayerView(
                         )
                     }
 
+                    // Mochy Episodes Drawer (thumbnail + title + 25-episode ranges, replaces numbered box grid)
+                    CineMochyEpisodesDrawer(
+                        visible = showEpisodesOverlay && onSelectEpisode != null && maxEpisode > 1,
+                        maxEpisode = maxEpisode,
+                        currentEpisode = props.episode,
+                        episodes = props.episodeItems,
+                        fallbackPosterUrl = props.posterUrl,
+                        isFullscreen = isFullscreen,
+                        onSelectEpisode = { epNum ->
+                            showEpisodesOverlay = false
+                            onSelectEpisode?.invoke(epNum)
+                        },
+                        onDismiss = { showEpisodesOverlay = false },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+
+                    if (false) {
                     // Animated Episodes Drawer near Settings
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showEpisodesOverlay && onSelectEpisode != null && maxEpisode > 1,
@@ -5842,6 +6207,7 @@ fun CinePlayerView(
                             }
                         }
                     }
+                    }
                 }
             }
 
@@ -5858,8 +6224,98 @@ fun CinePlayerView(
     }
     }
 
-    // Consolidated Playback Settings Modal
-    if (showPlayerSettingsModal) {
+    // Right-hand frosted slide-in settings drawer matching PlayerScreen (3).kt
+    CineMochySettingsDrawer(
+        visible = showPlayerSettingsModal,
+        player = exoPlayer,
+        playbackSpeed = playbackSpeed,
+        onSpeedChange = { speed ->
+            playbackSpeed = speed
+            exoPlayer?.playbackParameters = PlaybackParameters(speed)
+        },
+        resizeMode = resizeMode,
+        onResizeModeChange = { mode ->
+            resizeMode = mode
+        },
+        sleepTimerMinutes = sleepTimerMinutes,
+        onSleepTimerChange = { mins ->
+            sleepTimerMinutes = mins
+            sleepTimerRemainingSec = if (mins > 0) mins * 60 else 0
+        },
+        isFullscreen = isFullscreen,
+        onToggleFullscreen = onToggleFullscreen,
+        gestures = playerCustomization.gestures,
+        onGesturesChange = { nextGestures ->
+            val updated = playerCustomization.copy(gestures = nextGestures)
+            playerCustomization = updated
+            storageManager.saveCinePlayerCustomization(updated)
+        },
+        upscaleLevel = upscaleLevel,
+        onUpscaleChange = { lvl ->
+            upscaleLevel = lvl
+            upscalePrefs.edit().putString("level", lvl.id).apply()
+        },
+        hdrSurfaceEnabled = hdrSurfaceEnabled,
+        useHdrSurfaceActive = useHdrSurface,
+        onToggleHdrSurface = { checked ->
+            hdrSurfaceEnabled = checked
+            storageManager.setHdrSurfaceEnabled(checked)
+        },
+        streamPlaybackInfo = streamPlaybackInfo,
+        initialPage = when (activeSettingsTab) {
+            PlayerSettingsTab.SPEED -> "Speed"
+            PlayerSettingsTab.QUALITY -> "Quality"
+            PlayerSettingsTab.SERVER -> "Server"
+            else -> ""
+        },
+        externalQualityTracks = externalQualityTracks,
+        isAutoQuality = isAutoQuality,
+        onSelectAutoQuality = {
+            tempStepDownMaxHeight = 0
+            userSelectedHlsInStream = 0
+            preferredQualityHeight = 0
+            userChangedGlobalQuality = true
+            exoPlayer?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    .build()
+            }
+            onSelectAutoQuality?.invoke()
+        },
+        onSelectQualityTrack = { opt ->
+            if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
+            tempStepDownMaxHeight = 0
+            userSelectedHlsInStream = 0
+            preferredQualityHeight = 0
+            userChangedGlobalQuality = true
+            exoPlayer?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    .build()
+            }
+            onSelectQualityTrack?.invoke(opt)
+        },
+        availableServers = availableServers,
+        currentServerName = serverName,
+        onSelectServer = { srv ->
+            if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
+            onSelectServer?.invoke(srv)
+        },
+        onOpenCaptions = { showCaptionModal = true },
+        onOpenCaptionStyle = { showCaptionSettingsModal = true },
+        onOpenServersAndAudio = { showCcAudioSheet = true },
+        onDismiss = {
+            showPlayerSettingsModal = false
+            activeSettingsTab = PlayerSettingsTab.MAIN
+        }
+    )
+
+    // Consolidated Playback Settings Modal (kept disabled while CineMochySettingsDrawer is active)
+    if (false && showPlayerSettingsModal) {
         PlayerSettingsModal(
             activeTab = activeSettingsTab,
             onTabChange = { tab: PlayerSettingsTab -> activeSettingsTab = tab },
@@ -9135,15 +9591,29 @@ private fun SourceSearchSettingsTabContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (cand.posterUrl.startsWith("http")) {
-                    AsyncImage(
-                        model = cand.posterUrl,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .width(34.dp)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                    )
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x18FFFFFF)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (cand.posterUrl.startsWith("http")) {
+                        AsyncImage(
+                            model = cand.posterUrl,
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color(0x70FFFFFF),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -9263,21 +9733,28 @@ private fun CxIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: androidx.compose.ui.unit.Dp = 44.dp,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
     isHero: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = androidx.compose.material3.ripple(bounded = false, radius = size / 2)
-            ) { onClick() },
-        contentAlignment = Alignment.Center
-    ) { content() }
+    if (isHero) {
+        androidx.compose.material3.FilledIconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.size(size),
+            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White
+            ),
+            content = content
+        )
+    } else {
+        androidx.compose.material3.IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.size(size).graphicsLayer { alpha = if (enabled) 1f else 0.38f },
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -9311,16 +9788,29 @@ private fun CxSeekbar(
     heightDp: Float,
     modifier: Modifier = Modifier
 ) {
-    val thumb by animateFloatAsState(if (isScrubbing) 8f else 5f, tween(120), label = "cxThumb")
-    Canvas(modifier = modifier.height(28.dp)) {
-        val h = heightDp.dp.toPx().coerceAtLeast(2.dp.toPx())
-        val y = (size.height - h) / 2f
-        val r = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f)
-        val w = size.width
-        drawRoundRect(Color(0x40FFFFFF), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(w, h), r)
-        if (bufferedFrac > 0f) drawRoundRect(Color(0x66FFFFFF), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(w * bufferedFrac.coerceIn(0f, 1f), h), r)
-        if (playedFrac > 0f) drawRoundRect(accentColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(w * playedFrac.coerceIn(0f, 1f), h), r)
-        drawCircle(accentColor, thumb.dp.toPx(), androidx.compose.ui.geometry.Offset((w * playedFrac.coerceIn(0f, 1f)), size.height / 2f))
+    val handle by animateFloatAsState(if (isScrubbing) 2f else 4f, tween(120), label = "cxThumb")
+    Canvas(modifier = modifier.height(28.dp).progressSemantics(playedFrac.coerceIn(0f, 1f))) {
+        val h = heightDp.dp.toPx().coerceAtLeast(4.dp.toPx())
+        val x = size.width * playedFrac.coerceIn(0f, 1f)
+        val gap = 5.dp.toPx()
+        fun track(from: Float, to: Float, color: Color) {
+            if (to > from) drawRoundRect(
+                color,
+                androidx.compose.ui.geometry.Offset(from, (size.height - h) / 2f),
+                androidx.compose.ui.geometry.Size(to - from, h),
+                androidx.compose.ui.geometry.CornerRadius(h / 2f)
+            )
+        }
+        track(x + gap, size.width, Color(0x40FFFFFF))
+        track(x + gap, size.width * bufferedFrac.coerceIn(0f, 1f), Color(0x66FFFFFF))
+        track(0f, x - gap, accentColor)
+        val w = handle.dp.toPx()
+        drawRoundRect(
+            accentColor,
+            androidx.compose.ui.geometry.Offset(x - w / 2f, (size.height - 22.dp.toPx()) / 2f),
+            androidx.compose.ui.geometry.Size(w, 22.dp.toPx()),
+            androidx.compose.ui.geometry.CornerRadius(w / 2f)
+        )
     }
 }
 
@@ -9352,26 +9842,7 @@ private fun CxActionButton(
 
 @Composable
 private fun CxSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val t by animateFloatAsState(if (checked) 1f else 0f, tween(180), label = "cxSwitch")
-    val track by androidx.compose.animation.animateColorAsState(
-        if (checked) Color(0xFF30D158) else Color(0x40FFFFFF), tween(180), label = "cxSwitchTrack"
-    )
-    Box(
-        modifier = Modifier
-            .size(width = 48.dp, height = 28.dp)
-            .clip(CircleShape)
-            .background(track)
-            .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange)
-            .padding(3.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = (20f * t).dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White)
-        )
-    }
+    androidx.compose.material3.Switch(checked = checked, onCheckedChange = onCheckedChange)
 }
 
 @Composable
@@ -9383,12 +9854,12 @@ private fun CxStepper(label: String, value: String, onMinus: () -> Unit, onPlus:
     ) {
         Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0x14FFFFFF)).clickable { onMinus() }, contentAlignment = Alignment.Center) {
-                Text("-", color = Color.White, fontSize = 16.sp)
+            androidx.compose.material3.FilledTonalIconButton(onClick = onMinus) {
+                Text("-", fontSize = 18.sp)
             }
             Text(value, color = Color(0xCCFFFFFF), fontSize = 12.5.sp, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.Center)
-            Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0x14FFFFFF)).clickable { onPlus() }, contentAlignment = Alignment.Center) {
-                Text("+", color = Color.White, fontSize = 16.sp)
+            androidx.compose.material3.FilledTonalIconButton(onClick = onPlus) {
+                Text("+", fontSize = 18.sp)
             }
         }
     }
@@ -9485,7 +9956,7 @@ private fun VlcAudioSubtitleSheet(
         Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = "AUDIO TRACK",
-                color = Color(0xFF94A3B8),
+                color = Color(0xFF9A9AA0),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
@@ -9501,9 +9972,9 @@ private fun VlcAudioSubtitleSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSel) Color(0x28FFFFFF) else Color(0x10FFFFFF))
-                                .zenkaiFocus(RoundedCornerShape(10.dp))
+                                .clip(CircleShape)
+                                .background(if (isSel) Color.White else Color(0xFF1C1C1F))
+                                .zenkaiFocus(CircleShape)
                                 .clickable(enabled = avail) {
                                     if (isPartyGuest) {
                                         android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
@@ -9518,7 +9989,7 @@ private fun VlcAudioSubtitleSheet(
                                 text = label,
                                 color = when {
                                     !avail -> Color(0x45FFFFFF)
-                                    isSel -> OttPrimary
+                                    isSel -> Color.Black
                                     else -> Color.White
                                 },
                                 fontSize = 12.5.sp,
@@ -9535,25 +10006,25 @@ private fun VlcAudioSubtitleSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (track.isSelected) Color(0x1FFFFFFF) else Color.Transparent)
-                            .zenkaiFocus(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (track.isSelected) Color(0xFF232326) else Color(0xFF1C1C1F))
+                            .zenkaiFocus(RoundedCornerShape(14.dp))
                             .clickable { onSelectAudioTrack(track) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = track.label,
-                            color = if (track.isSelected) OttPrimary else Color.White,
+                            color = Color.White,
                             fontSize = 13.5.sp,
-                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         if (track.isSelected) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -9563,20 +10034,20 @@ private fun VlcAudioSubtitleSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (track.isSelected) Color(0x1FFFFFFF) else Color.Transparent)
-                            .zenkaiFocus(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (track.isSelected) Color(0xFF232326) else Color(0xFF1C1C1F))
+                            .zenkaiFocus(RoundedCornerShape(14.dp))
                             .clickable { onSelectAudio(track) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                             Text(
                                 text = track.label,
-                                color = if (track.isSelected) OttPrimary else Color.White,
+                                color = Color.White,
                                 fontSize = 13.5.sp,
-                                fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -9587,11 +10058,11 @@ private fun VlcAudioSubtitleSheet(
                                 else -> ""
                             }
                             if (chHint.isNotBlank()) {
-                                Text(chHint, color = Color(0x80FFFFFF), fontSize = 10.5.sp)
+                                Text(chHint, color = Color(0xFF9A9AA0), fontSize = 10.5.sp)
                             }
                         }
                         if (track.isSelected) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = OttPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -9617,7 +10088,7 @@ private fun VlcAudioSubtitleSheet(
             ) {
                 Text(
                     text = "SUBTITLES",
-                    color = Color(0xFF94A3B8),
+                    color = Color(0xFF9A9AA0),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
@@ -9625,16 +10096,16 @@ private fun VlcAudioSubtitleSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "${if (subSyncMs > 0) "+" else ""}${String.format(Locale.US, "%.1fs", subSyncMs / 1000f)}",
-                        color = if (subSyncMs != 0L) OttPrimary else Color(0x80FFFFFF),
+                        color = if (subSyncMs != 0L) Color.White else Color(0xFF9A9AA0),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable { if (subSyncMs != 0L) onResetSync() }
                     )
                     Box(
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x1AFFFFFF)).clickable { onAdjustSync(-500L) }.padding(horizontal = 6.dp, vertical = 2.dp)
+                        modifier = Modifier.clip(CircleShape).background(Color(0xFF1C1C1F)).clickable { onAdjustSync(-500L) }.padding(horizontal = 8.dp, vertical = 3.dp)
                     ) { Text("-0.5s", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                     Box(
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x1AFFFFFF)).clickable { onAdjustSync(500L) }.padding(horizontal = 6.dp, vertical = 2.dp)
+                        modifier = Modifier.clip(CircleShape).background(Color(0xFF1C1C1F)).clickable { onAdjustSync(500L) }.padding(horizontal = 8.dp, vertical = 3.dp)
                     ) { Text("+0.5s", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                 }
             }

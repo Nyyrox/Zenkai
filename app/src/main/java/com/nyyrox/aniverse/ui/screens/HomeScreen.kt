@@ -1,5 +1,22 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
+import com.nyyrox.aniverse.ui.components.rememberLightweightBlurSupported
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.hazeEffect
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.ui.components.ZenkaCharacterPortrait
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
@@ -30,6 +47,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.util.lerp
@@ -185,7 +204,7 @@ internal class HomePalette(
 }
 
 /**
- * Black & white UI. Red is only used for ratings (and the thin resume bar).
+ * Black & white UI. Dark theme ratings and progress are white.
  * Dark: burgundy-to-black page gradient. Light: warm white page gradient.
  */
 @Composable
@@ -209,7 +228,7 @@ internal fun rememberHomePalette(): HomePalette {
             skeleton = Color(0xFF18181C),
             skeletonHi = Color(0xFF24242A),
             glow = Color.Transparent,
-            rating = Color(0xFFFF4757),
+            rating = Color(0xFFFFFFFF),
             gradTop = Color(0xFF000000),
             gradMid = Color(0xFF000000),
             gradBot = Color(0xFF000000)
@@ -261,7 +280,7 @@ private fun GlyphIcon(icon: ImageVector, desc: String?, size: Dp, modifier: Modi
 internal fun Modifier.tap(onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     return this
-        .zenkaiFocus(shape = RoundedCornerShape(10.dp), interactionSource = src)
+        .zenkaiFocus(shape = RoundedCornerShape(14.dp), interactionSource = src)
         .clickable(interactionSource = src, indication = null, onClick = onClick)
 }
 
@@ -537,11 +556,42 @@ internal fun PosterTile(
     title: String, image: String?, meta: String?, p: HomePalette,
     anime: Anime? = null, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
-    Column(modifier.width(140.dp).pressable(onClick)) {
-        Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)).shimmer(p).winterSnowCap(16.dp)) {
+    val coordinator = com.nyyrox.aniverse.ui.animation.LocalSharedPosterCoordinator.current
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val isSharedActive = anime != null && coordinator?.activeAnimeId == anime.id && coordinator.isTransitioning
+
+    Column(
+        modifier
+            .width(140.dp)
+            .pressable {
+                val bounds = cardBounds
+                if (anime != null && coordinator != null && bounds != null && bounds.width > 0f) {
+                    coordinator.startForwardTransition(
+                        animeId = anime.id,
+                        posterUrl = image ?: anime.cover,
+                        bounds = bounds,
+                        onNavigate = onClick
+                    )
+                } else {
+                    onClick()
+                }
+            }
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                .clip(RoundedCornerShape(25.dp))
+                .shimmer(p)
+                .winterSnowCap(16.dp)
+        ) {
             AsyncImage(
                 model = image, contentDescription = null,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (isSharedActive) 0f else 1f },
+                contentScale = ContentScale.Crop
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -653,6 +703,36 @@ private fun HeroBackdrop(poster: String?, p: HomePalette, modifier: Modifier) {
 
 private const val TWO_PI = (2.0 * Math.PI).toFloat()
 
+private val HeroEase = CubicBezierEasing(0.32f, 0f, 0.15f, 1f)
+
+/** Progressive dark blur for a screen edge: strongest at the edge, gone toward the middle. */
+@Composable
+internal fun HomeEdgeBlur(haze: HazeState?, atTop: Boolean, tint: Color, modifier: Modifier = Modifier) {
+    val strong = tint.copy(alpha = if (haze != null) 0.80f else 0.95f)
+    val mid = tint.copy(alpha = if (haze != null) 0.42f else 0.68f)
+    val clear = tint.copy(alpha = 0f)
+    Box(modifier) {
+        if (haze != null) {
+            Box(
+                Modifier.fillMaxSize().hazeEffect(
+                    state = haze,
+                    style = HazeStyle(backgroundColor = tint, tint = null, blurRadius = 28.dp, noiseFactor = 0f)
+                ) {
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = if (atTop) 1f else 0f,
+                        endIntensity = if (atTop) 0f else 1f
+                    )
+                }
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(if (atTop) listOf(strong, mid, clear) else listOf(clear, mid, strong))
+            )
+        )
+    }
+}
+
 /**
  * One continuous position drives everything (3.0 = card 3 centred), so there is no index/offset
  * reset to glitch. Cards only ever show as: centre + one peeking on each side. Nothing reaches the edges.
@@ -676,37 +756,64 @@ internal fun HomeHero(
     }
     if (tmdbPngShows.isEmpty()) return
     val count = tmdbPngShows.size
-    // Infinite looping: large virtual page count so user and auto-scroll loop endlessly from last to first
-    val virtualCount = if (count > 1) count * 1000 else count
-    val initialPage = if (count > 1) (virtualCount / 2) - ((virtualCount / 2) % count) else 0
+    // Unlimited loop: start in the middle of an effectively endless pager.
     val pagerState = rememberPagerState(
-        initialPage = initialPage,
-        pageCount = { virtualCount }
+        initialPage = if (count > 1) Int.MAX_VALUE / 2 - (Int.MAX_VALUE / 2) % count else 0,
+        pageCount = { if (count > 1) Int.MAX_VALUE else 1 }
     )
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val blurOk = rememberLightweightBlurSupported()
 
-    // Smooth continuous auto-advance every 7 seconds, seamless loop
-    LaunchedEffect(pagerState, listScrolling) {
-        while (true) {
-            delay(7000)
-            if (!listScrolling && !pagerState.isScrollInProgress && count > 1) {
-                val next = pagerState.currentPage + 1
-                pagerState.animateScrollToPage(next, animationSpec = tween(750, easing = FastOutSlowInEasing))
-            }
+    var pressed by remember { mutableStateOf(false) }
+    val pressZoom by animateFloatAsState(
+        targetValue = if (pressed) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 260f),
+        label = "heroPressZoom"
+    )
+
+    LaunchedEffect(pagerState, listScrolling, pressed, pagerState.settledPage, count) {
+        if (count < 2 || listScrolling || pressed) return@LaunchedEffect
+        delay(5500)
+        pagerState.animateScrollToPage(pagerState.currentPage + 1, animationSpec = tween(1100, easing = HeroEase))
+    }
+
+    // A tick when the finger has moved the carousel to another show (never on auto advance).
+    var touched by remember { mutableStateOf(false) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.drop(1).collect {
+            if (touched) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
+
+    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.68f).dp.coerceIn(440.dp, 600.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(520.dp)
+            .height(heroHeight)
+            .clipToBounds()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pressed = true
+                    touched = true
+                    try {
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        pressed = false
+                    }
+                }
+            }
     ) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val anime = tmdbPngShows[page % count]
+            val anime = tmdbPngShows[page.mod(count)]
             val artwork = vm.tmdbArtworks[anime.id]
             val backdrop = artwork?.backdropUrl?.takeIf { it.isNotBlank() }
                 ?: anime.banner?.takeIf { it.isNotBlank() }
@@ -716,82 +823,85 @@ internal fun HomeHero(
                 vm.loadTmdbArtwork(anime)
             }
 
-            // Continuous slow zoom (Ken Burns): starts immediately after change of show, zooming 1.0 -> 1.10 over 7s
             val isCurrentPage = pagerState.currentPage == page
-            val continuousZoom = remember { Animatable(1.0f) }
-
+            val kenBurns = remember { Animatable(1f) }
             LaunchedEffect(isCurrentPage) {
-                if (isCurrentPage) {
-                    continuousZoom.snapTo(1.0f)
-                    continuousZoom.animateTo(
-                        targetValue = 1.10f,
-                        animationSpec = tween(durationMillis = 7000, easing = LinearEasing)
-                    )
-                } else {
-                    continuousZoom.snapTo(1.0f)
-                }
+                if (isCurrentPage) kenBurns.animateTo(1.10f, tween(7000, easing = LinearEasing))
+                else kenBurns.snapTo(1f)
             }
 
-            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-            val absOffset = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-
+            // Pages stay in place: the incoming one fades in sharp out of a blur while it settles back from a zoom.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // Buttery smooth cinematic parallax swipe:
-                        translationX = size.width * 0.38f * pageOffset
-                        alpha = (1f - (absOffset * absOffset)).coerceIn(0f, 1f)
-                        val totalScale = continuousZoom.value * (0.95f + 0.05f * (1f - absOffset))
-                        scaleX = totalScale
-                        scaleY = totalScale
+                        val d = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+                        val away = abs(d).coerceAtMost(1f)
+                        translationX = -d * size.width
+                        alpha = when {
+                            away >= 1f -> 0f
+                            d > 0f -> 1f - d
+                            else -> 1f
+                        }
+                        val blurPx = away * 22.dp.toPx()
+                        renderEffect = if (blurOk && blurPx > 1f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
+                        clip = true
                     }
             ) {
+                val imageMotion = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val d = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+                        val scale = kenBurns.value * pressZoom * (1f + 0.12f * abs(d).coerceAtMost(1f))
+                        scaleX = scale
+                        scaleY = scale
+                    }
+
                 AsyncImage(
                     model = backdrop,
                     contentDescription = anime.displayTitle,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = imageMotion,
                     contentScale = ContentScale.Crop
                 )
 
-                // Top scrim for status bar clearance
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xD0000000), Color.Transparent)
-                            )
-                        )
-                )
-
-                // Subtle ambient dark overlay
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x2E000000))
-                )
-
-                // Multi-stop cinematic bottom dark gradient: smoothly dissolves hero into page background with zero line
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color(0x35000000),
-                                    Color(0x80000000),
-                                    Color(0xDE000000),
-                                    Color(0xFF000000),
-                                    Color(0xFF000000)
+                // Progressive blur: a blurred copy shown only toward the top and bottom edges.
+                if (blurOk) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black,
+                                        0.24f to Color.Transparent,
+                                        0.50f to Color.Transparent,
+                                        0.82f to Color.Black
+                                    ),
+                                    blendMode = BlendMode.DstIn
                                 )
-                            )
+                            }
+                    ) {
+                        AsyncImage(
+                            model = backdrop,
+                            contentDescription = null,
+                            modifier = imageMotion.blur(28.dp),
+                            contentScale = ContentScale.Crop
                         )
+                    }
+                }
+
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color(0xB3000000),
+                            0.25f to Color(0x1F000000),
+                            0.45f to Color(0x1F000000),
+                            0.72f to Color(0xB3000000),
+                            0.96f to Color.Black
+                        )
+                    )
                 )
             }
         }
@@ -803,7 +913,7 @@ internal fun HomeHero(
         )
 
         // Foreground details & actions aligned to bottom
-        val currentAnime = tmdbPngShows[pagerState.currentPage % count]
+        val currentAnime = tmdbPngShows[pagerState.currentPage.mod(count)]
         val currentArtwork = vm.tmdbArtworks[currentAnime.id]
         val logo = currentArtwork?.logoUrl?.takeIf { it.isNotBlank() }
         val title = currentArtwork?.title?.takeIf { it.isNotBlank() } ?: currentAnime.displayTitle
@@ -812,6 +922,12 @@ internal fun HomeHero(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .graphicsLayer {
+                    // Details dip out and back as the artwork changes underneath.
+                    val t = (abs(pagerState.currentPageOffsetFraction) * 2f).coerceIn(0f, 1f)
+                    alpha = 1f - t
+                    translationY = 14.dp.toPx() * t
+                }
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -929,7 +1045,7 @@ internal fun HomeHero(
                     Icon(
                         imageVector = if (inList) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = "Watchlist",
-                        tint = if (inList) Color(0xFFFF4757) else Color.White,
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -964,7 +1080,7 @@ internal fun HomeHero(
             ) {
                 val dotCount = count.coerceAtMost(10)
                 for (i in 0 until dotCount) {
-                    val isCurrent = (pagerState.currentPage % count) == i
+                    val isCurrent = pagerState.currentPage.mod(count) * dotCount / count == i
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
@@ -974,8 +1090,10 @@ internal fun HomeHero(
                             .background(if (isCurrent) Color.White else Color(0x55FFFFFF))
                             .clickable {
                                 scope.launch {
-                                    val currentBase = pagerState.currentPage - (pagerState.currentPage % count)
-                                    pagerState.animateScrollToPage(currentBase + i)
+                                    val target = (i * count + dotCount - 1) / dotCount
+                                    pagerState.animateScrollToPage(
+                                        pagerState.currentPage + target - pagerState.currentPage.mod(count)
+                                    )
                                 }
                             }
                     )
@@ -1260,39 +1378,58 @@ internal fun ContinueRow(
 @Composable
 internal fun ContinueTile(e: ContinueEntry, p: HomePalette, modifier: Modifier = Modifier) {
     LaunchedEffect(e.key) { e.loadStill?.invoke() }
-    Column(modifier.width(250.dp).pressable(e.onOpen)) {
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        modifier
+            .width(280.dp)
+            .aspectRatio(16f / 10f)
+            .pressable(e.onOpen)
+            .clip(shape)
+            .shimmer(p)
+            .border(1.dp, p.glassBorder, shape)
+    ) {
+        AsyncImage(
+            model = e.image(), contentDescription = null,
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            alignment = if (e.kind == ContinueKind.ANIME) Alignment.Center else Alignment.TopCenter
+        )
+        // Text always sits on artwork, so it stays white on a dark fade in both themes.
         Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .shimmer(p)
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(0f to Color(0x40000000), 0.35f to Color.Transparent, 1f to Color(0xF2000000))
+            )
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).size(44.dp).tap(e.onRemove),
+            contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = e.image(), contentDescription = null,
-                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                alignment = if (e.kind == ContinueKind.ANIME) Alignment.Center else Alignment.TopCenter
-            )
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(0f to Color(0x66000000), 0.3f to Color.Transparent)
-                )
-            )
-            Box(
-                Modifier.align(Alignment.TopEnd).size(40.dp).tap(e.onRemove),
+                Modifier.size(28.dp).clip(CircleShape).background(Color(0x80000000)),
                 contentAlignment = Alignment.Center
-            ) { GlyphIcon(Icons.Default.Close, "Remove", 16.dp) }
+            ) { Icon(Icons.Default.Close, "Remove", tint = Color.White, modifier = Modifier.size(15.dp)) }
+        }
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(e.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${e.kind.label} \u00b7 ${e.subtitle}", color = Color(0xB3FFFFFF), fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(22.dp)) }
+            }
             if (e.progress > 0f) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF)))
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(e.progress).height(3.dp).background(p.rating))
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x40FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(e.progress).height(4.dp).clip(CircleShape).background(Color.White))
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(e.title, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            "${e.kind.label} · ${e.subtitle}", color = p.textMuted, fontSize = 12.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -1343,7 +1480,7 @@ internal fun HomeSkeleton(p: HomePalette, embedded: Boolean = false) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (embedded) Spacer(Modifier.height(12.dp))
                 else Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(88.dp))
-                Box(Modifier.width(HeroCardW).height(HeroCardH).clip(RoundedCornerShape(24.dp)).shimmer(p))
+                Box(Modifier.width(HeroCardW).height(HeroCardH).clip(RoundedCornerShape(25.dp)).shimmer(p))
             }
         }
         repeat(3) {
@@ -1391,7 +1528,9 @@ fun AnimeHomeContent(
 
     Box(Modifier.fillMaxSize().background(p.pageBrush)) {
         if (vm.homeLoading && vm.trending.isEmpty()) {
-            HomeSkeleton(p, embedded = true)
+            Box(Modifier.fillMaxSize().background(com.nyyrox.aniverse.ui.theme.MochyTokens.Page)) {
+                com.nyyrox.aniverse.ui.theme.MochyHomeSkeleton(Modifier.padding(top = 12.dp))
+            }
             return@Box
         }
 
@@ -2034,7 +2173,7 @@ internal fun ZenkaiMomentsHomeCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Color.White.copy(alpha = 0.05f))
             .clickable(onClick = onExploreMoments)
             .padding(horizontal = 16.dp, vertical = 14.dp),

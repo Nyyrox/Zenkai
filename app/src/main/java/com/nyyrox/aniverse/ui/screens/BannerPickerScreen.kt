@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -179,7 +180,7 @@ fun BannerPickerScreen(
                             shape = OttCardShape
                         )
                         .zenkaiFocus(shape = OttCardShape)
-                        .clickable { 
+                        .mochyPress { 
                             selectedUrl = banner.url
                             customUrl = ""
                         }

@@ -478,9 +478,9 @@ fun ZenkaAiScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(ZK.fill)
-                    .border(1.dp, borderC, RoundedCornerShape(24.dp))
+                    .border(1.dp, borderC, RoundedCornerShape(25.dp))
                     .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -678,7 +678,7 @@ private fun AiInlineImageCard(img: AiImageResult) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(190.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmerBg()
                 .clickable { open = true }
         )
@@ -699,7 +699,7 @@ private fun AiImageStrip(imgs: List<AiImageResult>) {
                 model = im.url.replaceFirst("http://", "https://"),
                 contentDescription = im.caption,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = 150.dp, height = 104.dp).clip(RoundedCornerShape(12.dp)).shimmerBg().clickable { sel = im }
+                modifier = Modifier.size(width = 150.dp, height = 104.dp).clip(RoundedCornerShape(14.dp)).shimmerBg().clickable { sel = im }
             )
         }
     }

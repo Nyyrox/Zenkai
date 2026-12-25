@@ -247,9 +247,9 @@ fun AnimatedVerifiedBadge(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF0121218))
-                        .border(0.75.dp, Color(0x5538BDF8), RoundedCornerShape(10.dp))
+                        .border(0.75.dp, Color(0x5538BDF8), RoundedCornerShape(14.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Icon(
@@ -312,9 +312,9 @@ fun VerifiedTickWithBubble(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF0121218))
-                        .border(0.75.dp, Color(0x5538BDF8), RoundedCornerShape(10.dp))
+                        .border(0.75.dp, Color(0x5538BDF8), RoundedCornerShape(14.dp))
                         .padding(horizontal = 9.dp, vertical = 5.dp)
                 ) {
                     Icon(

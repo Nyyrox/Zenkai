@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.MochyTokens
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -342,7 +344,7 @@ private fun NovelSourceSwitcher(
                                 else Modifier
                             )
                             .zenkaiFocus(shape = RoundedCornerShape(999.dp))
-                            .clickable { onSourceSelect(src) }
+                            .mochyPress { onSourceSelect(src) }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -549,10 +551,9 @@ private fun NovelHero(
                     onClick = { onBookmark(currentNovel) },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x33FFFFFF),
+                        containerColor = Color(0x28FFFFFF),
                         contentColor = Color.White
                     ),
-                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -571,10 +572,9 @@ private fun NovelHero(
                     onClick = { onNovelClick(currentNovel.slug, currentNovel.title, currentNovel.cover) },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x33FFFFFF),
+                        containerColor = Color(0x28FFFFFF),
                         contentColor = Color.White
                     ),
-                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -662,16 +662,16 @@ private fun NovelContinueRow(
                 Row(
                     modifier = Modifier
                         .width(260.dp)
+                        .mochyPress { onReadClick(item.slug, item.lastChapterSlug) }
                         .clip(RoundedCornerShape(14.dp))
                         .background(p.chipBg)
-                        .clickable { onReadClick(item.slug, item.lastChapterSlug) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         Modifier
                             .size(width = 54.dp, height = 76.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .shimmer(p)
                     ) {
                         AsyncImage(
@@ -761,8 +761,8 @@ private fun NovelRankTile(
 ) {
     Row(
         modifier = Modifier
-            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Bottom
     ) {
@@ -837,14 +837,14 @@ private fun NovelPosterTile(
     Column(
         modifier = Modifier
             .width(tileWidth)
-            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .width(tileWidth)
                 .aspectRatio(0.68f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .shimmer(p)
         ) {
             AsyncImage(
@@ -880,11 +880,10 @@ private fun NovelPosterTile(
         Text(
             text = title,
             color = p.text,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+            minLines = 2,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            lineHeight = 16.sp
+            overflow = TextOverflow.Ellipsis
         )
 
         if (!subtitle.isNullOrBlank()) {
@@ -904,24 +903,9 @@ private fun NovelPosterTile(
 
 @Composable
 private fun SectionTitle(title: String, subtitle: String, p: HomePalette) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp)
-    ) {
-        Text(
-            text = title,
-            color = p.text,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = ZenkaiFontFamily
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = subtitle,
-            color = p.textSub,
-            fontSize = 12.sp
-        )
+    Column(Modifier.fillMaxWidth().padding(horizontal = MochyTokens.Gutter)) {
+        Text(title, color = p.text, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+        Text(subtitle, color = p.textSub, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1009,7 +993,7 @@ private fun NovelFeedSkeleton(p: HomePalette) {
                     Modifier
                         .width(120.dp)
                         .height(175.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .shimmer(p)
                 )
             }
@@ -1030,17 +1014,10 @@ private fun NovelFeedError(error: String, p: HomePalette, onRetry: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(error, color = p.textSub, fontSize = 13.5.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(18.dp))
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(p.chipBg)
-                .clickable { onRetry() }
-                .padding(horizontal = 22.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = null, tint = p.text, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Retry", color = p.text, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+        androidx.compose.material3.FilledTonalButton(onClick = onRetry) {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Retry")
         }
     }
 }

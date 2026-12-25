@@ -136,7 +136,7 @@ private fun MoodTile(mood: MoodUi, index: Int, phase: State<Float>, onClick: () 
         label = "press",
     )
 
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .width(92.dp)
@@ -239,7 +239,7 @@ private fun ShuffleCard(onClick: () -> Unit, modifier: Modifier) {
         }
         swing.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
     }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(25.dp)
     Column(
         modifier = modifier
             .graphicsLayer { scaleX = press; scaleY = press }
@@ -292,7 +292,7 @@ private fun ContinueCard(
         label = "continuePress",
     )
     val animatedProgress by animateFloatAsState(progress.coerceIn(0f, 1f), tween(600), label = "continueProgress")
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(25.dp)
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = press; scaleY = press }
@@ -305,7 +305,7 @@ private fun ContinueCard(
             Modifier.fillMaxSize().padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            art(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+            art(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("CONTINUE", style = HomeType.Overline)
                 Spacer(Modifier.height(3.dp))

@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -219,7 +220,7 @@ fun MovieBrowseScreen(
                 Row(
                     modifier = Modifier
                         .height(34.dp)
-                        .clip(RoundedCornerShape(17.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(p.chipBg)
                         .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -228,10 +229,10 @@ fun MovieBrowseScreen(
                         val isSel = mediaType == typeKey
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (isSel) p.rating else Color.Transparent)
-                                .zenkaiFocus(shape = RoundedCornerShape(15.dp))
-                                .clickable {
+                                .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                .mochyPress {
                                     if (mediaType != typeKey) {
                                         mediaType = typeKey
                                         selectedGenreId = null
@@ -342,7 +343,7 @@ fun MovieBrowseScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isAllSel) p.rating else p.chipBg)
                         .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-                        .clickable { doSelectGenre(null) }
+                        .mochyPress { doSelectGenre(null) }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -360,7 +361,7 @@ fun MovieBrowseScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (isSel) p.rating else p.chipBg)
                             .zenkaiFocus(shape = RoundedCornerShape(14.dp))
-                            .clickable { doSelectGenre(if (isSel) null else genre.id) }
+                            .mochyPress { doSelectGenre(if (isSel) null else genre.id) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -447,9 +448,9 @@ fun MovieBrowseScreen(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(horizontal = profile.horizontalPadding)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .zenkaiFocus(shape = RoundedCornerShape(18.dp))
-                                                .clickable { openDetail(hero) }
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .zenkaiFocus(shape = RoundedCornerShape(20.dp))
+                                                .mochyPress { openDetail(hero) }
                                         ) {
                                             if (hero.backdropUrl != null) {
                                                 AsyncImage(
@@ -564,7 +565,7 @@ fun MovieBrowseScreen(
                                                         .clip(RoundedCornerShape(20.dp))
                                                         .background(Color.White)
                                                         .zenkaiFocus(shape = RoundedCornerShape(20.dp))
-                                                        .clickable { onPlayMovie(hero.id, hero.type) }
+                                                        .mochyPress { onPlayMovie(hero.id, hero.type) }
                                                         .padding(horizontal = 14.dp, vertical = 5.dp)
                                                 ) {
                                                     Row(
@@ -670,7 +671,7 @@ fun MovieBrowseScreen(
                             modifier = Modifier
                                 .width(100.dp)
                                 .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF222222))
                         ) {
                             if (item.posterUrl != null) {
@@ -766,16 +767,16 @@ fun MovieBrowseScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(p.rating)
-                                    .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .zenkaiFocus(shape = CircleShape)
+                                    .mochyPress {
                                         val targetId = item.id
                                         val targetType = item.type
                                         selectedItemForDetail = null
                                         onPlayMovie(targetId, targetType)
                                     }
-                                    .padding(vertical = 10.dp),
+                                    .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
@@ -785,14 +786,14 @@ fun MovieBrowseScreen(
                                     Icon(
                                         Icons.Default.PlayArrow,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = Color.Black,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = "Watch Stream",
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = Color.Black
                                     )
                                 }
                             }
@@ -828,9 +829,9 @@ fun MovieBrowseScreen(
                             d.genres.forEach { g ->
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(p.chipBg)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1C1C1F))
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
                                 ) {
                                     Text(
                                         text = g.name,
@@ -932,15 +933,15 @@ private fun MoviePosterCard(
     Column(
         modifier = Modifier
             .width(LocalZenkaiDeviceProfile.current.posterCardWidth)
-            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(25.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(p.chipBg)
+                .clip(RoundedCornerShape(25.dp))
+                .background(Color(0xFF121214))
         ) {
             if (item.posterUrl != null) {
                 AsyncImage(
@@ -956,16 +957,16 @@ private fun MoviePosterCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.75f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.Star,
                         contentDescription = null,
-                        tint = Color(0xFFFFB300),
+                        tint = Color.White,
                         modifier = Modifier.size(10.dp)
                     )
                     Spacer(Modifier.width(2.dp))
@@ -978,19 +979,19 @@ private fun MoviePosterCard(
                 }
             }
 
-            // Bottom format badge (MOVIE / TV)
+            // Bottom format badge (Series / Film)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(5.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (item.type == "tv") Color(0xCC6366F1) else Color(0xCCEF4444))
-                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB3000000))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = if (item.type == "tv") "TV" else "FILM",
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = if (item.type == "tv") "Series" else "Film",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
             }
@@ -1026,14 +1027,14 @@ private fun MovieGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .zenkaiFocus(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+            .mochyPress(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.chipBg)
         ) {
             if (item.posterUrl != null) {

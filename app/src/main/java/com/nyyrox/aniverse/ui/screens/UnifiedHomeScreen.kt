@@ -1,5 +1,22 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.IntOffset
+import com.nyyrox.aniverse.ui.components.rememberLightweightBlurSupported
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -40,7 +57,14 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import com.nyyrox.aniverse.ui.theme.MochyHomeSkeleton
+import com.nyyrox.aniverse.ui.theme.MochyTokens
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +95,9 @@ import com.nyyrox.aniverse.data.movie.MovieBoxResolver
 import com.nyyrox.aniverse.data.supabase.AuthState
 import com.nyyrox.aniverse.ui.adaptive.LocalZenkaiDeviceProfile
 import com.nyyrox.aniverse.ui.adaptive.zenkaiFocus
+import com.nyyrox.aniverse.ui.animation.ZenkaiCardTransitionOverlay
+import com.nyyrox.aniverse.ui.animation.ZenkaiTransitionKind
+import com.nyyrox.aniverse.ui.animation.ZenkaiTransitionRequest
 import com.nyyrox.aniverse.ui.components.LocalChromeScrollState
 import com.nyyrox.aniverse.viewmodel.MainViewModel
 import kotlinx.coroutines.async
@@ -98,7 +125,7 @@ internal enum class HomeCategory(val label: String) {
     MOVIES("Movies"),
     SERIES("Series"),
     SHORTS("Shorts"),
-    LIVE_TV("Live TV"),
+    LIVE_TV("Live Sports"),
     MANGA("Manga"),
     NOVEL("Novel")
 }
@@ -153,7 +180,21 @@ fun HomeScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        var cardTransition by remember { mutableStateOf<ZenkaiTransitionRequest?>(null) }
+
+        val animatedAnimeClick: (Int) -> Unit = { id ->
+            onAnimeClick(id)
+        }
+        val animatedMovieClick: (Int, String, String?, String?) -> Unit = { id, type, title, poster ->
+            onMovieClick(id, type, title, poster)
+        }
+        val animatedMangaClick: (String, String?, String?) -> Unit = { id, title, poster ->
+            onMangaClick(id, title, poster)
+        }
+        val animatedNovelClick: (String, String?, String?) -> Unit = { slug, title, poster ->
+            onNovelClick(slug, title, poster)
+        }
         if (!isOnline) {
             // Nothing to filter while offline: show the downloads view full-screen, no pills.
             OfflineHomeScreenContent(
@@ -188,10 +229,10 @@ fun HomeScreen(
             }
         }
         val allAnimeShelves: LazyListScope.() -> Unit = {
-            animeShelf("all_anime_trending", "Trending Anime", "What everyone is watching", vm.trending, p, onAnimeClick)
-            animeShelf("all_anime_popular", "Popular Anime", "All-time fan favorites", vm.popular, p, onAnimeClick)
-            animeShelf("all_anime_top_rated", "Top Rated Anime", "Critically acclaimed", vm.topRated, p, onAnimeClick)
-            animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, onAnimeClick)
+            animeShelf("all_anime_trending", "Trending Anime", "What everyone is watching", vm.trending, p, animatedAnimeClick)
+            animeShelf("all_anime_popular", "Popular Anime", "All-time fan favorites", vm.popular, p, animatedAnimeClick)
+            animeShelf("all_anime_top_rated", "Top Rated Anime", "Critically acclaimed", vm.topRated, p, animatedAnimeClick)
+            animeShelf("all_anime_new", "New Anime Releases", "Fresh off the broadcast", vm.newReleases, p, animatedAnimeClick)
         }
         var openedHubPost by remember { mutableStateOf<com.nyyrox.aniverse.data.community.HubPost?>(null) }
         var activeShortShow by remember { mutableStateOf<MovieBoxResolver.MovieBoxCatalogItem?>(null) }
@@ -266,22 +307,28 @@ fun HomeScreen(
             label = "homeHeaderExpand"
         )
 
-        Column(Modifier.fillMaxSize()) {
-            HomeCategoryBar(
-                selected = effectiveCategory,
-                categories = visibleCategories,
-                p = p,
-                expandFraction = headerExpand,
-                onSelect = { category = it },
-                onSearchClick = onSearchClick
-            )
+        val immersive = effectiveCategory == HomeCategory.ALL || effectiveCategory == HomeCategory.ANIME ||
+            effectiveCategory == HomeCategory.MOVIES || effectiveCategory == HomeCategory.SERIES
+        val blurOk = rememberLightweightBlurSupported()
+        val feedHaze = remember(blurOk) { if (blurOk) HazeState() else null }
+        val density = LocalDensity.current
+        var headerHeight by remember { mutableStateOf(0.dp) }
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (feedHaze != null) Modifier.hazeSource(feedHaze) else Modifier)
+                    .background(p.bg)
+                    // Hero tabs run under the header; the others start below it.
+                    .padding(top = if (immersive) 0.dp else headerHeight)
+            ) {
                 when (effectiveCategory) {
                     // One call site for all three, so switching between them reuses the screen and just reloads.
                     HomeCategory.ALL, HomeCategory.MOVIES, HomeCategory.SERIES -> MovieHomeScreen(
                         vm = vm,
-                        onMovieClick = onMovieClick,
+                        onMovieClick = animatedMovieClick,
                         onPlayMovie = onPlayMovie,
                         onSearchClick = onSearchClick,
                         mediaType = when (effectiveCategory) {
@@ -296,11 +343,11 @@ fun HomeScreen(
 
                     HomeCategory.ANIME -> AnimeHomeContent(
                         vm = vm,
-                        onAnimeClick = onAnimeClick,
+                        onAnimeClick = animatedAnimeClick,
                         onPlayClick = onPlayClick,
-                        onMangaClick = onMangaClick,
+                        onMangaClick = animatedMangaClick,
                         onMangaReadClick = onMangaReadClick,
-                        onNovelClick = onNovelClick,
+                        onNovelClick = animatedNovelClick,
                         onNovelReadClick = onNovelReadClick,
                         onDownloadsClick = onDownloadsClick,
                         onOpenHub = onOpenHub,
@@ -329,18 +376,38 @@ fun HomeScreen(
 
                     HomeCategory.MANGA -> MangaHomeScreen(
                         vm = vm,
-                        onMangaClick = onMangaClick,
+                        onMangaClick = animatedMangaClick,
                         onReadClick = onMangaReadClick,
                         onDownloadsClick = onDownloadsClick
                     )
 
                     HomeCategory.NOVEL -> NovelHomeScreen(
                         vm = vm,
-                        onNovelClick = onNovelClick,
+                        onNovelClick = animatedNovelClick,
                         onReadClick = onNovelReadClick,
                         onDownloadsClick = onDownloadsClick
                     )
                 }
+            }
+
+            HomeEdgeBlur(
+                feedHaze, atTop = true, tint = p.bg,
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .height(maxOf(headerHeight, statusTop) + 28.dp)
+            )
+            HomeEdgeBlur(
+                feedHaze, atTop = false, tint = p.bg,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp)
+            )
+            Box(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }) {
+                HomeCategoryBar(
+                    selected = effectiveCategory,
+                    categories = visibleCategories,
+                    p = p,
+                    expandFraction = headerExpand,
+                    onSelect = { category = it },
+                    onSearchClick = onSearchClick
+                )
             }
         }
         openedHubPost?.let { post ->
@@ -374,6 +441,12 @@ fun HomeScreen(
                 initialMatch = m
             )
         }
+        cardTransition?.let { req ->
+            ZenkaiCardTransitionOverlay(
+                request = req,
+                onFinished = { cardTransition = null },
+            )
+        }
     }
 }
 
@@ -397,6 +470,7 @@ private fun LazyListScope.animeShelf(
 // ── Category pills ───────────────────────────────────────────────────────────
 
 /** Clears the status bar + the app's floating top bar, then one slim row of pills. */
+@kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeCategoryBar(
     selected: HomeCategory,
@@ -406,19 +480,7 @@ internal fun HomeCategoryBar(
     onSelect: (HomeCategory) -> Unit,
     onSearchClick: () -> Unit = {}
 ) {
-    val listState = rememberLazyListState()
     val profile = LocalZenkaiDeviceProfile.current
-
-    // On narrow screens the row scrolls; keep the chosen pill in view.
-    LaunchedEffect(selected, categories) {
-        val selectedIdx = categories.indexOf(selected).coerceAtLeast(0)
-        val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == selectedIdx }
-        val fullyVisible = item != null &&
-            item.offset >= info.viewportStartOffset &&
-            item.offset + item.size <= info.viewportEndOffset
-        if (!fullyVisible) listState.animateScrollToItem(selectedIdx)
-    }
 
     val clamped = expandFraction.coerceIn(0f, 1f)
     Column(Modifier.fillMaxWidth()) {
@@ -479,7 +541,7 @@ internal fun HomeCategoryBar(
                             .clip(RoundedCornerShape(20.dp))
                             .background(p.chipBg)
                             .zenkaiFocus(shape = RoundedCornerShape(20.dp))
-                            .clickable { onSearchClick() }
+                            .mochyPress { onSearchClick() }
                             .padding(horizontal = if (profile.isTv) 16.dp else 11.dp, vertical = if (profile.isTv) 9.dp else 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -500,20 +562,66 @@ internal fun HomeCategoryBar(
                     }
                 }
 
-                // ── Category pills ──
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(categories, key = { it.name }) { cat ->
-                        CategoryPill(
-                            label = cat.label,
-                            selected = cat == selected,
-                            p = p,
-                            onClick = { onSelect(cat) }
+                // ── Compact Mochy dropdown switcher (replaces Watch | Read | Listen bar) ──
+                var categoryMenuOpen by remember { mutableStateOf(false) }
+                Box(modifier = Modifier.padding(horizontal = MochyTokens.Gutter, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .height(MochyTokens.ChipHeight)
+                            .clip(MochyTokens.PillShape)
+                            .background(MochyTokens.GroupCard)
+                            .mochyPress(0.96f) { categoryMenuOpen = true }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = selected.label,
+                            color = MochyTokens.Text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.42).sp,
+                            maxLines = 1
                         )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Switch section",
+                            tint = MochyTokens.Text69,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = categoryMenuOpen,
+                        onDismissRequest = { categoryMenuOpen = false },
+                        modifier = Modifier
+                            .background(MochyTokens.GroupCard, MochyTokens.SettingsCardShape)
+                            .width(200.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            val isSelected = cat == selected
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = cat.label,
+                                        color = if (isSelected) MochyTokens.Text else MochyTokens.Text69,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        letterSpacing = (-0.3).sp
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Default.Check, null, tint = MochyTokens.Text, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    categoryMenuOpen = false
+                                    if (cat != selected) onSelect(cat)
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(MochyTokens.RowShape)
+                                    .background(if (isSelected) MochyTokens.RaisedTile else Color.Transparent)
+                            )
+                        }
                     }
                 }
             }
@@ -521,26 +629,32 @@ internal fun HomeCategoryBar(
     }
 }
 
+/** Material 3 filter chips for the categories in the active mode. */
 @Composable
-private fun CategoryPill(label: String, selected: Boolean, p: HomePalette, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) p.chipActiveBg else p.chipBg, label = "pillBg")
-    val fg by animateColorAsState(if (selected) p.chipActiveText else p.text, label = "pillFg")
-    Box(
-        Modifier
-            .pressable(onClick)
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center
+private fun CategorySwitcher(
+    selected: HomeCategory,
+    categories: List<HomeCategory>,
+    p: HomePalette,
+    onSelect: (HomeCategory) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1
-        )
+        categories.forEach { cat ->
+            androidx.compose.material3.FilterChip(
+                selected = cat == selected,
+                onClick = { onSelect(cat) },
+                label = { Text(cat.label, fontSize = 14.sp, maxLines = 1) },
+                modifier = Modifier.height(40.dp).zenkaiFocus(shape = RoundedCornerShape(14.dp)),
+                shape = RoundedCornerShape(14.dp),
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    containerColor = p.chipBg, labelColor = p.text,
+                    selectedContainerColor = p.accentA, selectedLabelColor = p.onAccent
+                )
+            )
+        }
     }
 }
 
@@ -573,8 +687,8 @@ private fun ShortsTvHomeRow(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
+                    .mochyPress { onOpenAll() }
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable { onOpenAll() }
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
@@ -586,7 +700,7 @@ private fun ShortsTvHomeRow(
                 Column(
                     modifier = Modifier
                         .width(114.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenShow(item) }
                 ) {
                     coil3.compose.AsyncImage(
@@ -596,7 +710,7 @@ private fun ShortsTvHomeRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(162.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(p.chipBg)
                     )
                     Spacer(Modifier.height(5.dp))
@@ -885,9 +999,9 @@ private fun ShortsHeroBanner(
                     ) {
                         Row(
                             modifier = Modifier
+                                .mochyPress { onOpenShow(show) }
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color.White)
-                                .clickable { onOpenShow(show) }
                                 .padding(horizontal = 18.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -962,8 +1076,8 @@ private fun ShortsGenreRow(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
+                        .mochyPress { onActionClick() }
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onActionClick() }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -976,7 +1090,7 @@ private fun ShortsGenreRow(
                 Column(
                     modifier = Modifier
                         .width(116.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenShow(item) }
                 ) {
                     Box {
@@ -987,7 +1101,7 @@ private fun ShortsGenreRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(166.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(p.chipBg)
                         )
                         if (item.totalEpisode > 0) {
@@ -1041,14 +1155,14 @@ private fun ShortsContinueHomeRow(
                 Column(
                     modifier = Modifier
                         .width(116.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onResume(h) }
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(166.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(p.chipBg)
                     ) {
                         coil3.compose.AsyncImage(
@@ -1077,9 +1191,9 @@ private fun ShortsContinueHomeRow(
                                 .align(Alignment.TopEnd)
                                 .padding(5.dp)
                                 .size(18.dp)
+                                .mochyPress { onRemove(h.subjectId) }
                                 .clip(CircleShape)
                                 .background(Color(0xAA000000))
-                                .clickable { onRemove(h.subjectId) }
                                 .padding(2.dp)
                         )
                         Box(
@@ -1141,8 +1255,8 @@ private fun LiveSportsHomeRow(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
+                    .mochyPress { onOpenAll() }
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable { onOpenAll() }
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }

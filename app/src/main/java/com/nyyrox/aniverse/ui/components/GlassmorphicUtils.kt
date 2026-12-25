@@ -35,7 +35,7 @@ import com.nyyrox.aniverse.ui.theme.LocalThemeSettings
  * multi-stop specular border reflection, and optional shadow.
  */
 fun Modifier.iosGlass(
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     backgroundColor: Color = Color(0xCC0E131F),
     borderWidth: Dp = 1.dp,
     elevation: Dp = 0.dp
@@ -65,7 +65,7 @@ fun IosLiquidButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     backgroundBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF6366F1))),
     contentColor: Color = Color.White,
     content: @Composable RowScope.() -> Unit

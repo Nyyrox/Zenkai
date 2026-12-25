@@ -474,9 +474,9 @@ fun ZenkaiUpdateDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(25.dp))
                 .background(MonoObsidian)
-                .border(1.dp, MonoBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, MonoBorder, RoundedCornerShape(25.dp))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Subtle monochrome top metallic accent line
@@ -505,9 +505,9 @@ fun ZenkaiUpdateDialog(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MonoSurface)
-                                .border(1.dp, MonoBorder, RoundedCornerShape(12.dp)),
+                                .border(1.dp, MonoBorder, RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -588,9 +588,9 @@ fun ZenkaiUpdateDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MonoSurface)
-                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(12.dp))
+                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -677,9 +677,9 @@ fun ZenkaiUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MonoSurface)
-                                .border(0.7.dp, MonoBorder, RoundedCornerShape(12.dp))
+                                .border(0.7.dp, MonoBorder, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -742,9 +742,9 @@ fun ZenkaiUpdateDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MonoSurface)
-                                .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
+                                .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
@@ -768,7 +768,7 @@ fun ZenkaiUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp),
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) {
@@ -780,7 +780,7 @@ fun ZenkaiUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp),
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color.White,
                                 contentColor = MonoObsidian
@@ -815,7 +815,7 @@ fun ZenkaiUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(42.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = MonoSurface,
@@ -849,7 +849,7 @@ fun ZenkaiUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorderSubtle),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MonoMuted)
                         ) {
@@ -887,9 +887,9 @@ fun ZenkaiWhatsNewDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(25.dp))
                 .background(MonoObsidian)
-                .border(1.dp, MonoBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, MonoBorder, RoundedCornerShape(25.dp))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
@@ -916,9 +916,9 @@ fun ZenkaiWhatsNewDialog(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MonoSurface)
-                                .border(1.dp, MonoBorder, RoundedCornerShape(12.dp)),
+                                .border(1.dp, MonoBorder, RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -996,9 +996,9 @@ fun ZenkaiWhatsNewDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MonoSurface)
-                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(12.dp))
+                            .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1068,7 +1068,7 @@ fun ZenkaiWhatsNewDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp),
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MonoBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) {
@@ -1079,7 +1079,7 @@ fun ZenkaiWhatsNewDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp),
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color.White,
                                 contentColor = MonoObsidian
@@ -1123,9 +1123,9 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .fillMaxSize(0.84f)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(MonoObsidian)
-                .border(1.dp, MonoBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, MonoBorder, RoundedCornerShape(20.dp))
                 .padding(18.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -1155,12 +1155,12 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (betaChannelEnabled) Color(0x28F59E0B) else MonoSurface)
                                 .border(
                                     width = 0.8.dp,
                                     color = if (betaChannelEnabled) Color(0x99F59E0B) else MonoBorderSubtle,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable {
                                     val next = !betaChannelEnabled
@@ -1185,9 +1185,9 @@ fun ZenkaiChangelogsOverlay(onDismiss: () -> Unit) {
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MonoSurface)
-                                .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(10.dp))
+                                .border(0.7.dp, MonoBorderSubtle, RoundedCornerShape(14.dp))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,

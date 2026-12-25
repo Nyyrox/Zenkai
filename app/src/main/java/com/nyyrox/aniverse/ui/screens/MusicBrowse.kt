@@ -1,6 +1,10 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
+import android.provider.OpenableColumns
 import android.util.LruCache
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -19,10 +23,14 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -46,7 +54,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clip as unusedDuplicateClipFix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.Font
@@ -86,6 +94,67 @@ private val SuggestedGenres = listOf(
     "Party",
     "Sad Songs",
     "90s Hits",
+    "Desi Hip-Hop",
+    "Ghazal & Sufi",
+    "R&B & Soul",
+    "Tamil",
+    "Telugu",
+    "Malayalam",
+    "Metal",
+    "Classical",
+)
+
+private data class ExploreTileSpec(
+    val title: String,
+    val query: String,
+    val tint: Color,
+)
+
+private val ExploreMoodTiles = listOf(
+    ExploreTileSpec("Chill", "chill lo-fi acoustic relax", Color(0xFF1E222B)),
+    ExploreTileSpec("Commute", "commute feel good drive hits", Color(0xFF282315)),
+    ExploreTileSpec("Energize", "energize pump up pop workout", Color(0xFF242419)),
+    ExploreTileSpec("Feel good", "feel good upbeat indie pop", Color(0xFF1A281E)),
+    ExploreTileSpec("Focus", "focus deep lofi instrumental", Color(0xFF1D2225)),
+    ExploreTileSpec("Gaming", "gaming phonk electronic ost", Color(0xFF1A2422)),
+    ExploreTileSpec("Party", "party dance club bollywood", Color(0xFF251E2E)),
+    ExploreTileSpec("Romance", "bollywood romantic love songs", Color(0xFF2E1C1E)),
+    ExploreTileSpec("Sad", "sad melancholy heartbreak songs", Color(0xFF222022)),
+    ExploreTileSpec("Sleep", "sleep classical ambient calm", Color(0xFF211C2C)),
+    ExploreTileSpec("Workout", "hiit workout gym phonk", Color(0xFF2A2018)),
+)
+
+private val ExploreGenreTiles = listOf(
+    ExploreTileSpec("African", "afrobeats african hits", Color(0xFF1A2920)),
+    ExploreTileSpec("Arabic", "arabic pop hits", Color(0xFF292019)),
+    ExploreTileSpec("Bengali", "bengali modern hits", Color(0xFF25241A)),
+    ExploreTileSpec("Bhojpuri", "bhojpuri hits", Color(0xFF271B2A)),
+    ExploreTileSpec("Carnatic classical", "carnatic classical vocal", Color(0xFF291D1A)),
+    ExploreTileSpec("Classical", "classical piano orchestra", Color(0xFF202226)),
+    ExploreTileSpec("Country & Americana", "country americana hits", Color(0xFF1C2330)),
+    ExploreTileSpec("Dance & electronic", "dance electronic edm hits", Color(0xFF19272B)),
+    ExploreTileSpec("Decades", "90s 80s retro hits", Color(0xFF1B281E)),
+    ExploreTileSpec("Desi hip-hop", "desi hip hop rap india", Color(0xFF222123)),
+    ExploreTileSpec("Devotional", "devotional bhakti mantra", Color(0xFF1D2426)),
+    ExploreTileSpec("Family", "family kids singalong", Color(0xFF1B272B)),
+    ExploreTileSpec("Folk & acoustic", "folk acoustic indie", Color(0xFF1A291C)),
+    ExploreTileSpec("Ghazal/sufi", "ghazal sufi nusrat jagjit", Color(0xFF1B2428)),
+    ExploreTileSpec("Gujarati", "gujarati garba hits", Color(0xFF282018)),
+    ExploreTileSpec("Haryanvi", "haryanvi hitlist", Color(0xFF1F2429)),
+    ExploreTileSpec("K-Pop", "kpop top hits", Color(0xFF241E2C)),
+    ExploreTileSpec("Kannada", "kannada film hits", Color(0xFF262316)),
+    ExploreTileSpec("Latin", "latin reggaeton hits", Color(0xFF272216)),
+    ExploreTileSpec("Malayalam", "malayalam hits", Color(0xFF1A2A1E)),
+    ExploreTileSpec("Marathi", "marathi hits", Color(0xFF241D29)),
+    ExploreTileSpec("Metal", "metal rock linkin park", Color(0xFF202124)),
+    ExploreTileSpec("Monsoon", "monsoon rain bollywood", Color(0xFF22241C)),
+    ExploreTileSpec("Pop", "pop top charts", Color(0xFF271E2A)),
+    ExploreTileSpec("Punjabi", "punjabi top hits", Color(0xFF2A1D16)),
+    ExploreTileSpec("R&B & soul", "rnb soul smooth", Color(0xFF231D2B)),
+    ExploreTileSpec("Reggae & caribbean", "reggae caribbean hits", Color(0xFF22241A)),
+    ExploreTileSpec("Rock", "rock classic alternative", Color(0xFF2B1C1C)),
+    ExploreTileSpec("Tamil", "tamil anirudh hits", Color(0xFF291D1D)),
+    ExploreTileSpec("Telugu", "telugu tollywood hits", Color(0xFF261E2B)),
 )
 
 private val TileColors = listOf(0xFF1DB954, 0xFFF28500, 0xFF2539B0, 0xFFE83520, 0xFF2FB0F2, 0xFF8E44AD).map { Color(it) }
@@ -122,7 +191,7 @@ private fun <T> Loader(
 @Composable
 private fun SkeletonBox(
     modifier: Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp),
 ) {
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha by transition.animateFloat(
@@ -148,7 +217,7 @@ private fun SkeletonFeedPlaceholder() {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             repeat(3) {
                 Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SkeletonBox(Modifier.size(120.dp), RoundedCornerShape(12.dp))
+                    SkeletonBox(Modifier.size(120.dp), RoundedCornerShape(14.dp))
                     SkeletonBox(Modifier.fillMaxWidth(0.85f).height(12.dp), RoundedCornerShape(4.dp))
                     SkeletonBox(Modifier.fillMaxWidth(0.55f).height(10.dp), RoundedCornerShape(4.dp))
                 }
@@ -175,7 +244,7 @@ private fun ArtistSkeletonPlaceholder() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 SkeletonBox(Modifier.size(56.dp), CircleShape)
             }
-            SkeletonBox(Modifier.fillMaxWidth().height(84.dp), RoundedCornerShape(16.dp))
+            SkeletonBox(Modifier.fillMaxWidth().height(84.dp), RoundedCornerShape(14.dp))
             repeat(4) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SkeletonBox(Modifier.size(48.dp), RoundedCornerShape(8.dp))
@@ -289,7 +358,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                 val seenIds = seedSongs.map { it.id }.toSet()
                 val fetched = page.items.filterIsInstance<SongItem>()
                 val fresh = fetched.filter { it.id !in seenIds }
-                recommendedSongs = (fresh + fetched).distinctBy { it.id }.take(10)
+                recommendedSongs = (fresh + fetched).distinctBy { it.id }.take(20)
             }
         }
     }
@@ -330,7 +399,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                 val isLoadingThis = loadingMood == genre
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF161618))
                         .clickable {
                             if (loadingMood == null) {
@@ -412,9 +481,10 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                                     modifier = Modifier
                                         .width(172.dp)
                                         .height(228.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .mochyPress { playMood(mood) }
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(mood.bgColor)
-                                        .clickable { playMood(mood) },
+                                        ,
                                 ) {
                                     MoodArtwork(
                                         artType = mood.artType,
@@ -488,7 +558,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                                         .width(136.dp)
                                         .clickable { MusicRepository.playSong(song, recentSongs) },
                                 ) {
-                                    Art(song.thumbnail, Modifier.size(136.dp), RoundedCornerShape(10.dp))
+                                    Art(song.thumbnail, Modifier.size(136.dp), RoundedCornerShape(14.dp))
                                     Text(
                                         song.title,
                                         Modifier.padding(top = 6.dp),
@@ -563,7 +633,7 @@ internal fun ListenNowScreen(onExit: () -> Unit, open: (YTItem, List<SongItem>) 
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(section.items) { item ->
                                     Column(Modifier.width(144.dp).clickable { open(item, songs) }) {
-                                        Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(10.dp))
+                                        Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(14.dp))
                                         Text(item.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(subtitle(item), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
@@ -710,7 +780,8 @@ internal fun DownloadsLibraryScreen(open: (YTItem, List<SongItem>) -> Unit) {
     val playlists = playerValue { it.playlists }
     val currentId = playerValue { it.currentSong?.id }
     val haptic = LocalHapticFeedback.current
-    var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Downloads, 1=Favorites, 2=Playlists
+    var filterChip by rememberSaveable { mutableIntStateOf(0) } // 0=All, 1=Offline, 2=Favorites, 3=Playlists, 4=Imported
+    var libQuery by rememberSaveable { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var expandedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -721,241 +792,445 @@ internal fun DownloadsLibraryScreen(open: (YTItem, List<SongItem>) -> Unit) {
     val completedSongs = remember(dlMap) {
         dlMap.values.filter { it.status == DlStatus.DONE }.map { it.song }
     }
+    val q = libQuery.trim().lowercase()
+    val filteredOffline = remember(completedSongs, q) {
+        if (q.isBlank()) completedSongs
+        else completedSongs.filter {
+            it.title.lowercase().contains(q) || it.artists.any { a -> a.name.lowercase().contains(q) }
+        }
+    }
+    val filteredFavs = remember(favorites, q) {
+        if (q.isBlank()) favorites
+        else favorites.filter {
+            it.title.lowercase().contains(q) || it.artists.any { a -> a.name.lowercase().contains(q) }
+        }
+    }
+    val filteredPlaylists = remember(playlists, q) {
+        if (q.isBlank()) playlists
+        else playlists.filter { it.name.lowercase().contains(q) }
+    }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF000000))) {
-        Header("Library") {
-            IconButton({ showCreateDialog = true }) {
-                Icon(Icons.Default.Add, "New playlist", tint = Color.White)
+        val context = LocalContext.current
+        var showImport by remember { mutableStateOf(false) }
+        var pendingImportName by remember { mutableStateOf("") }
+        var pendingImportContent by remember { mutableStateOf("") }
+        val filePickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull().orEmpty()
+                val rawName = runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment ?: "Imported Playlist"
+                val cleanName = rawName.substringBeforeLast('.').ifBlank { "Imported Playlist" }
+                if (text.isNotBlank()) {
+                    pendingImportName = cleanName
+                    pendingImportContent = text
+                    showImport = true
+                }
             }
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (showImport) {
+            ImportPlaylistDialog(
+                initialName = pendingImportName,
+                initialInput = pendingImportContent,
+                onDismiss = {
+                    showImport = false
+                    pendingImportName = ""
+                    pendingImportContent = ""
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            item {
-                FilterChip(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    label = { Text("Downloads (${completedSongs.size})") },
-                )
-            }
-            item {
-                FilterChip(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    label = { Text("Favorites (${favorites.size})") },
-                )
-            }
-            item {
-                FilterChip(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    label = { Text("Playlists (${playlists.size})") },
-                )
+            Text(
+                text = "Library",
+                color = Color.White,
+                fontFamily = MusicUiFont,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+            )
+            IconButton(
+                onClick = { showCreateDialog = true },
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF161618))
+                    .border(1.dp, Color(0x14FFFFFF), CircleShape),
+            ) {
+                Icon(Icons.Default.Add, "New playlist", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
 
+        TextField(
+            value = libQuery,
+            onValueChange = { libQuery = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .clip(CircleShape)
+                .border(1.dp, Color(0x12FFFFFF), CircleShape),
+            placeholder = { Text("Search your library", color = Color(0x88FFFFFF), fontSize = 14.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = Color(0x88FFFFFF)) },
+            trailingIcon = {
+                if (libQuery.isNotEmpty()) {
+                    IconButton({ libQuery = "" }) { Icon(Icons.Default.Close, "Clear", tint = Color(0xAAFFFFFF)) }
+                }
+            },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color(0xFF161618),
+                unfocusedContainerColor = Color(0xFF161618),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+            ),
+            singleLine = true,
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val pills = listOf(
+                "All",
+                "Offline (${completedSongs.size})",
+                "Favorites (${favorites.size})",
+                "Playlists (${playlists.size})",
+                "Imported",
+            )
+            itemsIndexed(pills) { idx, label ->
+                val sel = filterChip == idx
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (sel) Color(0xFF2C2C30) else Color(0xFF131315))
+                        .border(1.dp, if (sel) Color(0x33FFFFFF) else Color(0x12FFFFFF), CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            filterChip = idx
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (sel) Color.White else Color(0xAAFFFFFF),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
+        val logoTransition = rememberInfiniteTransition(label = "importLogoFloat")
+
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            when (tab) {
-                0 -> {
-                    if (activeDownloads.isNotEmpty()) {
-                        item {
-                            Text(
-                                "Downloading",
-                                Modifier.padding(16.dp, 12.dp, 16.dp, 6.dp),
-                                fontFamily = MusicUiFont,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
+            item(key = "import_hub_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF17171B), Color(0xFF101013)),
+                            ),
+                        )
+                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(22.dp))
+                        .clickable { showImport = true }
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val specs = listOf(
+                            Triple(ImportPlatformSvg.YouTubeMusic, Color(0xFFFF0033), "YouTube Music"),
+                            Triple(ImportPlatformSvg.Spotify, Color(0xFF1DB954), "Spotify"),
+                            Triple(ImportPlatformSvg.AppleMusic, Color(0xFFFC3C44), "Apple Music"),
+                            Triple(ImportPlatformSvg.PlaylistFile, Color(0xFFFFFFFF), "Import File"),
+                        )
+                        specs.forEachIndexed { idx, (svg, brandColor, label) ->
+                            val bob by logoTransition.animateFloat(
+                                initialValue = -4f,
+                                targetValue = 4f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(
+                                        durationMillis = 1900 + idx * 240,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "bob_$idx",
                             )
-                        }
-                        items(activeDownloads, key = { it.song.id }) { dl ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Art(dl.song.thumbnail, Modifier.size(48.dp))
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(dl.song.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(4.dp))
-                                    LinearProgressIndicator(
-                                        progress = { dl.progress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                                        color = Color.White,
-                                        trackColor = Color(0x28FFFFFF),
-                                    )
-                                }
-                                IconButton({ DownloadRepository.cancel(dl.song.id) }) {
-                                    Icon(Icons.Default.Close, "Cancel", tint = Color(0xAAFFFFFF))
-                                }
-                            }
-                        }
-                    }
-                    if (completedSongs.isNotEmpty()) {
-                        item {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Button(
-                                    onClick = {
+                            val tilt by logoTransition.animateFloat(
+                                initialValue = if (idx % 2 == 0) -3.5f else 3.5f,
+                                targetValue = if (idx % 2 == 0) 3.5f else -3.5f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(
+                                        durationMillis = 2300 + idx * 200,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "tilt_$idx",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .graphicsLayer {
+                                        translationY = bob * density * 0.45f
+                                        rotationZ = tilt
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(brandColor.copy(alpha = 0.16f))
+                                    .border(1.dp, brandColor.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
+                                    .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        MusicRepository.playSong(completedSongs.first(), completedSongs)
+                                        if (idx == 3) {
+                                            filePickerLauncher.launch(
+                                                arrayOf(
+                                                    "audio/x-mpegurl",
+                                                    "application/vnd.apple.mpegurl",
+                                                    "text/csv",
+                                                    "text/comma-separated-values",
+                                                    "application/json",
+                                                    "text/plain",
+                                                    "*/*",
+                                                ),
+                                            )
+                                        } else {
+                                            showImport = true
+                                        }
                                     },
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Play Offline")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val sh = completedSongs.shuffled()
-                                        MusicRepository.playSong(sh.first(), sh)
-                                    },
-                                ) {
-                                    Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Shuffle")
-                                }
-                            }
-                        }
-                        items(completedSongs, key = { it.id }) { song ->
-                            SongRow(song, song.id == currentId) { open(song, completedSongs) }
-                        }
-                    } else if (activeDownloads.isEmpty()) {
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Default.Download, null, Modifier.size(42.dp), tint = Color(0x55FFFFFF))
-                                Spacer(Modifier.height(10.dp))
-                                Text("No offline downloads yet", color = Color(0xCCFFFFFF), fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Use the 3-dot menu on any track or enable Auto-Download on Wi-Fi in Settings.",
-                                    color = Color(0x77FFFFFF),
-                                    fontSize = 12.5.sp,
-                                    modifier = Modifier.padding(top = 6.dp),
+                                Icon(
+                                    imageVector = svg,
+                                    contentDescription = label,
+                                    tint = if (idx == 3) Color.White else brandColor,
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
                     }
-                }
-                1 -> {
-                    if (favorites.isNotEmpty()) {
-                        item {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Button(onClick = { MusicRepository.playSong(favorites.first(), favorites) }) {
-                                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Play Liked")
-                                }
-                                OutlinedButton(onClick = {
-                                    val sh = favorites.shuffled()
-                                    MusicRepository.playSong(sh.first(), sh)
-                                }) {
-                                    Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Shuffle")
-                                }
-                            }
-                        }
-                        items(favorites, key = { it.id }) { song ->
-                            SongRow(song, song.id == currentId) { open(song, favorites) }
-                        }
-                    } else {
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(Icons.Default.FavoriteBorder, null, Modifier.size(42.dp), tint = Color(0x55FFFFFF))
-                                Spacer(Modifier.height(10.dp))
-                                Text("No liked songs yet", color = Color(0xCCFFFFFF), fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    item {
-                        OutlinedButton(
-                            onClick = { showCreateDialog = true },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Create New Playlist")
+                            Text(
+                                text = "Import your music here!",
+                                color = Color.White,
+                                fontFamily = MusicUiFont,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Paste YouTube, Spotify, Apple link or tap file icon for M3U, CSV, JSON",
+                                color = Color(0x99FFFFFF),
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                filePickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            shape = CircleShape,
+                            color = Color(0x22FFFFFF),
+                        ) {
+                            Text(
+                                text = "File",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
                         }
                     }
-                    if (playlists.isEmpty()) {
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(Icons.Default.QueueMusic, null, Modifier.size(42.dp), tint = Color(0x55FFFFFF))
-                                Spacer(Modifier.height(10.dp))
-                                Text("No playlists yet", color = Color(0xCCFFFFFF), fontWeight = FontWeight.SemiBold)
-                            }
+                }
+            }
+
+            if (activeDownloads.isNotEmpty() && (filterChip == 0 || filterChip == 1)) {
+                item(key = "dl_active_hdr") {
+                    Text(
+                        "Downloading",
+                        Modifier.padding(18.dp, 16.dp, 18.dp, 6.dp),
+                        fontFamily = MusicUiFont,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+                items(activeDownloads, key = { it.song.id }) { dl ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Art(dl.song.thumbnail, Modifier.size(48.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(dl.song.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { dl.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                color = Color.White,
+                                trackColor = Color(0x28FFFFFF),
+                            )
                         }
-                    } else {
-                        playlists.forEach { pl ->
-                            item(key = "pl-${pl.id}") {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF0A0A0C))
-                                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            expandedPlaylistId = if (expandedPlaylistId == pl.id) null else pl.id
-                                        }
-                                        .padding(12.dp),
+                        IconButton({ DownloadRepository.cancel(dl.song.id) }) {
+                            Icon(Icons.Default.Close, "Cancel", tint = Color(0xAAFFFFFF))
+                        }
+                    }
+                }
+            }
+
+            if ((filterChip == 0 || filterChip == 3 || filterChip == 4) && filteredPlaylists.isNotEmpty()) {
+                item(key = "pl_hdr") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(18.dp, 16.dp, 18.dp, 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Playlists",
+                            fontFamily = MusicUiFont,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Text(
+                            "${filteredPlaylists.size}",
+                            color = Color(0x88FFFFFF),
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                items(filteredPlaylists, key = { "pl-${it.id}" }) { pl ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF131315))
+                            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
+                            .clickable { expandedPlaylistId = if (expandedPlaylistId == pl.id) null else pl.id }
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val cover = pl.songs.firstOrNull()?.thumbnail
+                            if (cover != null) {
+                                Art(cover, Modifier.size(52.dp), RoundedCornerShape(10.dp))
+                            } else {
+                                Box(
+                                    Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x18FFFFFF)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        val cover = pl.songs.firstOrNull()?.thumbnail
-                                        if (cover != null) {
-                                            Art(cover, Modifier.size(52.dp), RoundedCornerShape(8.dp))
-                                        } else {
-                                            Box(
-                                                Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x18FFFFFF)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Default.QueueMusic, null, tint = Color(0xAAFFFFFF))
-                                            }
-                                        }
-                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                            Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                            Text("${pl.songs.size} tracks", color = Color(0x88FFFFFF), fontSize = 12.sp)
-                                        }
-                                        if (pl.songs.isNotEmpty()) {
-                                            IconButton({ MusicRepository.playSong(pl.songs.first(), pl.songs) }) {
-                                                Icon(Icons.Default.PlayArrow, "Play", tint = Color.White)
-                                            }
-                                        }
-                                        IconButton({ MusicRepository.deletePlaylist(pl.id) }) {
-                                            Icon(Icons.Default.DeleteOutline, "Delete", tint = Color(0x88FFFFFF))
-                                        }
-                                    }
-                                    if (expandedPlaylistId == pl.id && pl.songs.isNotEmpty()) {
-                                        Spacer(Modifier.height(8.dp))
-                                        pl.songs.forEach { s ->
-                                            SongRow(s, s.id == currentId) { open(s, pl.songs) }
-                                        }
-                                    }
+                                    Icon(Icons.Default.QueueMusic, null, tint = Color(0xAAFFFFFF))
                                 }
                             }
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("${pl.songs.size} tracks", color = Color(0x88FFFFFF), fontSize = 12.sp)
+                            }
+                            if (pl.songs.isNotEmpty()) {
+                                IconButton({ MusicRepository.playSong(pl.songs.first(), pl.songs) }) {
+                                    Icon(Icons.Default.PlayArrow, "Play", tint = Color.White)
+                                }
+                            }
+                            IconButton({ MusicRepository.deletePlaylist(pl.id) }) {
+                                Icon(Icons.Default.DeleteOutline, "Delete", tint = Color(0x88FFFFFF))
+                            }
                         }
+                        if (expandedPlaylistId == pl.id && pl.songs.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            pl.songs.forEach { s ->
+                                SongRow(s, s.id == currentId) { open(s, pl.songs) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((filterChip == 0 || filterChip == 2) && filteredFavs.isNotEmpty()) {
+                item(key = "fav_hdr") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(18.dp, 16.dp, 18.dp, 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Liked Songs",
+                            fontFamily = MusicUiFont,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        TextButton({ MusicRepository.playSong(filteredFavs.first(), filteredFavs) }) {
+                            Text("Play all", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+                items(filteredFavs, key = { "fav-${it.id}" }) { song ->
+                    SongRow(song, song.id == currentId) { open(song, filteredFavs) }
+                }
+            }
+
+            if ((filterChip == 0 || filterChip == 1) && filteredOffline.isNotEmpty()) {
+                item(key = "off_hdr") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(18.dp, 16.dp, 18.dp, 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Offline Downloads",
+                            fontFamily = MusicUiFont,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        TextButton({ MusicRepository.playSong(filteredOffline.first(), filteredOffline) }) {
+                            Text("Play offline", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+                items(filteredOffline, key = { "off-${it.id}" }) { song ->
+                    SongRow(song, song.id == currentId) { open(song, filteredOffline) }
+                }
+            }
+
+            if (filteredOffline.isEmpty() && filteredFavs.isEmpty() && filteredPlaylists.isEmpty() && activeDownloads.isEmpty()) {
+                item(key = "lib_empty") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "Nothing here yet. Import your music above to fill your library.",
+                            color = Color(0x88FFFFFF),
+                            fontSize = 13.sp,
+                        )
                     }
                 }
             }
@@ -981,7 +1256,7 @@ internal fun DownloadsLibraryScreen(open: (YTItem, List<SongItem>) -> Unit) {
                             MusicRepository.createPlaylist(newPlaylistName.trim())
                             newPlaylistName = ""
                             showCreateDialog = false
-                            tab = 2
+                            filterChip = 3
                         }
                     },
                 ) { Text("Create") }
@@ -995,23 +1270,27 @@ internal fun DownloadsLibraryScreen(open: (YTItem, List<SongItem>) -> Unit) {
 
 @Composable
 internal fun BrowseScreen(open: (YTItem, List<SongItem>) -> Unit) {
-    var charts by rememberSaveable { mutableStateOf(true) }
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var submittedQuery by rememberSaveable { mutableStateOf("") }
+    var searchFilter by rememberSaveable { mutableIntStateOf(0) }
     var selectedMoodTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedMoodQuery by rememberSaveable { mutableStateOf<String?>(null) }
-    var isPlayingRandom by remember { mutableStateOf(false) }
-    var moodCovers by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var tileCovers by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
 
+    val allTiles = remember { ExploreMoodTiles + ExploreGenreTiles }
     LaunchedEffect(Unit) {
-        if (moodCovers.isEmpty()) {
-            CuratedMoodSpecs.forEach { mood ->
+        if (tileCovers.isEmpty()) {
+            allTiles.forEach { tile ->
                 launch {
-                    MusicRepository.search(mood.query, SearchFilter.SONGS).onSuccess { page ->
-                        val thumb = page.items.filterIsInstance<SongItem>().firstOrNull()?.thumbnail
-                        val hd = MusicRepository.highResArtworkUrl(thumb)
-                        if (!hd.isNullOrBlank()) {
-                            moodCovers = moodCovers + (mood.title to hd)
+                    MusicRepository.search(tile.query, SearchFilter.SONGS).onSuccess { page ->
+                        val thumbs = page.items.filterIsInstance<SongItem>()
+                            .mapNotNull { MusicRepository.highResArtworkUrl(it.thumbnail) }
+                            .distinct()
+                            .take(2)
+                        if (thumbs.isNotEmpty()) {
+                            tileCovers = tileCovers + (tile.title to thumbs)
                         }
                     }
                 }
@@ -1019,145 +1298,225 @@ internal fun BrowseScreen(open: (YTItem, List<SongItem>) -> Unit) {
         }
     }
 
-    fun playRandomForQuery(query: String) {
-        if (isPlayingRandom) return
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        scope.launch {
-            isPlayingRandom = true
-            MusicRepository.search(query, SearchFilter.SONGS)
-                .onSuccess { page ->
-                    val songs = page.items.filterIsInstance<SongItem>().shuffled()
-                    if (songs.isNotEmpty()) {
-                        MusicRepository.playSong(songs.first(), songs)
-                    }
-                }
-            isPlayingRandom = false
-        }
-    }
+    val searchFilters = listOf(
+        "All" to null,
+        "Songs" to SearchFilter.SONGS,
+        "Albums" to SearchFilter.ALBUMS,
+        "Artists" to SearchFilter.ARTISTS,
+        "Playlists" to SearchFilter.FEATURED_PLAYLISTS,
+    )
 
     Column(Modifier.fillMaxSize().background(Color(0xFF000000))) {
-        Header(
-            selectedMoodTitle ?: "Explore",
-            onBack = if (selectedMoodTitle != null) ({ selectedMoodTitle = null; selectedMoodQuery = null }) else null,
-        ) {
-            FilledTonalButton(
-                onClick = {
-                    val mood = CuratedMoodSpecs.random()
-                    val q = selectedMoodQuery ?: mood.query
-                    if (selectedMoodTitle == null) {
-                        selectedMoodTitle = mood.title
-                        selectedMoodQuery = mood.query
-                    }
-                    playRandomForQuery(q)
-                },
-                enabled = !isPlayingRandom,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                if (isPlayingRandom) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(selectedMoodTitle?.let { "Random $it" } ?: "Random Mix", fontSize = 12.sp)
-            }
-        }
-
         val activeQuery = selectedMoodQuery
         if (activeQuery != null) {
-            InfiniteGenreSongsList(query = activeQuery, open = open)
+            MoodGenreDetailScreen(
+                title = selectedMoodTitle ?: "Explore",
+                query = activeQuery,
+                onBack = { selectedMoodTitle = null; selectedMoodQuery = null },
+                open = open,
+            )
         } else {
-            LazyColumn(Modifier.fillMaxSize().background(Color(0xFF000000)), contentPadding = PaddingValues(bottom = 24.dp)) {
-                // Apple Music-style 2-column square Mood & Activity grid on Dark OLED
-                item {
-                    val rows = CuratedMoodSpecs.chunked(2)
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        rows.forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                pair.forEach { mood ->
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectedMoodTitle = mood.title
-                                                selectedMoodQuery = mood.query
-                                            },
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(mood.bgColor)
-                                                .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(14.dp)),
-                                        ) {
-                                            val cover = moodCovers[mood.title]
-                                            if (!cover.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = cover,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
-                                            }
-                                            // Lighter solid semi-transparent tint over cover artwork (no gradient, no overlay icon)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(mood.bgColor.copy(alpha = 0.42f)),
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color(0x22000000)),
-                                            )
-                                        }
-                                        Spacer(Modifier.height(7.dp))
-                                        Text(
-                                            text = mood.title,
-                                            color = Color.White,
-                                            fontFamily = MusicUiFont,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
-                            }
+            Text(
+                text = "Search",
+                color = Color.White,
+                fontFamily = MusicUiFont,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            )
+            TextField(
+                value = searchText,
+                onValueChange = {
+                    searchText = it
+                    if (it.isBlank()) submittedQuery = ""
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0x12FFFFFF), CircleShape),
+                placeholder = { Text("Search tracks, albums, lyrics...", color = Color(0x88FFFFFF), fontSize = 14.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, null, tint = Color(0x88FFFFFF)) },
+                trailingIcon = {
+                    if (searchText.isNotEmpty()) {
+                        IconButton({ searchText = ""; submittedQuery = "" }) {
+                            Icon(Icons.Default.Close, "Clear", tint = Color(0xAAFFFFFF))
+                        }
+                    }
+                },
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF161618),
+                    unfocusedContainerColor = Color(0xFF161618),
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                ),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    val q = searchText.trim()
+                    if (q.isNotEmpty()) {
+                        submittedQuery = q
+                        MusicRepository.recordSearch(q)
+                        focus.clearFocus()
+                    }
+                }),
+            )
+
+            if (submittedQuery.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(searchFilters) { i, f ->
+                        val sel = searchFilter == i
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (sel) Color.White else Color(0xFF161618))
+                                .clickable { searchFilter = i }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = f.first,
+                                color = if (sel) Color.Black else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
-
-                item {
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(charts, { charts = true }, { Text("Charts") })
-                        FilterChip(!charts, { charts = false }, { Text("Moods & Genres") })
-                    }
+                Loader("explore-search-$searchFilter-$submittedQuery", { MusicRepository.search(submittedQuery, searchFilters[searchFilter].second) }) {
+                    Sections(it?.sections.orEmpty(), open)
                 }
-
-                item {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 900.dp)) {
-                        if (charts) Loader("charts", { MusicRepository.getCharts() }) {
-                            InlineSections(it.sections, open, it.chips, ranked = true)
-                        } else Loader("genres", { MusicRepository.getMoodsAndGenres() }) {
-                            InlineSections(it.sections, open, it.chips)
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().background(Color(0xFF000000)),
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "moods_hdr") {
+                        Text(
+                            text = "Moods & moments",
+                            color = Color.White,
+                            fontFamily = MusicUiFont,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(ExploreMoodTiles.chunked(2), key = { "m_${it.first().title}" }) { pair ->
+                        ExploreStackedTileRow(pair, tileCovers) { tile ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedMoodTitle = tile.title
+                            selectedMoodQuery = tile.query
+                        }
+                    }
+                    item(key = "genres_hdr") {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Genres",
+                            color = Color.White,
+                            fontFamily = MusicUiFont,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(ExploreGenreTiles.chunked(2), key = { "g_${it.first().title}" }) { pair ->
+                        ExploreStackedTileRow(pair, tileCovers) { tile ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedMoodTitle = tile.title
+                            selectedMoodQuery = tile.query
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExploreStackedTileRow(
+    pair: List<ExploreTileSpec>,
+    covers: Map<String, List<String>>,
+    onClick: (ExploreTileSpec) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        pair.forEach { tile ->
+            val arts = covers[tile.title].orEmpty()
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(76.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(tile.tint, Color(0xFF141418))))
+                    .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+                    .clickable { onClick(tile) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = tile.title,
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.56f),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(68.dp)
+                        .height(54.dp),
+                ) {
+                    if (arts.isNotEmpty()) {
+                        Art(
+                            arts.first(),
+                            Modifier
+                                .size(42.dp)
+                                .align(Alignment.TopStart)
+                                .graphicsLayer { rotationZ = -10f },
+                            RoundedCornerShape(8.dp),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(42.dp)
+                                .align(Alignment.TopStart)
+                                .graphicsLayer { rotationZ = -10f }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x22FFFFFF)),
+                        )
+                    }
+                    if (arts.size > 1) {
+                        Art(
+                            arts[1],
+                            Modifier
+                                .size(44.dp)
+                                .align(Alignment.BottomEnd)
+                                .graphicsLayer { rotationZ = 6f },
+                            RoundedCornerShape(8.dp),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .align(Alignment.BottomEnd)
+                                .graphicsLayer { rotationZ = 6f }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x33FFFFFF)),
+                        )
+                    }
+                }
+            }
+        }
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
     }
 }
 
@@ -1185,7 +1544,7 @@ private fun InlineSections(
                 else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(section.items) { item ->
                         Column(Modifier.width(144.dp).clickable { open(item, songs) }) {
-                            Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(10.dp))
+                            Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(14.dp))
                             Text(item.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(subtitle(item), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -1194,6 +1553,358 @@ private fun InlineSections(
             }
         }
     }
+}
+
+@Composable
+private fun MoodGenreDetailScreen(
+    title: String,
+    query: String,
+    onBack: () -> Unit,
+    open: (YTItem, List<SongItem>) -> Unit,
+) {
+    var playlists by remember(title, query) { mutableStateOf<List<PlaylistItem>>(emptyList()) }
+    var songs by remember(title, query) { mutableStateOf<List<SongItem>>(emptyList()) }
+    var albums by remember(title, query) { mutableStateOf<List<AlbumItem>>(emptyList()) }
+    var loading by remember(title, query) { mutableStateOf(true) }
+
+    LaunchedEffect(title, query) {
+        loading = true
+        val pJob = launch {
+            MusicRepository.search("$title playlist", SearchFilter.FEATURED_PLAYLISTS).onSuccess { res ->
+                playlists = res.items.filterIsInstance<PlaylistItem>()
+                    .ifEmpty { res.sections.flatMap { it.items }.filterIsInstance<PlaylistItem>() }
+                    .distinctBy { it.id }
+            }
+        }
+        val sJob = launch {
+            MusicRepository.search(query, SearchFilter.SONGS).onSuccess { res ->
+                songs = res.items.filterIsInstance<SongItem>()
+                    .ifEmpty { res.sections.flatMap { it.items }.filterIsInstance<SongItem>() }
+                    .distinctBy { it.id }
+            }
+        }
+        val aJob = launch {
+            MusicRepository.search(title, SearchFilter.ALBUMS).onSuccess { res ->
+                albums = res.items.filterIsInstance<AlbumItem>()
+                    .ifEmpty { res.sections.flatMap { it.items }.filterIsInstance<AlbumItem>() }
+                    .distinctBy { it.id }
+            }
+        }
+        pJob.join(); sJob.join(); aJob.join()
+        loading = false
+    }
+
+    val heroCover = playlists.firstOrNull()?.thumbnail ?: songs.firstOrNull()?.thumbnail
+    val collagePool = remember(playlists, songs, albums) {
+        (playlists.mapNotNull { it.thumbnail } +
+            songs.mapNotNull { it.thumbnail } +
+            albums.mapNotNull { it.thumbnail }).distinct()
+    }
+    val description = remember(title) { moodEditorialDescription(title) }
+    val currentId = playerValue { it.currentSong?.id }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(Color(0xFF000000)),
+        contentPadding = PaddingValues(bottom = 110.dp),
+    ) {
+        // Blurred Editorial Hero Header
+        item(key = "mood_hero") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+            ) {
+                if (!heroCover.isNullOrBlank()) {
+                    AsyncImage(
+                        model = heroCover,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .blur(42.dp)
+                            .graphicsLayer { alpha = 0.55f },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0x44000000),
+                                0.65f to Color(0xBB000000),
+                                1f to Color(0xFF000000),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        color = Color(0x44FFFFFF),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontFamily = MusicUiFont,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.6).sp,
+                    )
+                    Text(
+                        text = description,
+                        color = Color(0xCCFFFFFF),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+
+        if (loading && playlists.isEmpty() && songs.isEmpty()) {
+            item(key = "mood_loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                }
+            }
+        }
+
+        // Shelf 1: Curated Playlists
+        if (playlists.isNotEmpty()) {
+            item(key = "mood_playlists_hdr") {
+                Text(
+                    text = "$title blends",
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+            }
+            item(key = "mood_playlists_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(playlists.take(10), key = { "mpl_${it.id}" }) { pl ->
+                        Column(Modifier.width(148.dp).clickable { open(pl, songs) }) {
+                            Art(pl.thumbnail, Modifier.size(148.dp), RoundedCornerShape(14.dp))
+                            Text(
+                                pl.title,
+                                Modifier.padding(top = 6.dp),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                subtitle(pl),
+                                color = Color(0x88FFFFFF),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Shelf 2: "From the community" — Big Square 4-5 Cover Collage Cards
+        if (playlists.isNotEmpty() || collagePool.size >= 4) {
+            val communityItems = if (playlists.size > 3) playlists.drop(2).take(8) else playlists
+            item(key = "community_hdr") {
+                Text(
+                    text = "From the community",
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 10.dp),
+                )
+            }
+            item(key = "community_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    itemsIndexed(communityItems, key = { i, pl -> "comm_${pl.id}_$i" }) { cardIdx, pl ->
+                        val cardCovers = remember(pl.id, collagePool) {
+                            val rotated = if (collagePool.isEmpty()) emptyList()
+                            else List(5) { offset -> collagePool[(cardIdx * 2 + offset) % collagePool.size] }
+                            (listOfNotNull(pl.thumbnail) + rotated).distinct().take(5)
+                        }
+                        CommunityPlaylistCollageCard(
+                            playlist = pl,
+                            covers = cardCovers,
+                            onClick = { open(pl, songs) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Shelf 3: Albums & Mixes
+        if (albums.isNotEmpty()) {
+            item(key = "mood_albums_hdr") {
+                Text(
+                    text = "Unwind + explore",
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 10.dp),
+                )
+            }
+            item(key = "mood_albums_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(albums.take(10), key = { "malb_${it.id}" }) { alb ->
+                        Column(Modifier.width(148.dp).clickable { open(alb, songs) }) {
+                            Art(alb.thumbnail, Modifier.size(148.dp), RoundedCornerShape(14.dp))
+                            Text(
+                                alb.title,
+                                Modifier.padding(top = 6.dp),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                subtitle(alb),
+                                color = Color(0x88FFFFFF),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Shelf 4: Top Tracks in Mood/Genre
+        if (songs.isNotEmpty()) {
+            item(key = "mood_tracks_hdr") {
+                Text(
+                    text = "Popular in $title",
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 8.dp),
+                )
+            }
+            items(songs.take(25), key = { "ms_${it.id}" }) { s ->
+                SongRow(s, s.id == currentId) { open(s, songs) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommunityPlaylistCollageCard(
+    playlist: PlaylistItem,
+    covers: List<String>,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFF131315),
+        modifier = Modifier.width(236.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            // 4-5 Tilted Overlapping Collage Images
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0B0B0D)),
+            ) {
+                val placements = listOf(
+                    Triple(Alignment.TopStart, -12f, 84.dp),
+                    Triple(Alignment.TopEnd, 11f, 82.dp),
+                    Triple(Alignment.BottomStart, 7f, 78.dp),
+                    Triple(Alignment.BottomEnd, -8f, 86.dp),
+                    Triple(Alignment.Center, 3f, 92.dp),
+                )
+                placements.forEachIndexed { idx, (align, rot, sz) ->
+                    val imgUrl = covers.getOrNull(idx)
+                    if (!imgUrl.isNullOrBlank()) {
+                        Art(
+                            url = imgUrl,
+                            modifier = Modifier
+                                .align(align)
+                                .padding(
+                                    start = if (align == Alignment.TopStart || align == Alignment.BottomStart) 10.dp else 0.dp,
+                                    end = if (align == Alignment.TopEnd || align == Alignment.BottomEnd) 10.dp else 0.dp,
+                                    top = if (align == Alignment.TopStart || align == Alignment.TopEnd) 8.dp else 0.dp,
+                                    bottom = if (align == Alignment.BottomStart || align == Alignment.BottomEnd) 8.dp else 0.dp,
+                                )
+                                .size(sz)
+                                .graphicsLayer { rotationZ = rot },
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = playlist.title,
+                color = Color.White,
+                fontFamily = MusicUiFont,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = playlist.subtitle?.takeIf { it.isNotBlank() } ?: subtitle(playlist),
+                color = Color(0x88FFFFFF),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun moodEditorialDescription(title: String): String = when (title.lowercase()) {
+    "chill" -> "Low-tempo, low-pressure listening - downtempo electronica, soft indie, quiet soul and lo-fi beats made for unhurried music."
+    "commute" -> "Upbeat sing-alongs, smooth grooves and feel-good anthems to make every drive or train ride fly by."
+    "energize" -> "High-voltage hooks, punchy basslines and driving rhythms built to lift your momentum instantly."
+    "feel good" -> "Sunlit melodies, warm vocals and uplifting choruses curated to put you in a bright mood."
+    "focus" -> "Minimal vocals, ambient textures and steady instrumental beats designed for deep concentration."
+    "gaming" -> "Adrenaline-fueled synths, phonk, electronic drops and soundtrack energy for long sessions."
+    "party" -> "Club-ready bangers, dancefloor remixes and nonstop crowd favorites."
+    "romance" -> "Intimate acoustics, R&B slow jams and heartfelt ballads for late-night listening."
+    "sad" -> "Stripped-back vocals, moody keys and cathartic tracks when you want music that understands."
+    "sleep" -> "Weightless ambient soundscapes, soft piano and hushed acoustics to help you drift off."
+    "workout" -> "Relentless tempo, heavy drops and high-BPM tracks to power through your hardest sets."
+    else -> "Curated playlists, community blends, albums and top tracks in $title."
 }
 
 @Composable
@@ -1364,7 +2075,7 @@ internal fun SearchScreen(open: (YTItem, List<SongItem>) -> Unit) {
         TextField(
             value = text,
             onValueChange = { text = it },
-            modifier = Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(12.dp)),
+            modifier = Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(14.dp)),
             placeholder = { Text("Songs, anime OSTs, artists") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = { if (text.isNotEmpty()) IconButton({ text = ""; query = "" }) { Icon(Icons.Default.Close, "Clear") } },
@@ -1452,9 +2163,9 @@ internal fun SearchScreen(open: (YTItem, List<SongItem>) -> Unit) {
                                     Row(
                                         Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF0A0A0C))
-                                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(12.dp))
+                                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
                                             .clickable { submitQuery(trend) }
                                             .padding(horizontal = 12.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1757,12 +2468,12 @@ private fun ArtistHeroScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { open(alb, allSongs) }
+                            .mochyPress { open(alb, allSongs) }
+                            .clip(RoundedCornerShape(14.dp))
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Art(alb.thumbnail, Modifier.size(64.dp), RoundedCornerShape(10.dp))
+                        Art(alb.thumbnail, Modifier.size(64.dp), RoundedCornerShape(14.dp))
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(
                                 text = listOfNotNull("Album", alb.year?.toString()).joinToString(" · "),
@@ -1818,7 +2529,7 @@ private fun ArtistHeroScreen(
                                     Art(
                                         secItem.thumbnail,
                                         Modifier.size(142.dp),
-                                        if (secItem is ArtistItem) CircleShape else RoundedCornerShape(10.dp),
+                                        if (secItem is ArtistItem) CircleShape else RoundedCornerShape(14.dp),
                                     )
                                     Text(
                                         secItem.title,
@@ -1997,7 +2708,7 @@ private fun Sections(
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(section.items) { item ->
                             Column(Modifier.width(144.dp).clickable { open(item, songs) }) {
-                                Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(10.dp))
+                                Art(item.thumbnail, Modifier.size(144.dp), if (item is ArtistItem) CircleShape else RoundedCornerShape(14.dp))
                                 Text(item.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(subtitle(item), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -2257,3 +2968,215 @@ private fun subtitle(item: YTItem): String = when (item) {
     is ArtistItem -> item.subtitle ?: "Artist"
     else -> ""
 }
+
+
+@Composable
+private fun ImportPlaylistDialog(
+    initialName: String = "",
+    initialInput: String = "",
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var input by remember(initialInput) { mutableStateOf(initialInput) }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull().orEmpty()
+            val rawName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment ?: "Imported Playlist"
+            if (name.isBlank()) name = rawName.substringBeforeLast('.').ifBlank { "Imported Playlist" }
+            if (text.isNotBlank()) {
+                input = text
+                status = "Loaded $rawName"
+            } else {
+                status = "Could not read file."
+            }
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141417),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Import playlist", fontFamily = MusicUiFont, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { picker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose file (.m3u, .csv, .json)", fontSize = 13.sp)
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Playlist name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("YouTube / Spotify / Apple link, M3U, CSV or JSON") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (status.isNotBlank()) {
+                    Text(status, fontSize = 12.sp, color = Color(0xAAFFFFFF))
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = !busy && name.isNotBlank() && input.isNotBlank(),
+                onClick = {
+                    busy = true
+                    status = "Importing…"
+                    scope.launch {
+                        MusicRepository.importPlaylist(name, input) { status = it }
+                            .onSuccess { onDismiss() }
+                            .onFailure { status = it.message ?: "Import failed."; busy = false }
+                    }
+                },
+            ) { Text("Import") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private object ImportPlatformSvg {
+    val YouTubeMusic: ImageVector by lazy {
+        buildImportSvg("yt_music") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 2f)
+                curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+                reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+                reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+                reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+                close()
+                moveTo(12f, 17.5f)
+                curveToRelative(-3.03f, 0f, -5.5f, -2.47f, -5.5f, -5.5f)
+                reflectiveCurveTo(8.97f, 6.5f, 12f, 6.5f)
+                reflectiveCurveToRelative(5.5f, 2.47f, 5.5f, 5.5f)
+                reflectiveCurveToRelative(-2.47f, 5.5f, -5.5f, 5.5f)
+                close()
+                moveTo(10f, 9f)
+                lineTo(15.5f, 12f)
+                lineTo(10f, 15f)
+                close()
+            }
+        }
+    }
+    val Spotify: ImageVector by lazy {
+        buildImportSvg("spotify") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 2f)
+                curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+                reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+                reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+                reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+                close()
+                moveTo(16.6f, 16.4f)
+                curveToRelative(-0.2f, 0.3f, -0.6f, 0.4f, -0.9f, 0.2f)
+                curveToRelative(-2.4f, -1.5f, -5.5f, -1.8f, -9.1f, -1f)
+                curveToRelative(-0.4f, 0.1f, -0.7f, -0.1f, -0.8f, -0.5f)
+                curveToRelative(-0.1f, -0.4f, 0.1f, -0.7f, 0.5f, -0.8f)
+                curveToRelative(3.9f, -0.9f, 7.3f, -0.5f, 10.1f, 1.2f)
+                curveToRelative(0.3f, 0.2f, 0.4f, 0.6f, 0.2f, 0.9f)
+                close()
+                moveTo(17.8f, 13.7f)
+                curveToRelative(-0.2f, 0.4f, -0.7f, 0.5f, -1.1f, 0.3f)
+                curveToRelative(-2.8f, -1.7f, -7f, -2.2f, -10.3f, -1.2f)
+                curveToRelative(-0.4f, 0.1f, -0.9f, -0.1f, -1f, -0.5f)
+                curveToRelative(-0.1f, -0.4f, 0.1f, -0.9f, 0.5f, -1f)
+                curveToRelative(3.8f, -1.1f, 8.4f, -0.6f, 11.6f, 1.3f)
+                curveToRelative(0.4f, 0.2f, 0.5f, 0.7f, 0.3f, 1.1f)
+                close()
+                moveTo(17.9f, 10.9f)
+                curveToRelative(-3.3f, -2f, -8.8f, -2.2f, -12f, -1.2f)
+                curveToRelative(-0.5f, 0.2f, -1f, -0.1f, -1.2f, -0.6f)
+                curveToRelative(-0.2f, -0.5f, 0.1f, -1f, 0.6f, -1.2f)
+                curveToRelative(3.7f, -1.1f, 9.7f, -0.9f, 13.5f, 1.4f)
+                curveToRelative(0.5f, 0.3f, 0.6f, 0.9f, 0.3f, 1.3f)
+                curveToRelative(-0.3f, 0.4f, -0.8f, 0.6f, -1.2f, 0.3f)
+                close()
+            }
+        }
+    }
+    val AppleMusic: ImageVector by lazy {
+        buildImportSvg("apple_music") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(17f, 3.5f)
+                lineTo(9f, 5.2f)
+                curveTo(8.4f, 5.3f, 8f, 5.8f, 8f, 6.4f)
+                verticalLineTo(15.2f)
+                curveTo(7.5f, 14.9f, 6.9f, 14.8f, 6.2f, 15f)
+                curveTo(4.9f, 15.3f, 4f, 16.5f, 4.2f, 17.8f)
+                curveTo(4.5f, 19.1f, 5.8f, 20f, 7.1f, 19.7f)
+                curveTo(8.3f, 19.4f, 9.2f, 18.4f, 9.2f, 17.1f)
+                verticalLineTo(9.4f)
+                lineTo(16f, 8f)
+                verticalLineTo(13.6f)
+                curveTo(15.5f, 13.3f, 14.9f, 13.2f, 14.2f, 13.4f)
+                curveTo(12.9f, 13.7f, 12f, 14.9f, 12.2f, 16.2f)
+                curveTo(12.5f, 17.5f, 13.8f, 18.4f, 15.1f, 18.1f)
+                curveTo(16.3f, 17.8f, 17.2f, 16.8f, 17.2f, 15.5f)
+                verticalLineTo(4.7f)
+                curveTo(17.2f, 4f, 17.6f, 3.4f, 17f, 3.5f)
+                close()
+            }
+        }
+    }
+    val PlaylistFile: ImageVector by lazy {
+        buildImportSvg("playlist_file") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(6f, 2f)
+                curveTo(4.9f, 2f, 4f, 2.9f, 4f, 4f)
+                verticalLineTo(20f)
+                curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f)
+                horizontalLineTo(18f)
+                curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f)
+                verticalLineTo(8f)
+                lineTo(14f, 2f)
+                close()
+                moveTo(13f, 9f)
+                verticalLineTo(3.5f)
+                lineTo(18.5f, 9f)
+                close()
+                moveTo(13f, 12f)
+                verticalLineTo(16.5f)
+                curveTo(13f, 17.9f, 11.9f, 19f, 10.5f, 19f)
+                reflectiveCurveTo(8f, 17.9f, 8f, 16.5f)
+                reflectiveCurveTo(9.1f, 14f, 10.5f, 14f)
+                curveTo(10.9f, 14f, 11.2f, 14.1f, 11.5f, 14.2f)
+                verticalLineTo(11f)
+                horizontalLineTo(16f)
+                verticalLineTo(12.5f)
+                close()
+            }
+        }
+    }
+}
+
+private inline fun buildImportSvg(
+    name: String,
+    block: ImageVector.Builder.() -> Unit,
+): ImageVector = ImageVector.Builder(
+    name = name,
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply(block).build()

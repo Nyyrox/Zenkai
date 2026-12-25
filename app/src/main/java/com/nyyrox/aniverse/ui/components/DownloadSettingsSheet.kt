@@ -207,9 +207,9 @@ fun DownloadSettingsSheet(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) Color.White else Color(0x0EFFFFFF))
-                                    .border(1.dp, if (selected) Color.White else Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (selected) Color.White else Color(0x1AFFFFFF), RoundedCornerShape(14.dp))
                                     .clickable { DownloadPreferences.setMaxConcurrentDownloads(context, count) }
                                     .padding(vertical = 11.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -260,9 +260,9 @@ fun DownloadSettingsSheet(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) Color.White else Color(0x0EFFFFFF))
-                                    .border(1.dp, if (selected) Color.White else Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (selected) Color.White else Color(0x1AFFFFFF), RoundedCornerShape(14.dp))
                                     .clickable { DownloadPreferences.setDirectThreadCount(context, threads) }
                                     .padding(vertical = 11.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -424,7 +424,7 @@ private fun rememberSaveLocationPicker(onPicked: (Uri?) -> Unit): () -> Unit {
 }
 
 @Composable
-private fun Modifier.glassSurface(layer: PrismalGlassLayer?, shape: Shape = RoundedCornerShape(18.dp), radius: Dp = 18.dp, tint: Color? = null): Modifier {
+private fun Modifier.glassSurface(layer: PrismalGlassLayer?, shape: Shape = RoundedCornerShape(20.dp), radius: Dp = 18.dp, tint: Color? = null): Modifier {
     if (layer == null) {
         return clip(shape).background(tint ?: CardBg).border(1.dp, SolidColor(Color(0x1AFFFFFF)), shape)
     }
@@ -442,7 +442,7 @@ private fun GlassSection(layer: PrismalGlassLayer?, content: @Composable ColumnS
     Column(
         Modifier
             .fillMaxWidth()
-            .glassSurface(layer, shape = RoundedCornerShape(18.dp))
+            .glassSurface(layer, shape = RoundedCornerShape(20.dp))
             .padding(16.dp),
         content = content
     )

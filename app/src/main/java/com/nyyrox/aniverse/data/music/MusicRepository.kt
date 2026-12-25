@@ -100,6 +100,7 @@ data class MusicPlayerState(
     val playbackSpeed: Float = 1.0f,
     val videoAvailable: Boolean = false,
     val isVideoMode: Boolean = false,
+    val videoAspect: Float = 16f / 9f,
     val lastSlideDirection: Int = 1,
     val lyrics: String? = null,
     val syncedLyrics: List<SyncedLyricLine> = emptyList(),
@@ -229,6 +230,7 @@ object MusicRepository {
                 .apply()
         }
         MonochromeSessionManager.init(app)
+        persistQueue(app)
         DownloadRepository.init(app)
         YouTubeTrailerExtractor.innerTubeVideoResolver = { videoId ->
             extractTrailerStreamViaInnerTubeX(videoId)
@@ -288,9 +290,22 @@ object MusicRepository {
             ?.apply()
     }
 
+    /** Re-resolves sources (e.g. FLAC just unlocked) without restarting the song. */
     fun refreshCurrentTrackSource() {
         val song = _playerState.value.currentSong ?: return
-        playSong(song, _playerState.value.queue.ifEmpty { listOf(song) })
+        scope.launch {
+            val found = resolveCandidatesCached(song, effectiveQuality(), forceRefresh = true)
+            val now = _playerState.value
+            val best = found.firstOrNull() ?: return@launch
+            if (now.currentSong?.id != song.id || now.isVideoMode) return@launch
+            activeAudioCandidates = found
+            _playerState.update { it.copy(activeSources = found) }
+            if (best.url != lastAudioUrl) {
+                val wasPlaying = exoPlayer?.playWhenReady ?: true
+                switchAudioSource(best)
+                exoPlayer?.playWhenReady = wasPlaying
+            }
+        }
     }
 
     fun switchAudioSource(candidate: AudioCandidate) {
@@ -420,8 +435,9 @@ object MusicRepository {
         song: SongItem,
         quality: AudioQuality,
         forceRefresh: Boolean = false,
+        includeMonochrome: Boolean = true,
     ): List<AudioCandidate> {
-        val cacheKey = "${song.id}:${quality.name}"
+        val cacheKey = "${song.id}:${quality.name}:${if (includeMonochrome) "mono" else "fast"}"
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             resolvedStreamCache.get(cacheKey)?.let { (exp, list) ->
@@ -435,6 +451,7 @@ object MusicRepository {
             client = okHttpBase,
             sourcePriority = _playerState.value.sourcePriority,
             prewarmIfNeeded = forceRefresh,
+            includeMonochrome = includeMonochrome,
         )
         if (fresh.isNotEmpty()) {
             resolvedStreamCache.put(cacheKey, (now + STREAM_CACHE_TTL_MS) to fresh)
@@ -499,6 +516,7 @@ object MusicRepository {
         val ctx = appContext ?: return
         val mySeq = playSeq.incrementAndGet()
         playJob?.cancel()
+        monochromeUpgradeJob?.cancel()
         activeSongId = song.id
         didFreshRetryForSongId = null
         activeAudioCandidates = emptyList()
@@ -535,6 +553,8 @@ object MusicRepository {
             )
         }
 
+        extendQueue(song)
+
         playJob = scope.launch {
             // Downloaded? Play the local file: instant start, no network.
             if (_playerState.value.on(MusicFlag.SmartOfflinePlayback)) {
@@ -546,20 +566,6 @@ object MusicRepository {
                     startExoPlayback(ctx, song, local, null, emptyMap(), useVideo = false, seekMs = 0L)
                     loadLyricsAsync(song)
                     preloadSongs(normalizedQueue.drop(idx + 1).take(2))
-                    if (normalizedQueue.size <= 1 && _playerState.value.autoPlayRelated) {
-                        launch(Dispatchers.IO) {
-                            runCatching { innerTube.watchQueue(videoId = song.id) }.onSuccess { wq ->
-                                val related = wq.items.items.filter { it.id != song.id }
-                                if (related.isNotEmpty()) {
-                                    _playerState.update { st ->
-                                        if (st.currentSong?.id == song.id && st.queue.size <= 1) st.copy(queue = listOf(song) + related, queueIndex = 0) else st
-                                    }
-                                    updateNotificationNav()
-                                    preloadSongs(related.take(2))
-                                }
-                            }
-                        }
-                    }
                     return@launch
                 }
             }
@@ -567,11 +573,75 @@ object MusicRepository {
                 DownloadRepository.download(song)
             }
             val quality = effectiveQuality()
-            val candidates = resolveCandidatesCached(song, quality)
+            val shouldTryMonochrome = quality != AudioQuality.LOW &&
+                AudioSource.MONOCHROME in _playerState.value.sourcePriority &&
+                MonochromeSessionManager.hasActiveSession()
+
+            // Start playback immediately with fast sources; upgrade to Monochrome FLAC in background.
+            val fastCandidates = resolveCandidatesCached(song, quality, includeMonochrome = false)
             if (mySeq != playSeq.get() || _playerState.value.currentSong?.id != song.id) return@launch
 
-            val first = candidates.firstOrNull()
-            if (first == null) {
+            if (fastCandidates.isNotEmpty()) {
+                val first = fastCandidates.first()
+                activeAudioCandidates = fastCandidates
+                activeCandidateIndex = 0
+                activeSongId = song.id
+                lastAudioUrl = first.url
+                lastVideoUrl = null
+                lastHeaders = first.headers
+                _playerState.update { it.copy(activeSources = fastCandidates, currentAudioSource = first) }
+                startExoPlayback(ctx, song, first.url, null, first.headers, useVideo = false, seekMs = 0L)
+                loadLyricsAsync(song)
+                preloadSongs(normalizedQueue.drop(idx + 1).take(2))
+            }
+
+            if (shouldTryMonochrome) {
+                monochromeUpgradeJob = scope.launch {
+                    val flac = withContext(Dispatchers.IO) {
+                        MonochromeSessionManager.searchAndOpenFlac(song, okHttpBase)
+                    }
+                    if (mySeq != playSeq.get() || _playerState.value.currentSong?.id != song.id) return@launch
+                    if (flac != null) {
+                        val merged = (listOf(flac) + fastCandidates).distinctBy { it.url }
+                        resolvedStreamCache.put(
+                            "${song.id}:${quality.name}:mono",
+                            (System.currentTimeMillis() + STREAM_CACHE_TTL_MS) to merged
+                        )
+                        activeAudioCandidates = merged
+                        val now = _playerState.value
+                        if (!now.isVideoMode && now.currentAudioSource?.audioSource != AudioSource.MONOCHROME) {
+                            val wantsMonoFirst = now.sourcePriority.indexOf(AudioSource.MONOCHROME) == 0
+                            if (fastCandidates.isEmpty() || wantsMonoFirst) {
+                                _playerState.update { it.copy(activeSources = merged) }
+                                val wasPlaying = exoPlayer?.playWhenReady ?: true
+                                switchAudioSource(flac)
+                                exoPlayer?.playWhenReady = wasPlaying
+                                if (fastCandidates.isEmpty()) {
+                                    loadLyricsAsync(song)
+                                    preloadSongs(normalizedQueue.drop(idx + 1).take(2))
+                                }
+                                return@launch
+                            }
+                        }
+                        _playerState.update { it.copy(activeSources = merged) }
+                        return@launch
+                    }
+                    if (fastCandidates.isEmpty()) {
+                        _playerState.update {
+                            if (it.currentSong?.id == song.id) {
+                                it.copy(
+                                    isLoading = false,
+                                    isPlaying = false,
+                                    activeSources = emptyList(),
+                                    currentAudioSource = null,
+                                    error = "This track is unavailable.",
+                                )
+                            } else it
+                        }
+                        if (_playerState.value.on(MusicFlag.SkipOnError)) nextTrack()
+                    }
+                }
+            } else if (fastCandidates.isEmpty()) {
                 _playerState.update {
                     if (it.currentSong?.id == song.id) {
                         it.copy(
@@ -583,37 +653,7 @@ object MusicRepository {
                         )
                     } else it
                 }
-                return@launch
-            }
-
-            activeAudioCandidates = candidates
-            activeCandidateIndex = 0
-            activeSongId = song.id
-            lastAudioUrl = first.url
-            lastVideoUrl = null
-            lastHeaders = first.headers
-            _playerState.update { it.copy(activeSources = candidates, currentAudioSource = first) }
-
-            startExoPlayback(ctx, song, first.url, null, first.headers, useVideo = false, seekMs = 0L)
-            loadLyricsAsync(song)
-            preloadSongs(normalizedQueue.drop(idx + 1).take(2))
-
-            // If queue only had this single song, populate related up-next tracks in background
-            if (normalizedQueue.size <= 1 && _playerState.value.autoPlayRelated) {
-                launch(Dispatchers.IO) {
-                    runCatching { innerTube.watchQueue(videoId = song.id) }.onSuccess { wq ->
-                        val related = wq.items.items.filter { it.id != song.id }
-                        if (related.isNotEmpty()) {
-                            _playerState.update { st ->
-                                if (st.currentSong?.id == song.id && st.queue.size <= 1) {
-                                    st.copy(queue = listOf(song) + related, queueIndex = 0)
-                                } else st
-                            }
-                            updateNotificationNav()
-                            preloadSongs(related.take(2))
-                        }
-                    }
-                }
+                if (_playerState.value.on(MusicFlag.SkipOnError)) nextTrack()
             }
         }
     }
@@ -708,10 +748,17 @@ object MusicRepository {
                 .createMediaSource(MediaItem.fromUri(videoUrl))
         } else null
 
-        val finalSource = if (videoSource != null) {
-            MergingMediaSource(videoSource, audioSource)
-        } else {
-            audioSource
+        val finalSource = when {
+            videoSource != null && videoUrl != audioUrl -> MergingMediaSource(videoSource, audioSource)
+            videoSource != null -> DefaultMediaSourceFactory(DefaultDataSource.Factory(context, upstreamFactory))
+                .createMediaSource(
+                    MediaItem.Builder()
+                        .setMediaId(song.id)
+                        .setUri(videoUrl!!)
+                        .setMediaMetadata(metadata)
+                        .build()
+                )
+            else -> audioSource
         }
 
         player.setMediaSource(finalSource)
@@ -723,24 +770,130 @@ object MusicRepository {
         startProgressTicker()
     }
 
+    private var radioJob: Job? = null
+    private var videoJob: Job? = null
+    private var monochromeUpgradeJob: Job? = null
+
+    /** Endless radio: seed early (<= 8 tracks left) and pull up to 35 YouTube Music recommendations + artist mix. */
+    private fun extendQueue(song: SongItem) {
+        val st = _playerState.value
+        if (!st.autoPlayRelated || st.repeatMode == Player.REPEAT_MODE_ALL) return
+        if (st.queue.lastIndex - st.queueIndex > 8) return
+        radioJob?.cancel()
+        radioJob = scope.launch(Dispatchers.IO) {
+            val watchItems = runCatching { innerTube.watchQueue(videoId = song.id).items.items }
+                .getOrNull().orEmpty()
+            val primaryArtist = song.artists.firstOrNull()?.name.orEmpty()
+            val extraMix = if (watchItems.size < 18 && primaryArtist.isNotBlank()) {
+                search("$primaryArtist ${song.title} radio mix", SearchFilter.SONGS)
+                    .getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+            } else {
+                emptyList()
+            }
+            val combined = (watchItems + extraMix).distinctBy { it.id }
+            if (combined.isEmpty()) return@launch
+            _playerState.update { now ->
+                if (now.queue.none { it.id == song.id }) return@update now
+                val have = now.queue.mapTo(HashSet()) { it.id }
+                val titles = now.queue.mapTo(HashSet()) { titleKey(it) }
+                val fresh = combined.filter {
+                    !(now.on(MusicFlag.HideExplicit) && it.explicit) && have.add(it.id) && titles.add(titleKey(it))
+                }.take(35)
+                now.copy(queue = now.queue + fresh)
+            }
+            updateNotificationNav()
+        }
+    }
+
+    fun clearUpcoming() {
+        radioJob?.cancel()
+        _playerState.update { it.copy(queue = it.queue.take(it.queueIndex + 1)) }
+        updateNotificationNav()
+    }
+
+    val videoPlayer: ExoPlayer? get() = exoPlayer
+
+    private var lastVideoAudioUrl: String? = null
+    private var lastVideoHeaders: Map<String, String> = emptyMap()
+
     fun toggleVideoMode() {
         val ctx = appContext ?: return
         val st = _playerState.value
         val song = st.currentSong ?: return
+        if (st.isVideoMode) {
+            restartAudio(ctx, song)
+            return
+        }
+        if (videoJob?.isActive == true) return
+        val mySeq = playSeq.get()
+        _playerState.update { it.copy(isLoading = true, error = null) }
+        videoJob = scope.launch {
+            // Prefer YouTubeTrailerExtractor (InnerTube ANDROID_VR/IOS) or InnerTubeX without SABR
+            val v = withContext(Dispatchers.IO) {
+                runCatching { com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extract(song.id) }.getOrNull()
+            } ?: extractTrailerStreamViaInnerTubeX(song.id)
+            if (mySeq != playSeq.get()) return@launch
+            val player = exoPlayer
+            if (v == null || player == null) {
+                _playerState.update { it.copy(isLoading = false, error = "Video is not available for this track.") }
+                return@launch
+            }
+            // If FLAC/Monochrome was playing, always resolve InnerTube audio for synced video playback
+            var resolvedAudioUrl = v.audioUrl?.takeIf { it.isNotBlank() }
+            var videoHeaders = mapOf("User-Agent" to v.userAgent)
+            if (resolvedAudioUrl == null && v.isAdaptiveVideoOnly) {
+                val itCandidate = resolveCandidatesCached(
+                    song = song,
+                    quality = AudioQuality.HIGH,
+                    includeMonochrome = false,
+                ).firstOrNull()
+                if (itCandidate != null) {
+                    resolvedAudioUrl = itCandidate.url
+                    if (itCandidate.headers.isNotEmpty()) {
+                        videoHeaders = itCandidate.headers + videoHeaders
+                    }
+                }
+            }
+            val finalAudioUrl = resolvedAudioUrl ?: v.streamUrl
+            lastVideoAudioUrl = finalAudioUrl
+            lastVideoHeaders = videoHeaders
+            val wasPlaying = player.playWhenReady
+            val position = player.currentPosition.coerceAtLeast(0L)
+            _playerState.update { it.copy(isVideoMode = true, videoVariants = v.variants) }
+            // Video plays with InnerTube audio track (or single muxed/HLS stream) so lips stay in sync.
+            startExoPlayback(
+                ctx, song,
+                audioUrl = finalAudioUrl,
+                videoUrl = v.streamUrl,
+                headers = videoHeaders,
+                useVideo = true,
+                seekMs = position,
+            )
+            exoPlayer?.playWhenReady = wasPlaying
+        }
+    }
+
+    private fun restartAudio(ctx: Context, song: SongItem) {
         val audioUrl = lastAudioUrl ?: return
-        val videoUrl = lastVideoUrl
-        if (videoUrl.isNullOrBlank()) return
-        val nextMode = !st.isVideoMode
-        val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: st.positionMs
-        _playerState.update { it.copy(isVideoMode = nextMode, isLoading = true) }
-        startExoPlayback(ctx, song, audioUrl, videoUrl, lastHeaders, useVideo = nextMode, seekMs = currentPos)
+        val wasPlaying = exoPlayer?.playWhenReady ?: true
+        val position = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playerState.value.positionMs
+        _playerState.update { it.copy(isVideoMode = false, isLoading = true, error = null) }
+        startExoPlayback(ctx, song, audioUrl, null, lastHeaders, useVideo = false, seekMs = position)
+        exoPlayer?.playWhenReady = wasPlaying
     }
 
     fun selectVideoQuality(variant: com.nyyrox.aniverse.data.extractor.TrailerQualityVariant) {
         val ctx = appContext ?: return
         val st = _playerState.value
         val song = st.currentSong ?: return
-        val audioUrl = lastAudioUrl ?: return
+        val audioUrl = variant.audioUrl?.takeIf { it.isNotBlank() }
+            ?: lastVideoAudioUrl
+            ?: variant.streamUrl
+        val headers = if (variant.userAgent.isNotBlank()) {
+            lastVideoHeaders + ("User-Agent" to variant.userAgent)
+        } else {
+            lastVideoHeaders
+        }
         lastVideoUrl = variant.streamUrl
         val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: st.positionMs
         _playerState.update {
@@ -750,7 +903,7 @@ object MusicRepository {
                 isLoading = true,
             )
         }
-        startExoPlayback(ctx, song, audioUrl, variant.streamUrl, lastHeaders, useVideo = true, seekMs = currentPos)
+        startExoPlayback(ctx, song, audioUrl, variant.streamUrl, headers, useVideo = true, seekMs = currentPos)
     }
 
     private suspend fun extractTrailerStreamViaInnerTubeX(videoId: String): com.nyyrox.aniverse.data.extractor.ExtractedTrailerStream? {
@@ -759,7 +912,7 @@ object MusicRepository {
                 val hints = ContentHints(wantVideo = true, maxVideoHeight = 1080)
                     .withStreamCapabilities(
                         allowHls = true,
-                        allowSabr = true,
+                        allowSabr = false,
                         allowBoundedRange = true,
                         allowProgressive = true,
                     )
@@ -796,7 +949,13 @@ object MusicRepository {
     }
 
     fun toggleShuffle() {
-        _playerState.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+        // ponytail: turning shuffle off keeps the shuffled order
+        _playerState.update {
+            val on = !it.shuffleEnabled
+            val cut = (it.queueIndex + 1).coerceIn(0, it.queue.size)
+            it.copy(shuffleEnabled = on, queue = if (on) it.queue.take(cut) + it.queue.drop(cut).shuffled() else it.queue)
+        }
+        updateNotificationNav()
     }
 
     fun cycleRepeatMode() {
@@ -828,6 +987,7 @@ object MusicRepository {
         val st = _playerState.value
         val hasNext = st.queueIndex + 1 in st.queue.indices
         val hasPrev = st.queueIndex > 0 || st.queue.size > 1
+        val isFav = st.currentSong?.let { cur -> st.favoriteSongs.any { it.id == cur.id } } ?: false
         ActivePlayerHolder.attach(
             exoPlayer = player,
             skipNext = { nextTrack() },
@@ -835,6 +995,10 @@ object MusicRepository {
             hasNextEp = hasNext,
             hasPrevEp = hasPrev,
             isMusic = true,
+            toggleFavorite = { _playerState.value.currentSong?.let { toggleFavorite(it) } },
+            cycleRepeat = { cycleRepeatMode() },
+            favorite = isFav,
+            repeat = st.repeatMode,
         )
         val intent = Intent(context, PlayerNotificationService::class.java).apply {
             action = PlayerNotificationService.ACTION_ATTACH
@@ -853,11 +1017,14 @@ object MusicRepository {
         val st = _playerState.value
         val hasNext = st.queueIndex + 1 in st.queue.indices
         val hasPrev = st.queueIndex > 0 || st.queue.size > 1
+        val isFav = st.currentSong?.let { cur -> st.favoriteSongs.any { it.id == cur.id } } ?: false
         ActivePlayerHolder.updateNavigation(
             hasNextEp = hasNext,
             hasPrevEp = hasPrev,
             skipNext = { nextTrack() },
             skipPrev = { previousTrack() },
+            favorite = isFav,
+            repeat = st.repeatMode,
         )
         runCatching {
             ctx.startService(
@@ -904,8 +1071,19 @@ object MusicRepository {
                         }
                     }
 
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            _playerState.update { it.copy(videoAspect = videoSize.width.toFloat() / videoSize.height) }
+                        }
+                    }
+
                     override fun onPlayerError(error: PlaybackException) {
                         val currentSong = _playerState.value.currentSong
+                        // A broken video stream falls back to the audio that was already working.
+                        if (currentSong != null && _playerState.value.isVideoMode) {
+                            restartAudio(context, currentSong)
+                            return
+                        }
                         val nextIdx = activeCandidateIndex + 1
                         val resumePosMs = (player.currentPosition.takeIf { it > 0L } ?: _playerState.value.positionMs).coerceAtLeast(0L)
                         if (currentSong != null &&
@@ -917,16 +1095,7 @@ object MusicRepository {
                             lastAudioUrl = next.url
                             lastHeaders = next.headers
                             _playerState.update { it.copy(isLoading = true, error = null, currentAudioSource = next) }
-                            val keepVideo = _playerState.value.isVideoMode
-                            startExoPlayback(
-                                context = context,
-                                song = currentSong,
-                                audioUrl = next.url,
-                                videoUrl = if (keepVideo) lastVideoUrl else null,
-                                headers = next.headers,
-                                useVideo = keepVideo,
-                                seekMs = resumePosMs,
-                            )
+                            startExoPlayback(context, currentSong, next.url, null, next.headers, useVideo = false, seekMs = resumePosMs)
                             return
                         }
                         if (currentSong != null && activeSongId == currentSong.id && didFreshRetryForSongId != currentSong.id) {
@@ -995,7 +1164,13 @@ object MusicRepository {
     }
 
     fun togglePlayPause() {
-        val p = exoPlayer ?: return
+        val p = exoPlayer
+        if (p == null || p.mediaItemCount == 0) {
+            // restored queue: nothing loaded yet
+            val st = _playerState.value
+            st.currentSong?.let { playSong(it, st.queue) }
+            return
+        }
         if (p.isPlaying) p.pause() else p.play()
     }
 
@@ -1007,12 +1182,6 @@ object MusicRepository {
     fun nextTrack(fromCompletion: Boolean = false) {
         val st = _playerState.value
         if (st.queue.isEmpty()) return
-        if (st.shuffleEnabled && st.queue.size > 1) {
-            val candidates = st.queue.indices.filter { it != st.queueIndex }
-            val pick = candidates.randomOrNull() ?: return
-            playSong(st.queue[pick], st.queue, slideDirection = 1)
-            return
-        }
         val nextIdx = st.queueIndex + 1
         if (nextIdx in st.queue.indices) {
             playSong(st.queue[nextIdx], st.queue, slideDirection = 1)
@@ -1101,6 +1270,7 @@ object MusicRepository {
             .edit()
             .putString(KEY_FAVORITES, serializeRecentSongs(updated))
             .apply()
+        updateNotificationNav()
     }
 
     fun createPlaylist(name: String, initialSong: SongItem? = null): MusicPlaylist? {
@@ -1174,6 +1344,105 @@ object MusicRepository {
             .edit()
             .remove(KEY_SEARCH_HISTORY)
             .apply()
+    }
+
+    private fun titleKey(song: SongItem) =
+        song.title.lowercase().substringBefore('(').substringBefore('[').filter { it.isLetterOrDigit() }
+            .ifEmpty { song.id } + "|" + song.artists.firstOrNull()?.name.orEmpty().lowercase()
+
+    private fun persistQueue(ctx: Context) {
+        scope.launch {
+            kotlinx.coroutines.yield() // let init load settings first
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = loadPlaylists(prefs.getString("saved_queue", null)).firstOrNull()
+            val st = _playerState.value
+            if (st.on(MusicFlag.PersistentQueue) && st.currentSong == null && saved != null && saved.songs.isNotEmpty()) {
+                val index = (saved.name.toIntOrNull() ?: 0).coerceIn(0, saved.songs.lastIndex)
+                _playerState.update { it.copy(queue = saved.songs, queueIndex = index, currentSong = saved.songs[index]) }
+            }
+            var last: Pair<List<SongItem>, Int>? = null
+            _playerState.collect {
+                val now = it.queue to it.queueIndex
+                if (now == last || it.queue.isEmpty() || !it.on(MusicFlag.PersistentQueue)) return@collect
+                last = now
+                val json = JSONObject().put("id", "q").put("name", it.queueIndex.toString())
+                    .put("songs", JSONArray(serializeRecentSongs(it.queue)))
+                prefs.edit().putString("saved_queue", JSONArray().put(json).toString()).apply()
+            }
+        }
+    }
+
+    /** Imports a YouTube / YouTube Music playlist link, "Artist - Title" lines, or an Exportify CSV. */
+    suspend fun importPlaylist(name: String, input: String, onProgress: (String) -> Unit): Result<Int> = runCatching {
+        require(name.isNotBlank()) { "Enter a playlist name." }
+        val trimmed = input.trim()
+        val listId = Regex("[?&]list=([A-Za-z0-9_-]+)").find(trimmed)?.groupValues?.get(1)
+        val songs = if (listId != null) {
+            onProgress("Fetching YouTube playlist…")
+            getPlaylist(listId).getOrThrow()?.items?.items?.filterIsInstance<SongItem>().orEmpty()
+        } else if (trimmed.startsWith("http", ignoreCase = true) &&
+            (trimmed.contains("spotify.com/", ignoreCase = true) || trimmed.contains("music.apple.com/", ignoreCase = true))
+        ) {
+            onProgress("Reading shared playlist page…")
+            val html = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = okhttp3.Request.Builder()
+                        .url(trimmed)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                        .build()
+                    okHttpBase.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body.string() else "" }
+                }.getOrDefault("")
+            }
+            val metaTracks = Regex("""<meta[^>]+(?:name|property)=["'](?:music:song|og:title|twitter:title)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .findAll(html)
+                .map { it.groupValues[1].replace("&amp;", "&").replace("&#x27;", "'").trim() }
+                .filter { it.isNotBlank() && !it.contains("Spotify", true) && !it.contains("Apple Music", true) }
+                .distinct()
+                .take(100)
+                .toList()
+            val queries = metaTracks.ifEmpty { listOf(name) }
+            queries.mapIndexedNotNull { i, q ->
+                onProgress("Matching ${i + 1} of ${queries.size}")
+                search(q, SearchFilter.SONGS).getOrNull()?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+            }
+        } else if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            val queries = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val t = obj.optString("title").ifBlank { obj.optString("name") }.trim()
+                val a = obj.optString("artist").trim()
+                "$a $t".trim().takeIf { it.isNotBlank() }
+            }.take(300)
+            queries.mapIndexedNotNull { i, q ->
+                onProgress("Matching ${i + 1} of ${queries.size}")
+                search(q, SearchFilter.SONGS).getOrNull()?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+            }
+        } else {
+            var lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.any { it.startsWith("#EXTINF", ignoreCase = true) }) {
+                lines = lines.filter { it.startsWith("#EXTINF", ignoreCase = true) }
+                    .map { it.substringAfter(',').trim() }
+                    .filter { it.isNotBlank() }
+            } else if (lines.firstOrNull()?.contains("Track Name") == true) {
+                val comma = Regex(""",(?=(?:[^"]*"[^"]*")*[^"]*$)""")
+                val head = lines.first().split(comma).map { it.trim('"') }
+                val t = head.indexOfFirst { it == "Track Name" }
+                val a = head.indexOfFirst { it.startsWith("Artist Name") }
+                lines = lines.drop(1).map { line ->
+                    val cells = line.split(comma).map { it.trim('"') }
+                    "${cells.getOrElse(a) { "" }} ${cells.getOrElse(t) { "" }}".trim()
+                }.filter { it.isNotEmpty() }
+            }
+            require(lines.size <= 300) { "Import up to 300 songs at a time." }
+            lines.mapIndexedNotNull { i, line ->
+                onProgress("Matching ${i + 1} of ${lines.size}")
+                search(line, SearchFilter.SONGS).getOrNull()?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+            }
+        }.distinctBy { it.id }
+        require(songs.isNotEmpty()) { "No songs found." }
+        val created = requireNotNull(createPlaylist(name)) { "Could not create the playlist." }
+        songs.forEach { addSongToPlaylist(created.id, it) }
+        songs.size
     }
 
     private fun savePlaylists(ctx: Context, list: List<MusicPlaylist>) {

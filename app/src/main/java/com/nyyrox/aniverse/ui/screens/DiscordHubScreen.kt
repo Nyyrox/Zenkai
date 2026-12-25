@@ -191,9 +191,9 @@ fun DiscordHubScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(cardBg)
-                        .border(1.dp, p.glassBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, p.glassBorder, RoundedCornerShape(14.dp))
                         .padding(vertical = 6.dp)
                 ) {
                     DiscordChannelRow(
@@ -269,9 +269,9 @@ fun DiscordHubScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(cardBg)
-                        .border(1.dp, p.glassBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, p.glassBorder, RoundedCornerShape(14.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -539,7 +539,7 @@ private fun DiscordHeroCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5865F2))
             ) {
                 Icon(
@@ -565,7 +565,7 @@ private fun DiscordHeroCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(42.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
                     if (p.dark) Color(0xFF5865F2).copy(alpha = 0.6f) else Color(0xFF5865F2)
@@ -649,9 +649,9 @@ private fun DiscordRpcStatusCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
-            .border(1.dp, p.glassBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, p.glassBorder, RoundedCornerShape(14.dp))
             .padding(16.dp)
     ) {
         Row(

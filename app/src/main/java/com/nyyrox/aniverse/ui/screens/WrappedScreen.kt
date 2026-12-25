@@ -5,6 +5,11 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -781,20 +786,269 @@ fun WrappedScreen(
                             }
                         }
                     } else {
+                        val isBeatSection = settledPage >= 3 || slideType == WrappedSlideType.ANIME ||
+                            slideType == WrappedSlideType.PERSONA || slideType == WrappedSlideType.MUSIC
+                        val beatTransition = rememberInfiniteTransition(label = "beat120")
+                        val beatPhase by beatTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = if (isBeatSection) 500 else 1600, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "beatPhase"
+                        )
+                        val pulseScale = if (!isPaused && !isMuted && isBeatSection) {
+                            1f + 0.032f * kotlin.math.exp(-beatPhase * 5.2f)
+                        } else 1f
+
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 520.dp)
-                                .fillMaxWidth()
+                                .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 24.dp, vertical = 22.dp),
+                                .padding(horizontal = 24.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.Start
                         ) {
-                            WrappedSlideBody(slideType = slideType, s = snap)
+                            // Upper visual hero zone (no empty top half + 120 BPM beat equalizer)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp, bottom = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${(page + 1).toString().padStart(2, '0')} / ${slides.size.toString().padStart(2, '0')}",
+                                        color = WrappedPalette.Muted,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.5.sp
+                                    )
+                                    BeatBarsVisualizer(
+                                        phase = beatPhase,
+                                        active = !isPaused && !isMuted,
+                                        highEnergy = isBeatSection
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = pulseScale
+                                            scaleY = pulseScale
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    WrappedUpperHeroVisual(slideType = slideType, s = snap)
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                WrappedSlideBody(slideType = slideType, s = snap)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BeatBarsVisualizer(
+    phase: Float,
+    active: Boolean,
+    highEnergy: Boolean
+) {
+    val barCount = 16
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(22.dp)
+    ) {
+        for (i in 0 until barCount) {
+            val h = if (!active) {
+                0.18f
+            } else {
+                val wave = kotlin.math.abs(kotlin.math.sin((phase * 2f * Math.PI + i * 0.55f).toDouble())).toFloat()
+                val kick = if (highEnergy) kotlin.math.exp(-phase * 4.5f) * 0.55f else 0.1f
+                (0.18f + wave * (if (highEnergy) 0.55f else 0.28f) + kick * (1f - i.toFloat() / barCount)).coerceIn(0.16f, 1f)
+            }
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .fillMaxHeight(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (i % 4 == 0 && highEnergy && active) WrappedPalette.Red else WrappedPalette.Text.copy(alpha = 0.72f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun WrappedUpperHeroVisual(
+    slideType: WrappedSlideType,
+    s: WrappedSnapshot
+) {
+    when (slideType) {
+        WrappedSlideType.INTRO -> {
+            if (s.avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = s.avatarUrl,
+                    contentDescription = s.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(164.dp)
+                        .clip(CircleShape)
+                        .background(WrappedPalette.Line)
+                )
+            } else {
+                Text(
+                    text = s.year.toString(),
+                    color = WrappedPalette.Text.copy(alpha = 0.9f),
+                    fontSize = 86.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-3).sp
+                )
+            }
+        }
+        WrappedSlideType.TOTAL_TIME -> {
+            Text(
+                text = ActivityTimeStats.formatDuration(s.totalSeconds),
+                color = WrappedPalette.Text,
+                fontSize = 62.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-2).sp,
+                textAlign = TextAlign.Center
+            )
+        }
+        WrappedSlideType.TOP_MEDIUM -> {
+            Text(
+                text = s.primaryMedium.uppercase(),
+                color = WrappedPalette.Red,
+                fontSize = 42.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+        WrappedSlideType.ANIME -> {
+            if (s.topAnimeCover.isNotBlank()) {
+                AsyncImage(
+                    model = s.topAnimeCover,
+                    contentDescription = s.topAnimeTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .width(176.dp)
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(WrappedPalette.Line)
+                )
+            }
+        }
+        WrappedSlideType.MOVIES_SHORTS -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (s.topMoviePoster.isNotBlank()) {
+                    AsyncImage(
+                        model = s.topMoviePoster,
+                        contentDescription = s.topMovieTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(120.dp).height(172.dp).clip(RoundedCornerShape(8.dp)).background(WrappedPalette.Line)
+                    )
+                }
+                if (s.shortsTopPoster.isNotBlank()) {
+                    AsyncImage(
+                        model = s.shortsTopPoster,
+                        contentDescription = s.shortsTopTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(120.dp).height(172.dp).clip(RoundedCornerShape(8.dp)).background(WrappedPalette.Line)
+                    )
+                }
+            }
+        }
+        WrappedSlideType.READING -> {
+            if (s.topMangaCover.isNotBlank() || s.topNovelCover.isNotBlank()) {
+                AsyncImage(
+                    model = s.topMangaCover.ifBlank { s.topNovelCover },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(164.dp).height(232.dp).clip(RoundedCornerShape(8.dp)).background(WrappedPalette.Line)
+                )
+            }
+        }
+        WrappedSlideType.MUSIC -> {
+            if (s.music.topTrackArtUrls.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    s.music.topTrackArtUrls.take(3).forEachIndexed { idx, url ->
+                        val sz = if (idx == 0) 132.dp else 96.dp
+                        AsyncImage(
+                            model = url,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(sz).clip(RoundedCornerShape(8.dp)).background(WrappedPalette.Line)
+                        )
+                    }
+                }
+            }
+        }
+        WrappedSlideType.ASCENSION -> {
+            Text(
+                text = "LVL ${s.level}",
+                color = WrappedPalette.Text,
+                fontSize = 78.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-3).sp
+            )
+        }
+        WrappedSlideType.COMMUNITY -> {
+            val hero = if (s.leaderboardRank != null) "#${s.leaderboardRank}" else "${s.ownedBadgesCount}"
+            Text(
+                text = hero,
+                color = WrappedPalette.Red,
+                fontSize = 86.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-3).sp
+            )
+        }
+        WrappedSlideType.GENRES -> {
+            Text(
+                text = s.topGenres.firstOrNull()?.name?.uppercase().orEmpty(),
+                color = WrappedPalette.Text,
+                fontSize = 44.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+        WrappedSlideType.PERSONA -> {
+            if (s.avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = s.avatarUrl,
+                    contentDescription = s.displayName,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
+                    modifier = Modifier.size(148.dp).clip(CircleShape).background(WrappedPalette.Line)
+                )
+            }
+        }
+        WrappedSlideType.SUMMARY -> Unit
     }
 }
 

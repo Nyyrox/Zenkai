@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -764,9 +765,9 @@ fun DecorationClosetScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF141721))
-                    .border(1.dp, Color(0xFFE11D48).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0xFFE11D48).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                     .padding(14.dp)
             ) {
                 Row(
@@ -797,7 +798,7 @@ fun DecorationClosetScreen(
                                 previewBannerUrl = userProfile.bannerUrl
                             },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = OttTextSecondary),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Text("Reset", fontSize = 12.sp)
                         }
@@ -819,7 +820,7 @@ fun DecorationClosetScreen(
                                 Toast.makeText(context, "Saved all profile changes!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Text("Save All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -865,9 +866,9 @@ private fun DecorationCatalogCard(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF090B10))
-                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     when (item.type) {
@@ -1027,9 +1028,9 @@ private fun AvatarGridCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (isSelectedInPreview) OttSurfaceElevated else OttSurface)
-            .border(if (isEquipped || isSelectedInPreview) 1.5.dp else 0.8.dp, borderColor, RoundedCornerShape(12.dp))
+            .border(if (isEquipped || isSelectedInPreview) 1.5.dp else 0.8.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable { onPreviewSelect() }
             .padding(8.dp),
         contentAlignment = Alignment.Center
@@ -1112,9 +1113,9 @@ private fun AvatarGridCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .mochyPress { onEquip() }
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isSelectedInPreview) Color(0xFFE11D48) else Color(0xFF262B3B))
-                        .clickable { onEquip() }
                         .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1147,9 +1148,9 @@ private fun BannerGridCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (isSelectedInPreview) OttSurfaceElevated else OttSurface)
-            .border(if (isEquipped || isSelectedInPreview) 1.5.dp else 0.8.dp, borderColor, RoundedCornerShape(12.dp))
+            .border(if (isEquipped || isSelectedInPreview) 1.5.dp else 0.8.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable { onPreviewSelect() }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1218,9 +1219,9 @@ private fun BannerGridCard(
                 } else {
                     Box(
                         modifier = Modifier
+                            .mochyPress { onEquip() }
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isSelectedInPreview) Color(0xFFE11D48) else Color(0xFF262B3B))
-                            .clickable { onEquip() }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(

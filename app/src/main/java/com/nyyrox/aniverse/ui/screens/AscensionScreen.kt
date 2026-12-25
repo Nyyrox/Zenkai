@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -259,9 +260,9 @@ fun AscensionScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MonoCard)
-                    .border(1.dp, MonoBorder, RoundedCornerShape(16.dp))
+                    .border(1.dp, MonoBorder, RoundedCornerShape(14.dp))
                     .padding(16.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -453,12 +454,12 @@ fun AscensionScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSelected) BrandRed else MonoCard)
                             .border(
                                 1.dp,
                                 if (isSelected) BrandRed else MonoBorder,
-                                RoundedCornerShape(10.dp)
+                                RoundedCornerShape(14.dp)
                             )
                             .clickable { selectedTab = index }
                             .padding(vertical = 10.dp),
@@ -503,12 +504,12 @@ fun AscensionScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isCurrent) MonoSurfaceElevated else MonoCard)
                             .border(
                                 1.dp,
                                 if (isCurrent) BrandRed else MonoBorder,
-                                RoundedCornerShape(12.dp)
+                                RoundedCornerShape(14.dp)
                             )
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
@@ -608,9 +609,9 @@ fun AscensionScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .mochyPress { onOpenCustomize() }
+                            .clip(RoundedCornerShape(14.dp))
                             .background(BrandRed)
-                            .clickable { onOpenCustomize() }
                             .padding(14.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -681,17 +682,17 @@ fun AscensionScreen(
 
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(if (isEquipped) BrandRedSubtle else MonoCard)
                                             .border(
                                                 1.dp,
                                                 if (isEquipped) BrandRed else MonoBorder,
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
-                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
-                                            .clickable {
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                            .mochyPress {
                                                 if (!unlocked) {
-                                                    Toast.makeText(context, "🔒 Unlocks at Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Unlocks at Level ${col.minLevel}!", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     vm.equipNameColor(col.id)
                                                     Toast.makeText(context, "Equipped ${col.name}", Toast.LENGTH_SHORT).show()
@@ -763,16 +764,16 @@ fun AscensionScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(if (isEquipped) BrandRedSubtle else MonoCard)
                                             .border(
                                                 1.dp,
                                                 if (isEquipped) BrandRed else MonoBorder,
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
                                             .clickable {
                                                 if (!unlocked) {
-                                                    Toast.makeText(context, "🔒 Unlocks at Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Unlocks at Level ${f.minLevel}!", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     vm.equipFontStyle(f.id)
                                                     Toast.makeText(context, "Equipped ${f.name}", Toast.LENGTH_SHORT).show()
@@ -833,17 +834,17 @@ fun AscensionScreen(
 
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(if (isEquipped) BrandRedSubtle else MonoCard)
                                             .border(
                                                 1.dp,
                                                 if (isEquipped) BrandRed else MonoBorder,
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
-                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
-                                            .clickable {
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                            .mochyPress {
                                                 if (!unlocked) {
-                                                    Toast.makeText(context, "🔒 Unlocks at Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Unlocks at Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     vm.equipTextEffect(eff.id)
                                                     Toast.makeText(context, "Equipped ${eff.name}", Toast.LENGTH_SHORT).show()
@@ -910,17 +911,17 @@ fun AscensionScreen(
 
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(if (isEquipped) BrandRedSubtle else MonoCard)
                                             .border(
                                                 1.dp,
                                                 if (isEquipped) BrandRed else MonoBorder,
-                                                RoundedCornerShape(10.dp)
+                                                RoundedCornerShape(14.dp)
                                             )
-                                            .zenkaiFocus(shape = RoundedCornerShape(10.dp))
-                                            .clickable {
+                                            .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                            .mochyPress {
                                                 if (!unlocked) {
-                                                    Toast.makeText(context, "🔒 Unlocks at Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Unlocks at Level ${t.minLevel}!", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     vm.equipTitle(t.title)
                                                     Toast.makeText(context, "Equipped ${t.title}", Toast.LENGTH_SHORT).show()
@@ -992,12 +993,12 @@ private fun MinimalQuestRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MonoCard)
             .border(
                 1.dp,
                 if (isDone && !isClaimed) BrandRed.copy(alpha = 0.6f) else MonoBorder,
-                RoundedCornerShape(12.dp)
+                RoundedCornerShape(14.dp)
             )
             .padding(12.dp)
     ) {
@@ -1044,7 +1045,7 @@ private fun MinimalQuestRow(
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = "CLAIMED ✓",
+                            text = "CLAIMED",
                             fontSize = 9.5.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Black,
@@ -1054,9 +1055,9 @@ private fun MinimalQuestRow(
                 } else if (isDone && !isClaimed) {
                     Box(
                         modifier = Modifier
+                            .mochyPress { onClaim() }
                             .clip(RoundedCornerShape(6.dp))
                             .background(BrandRed)
-                            .clickable { onClaim() }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(

@@ -29,13 +29,14 @@ enum class AnimeTheme(
     val previewSecondary: Color,
     val previewBg: Color
 ) {
+    /** Retired: hidden from the picker, kept so saved settings still load. Renders monochrome. */
     ZENKAI_CRIMSON(
-        title = "Zenkai Crimson",
-        anime = "Zenkai Blood",
-        description = "Blood Red Katana & Obsidian Flow",
-        previewPrimary = Color(0xFFFF1E27),
-        previewSecondary = Color(0xFF8A0303),
-        previewBg = Color(0xFF080204)
+        title = "Mono",
+        anime = "Minimalist",
+        description = "Silver & Slate",
+        previewPrimary = Color(0xFFE2E8F0),
+        previewSecondary = Color(0xFF94A3B8),
+        previewBg = Color(0xFF000000)
     ),
     GOJO_LIMITLESS(
         title = "Gojo Limitless",
@@ -113,7 +114,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 // theme first + mode last keeps old positional/named callers working.
 // mode defaults to DARK because unmigrated screens use dark-only Ott* constants; set SYSTEM once they're migrated.
 data class ThemeSettings(
-    val theme: AnimeTheme = AnimeTheme.ZENKAI_CRIMSON,
+    val theme: AnimeTheme = AnimeTheme.OLED_STEALTH,
     val isReducedMotionEnabled: Boolean = false,
     val isPowerSavingEnabled: Boolean = false,
     val preferredRefreshRate: Int = 90,
@@ -151,7 +152,7 @@ data class AppColors(
     val accent: Color,      // neutral: white (dark) / near-black (light)
     val onAccent: Color,
     val brand: Color,       // selected anime theme or custom combo primary
-    val brandSecondary: Color = Color(0xFF8A0303),
+    val brandSecondary: Color = Color(0xFF94A3B8),
     val error: Color,
     val skeleton: Color,
     val skeletonHighlight: Color,
@@ -172,7 +173,7 @@ data class AppColors(
         )
 }
 
-val Brand = Color(0xFFFF1E27)
+val Brand = Color(0xFFE2E8F0)
 val StarGold = Color(0xFFFFD700) // rating star only
 
 val DarkColors = AppColors(
@@ -209,16 +210,24 @@ val LightColors = AppColors(
 
 /** Hybrid rule: neutral accent + base surfaces stay as designed; the chosen AnimeTheme or custom combo tints `brand` + `brandSecondary`. */
 fun appColorsFor(theme: AnimeTheme, dark: Boolean): AppColors =
-    (if (dark) DarkColors else LightColors).copy(
+    if (!dark && theme.isMono) LightColors.copy(brand = MonoInk, brandSecondary = MonoGrey)
+    else (if (dark) DarkColors else LightColors).copy(
         brand = theme.previewPrimary,
         brandSecondary = theme.previewSecondary
     )
 
 fun appColorsFor(settings: ThemeSettings, dark: Boolean): AppColors =
-    (if (dark) DarkColors else LightColors).copy(
+    if (!settings.useCustomColors) appColorsFor(settings.theme, dark)
+    else (if (dark) DarkColors else LightColors).copy(
         brand = settings.activePrimary,
         brandSecondary = settings.activeSecondary
     )
+
+// silver would vanish on the light background, so mono flips to ink there
+private val MonoInk = Color(0xFF1A1A1A)
+private val MonoGrey = Color(0xFF6B6B6B)
+private val AnimeTheme.isMono: Boolean
+    get() = this == AnimeTheme.OLED_STEALTH || this == AnimeTheme.ZENKAI_CRIMSON
 
 // ---------------- OLD: getThemeColors (now mode-aware + custom color combo aware) ----------------
 fun getThemeColors(theme: AnimeTheme, dark: Boolean = true): ThemeColors =
@@ -265,16 +274,7 @@ private fun lightThemeColors(theme: AnimeTheme) = ThemeColors(
 
 private fun darkThemeColors(theme: AnimeTheme): ThemeColors {
     return when (theme) {
-        AnimeTheme.ZENKAI_CRIMSON -> ThemeColors(
-            bg = Color(0xFF080204),
-            surface = Color(0xFF160508),
-            surfaceElevated = Color(0xFF26080E),
-            primary = Color(0xFFFF1E27),
-            secondary = Color(0xFF8A0303),
-            accentGlow = Color(0x66FF1E27),
-            borderGlow = Color(0x40FF1E27),
-            gradient = listOf(Color(0xFF080204), Color(0xFF2A060B), Color(0xFF080204))
-        )
+        AnimeTheme.ZENKAI_CRIMSON -> darkThemeColors(AnimeTheme.OLED_STEALTH)
         AnimeTheme.GOJO_LIMITLESS -> ThemeColors(
             bg = Color(0xFF040711),
             surface = Color(0xFF0A0F1D),

@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.components
 
+import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,7 +80,7 @@ fun MomentStudioEditDialog(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .padding(vertical = 16.dp),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = Color(0xFF0E0E13)
         ) {
             Column(
@@ -168,9 +169,9 @@ fun MomentStudioEditDialog(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (showEmojiStrip) Color(0x26F43F5E) else Color(0xFF15151C))
-                            .border(1.dp, if (showEmojiStrip) Color(0xFFF43F5E) else Color(0xFF23232B), RoundedCornerShape(12.dp))
+                            .border(1.dp, if (showEmojiStrip) Color(0xFFF43F5E) else Color(0xFF23232B), RoundedCornerShape(14.dp))
                             .clickable { showEmojiStrip = !showEmojiStrip }
                             .padding(10.dp)
                     ) {
@@ -182,9 +183,9 @@ fun MomentStudioEditDialog(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF15151C))
-                            .border(1.dp, Color(0xFF23232B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF23232B), RoundedCornerShape(14.dp))
                             .clickable { audio = if (audio == "sub") "dub" else "sub" }
                             .padding(10.dp)
                     ) {
@@ -196,9 +197,9 @@ fun MomentStudioEditDialog(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSpoiler) Color(0x26F59E0B) else Color(0xFF15151C))
-                            .border(1.dp, if (isSpoiler) Color(0xFFF59E0B) else Color(0xFF23232B), RoundedCornerShape(12.dp))
+                            .border(1.dp, if (isSpoiler) Color(0xFFF59E0B) else Color(0xFF23232B), RoundedCornerShape(14.dp))
                             .clickable {
                                 isSpoiler = !isSpoiler
                             }
@@ -264,9 +265,9 @@ fun MomentStudioEditDialog(
                     ) {
                         Box(
                             modifier = Modifier
+                                .mochyPress { isNsfw = !isNsfw }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isNsfw) Color(0x33F43F5E) else Color(0xFF1E1E26))
-                                .clickable { isNsfw = !isNsfw }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -284,7 +285,7 @@ fun MomentStudioEditDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF15151C))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

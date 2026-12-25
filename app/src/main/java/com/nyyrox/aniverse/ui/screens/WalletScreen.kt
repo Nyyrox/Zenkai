@@ -239,9 +239,9 @@ fun WalletScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(colors.surfaceElevated)
-                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(20.dp))
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -287,9 +287,9 @@ fun WalletScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(colors.surfaceElevated)
-                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(20.dp))
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -384,9 +384,9 @@ fun WalletScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(colors.surfaceElevated)
-                            .border(1.dp, colors.glass.border, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.glass.border, RoundedCornerShape(20.dp))
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -418,7 +418,7 @@ fun WalletScreen(
                                 },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedTextColor = colors.textPrimary,
                                     unfocusedTextColor = colors.textPrimary,

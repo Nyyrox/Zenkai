@@ -88,7 +88,7 @@ fun MomentPublishStep(
             Modifier
                 .width(112.dp)
                 .height(199.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
                 .clickable(onClick = onTogglePreview)
         ) {
@@ -156,7 +156,7 @@ fun MomentPublishStep(
             focusedBorderColor = Accent,
             unfocusedBorderColor = Color(0xFF27272E)
         ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         minLines = 2,
         maxLines = 4,
         modifier = Modifier.fillMaxWidth()
@@ -171,7 +171,7 @@ fun MomentPublishStep(
                 emoji,
                 fontSize = 18.sp,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Field)
                     .clickable(enabled = !busy && caption.length + emoji.length <= MomentCaption.MAX_TEXT) {
                         onCaption(caption + emoji)
@@ -187,7 +187,7 @@ fun MomentPublishStep(
         onClick = onPublish,
         enabled = !busy,
         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().height(48.dp)
     ) {
         if (busy) {
