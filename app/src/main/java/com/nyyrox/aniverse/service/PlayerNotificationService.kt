@@ -67,7 +67,10 @@ class PlayerNotificationService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_ATTACH, ACTION_START -> rebuildSession(force = false)
+            ACTION_ATTACH, ACTION_START -> {
+                ensureForegroundStarted()
+                rebuildSession(force = false)
+            }
             ACTION_UPDATE -> {
                 val realPlayer = ActivePlayerHolder.player
                 val currentSession = mediaSession
@@ -146,6 +149,29 @@ class PlayerNotificationService : MediaSessionService() {
 
                 override fun seekToPreviousMediaItem() {
                     ActivePlayerHolder.onSkipPrev?.invoke()
+                }
+
+                override fun getCurrentMediaItem(): androidx.media3.common.MediaItem? {
+                    val loadingMeta = ActivePlayerHolder.loadingMetadata
+                    val base = super.getCurrentMediaItem()
+                    return if (loadingMeta != null) {
+                        (base ?: androidx.media3.common.MediaItem.Builder().setMediaId("loading").build())
+                            .buildUpon()
+                            .setMediaMetadata(loadingMeta)
+                            .build()
+                    } else base
+                }
+
+                override fun getMediaMetadata(): androidx.media3.common.MediaMetadata {
+                    return ActivePlayerHolder.loadingMetadata ?: super.getMediaMetadata()
+                }
+
+                override fun getPlaybackState(): Int {
+                    return if (ActivePlayerHolder.loadingMetadata != null) Player.STATE_BUFFERING else super.getPlaybackState()
+                }
+
+                override fun getPlayWhenReady(): Boolean {
+                    return if (ActivePlayerHolder.loadingMetadata != null) true else super.getPlayWhenReady()
                 }
             }
         } else {
@@ -238,6 +264,26 @@ class PlayerNotificationService : MediaSessionService() {
         }
         mediaSession = null
         super.onDestroy()
+    }
+
+    private fun ensureForegroundStarted() {
+        runCatching {
+            val notif = androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_zenkai_notification)
+                .setContentTitle(ActivePlayerHolder.loadingMetadata?.title ?: "Zenkai")
+                .setContentText(ActivePlayerHolder.loadingMetadata?.artist ?: "Preparing playback…")
+                .setSilent(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notif,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notif)
+            }
+        }
     }
 
     private fun createNotificationChannel() {

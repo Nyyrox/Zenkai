@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.service
 
+import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
 
 /**
@@ -20,6 +21,7 @@ object ActivePlayerHolder {
     @Volatile var hasNext: Boolean = false
     @Volatile var hasPrev: Boolean = false
     @Volatile var isMusicPlayback: Boolean = false
+    @Volatile var loadingMetadata: MediaMetadata? = null
     @Volatile var onSessionReady: ((androidx.media3.session.MediaSession) -> Unit)? = null
 
     fun attach(
@@ -73,5 +75,6 @@ object ActivePlayerHolder {
         hasNext = false
         hasPrev = false
         isMusicPlayback = false
+        loadingMetadata = null
     }
 }

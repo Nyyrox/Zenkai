@@ -3426,19 +3426,19 @@ internal fun DetailLoadingCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(40.dp)
                     .graphicsLayer {
-                        scaleX = 1.4f
-                        scaleY = 1.4f
-                        translationX = drift * 40f
-                        alpha = 0.5f
+                        scaleX = 1.45f
+                        scaleY = 1.45f
+                        translationX = drift * 32f
+                        alpha = 0.42f
                     }
+                    .blur(48.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(p.bg.copy(alpha = 0.25f), p.bg.copy(alpha = 0.80f), p.bg)))
+                .background(Brush.verticalGradient(0f to p.bg.copy(alpha = 0.55f), 0.48f to p.bg.copy(alpha = 0.88f), 0.85f to p.bg))
         )
 
         Column(

@@ -174,7 +174,7 @@ private fun ZenkaiSettingsHub(
         }
     }
 
-    val appearance = ZenkaiSettingsEntry("Appearance", "Theme and colours", Icons.Default.Palette, "dark light system color accent") { onOpen(SettingsPage.Appearance) }
+    val appearance = ZenkaiSettingsEntry("Appearance", "Colours, language, haptics, reduce motion", Icons.Default.Palette, "language locale hindi japanese spanish arabic french portuguese indonesian color accent haptics vibration intensity strength reduce motion") { onOpen(SettingsPage.Appearance) }
     val playback = ZenkaiSettingsEntry("Playback", "Audio, quality, skip", Icons.Default.PlayCircle, "sub dub server autoplay intro outro filler preview resolution") { onOpen(SettingsPage.Playback) }
     val content = ZenkaiSettingsEntry("Content & privacy", "Anime Mode, watchlist, 18+", Icons.Default.Shield, "nsfw public private movies") { onOpen(SettingsPage.Content) }
     val downloads = ZenkaiSettingsEntry("Download settings", "Storage, quality, Wi-Fi rules", Icons.Default.Tune, "offline location", actions.downloads)
@@ -215,6 +215,8 @@ private fun ZenkaiSettingsHub(
     ZenkaiSettingsSection("Social", listOf(party, lounge, messages, assistant), 3)
     ZenkaiSettingsSection("Rewards and style", listOf(ascension, wallet, threads), 4)
     ZenkaiSettingsSection("Preferences", listOf(appearance, playback, content, downloads, cloud), 5)
+    ZkSectionTitle("Feedback & motion", Modifier.zkEnter(5))
+    ZenkaiFeedbackAndMotionGroup(Modifier.zkEnter(5))
     ZenkaiSettingsSection("Connections", listOf(anilist, discord), 6)
     ZenkaiSettingsSection("Sources", listOf(servers, plugins, proxy), 7)
     ZenkaiSettingsSection("App", listOf(companion, setup, about), 8)
@@ -231,19 +233,13 @@ private fun ZenkaiSettingsSection(title: String, entries: List<ZenkaiSettingsEnt
 // ───────────────────────── pages ─────────────────────────
 
 @Composable
-private fun ZenkaiAppearancePage(vm: MainViewModel) {
-    ZkGroup(Modifier.zkEnter(0)) {
-        ZkChoiceRow(
-            Icons.Default.DarkMode, "Theme", "Dark, light or follow the system",
-            listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.SYSTEM to "System"),
-            vm.themeSettings.mode,
-        ) { vm.setThemeMode(it) }
-    }
+private fun ZenkaiFeedbackAndMotionGroup(modifier: Modifier = Modifier) {
     var lastNonZeroHaptics by remember {
         mutableIntStateOf(com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level.takeIf { it > 0 } ?: 2)
     }
     val hapticsEnabled = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level > 0
-    ZkGroup(Modifier.zkEnter(1)) {
+    val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
+    ZkGroup(modifier) {
         ZkSwitchRow(
             Icons.Default.Vibration,
             "Haptics",
@@ -261,7 +257,9 @@ private fun ZenkaiAppearancePage(vm: MainViewModel) {
         }
         if (hapticsEnabled) {
             ZkChoiceRow(
-                Icons.Default.Vibration, "Haptic strength", "Vibration intensity for taps and controls",
+                Icons.Default.Vibration,
+                "Haptic intensity",
+                "Vibration strength for taps and player controls",
                 listOf(1 to "Light", 2 to "Medium", 3 to "Strong"),
                 com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level.coerceIn(1, 3),
             ) {
@@ -269,7 +267,34 @@ private fun ZenkaiAppearancePage(vm: MainViewModel) {
                 com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.set(it)
             }
         }
+        ZkSwitchRow(
+            Icons.Default.Speed,
+            "Reduce motion",
+            "Minimize heavy animations, parallax, and transitions",
+            reduceMotion,
+        ) {
+            com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.updateReduceMotion(it)
+        }
     }
+}
+
+@Composable
+private fun ZenkaiAppearancePage(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val currentLang = com.nyyrox.aniverse.util.ZenkaiLocaleManager.currentLanguageCode
+    ZkSectionTitle("App language", Modifier.zkEnter(0))
+    ZkGroup(Modifier.zkEnter(0)) {
+        ZkChoiceRow(
+            Icons.Default.Language,
+            "Language",
+            "Locally installed in-app languages",
+            com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.map { it.code to it.nativeName },
+            currentLang,
+        ) { code ->
+            com.nyyrox.aniverse.util.ZenkaiLocaleManager.setLanguage(ctx, code)
+        }
+    }
+    ZenkaiFeedbackAndMotionGroup(Modifier.zkEnter(1))
     ZkSectionTitle("Accent colours", Modifier.zkEnter(1))
     ZkGroup(Modifier.zkEnter(2)) {
         ZkBlock {

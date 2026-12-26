@@ -155,7 +155,11 @@ fun getHunterRank(level: Int): RankInfo {
 
 fun xpNeededForNextLevel(level: Int): Long {
     if (level <= 0) return 100L
-    return 100L + 50L * (level - 1)
+    val base = 100L + 50L * (level - 1)
+    val mid = if (level > 10) 15L * (level - 10).toLong() * (level - 10).toLong() else 0L
+    val high = if (level > 30) 35L * (level - 30).toLong() * (level - 30).toLong() else 0L
+    val end = if (level > 60) 80L * (level - 60).toLong() * (level - 60).toLong() else 0L
+    return base + mid + high + end
 }
 
 fun totalXpForLevel(targetLevel: Int): Long {

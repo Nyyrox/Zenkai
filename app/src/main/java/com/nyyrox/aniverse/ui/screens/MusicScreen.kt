@@ -105,12 +105,8 @@ fun MusicScreen(onBack: () -> Unit) {
     }
 
     val morphValue = morphAnim.value.coerceIn(0f, 1f)
-    val isPlayerMounted = hasSong && (playerOpen || morphValue < 0.999f)
-    val isSharedMorphing = isPlayerMounted &&
-        morphValue > 0.001f &&
-        morphValue < 0.999f &&
-        miniArtBounds.width > 1f &&
-        fullArtBounds.width > 1f
+    val isPlayerMounted = hasSong && playerOpen
+    val isSharedMorphing = false
 
     val open: (YTItem, List<SongItem>) -> Unit = { item, queue ->
         if (item is SongItem) // A search hit starts its own radio instead of queuing every other hit.
@@ -139,7 +135,7 @@ fun MusicScreen(onBack: () -> Unit) {
                         item = item,
                     )
 
-                    val isEdgeToEdgeHero = dest.item is ArtistItem
+                    val isEdgeToEdgeHero = dest.item is ArtistItem || (dest.item == null && dest.tab == 1)
                     AnimatedContent(
                         targetState = dest,
                         contentKey = { it.key },
@@ -260,10 +256,16 @@ fun MusicScreen(onBack: () -> Unit) {
                             playerOpen = !commit
                             // Always animate here: launched after any pending snapTo, so it wins.
                             scope.launch {
+                                val target = if (commit) 1f else 0f
                                 morphAnim.animateTo(
-                                    if (commit) 1f else 0f,
-                                    spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                                    target,
+                                    spring(
+                                        dampingRatio = 0.9f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                        visibilityThreshold = 0.0005f,
+                                    ),
                                 )
+                                morphAnim.snapTo(target)
                             }
                         },
                         onOpenArtist = { artist ->

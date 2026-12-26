@@ -187,7 +187,7 @@ fun LoginScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF060709))
+            .background(Color(0xFF000000))
             .imePadding(),
         contentAlignment = Alignment.Center
     ) {
@@ -211,28 +211,35 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // ── Glassmorphic Main Card ──────────────────────────────────────
-                Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(25.dp))
-                    .background(Color(0x0CFFFFFF))
-                    .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(25.dp))
-                    .padding(horizontal = 22.dp, vertical = 28.dp)
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                // ── Monochrome Material 3 Main Card ─────────────────────────────
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF111114),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // ZENKAI Brand Logo (from navbar PNG)
-                    Image(
-                        painter = painterResource(id = R.drawable.zenkai_navbar_logo),
-                        contentDescription = "ZENKAI",
-                        contentScale = ContentScale.Fit,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .height(36.dp)
                             .fillMaxWidth()
-                    )
+                            .padding(horizontal = 22.dp, vertical = 28.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_logo),
+                            contentDescription = "Zenkai Icon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Image(
+                            painter = painterResource(id = R.drawable.zenkai_navbar_logo),
+                            contentDescription = "ZENKAI",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .height(28.dp)
+                                .fillMaxWidth()
+                        )
 
                     Spacer(modifier = Modifier.height(8.dp))
 

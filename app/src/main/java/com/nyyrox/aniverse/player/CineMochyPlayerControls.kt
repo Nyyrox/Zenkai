@@ -17,6 +17,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -71,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -180,11 +183,21 @@ internal fun CineMochyTopBar(
         exit = fadeOut(tween(140, easing = LinearEasing)),
         modifier = modifier
             .fillMaxWidth()
-            .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (isFullscreen) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.56f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                    } else Modifier
+                )
+                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                 .padding(
                     horizontal = if (isFullscreen) 16.dp else 10.dp,
                     vertical = if (isFullscreen) 10.dp else 8.dp
@@ -531,7 +544,6 @@ internal fun CineMochyBottomBar(
         },
         modifier = modifier
             .fillMaxWidth()
-            .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
     ) {
         Column(
             modifier = Modifier
@@ -546,6 +558,7 @@ internal fun CineMochyBottomBar(
                         )
                     } else Modifier
                 )
+                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                 .padding(
                     horizontal = if (isFullscreen) 18.dp else 12.dp,
                     vertical = if (isFullscreen) 12.dp else 8.dp
@@ -596,13 +609,15 @@ internal fun CineMochyBottomBar(
                 val playedFrac = if (durationMs > 0L) (activePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 val bufferedFrac = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
+                var isBarPressed by remember { mutableStateOf(false) }
+                val isBarActive = isScrubbing || isBarPressed
                 val trackHeight by animateDpAsState(
-                    targetValue = if (isScrubbing) 5.dp else 2.5.dp,
+                    targetValue = if (isBarActive) 6.dp else 3.dp,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
                     label = "mochyTrackHeight"
                 )
                 val thumbSize by animateDpAsState(
-                    targetValue = if (isScrubbing) 14.dp else 9.dp,
+                    targetValue = if (isBarActive) 16.dp else 10.dp,
                     animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
                     label = "mochyThumbSize"
                 )
@@ -623,7 +638,7 @@ internal fun CineMochyBottomBar(
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
-                            .height(28.dp),
+                            .height(38.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         val totalW = maxWidth
@@ -704,33 +719,35 @@ internal fun CineMochyBottomBar(
                             }
                         }
 
-                        // Sleek tap+drag scrubber (no Material Slider internal haptics)
+                        // Immediate interactive press + tap + drag scrubber
+                        val seekView = androidx.compose.ui.platform.LocalView.current
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .pointerInput(isPartyGuest, durationMs) {
                                     if (isPartyGuest || durationMs <= 0L) return@pointerInput
-                                    detectTapGestures { offset ->
-                                        val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                        onScrubChange(frac)
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        isBarPressed = true
+                                        com.nyyrox.aniverse.util.AppHaptics.tick(seekView.context)
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        onScrubChange((down.position.x / w).coerceIn(0f, 1f))
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+                                            change.consume()
+                                            onScrubChange((change.position.x / w).coerceIn(0f, 1f))
+                                        }
+                                        isBarPressed = false
                                         onScrubFinish()
                                     }
-                                }
-                                .pointerInput(isPartyGuest, durationMs) {
-                                    if (isPartyGuest || durationMs <= 0L) return@pointerInput
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { offset ->
-                                            val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                            onScrubChange(frac)
-                                        },
-                                        onHorizontalDrag = { change, _ ->
-                                            change.consume()
-                                            val frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                            onScrubChange(frac)
-                                        },
-                                        onDragEnd = { onScrubFinish() },
-                                        onDragCancel = { onScrubFinish() }
-                                    )
                                 }
                         )
                     }

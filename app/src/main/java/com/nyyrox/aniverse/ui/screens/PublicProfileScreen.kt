@@ -442,7 +442,7 @@ fun PublicProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(230.dp)
-                            .background(Color(0xFF111318))
+                            .background(Color.Black)
                     ) {
                         if (!bannerUrl.isNullOrBlank()) {
                             SubcomposeAsyncImage(
@@ -457,7 +457,7 @@ fun PublicProfileScreen(
                                     .fillMaxSize()
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(Color(0x1FFFFFFF), Color(0xFF111318), pageBg)
+                                            listOf(Color(0x14FFFFFF), Color(0xFF0A0A0C), pageBg)
                                         )
                                     )
                             )
@@ -586,7 +586,7 @@ fun PublicProfileScreen(
                                     modifier = Modifier
                                         .size(86.dp)
                                         .clip(CircleShape)
-                                        .border(4.dp, Color(0xFF111318), CircleShape),
+                                        .border(4.dp, Color.Black, CircleShape),
                                     contentScale = ContentScale.Crop
                                 )
 
@@ -607,8 +607,8 @@ fun PublicProfileScreen(
                                         .align(Alignment.BottomCenter)
                                         .offset(y = 6.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF0B0C0F))
-                                        .border(1.dp, Color(0xFF2E3340), CircleShape)
+                                        .background(Color(0xFF141416))
+                                        .border(1.dp, Color(0x24FFFFFF), CircleShape)
                                         .padding(horizontal = 7.dp, vertical = 2.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -860,7 +860,7 @@ fun PublicProfileScreen(
                                         .weight(1f)
                                         .mochyPress { showInsightsDialog = true }
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141418))
+                                        .background(Color(0xFF141416))
                                         .padding(vertical = 11.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -876,7 +876,7 @@ fun PublicProfileScreen(
                                         .weight(1f)
                                         .mochyPress { showCollectionDialog = true }
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141418))
+                                        .background(Color(0xFF141416))
                                         .padding(vertical = 11.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -897,7 +897,7 @@ fun PublicProfileScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(if (followStatus.following) Color(0xFF1E1E24) else Color.White)
+                                        .background(if (followStatus.following) Color(0xFF1C1C1F) else Color.White)
                                         .clickable {
                                             val targetUid = profile.id
                                             val prev = followStatus
@@ -935,7 +935,7 @@ fun PublicProfileScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141418))
+                                        .background(Color(0xFF141416))
                                         .clickable {
                                             val resolved = profile ?: cloudProfile
                                             if (resolved != null) {
@@ -1049,7 +1049,7 @@ fun PublicProfileScreen(
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0D0D10))
+                                .background(Color(0xFF141416))
                                 .padding(vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
@@ -1398,7 +1398,7 @@ fun PublicProfileScreen(
                                             .fillMaxWidth()
                                             .padding(vertical = 5.dp)
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFF141418))
+                                            .background(Color(0xFF141416))
                                             .clickable {
                                                 activeReelsStartId = m.id
                                             }

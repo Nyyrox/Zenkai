@@ -98,13 +98,21 @@ fun CinePauseAdvisoryOverlay(
     LaunchedEffect(title, anilistId, season, episode, logoUrl, episodeDescription, treatAsMovie) {
         if (title.isBlank()) return@LaunchedEffect
         if (resolvedLogoUrl.isNullOrBlank()) {
+            val primaryFormat = if (treatAsMovie) "MOVIE" else "TV"
             val art = runCatching {
                 com.nyyrox.aniverse.data.tmdb.TmdbRepository.getArtwork(
                     anilistId = anilistId ?: 0,
                     title = title,
-                    format = if (treatAsMovie) "MOVIE" else null
+                    format = primaryFormat
                 )
-            }.getOrNull()
+            }.getOrNull()?.takeIf { !it.logoUrl.isNullOrBlank() }
+                ?: runCatching {
+                    com.nyyrox.aniverse.data.tmdb.TmdbRepository.getArtwork(
+                        anilistId = anilistId ?: 0,
+                        title = title,
+                        format = null
+                    )
+                }.getOrNull()
             if (!art?.logoUrl.isNullOrBlank()) {
                 resolvedLogoUrl = art?.logoUrl
             }
@@ -301,15 +309,17 @@ fun CinePauseAdvisoryOverlay(
                         letterSpacing = 0.1.sp
                     )
                     Spacer(Modifier.height(6.dp))
-                    if (!resolvedLogoUrl.isNullOrBlank()) {
+                    var logoLoadFailed by remember(resolvedLogoUrl) { mutableStateOf(false) }
+                    if (!resolvedLogoUrl.isNullOrBlank() && !logoLoadFailed) {
                         AsyncImage(
                             model = resolvedLogoUrl,
                             contentDescription = title,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
+                            onError = { logoLoadFailed = true },
                             modifier = Modifier
-                                .heightIn(max = 84.dp)
-                                .widthIn(max = 280.dp)
+                                .heightIn(min = 42.dp, max = 76.dp)
+                                .widthIn(max = 260.dp)
                         )
                     } else {
                         Text(
@@ -350,36 +360,9 @@ fun CinePauseAdvisoryOverlay(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = resolvedOverview.orEmpty(),
-                            color = Color.White.copy(alpha = 0.68f),
+                            color = Color.White.copy(alpha = 0.64f),
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    val metaText = buildList {
-                        year?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        rating?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        if (genres.isNotEmpty()) add(genres.take(3).joinToString(", "))
-                    }.joinToString("  ·  ")
-                    if (metaText.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = metaText,
-                            color = Color.White.copy(alpha = 0.56f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (cast.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Cast: ${cast.take(4).joinToString(", ")}",
-                            color = Color.White.copy(alpha = 0.50f),
-                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

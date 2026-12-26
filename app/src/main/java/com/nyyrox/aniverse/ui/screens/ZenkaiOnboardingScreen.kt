@@ -203,17 +203,9 @@ fun ZenkaiOnboardingOverlay(
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
     val isDark = LocalIsDark.current
-    val accent by animateColorAsState(
-        targetValue = vm.themeSettings.activePrimary,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "onboarding_accent"
-    )
-    val accentSecondary by animateColorAsState(
-        targetValue = vm.themeSettings.activeSecondary,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "onboarding_accent_secondary"
-    )
-    val onAccent = contrastOnAccent(accent)
+    val accent = if (isDark) Color.White else Color.Black
+    val accentSecondary = Color(0xFFA1A1AA)
+    val onAccent = if (isDark) Color.Black else Color.White
 
     // Step state (0..5)
     var step by remember { mutableIntStateOf(0) }
@@ -393,10 +385,10 @@ fun ZenkaiOnboardingOverlay(
         }
     }
 
-    val baseOpaqueBg = if (isDark) Color(0xFF07080D) else Color(0xFFF4F6FB)
-    val surfaceCardColor = if (isDark) Color(0xFF12151F) else Color(0xFFFFFFFF)
-    val subtleSurface = if (isDark) Color(0xFF191D2B) else Color(0xFFE9ECF5)
-    val borderStrokeColor = if (isDark) Color(0x28FFFFFF) else Color(0x18000000)
+    val baseOpaqueBg = if (isDark) Color(0xFF000000) else Color(0xFFF5F5F7)
+    val surfaceCardColor = if (isDark) Color(0xFF121215) else Color(0xFFFFFFFF)
+    val subtleSurface = if (isDark) Color(0xFF1C1C21) else Color(0xFFE9E9EE)
+    val borderStrokeColor = if (isDark) Color(0x16FFFFFF) else Color(0x14000000)
 
     var stageEntered by remember { mutableStateOf(false) }
     var bodyEntered by remember { mutableStateOf(false) }
@@ -428,21 +420,6 @@ fun ZenkaiOnboardingOverlay(
             ),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Atmospheric theme aura over the opaque canvas (never transparent bleed-through)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = if (isDark) 0.20f else 0.11f),
-                            accentSecondary.copy(alpha = if (isDark) 0.08f else 0.04f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -584,17 +561,12 @@ fun ZenkaiOnboardingOverlay(
                             .weight(1f)
                             .clip(RoundedCornerShape(20.dp))
                             .background(surfaceCardColor)
-                            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(20.dp))
                     ) {
                         Box(
                             modifier = Modifier
                                 .width(3.5.dp)
                                 .height(82.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(accent, accentSecondary.takeIf { it != Color.Transparent } ?: accent)
-                                    )
-                                )
+                                .background(accent)
                         )
                         Box(
                             modifier = Modifier
@@ -905,58 +877,6 @@ fun ZenkaiOnboardingOverlay(
                         // STEP 3: THEME & APP CUSTOMIZATION
                         // ═══════════════════════════════════════════════════
                         2 -> {
-                            SetupSectionHeader(
-                                icon = Icons.Default.Palette,
-                                title = "Appearance Mode",
-                                subtitle = "Watch Zenkai's interface update live as you tap.",
-                                accent = accent
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val modes = listOf(
-                                    Triple(ThemeMode.DARK, "Dark", Icons.Default.DarkMode),
-                                    Triple(ThemeMode.LIGHT, "Light", Icons.Default.LightMode),
-                                    Triple(ThemeMode.SYSTEM, "System", Icons.Default.PhoneAndroid)
-                                )
-                                modes.forEach { (mode, label, icon) ->
-                                    val selected = vm.themeSettings.mode == mode
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (selected) accent.copy(alpha = 0.16f) else surfaceCardColor)
-                                            .border(
-                                                1.dp,
-                                                if (selected) accent else borderStrokeColor,
-                                                RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable {
-                                                vm.setThemeMode(mode)
-                                                reactionOverride = ZenkaExpression.EXCITED
-                                            }
-                                            .padding(vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = if (selected) accent else colors.textSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = label,
-                                            color = colors.textPrimary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-
                             SetupSectionHeader(
                                 icon = Icons.Default.AutoAwesome,
                                 title = "Theme Color & Custom Combinations",

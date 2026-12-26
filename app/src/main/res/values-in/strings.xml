@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Zenkai</string>
+    <string name="player_episodes_header">Episode</string>
+    <string name="player_now_playing">Sedang diputar</string>
+    <string name="player_synopsis_more">selengkapnya</string>
+    <string name="player_synopsis_less">lebih sedikit</string>
+    <string name="player_action_download">Unduh</string>
+    <string name="player_action_mark_watched">Tandai ditonton</string>
+    <string name="player_action_share">Bagikan</string>
+    <string name="player_action_download_all">Unduh semua</string>
+    <string name="player_action_retry">Coba lagi</string>
+    <string name="player_action_lock">Kunci</string>
+    <string name="player_action_unlock">Buka kunci</string>
+    <string name="player_action_settings">Pengaturan</string>
+    <string name="player_action_quality">Kualitas</string>
+    <string name="player_action_subtitles">Subtitle</string>
+    <string name="player_action_audio_track">Trek audio</string>
+    <string name="player_action_speed">Kecepatan</string>
+    <string name="player_action_play">Putar</string>
+    <string name="player_action_pause">Jeda</string>
+    <string name="player_action_back">Kembali</string>
+    <string name="player_action_close">Tutup</string>
+</resources>

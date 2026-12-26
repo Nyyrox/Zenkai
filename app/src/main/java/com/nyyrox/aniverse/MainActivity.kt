@@ -67,7 +67,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     val builder = PictureInPictureParams.Builder()
                         .setAspectRatio(clampRational(rational))
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        builder.setAutoEnterEnabled(true)
+                        builder.setAutoEnterEnabled(isPlayerActive)
                         builder.setSeamlessResizeEnabled(true)
                     }
                     activity.enterPictureInPictureMode(builder.build())
@@ -130,6 +130,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     var keepSplash = true
     splashScreen.setKeepOnScreenCondition { keepSplash }
     super.onCreate(savedInstanceState)
+    com.nyyrox.aniverse.util.ZenkaiLocaleManager.init(this)
     com.lagradost.cloudstream3.CommonActivity.setActivity(this)
     com.lagradost.cloudstream3.initClient(applicationContext)
     com.nyyrox.aniverse.data.supabase.SupabaseManager.init(this)
@@ -402,11 +403,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val mini = com.nyyrox.aniverse.player.MiniPlayerManager.parked?.player
-        if ((isPlayerActive || mini?.isPlaying == true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Only enter PiP when actively inside the full video player — never on Home or other screens
+        if (isPlayerActive && PlayerGesturePlugin.VolumeNotifier.isPlayerActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val vs = mini?.videoSize
-                if (!isPlayerActive && vs != null && vs.width > 0 && vs.height > 0) enterPip(this, Rational(vs.width, vs.height))
+                val vs = com.nyyrox.aniverse.service.ActivePlayerHolder.player?.videoSize
+                if (vs != null && vs.width > 0 && vs.height > 0) enterPip(this, Rational(vs.width, vs.height))
                 else enterPip(this)
             } catch (_: Exception) {}
         }
@@ -416,6 +417,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode.value = isInPictureInPictureMode
         if (!isInPictureInPictureMode) {
+            if (!isPlayerActive) {
+                updatePipParams(this, false)
+            }
             // When exiting PiP mode: if activity is finishing (user dismissed PiP window), pause playback
             if (isFinishing) {
                 com.nyyrox.aniverse.service.ActivePlayerHolder.player?.pause()

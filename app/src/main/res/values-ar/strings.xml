@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Zenkai</string>
+    <string name="player_episodes_header">الحلقات</string>
+    <string name="player_now_playing">قيد التشغيل</string>
+    <string name="player_synopsis_more">المزيد</string>
+    <string name="player_synopsis_less">أقل</string>
+    <string name="player_action_download">تنزيل</string>
+    <string name="player_action_mark_watched">تحديد كمشاهد</string>
+    <string name="player_action_share">مشاركة</string>
+    <string name="player_action_download_all">تنزيل الكل</string>
+    <string name="player_action_retry">إعادة المحاولة</string>
+    <string name="player_action_lock">قفل</string>
+    <string name="player_action_unlock">إلغاء القفل</string>
+    <string name="player_action_settings">الإعدادات</string>
+    <string name="player_action_quality">الجودة</string>
+    <string name="player_action_subtitles">الترجمة</string>
+    <string name="player_action_audio_track">المسار الصوتي</string>
+    <string name="player_action_speed">السرعة</string>
+    <string name="player_action_play">تشغيل</string>
+    <string name="player_action_pause">إيقاف مؤقت</string>
+    <string name="player_action_back">رجوع</string>
+    <string name="player_action_close">إغلاق</string>
+</resources>

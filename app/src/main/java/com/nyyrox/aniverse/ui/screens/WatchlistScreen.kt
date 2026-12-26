@@ -117,7 +117,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 
 import androidx.compose.runtime.Composable
-
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 
 import androidx.compose.runtime.mutableIntStateOf
@@ -250,6 +250,10 @@ fun WatchlistScreen(
     var selectedMovieStatusFilter by remember { mutableStateOf<WatchlistStatus?>(null) }
     var statusDialogMovieItem by remember { mutableStateOf<com.nyyrox.aniverse.data.movie.MovieHistoryItem?>(null) }
     var pendingDeleteTarget by remember { mutableStateOf<PendingDeleteTarget?>(null) }
+
+    LaunchedEffect(Unit) {
+        vm.refreshMovieBookmarks()
+    }
 
     val aniListAccount = vm.aniListAccount
 

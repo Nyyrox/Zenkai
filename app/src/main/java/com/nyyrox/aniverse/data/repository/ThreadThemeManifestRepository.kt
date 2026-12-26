@@ -282,7 +282,8 @@ object ThreadThemeManifestRepository {
     fun get(id: String?): ThreadThemeManifestEntry? {
         val key = id?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "none" && it != "null" }
             ?: return null
-        return themesById[key]
+        val normalized = key.replace('_', '-')
+        return themesById[key] ?: themesById[normalized]
     }
 
     private fun parseJsonArray(raw: String?): List<ThreadThemeManifestEntry> {

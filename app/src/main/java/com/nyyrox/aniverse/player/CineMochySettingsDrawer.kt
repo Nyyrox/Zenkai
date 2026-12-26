@@ -136,6 +136,7 @@ fun CineMochySettingsDrawer(
         if (page.isNotEmpty()) page = "" else onDismiss()
     }
 
+    if (!visible) return
     val aspectOptions = remember {
         listOf(
             "Fit" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
@@ -145,7 +146,15 @@ fun CineMochySettingsDrawer(
     }
     val currentAspectLabel = aspectOptions.firstOrNull { it.second == resizeMode }?.first ?: "Fit"
 
-    Box(modifier = modifier.fillMaxSize()) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ApplyCineDialogBlurAndInsets(blurRadiusPx = 14)
+        Box(modifier = modifier.fillMaxSize()) {
         // Scrim tap closes drawer
         AnimatedVisibility(
             visible = visible,
@@ -224,7 +233,7 @@ fun CineMochySettingsDrawer(
                     ) {
                         when (p) {
                             "" -> {
-                                val qualitySummary = if (externalQualityTracks.isNotEmpty()) {
+                                val qualitySummary = if (externalQualityTracks.size > 1) {
                                     if (isAutoQuality) "Auto"
                                     else externalQualityTracks.firstOrNull { it.isSelected }?.label ?: "Auto"
                                 } else {
@@ -347,7 +356,7 @@ fun CineMochySettingsDrawer(
                             }
 
                             "Quality" -> {
-                                if (externalQualityTracks.isNotEmpty()) {
+                                if (externalQualityTracks.size > 1) {
                                     MochyDrawerItem(
                                         label = "Auto",
                                         selected = isAutoQuality
@@ -366,6 +375,16 @@ fun CineMochySettingsDrawer(
                                     }
                                 } else if (player != null) {
                                     MochyTrackList(player, C.TRACK_TYPE_VIDEO, trackRev) { trackRev++ }
+                                } else if (externalQualityTracks.isNotEmpty()) {
+                                    externalQualityTracks.forEach { opt ->
+                                        MochyDrawerItem(
+                                            label = opt.label,
+                                            selected = opt.isSelected
+                                        ) {
+                                            onSelectQualityTrack?.invoke(opt)
+                                            onDismiss()
+                                        }
+                                    }
                                 }
                             }
 
@@ -544,6 +563,7 @@ fun CineMochySettingsDrawer(
                     }
                 }
             }
+        }
         }
     }
 }

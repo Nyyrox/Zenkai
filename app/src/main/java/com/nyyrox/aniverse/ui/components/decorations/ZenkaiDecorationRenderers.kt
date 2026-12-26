@@ -21,42 +21,68 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.DrawStyle
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nyyrox.aniverse.data.decorations.AvatarFrameTheme
-import com.nyyrox.aniverse.data.decorations.DecorationRarity
-import com.nyyrox.aniverse.data.decorations.TextEffectStyle
-import com.nyyrox.aniverse.data.decorations.ZenkaiDecorationCatalog
 import com.nyyrox.aniverse.data.decorations.DecorationItem
+import com.nyyrox.aniverse.data.decorations.DecorationRarity
 import com.nyyrox.aniverse.data.decorations.FrameItem
 import com.nyyrox.aniverse.data.decorations.PRESET_FRAMES
+import com.nyyrox.aniverse.data.decorations.TextEffectStyle
+import com.nyyrox.aniverse.data.decorations.ZenkaiDecorationCatalog
+import java.text.BreakIterator
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * ══════════════════════════════════════════════════════════════════════════════
@@ -316,11 +342,471 @@ fun AvatarDecorationRenderer(
     }
 }
 
-/**
- * ══════════════════════════════════════════════════════════════════════════════
- * 3. USERNAME TEXT EFFECT RENDERER (16 Masterpiece 60fps Kinetic & Shader Effects)
- * ══════════════════════════════════════════════════════════════════════════════
- */
+// ============================================================================
+// 3. EFFECT ENGINE
+// One Text is measured once; every effect is draw-only, so layout never moves.
+// ============================================================================
+
+private data class Look(
+    val colors: List<Color>,
+    val period: Int = 3600,               // ms per seamless sweep, 0 = static
+    val glow: Color = Color.Transparent,
+    val vertical: Boolean = false,
+    val glint: Boolean = false,
+)
+
+private fun palette(vararg argb: Long) = argb.map { Color(it) }
+
+private fun lookOf(style: TextEffectStyle): Look = when (style) {
+    TextEffectStyle.RGB_GLITCH -> Look(palette(0xFFF4F6FF, 0xFFD5DBF0), 0)
+    TextEffectStyle.SHIMMER -> Look(palette(0xFF94A3B8, 0xFFE2E8F0, 0xFF94A3B8), 4200, Color(0xFF38BDF8), glint = true)
+    TextEffectStyle.BOUNCE -> Look(palette(0xFFFDA4AF, 0xFFF43F5E), 0, Color(0xFFF43F5E), vertical = true)
+    TextEffectStyle.PULSE, TextEffectStyle.ASTRAL_MONARCH -> Look(palette(0xFFF5F3FF, 0xFFBAE6FD, 0xFFDDD6FE), 5000, Color(0xFF7C8CFF))
+    TextEffectStyle.HEARTBEAT -> Look(palette(0xFFFF8097, 0xFFE11D48, 0xFF9F1239), 0, Color(0xFFE11D48), vertical = true)
+    TextEffectStyle.FROSTBITE -> Look(palette(0xFF38BDF8, 0xFFE0F2FE, 0xFF7DD3FC, 0xFF0EA5E9), 4000, Color(0xFF0284C7), glint = true)
+    TextEffectStyle.MOLTEN -> Look(palette(0xFFDC2626, 0xFFF97316, 0xFFFDE68A, 0xFFF97316), 2800, Color(0xFFEA580C))
+    TextEffectStyle.NEON_PRISM -> Look(palette(0xFFFF4DA6, 0xFFA855F7, 0xFF3B82F6, 0xFF2DD4BF), 3000, Color(0xFFC026D3))
+    TextEffectStyle.FLICKER -> Look(palette(0xFFFFF7ED, 0xFFFDBA74), 0, Color(0xFFF97316), vertical = true)
+    TextEffectStyle.FLOW -> Look(palette(0xFF0D9488, 0xFF5EEAD4, 0xFF22D3EE), 4200, Color(0xFF14B8A6))
+    TextEffectStyle.PHANTOM -> Look(palette(0xFFA78BFA, 0xFFEDE9FE, 0xFFC084FC), 5200, Color(0xFF8B5CF6))
+    TextEffectStyle.ELECTRIC -> Look(palette(0xFF38BDF8, 0xFFCFFAFE, 0xFF0EA5E9), 2200, Color(0xFF0284C7))
+    TextEffectStyle.ELECTRIC_SURGE -> Look(palette(0xFFFFFFFF, 0xFFCFFAFE), 0, Color(0xFF00D9FF), vertical = true)
+    TextEffectStyle.THUNDERSTORM -> Look(palette(0xFF94A3B8, 0xFFE0E7FF, 0xFF818CF8), 4800, Color(0xFF6366F1))
+    TextEffectStyle.STARFALL -> Look(palette(0xFF818CF8, 0xFFC7D2FE, 0xFF67E8F9, 0xFFC4B5FD), 7000, Color(0xFF6366F1))
+    TextEffectStyle.AURORA -> Look(palette(0xFF34D399, 0xFF22D3EE, 0xFF818CF8, 0xFFC084FC), 6000)
+    TextEffectStyle.SUPERNOVA -> Look(palette(0xFF22D3EE, 0xFFC084FC, 0xFFFBBF24, 0xFFFB7185), 4500)
+    TextEffectStyle.ECLIPSE -> Look(palette(0xFFFDE68A, 0xFFF59E0B, 0xFFFFFBEB), 4000, Color(0xFFF59E0B))
+    TextEffectStyle.SAKURA -> Look(palette(0xFFBE123C, 0xFFF43F5E, 0xFFFBCFE8, 0xFFE11D48), 3200, glint = true)
+    TextEffectStyle.BLOSSOM_STORM -> Look(palette(0xFFFFE4EF, 0xFFFF9EC4, 0xFFFFD1E3), 6000, Color(0xFFF472B6))
+    TextEffectStyle.FOG -> Look(palette(0xFFFFFFFF, 0xFFCBD5E1, 0xFF64748B), 0, Color(0xFF94A3B8), vertical = true)
+    TextEffectStyle.MIST_VEIL -> Look(palette(0xFFF1F5F9, 0xFFCBD5E1), 0, Color(0xFF94A3B8), vertical = true)
+    TextEffectStyle.CHROME -> Look(palette(0xFFFFFFFF, 0xFFCBD5E1, 0xFF475569, 0xFFF8FAFC, 0xFF94A3B8), 0, vertical = true, glint = true)
+    TextEffectStyle.GOLD -> Look(palette(0xFFFEF3C7, 0xFFFBBF24, 0xFFB45309, 0xFFFDE68A, 0xFFD97706), 0, Color(0xFFD97706), vertical = true, glint = true)
+    TextEffectStyle.HOLOGRAPHIC -> Look(palette(0xFFFCA5A5, 0xFFFDE68A, 0xFF6EE7B7, 0xFF93C5FD, 0xFFC4B5FD), 5000, Color(0xFFA78BFA), glint = true)
+    TextEffectStyle.INFERNO -> Look(palette(0xFFFFFFFF, 0xFFFDE68A, 0xFFF97316, 0xFFDC2626), 0, Color(0xFFEA580C), vertical = true)
+    TextEffectStyle.ACID -> Look(palette(0xFFF7FEE7, 0xFFA3E635, 0xFF4D7C0F), 0, Color(0xFF65A30D), vertical = true)
+    TextEffectStyle.MELT -> Look(palette(0xFFFFE4E6, 0xFFF43F5E, 0xFF881337), 0, Color(0xFFBE123C), vertical = true)
+    TextEffectStyle.SYNTHWAVE -> Look(palette(0xFFFFFFFF, 0xFFF9A8D4, 0xFFEC4899, 0xFF8B5CF6, 0xFF22D3EE), 0, Color(0xFFDB2777), vertical = true)
+    TextEffectStyle.MATRIX -> Look(palette(0xFF15803D, 0xFF4ADE80, 0xFFDCFCE7, 0xFF22C55E), 2200, Color(0xFF16A34A), vertical = true)
+    TextEffectStyle.CYBERWAVE -> Look(palette(0xFF22D3EE, 0xFF818CF8, 0xFFE879F9), 3200, Color(0xFF6366F1), glint = true)
+    TextEffectStyle.PRISM -> Look(palette(0xFFFF6B7A, 0xFFFFC371, 0xFF47E891, 0xFF3AC7FF, 0xFFA77BFF), 4000)
+    TextEffectStyle.FROST -> Look(palette(0xFFE0F2FE, 0xFF7DD3FC, 0xFFFFFFFF, 0xFF38BDF8), 5000)
+    TextEffectStyle.HALO -> Look(palette(0xFFFFFFFF, 0xFFE0E7FF), 0, Color(0xFFA5B4FC), vertical = true)
+    TextEffectStyle.SAKURA_FREE -> Look(palette(0xFFFBCFE8, 0xFFF9A8D4, 0xFFFFFFFF, 0xFFF472B6), 9000, Color(0xFFF472B6))
+    TextEffectStyle.SUNSET -> Look(palette(0xFFFBBF24, 0xFFFB7185, 0xFFD946EF, 0xFF8B5CF6), 6500, Color(0xFFE11D75))
+    TextEffectStyle.TOKYO -> Look(palette(0xFFFFFFFF, 0xFFFFE4F0), 0, Color(0xFFFF007F), vertical = true)
+}
+
+private val LOOKS = TextEffectStyle.values().associateWith(::lookOf)
+
+/** Frame time, read only while drawing (no recomposition). Stays at 0 when system animations are off. */
+@Composable
+private fun rememberClock(): LongState {
+    val time = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
+        while (true) withFrameMillis { time.longValue = it }
+    }
+    return time
+}
+
+@Composable
+private fun EffectText(
+    style: TextEffectStyle,
+    text: String,
+    modifier: Modifier,
+    textStyle: TextStyle,
+    maxLines: Int,
+    overflow: TextOverflow,
+    tint: Color? = null,
+) {
+    val time = rememberClock()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val glyphs = remember(layout) { layout?.let(::glyphsOf).orEmpty() }
+    // drawContent() is deliberately not called: the Text supplies layout and accessibility only.
+    Text(
+        text = text,
+        style = textStyle,
+        maxLines = maxLines,
+        overflow = overflow,
+        onTextLayout = { layout = it },
+        modifier = modifier.drawWithContent { layout?.let { drawEffect(style, it, glyphs, time.longValue, tint) } },
+    )
+}
+
+private fun phase(t: Long, ms: Int) = (t % ms) / ms.toFloat()
+private fun wave(t: Long, ms: Int) = 0.5f - 0.5f * cos(phase(t, ms) * 2f * PI.toFloat())
+private fun thump(p: Float, from: Float, to: Float) =
+    if (p in from..to) sin((p - from) / (to - from) * PI.toFloat()) else 0f
+
+private fun DrawScope.drawEffect(style: TextEffectStyle, layout: TextLayoutResult, glyphs: List<Rect>, t: Long, tint: Color?) {
+    val look = LOOKS.getValue(style)
+    val w = (0 until layout.lineCount).maxOf { layout.getLineRight(it) }
+    val h = layout.size.height.toFloat()
+    val em = h / layout.lineCount
+    if (w <= 0f || em <= 0f) return
+
+    // Flashes for storm / electric styles (brief, under 3 per second)
+    val flash = when (style) {
+        TextEffectStyle.THUNDERSTORM -> phase(t, 4200).let { it in 0.12f..0.15f || it in 0.20f..0.22f }
+        TextEffectStyle.ELECTRIC, TextEffectStyle.ELECTRIC_SURGE -> phase(t, 2600).let { it in 0.18f..0.21f || it in 0.55f..0.58f }
+        else -> false
+    }
+
+    val brush: Brush = when {
+        flash -> SolidColor(Color.White)
+        tint != null -> SolidColor(tint)
+        look.vertical && look.period == 0 -> Brush.verticalGradient(look.colors, 0f, h)
+        look.period == 0 -> Brush.horizontalGradient(look.colors, 0f, w)
+        look.vertical -> {
+            val start = phase(t, look.period) * h * 2f
+            Brush.verticalGradient(look.colors + look.colors.first(), start, start + h * 2f, TileMode.Repeated)
+        }
+        else -> {
+            val span = maxOf(w, em * 6f)
+            val start = phase(t, look.period) * (span + h * h / span) // exact period = no jump
+            Brush.linearGradient(
+                look.colors + look.colors.first(),
+                Offset(start, 0f), Offset(start + span, h), TileMode.Repeated,
+            )
+        }
+    }
+
+    val alpha = when (style) {
+        TextEffectStyle.FLICKER -> phase(t, 3200).let { if (it in 0.20f..0.23f || it in 0.72f..0.75f) 0.55f else 1f }
+        TextEffectStyle.PHANTOM -> 0.72f + 0.28f * wave(t, 3600)
+        TextEffectStyle.FOG -> 0.82f + 0.18f * wave(t, 4400)
+        else -> 1f
+    }
+
+    var sx = 1f
+    var sy = 1f
+    val pivot = Offset(w / 2f, h / 2f)
+    when (style) {
+        TextEffectStyle.PULSE -> { sx = 1f + 0.025f * wave(t, 2400); sy = sx }
+        TextEffectStyle.HEARTBEAT -> {
+            val p = phase(t, 1500)
+            sx = 1f + 0.06f * thump(p, 0f, 0.12f) + 0.09f * thump(p, 0.18f, 0.32f)
+            sy = sx
+        }
+        else -> Unit
+    }
+
+    fun fill(b: Brush = brush, shadow: Shadow = Shadow.None, a: Float = alpha, mode: DrawStyle = Fill) =
+        drawText(layout, brush = b, alpha = a, shadow = shadow, drawStyle = mode)
+
+    fun face(a: Float = alpha, bloom: Boolean = true, body: Boolean = true) {
+        // 1: breathing bloom, scaled to the font size
+        if (bloom && look.glow != Color.Transparent) {
+            val strength = if (flash) 0.9f else 0.4f + 0.3f * wave(t, 3000)
+            fill(shadow = Shadow(look.glow.copy(alpha = strength * a), Offset.Zero, em * 0.42f), a = a)
+        }
+        if (!body) return
+        // 2: crisp face with a soft drop shadow for contrast
+        val drop = Shadow(Color.Black.copy(alpha = 0.45f * a), Offset(0f, em * 0.05f), em * 0.09f)
+        if (style == TextEffectStyle.ECLIPSE) {
+            fill(shadow = Shadow(look.glow, Offset.Zero, em * 0.35f), mode = Stroke(1.8.dp.toPx(), join = StrokeJoin.Round))
+            fill(SolidColor(Color(0xFF07070D)))
+        } else {
+            fill(shadow = drop, a = a)
+        }
+        // 3: narrow specular glint, then a rest
+        if (look.glint) {
+            val k = phase(t, 3400) / 0.4f
+            if (k < 1f) {
+                val band = em * 1.4f
+                val x = -band + k * (w + band * 2f)
+                fill(
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.85f), Color.Transparent),
+                        Offset(x, 0f), Offset(x + band, h * 0.5f),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun letters() {
+        if (glyphs.isEmpty() || motionOf(style, 0, t) == null) {
+            face()
+            return
+        }
+        face(body = false) // one continuous bloom behind the moving letters
+        glyphs.forEachIndexed { i, g ->
+            val m = motionOf(style, i, t) ?: return@forEachIndexed
+            val top = if (g.top <= 0f) -em else g.top
+            val bottom = if (g.bottom >= h) h + em else g.bottom
+            clipRect(g.left, top, g.right, bottom) {
+                withTransform({
+                    translate(0f, m.dy * em)
+                    scale(1f, m.sy, Offset(g.center.x, g.bottom))
+                }) { face(a = alpha * m.alpha, bloom = false) }
+            }
+        }
+    }
+
+    drawBackdrop(style, layout, w, h, em, t)
+    withTransform({ scale(sx, sy, pivot) }) {
+        if (style == TextEffectStyle.RGB_GLITCH) drawGlitch(layout, w, h, t) { letters() } else letters()
+    }
+    drawForeground(style, w, h, em, t)
+}
+
+/** Per-letter boxes (grapheme clusters, so emoji stay whole). Empty = animate as one block. */
+private fun glyphsOf(layout: TextLayoutResult): List<Rect> {
+    val text = layout.layoutInput.text.text
+    // Joined scripts (Arabic, Devanagari, Thai...) and truncated text must not be sliced.
+    if (layout.hasVisualOverflow || text.any { it.code in 0x0590..0x109F }) return emptyList()
+    if ((0 until layout.lineCount).any { layout.isLineEllipsized(it) }) return emptyList()
+    val breaks = BreakIterator.getCharacterInstance().apply { setText(text) }
+    val out = mutableListOf<Rect>()
+    var start = breaks.first()
+    var end = breaks.next()
+    while (end != BreakIterator.DONE) {
+        if (text.substring(start, end).isNotBlank()) {
+            val first = layout.getBoundingBox(start)
+            val right = (start until end).maxOf { layout.getBoundingBox(it).right }
+            val line = layout.getLineForOffset(start)
+            out += Rect(first.left, layout.getLineTop(line), right, layout.getLineBottom(line))
+        }
+        start = end
+        end = breaks.next()
+    }
+    return out
+}
+
+private class Motion(val dy: Float = 0f, val sy: Float = 1f, val alpha: Float = 1f)
+
+/** Staggered choreography for letter i. dy is in ems. null = this style has no letter motion. */
+private fun motionOf(style: TextEffectStyle, i: Int, t: Long): Motion? {
+    fun swing(ms: Int, lag: Float) = sin((phase(t, ms) - i * lag) * 2f * PI.toFloat())
+    return when (style) {
+        TextEffectStyle.BOUNCE -> {
+            val p = (phase(t, 1600) - i * 0.06f + 4f) % 1f
+            val hop = if (p < 0.4f) sin(p / 0.4f * PI.toFloat()) else 0f
+            val squash = if (p in 0.4f..0.55f) sin((p - 0.4f) / 0.15f * PI.toFloat()) else 0f
+            Motion(-hop * 0.3f, 1f + hop * 0.1f - squash * 0.16f)
+        }
+        TextEffectStyle.FLOW, TextEffectStyle.AURORA, TextEffectStyle.PRISM, TextEffectStyle.HOLOGRAPHIC,
+        TextEffectStyle.SUNSET, TextEffectStyle.SAKURA_FREE -> Motion(swing(2600, 0.08f) * 0.08f)
+        TextEffectStyle.NEON_PRISM, TextEffectStyle.CYBERWAVE, TextEffectStyle.SYNTHWAVE -> {
+            val kick = maxOf(0f, swing(1800, 0.07f)).let { it * it * it }
+            Motion(-kick * 0.12f, 1f + kick * 0.12f)
+        }
+        TextEffectStyle.MELT, TextEffectStyle.ACID -> Motion(sy = 1f + 0.14f * maxOf(0f, swing(3200, 0.13f)), dy = 0.04f * maxOf(0f, swing(3200, 0.13f)))
+        TextEffectStyle.PHANTOM, TextEffectStyle.FOG, TextEffectStyle.MIST_VEIL ->
+            Motion(swing(3800, 0.11f) * 0.07f, alpha = 0.75f + 0.25f * swing(2900, 0.17f))
+        TextEffectStyle.MOLTEN, TextEffectStyle.INFERNO -> Motion(swing(900, 0.19f) * 0.025f, 1f + 0.06f * maxOf(0f, swing(700, 0.31f)))
+        TextEffectStyle.FLICKER, TextEffectStyle.TOKYO -> {
+            val p = (phase(t, 4200) + i * 0.137f) % 1f // each tube stutters on its own
+            Motion(alpha = if (p in 0.90f..0.92f || p in 0.95f..0.96f) 0.25f else 1f)
+        }
+        TextEffectStyle.MATRIX -> Motion(alpha = 0.65f + 0.35f * swing(1400, 0.23f))
+        TextEffectStyle.ELECTRIC, TextEffectStyle.ELECTRIC_SURGE -> {
+            val live = swing(1300, 0.09f) > 0.92f
+            Motion(dy = if (live) -0.07f else 0f, sy = if (live) 1.08f else 1f)
+        }
+        else -> null
+    }
+}
+
+/** Layers behind the text: echoes, rings, rain and mist. */
+private fun DrawScope.drawBackdrop(style: TextEffectStyle, layout: TextLayoutResult, w: Float, h: Float, em: Float, t: Long) {
+    val mid = Offset(w / 2f, h / 2f)
+    fun echo(color: Color, ms: Int, grow: Float) {
+        val p = phase(t, ms)
+        scale(1f + p * grow, 1f + p * grow * 2f, mid) {
+            drawText(layout, brush = SolidColor(color), alpha = (1f - p) * 0.35f, shadow = Shadow.None, drawStyle = Fill)
+        }
+    }
+    when (style) {
+        TextEffectStyle.HEARTBEAT -> echo(Color(0xFFFF2D55), 1500, 0.22f)
+        TextEffectStyle.PULSE, TextEffectStyle.ASTRAL_MONARCH -> echo(Color(0xFF7C8CFF), 2400, 0.14f)
+        TextEffectStyle.PHANTOM -> repeat(3) { i ->
+            translate(sin((phase(t, 3000) + i / 3f) * 2f * PI.toFloat()) * em * 0.22f, -i * em * 0.04f) {
+                drawText(layout, brush = SolidColor(Color(0xFFA78BFA)), alpha = 0.2f, shadow = Shadow.None, drawStyle = Fill)
+            }
+        }
+        TextEffectStyle.MATRIX -> repeat(12) { i ->
+            val x = w * (i + 0.5f) / 12f
+            val y = -em + phase(t + i * 431L, 1100 + (i % 4) * 260) * (h + em * 2f)
+            drawLine(
+                Brush.verticalGradient(listOf(Color.Transparent, Color(0x9922C55E)), y - em, y),
+                Offset(x, y - em), Offset(x, y), em * 0.05f,
+            )
+        }
+        TextEffectStyle.MIST_VEIL, TextEffectStyle.FOG -> drawMist(t, w, h, 9000, 0.32f)
+        else -> Unit
+    }
+}
+
+/** Particles and light accents in front of the text. */
+private fun DrawScope.drawForeground(style: TextEffectStyle, w: Float, h: Float, em: Float, t: Long) {
+    val tau = 2f * PI.toFloat()
+
+    fun sparkles(color: Color, count: Int = 5) = repeat(count) { i ->
+        val clock = t + i * 1900L / count
+        val p = phase(clock, 1900)
+        val a = sin(p * PI.toFloat()).let { it * it * it }
+        val seed = Random(clock / 1900 * 31 + i) // new spot each cycle
+        val c = Offset(seed.nextFloat() * w, seed.nextFloat() * h)
+        val r = em * 0.2f * a
+        drawLine(color.copy(alpha = a), c - Offset(r, 0f), c + Offset(r, 0f), em * 0.035f, StrokeCap.Round)
+        drawLine(color.copy(alpha = a), c - Offset(0f, r), c + Offset(0f, r), em * 0.035f, StrokeCap.Round)
+        drawCircle(Color.White.copy(alpha = a), r * 0.22f, c)
+    }
+
+    // rise = embers/bubbles, otherwise snow/petals/drips
+    fun drift(color: Color, count: Int, ms: Int, rise: Boolean, sway: Float, size: Float, petal: Boolean = false) =
+        repeat(count) { i ->
+            val p = phase(t + i * ms.toLong() / count, ms)
+            val y = if (rise) h * 0.9f - p * (h + em * 0.3f) else p * (h + em * 0.4f) - em * 0.1f
+            val x = w * ((i * 0.618f + 0.07f) % 1f) + sin((p * 2f + i * 0.3f) * tau) * em * sway
+            val a = sin(p * PI.toFloat()) * 0.9f
+            val r = em * size * (0.6f + (i % 3) * 0.3f)
+            if (petal) rotate(p * 360f + i * 50f, Offset(x, y)) {
+                drawOval(color.copy(alpha = a), Offset(x - r, y - r * 0.55f), Size(r * 2f, r * 1.1f))
+            } else {
+                drawCircle(color.copy(alpha = a * 0.3f), r * 2.4f, Offset(x, y))
+                drawCircle(color.copy(alpha = a), r, Offset(x, y))
+            }
+        }
+
+    // jagged arc that crackles along the top or bottom edge for a few frames
+    fun bolts(color: Color) {
+        if (t % 1100 > 190) return
+        val seed = Random(t / 60)
+        val strike = Random(t / 1100)
+        val base = if (strike.nextBoolean()) h * 0.08f else h * 0.92f
+        val from = strike.nextFloat() * w * 0.55f
+        var last = Offset(from, base)
+        repeat(7) { i ->
+            val next = Offset(from + w * 0.45f * (i + 1) / 7f, base + (seed.nextFloat() - 0.5f) * em * 0.45f)
+            drawLine(color.copy(alpha = 0.35f), last, next, em * 0.14f, StrokeCap.Round)
+            drawLine(Color.White, last, next, em * 0.035f, StrokeCap.Round)
+            last = next
+        }
+    }
+
+    // motes circling the name, dimmed on the far side, with a short tail
+    fun orbit(color: Color, count: Int, ms: Int) = repeat(count) { i ->
+        repeat(6) { tail ->
+            val angle = (phase(t, ms) + i.toFloat() / count) * tau - tail * 0.09f
+            val c = Offset(w / 2f + cos(angle) * (w / 2f + em * 0.3f), h / 2f + sin(angle) * h * 0.48f)
+            val depth = if (sin(angle) > 0f) 1f else 0.35f
+            drawCircle(color.copy(alpha = depth * (1f - tail / 6f)), em * 0.065f * (1f - tail / 8f), c)
+        }
+    }
+
+    when (style) {
+        TextEffectStyle.SHIMMER -> sparkles(Color(0xFFBAE6FD))
+        TextEffectStyle.GOLD -> sparkles(Color(0xFFFDE68A))
+        TextEffectStyle.CHROME -> sparkles(Color.White, 3)
+        TextEffectStyle.HOLOGRAPHIC -> sparkles(Color(0xFFE9D5FF), 6)
+        TextEffectStyle.FROST -> sparkles(Color(0xFFE0F2FE), 4)
+        TextEffectStyle.FROSTBITE -> { sparkles(Color(0xFFBAE6FD), 3); drift(Color(0xFFE0F2FE), 9, 3600, false, 0.2f, 0.035f) }
+        TextEffectStyle.MOLTEN -> drift(Color(0xFFFB923C), 10, 2200, true, 0.15f, 0.04f)
+        TextEffectStyle.INFERNO -> { drift(Color(0xFFF97316), 14, 1500, true, 0.22f, 0.05f); drift(Color(0xFFFDE68A), 7, 1100, true, 0.1f, 0.025f) }
+        TextEffectStyle.ACID -> drift(Color(0xFFA3E635), 8, 2400, true, 0.08f, 0.05f)
+        TextEffectStyle.MELT -> drift(Color(0xFFE11D48), 6, 2600, false, 0f, 0.05f)
+        TextEffectStyle.SAKURA -> drift(Color(0xFFFBCFE8), 4, 5200, false, 0.45f, 0.09f, petal = true)
+        TextEffectStyle.SAKURA_FREE -> drift(Color(0xFFF9A8D4), 5, 7000, false, 0.5f, 0.09f, petal = true)
+        TextEffectStyle.BLOSSOM_STORM -> drift(Color(0xFFFFB7D1), 12, 3200, false, 0.7f, 0.1f, petal = true)
+        TextEffectStyle.ELECTRIC -> bolts(Color(0xFF38BDF8))
+        TextEffectStyle.ELECTRIC_SURGE -> { bolts(Color(0xFF00F0FF)); sparkles(Color(0xFFCFFAFE), 3) }
+        TextEffectStyle.THUNDERSTORM -> { bolts(Color(0xFF818CF8)); drift(Color(0xFF94A3B8), 8, 900, false, 0f, 0.02f) }
+        TextEffectStyle.STARFALL -> {
+            sparkles(Color(0xFFC7D2FE))
+            repeat(3) { i ->
+                val p = phase(t + i * 800L, 2400)
+                val head = Offset(w * (i * 0.33f) + p * w * 0.5f, -em * 0.2f + p * (h + em * 0.4f))
+                val from = head - Offset(em * 0.7f, em * 0.4f)
+                drawLine(Brush.linearGradient(listOf(Color.Transparent, Color.White), from, head), from, head, em * 0.045f, StrokeCap.Round, alpha = sin(p * PI.toFloat()))
+            }
+        }
+        TextEffectStyle.SUPERNOVA -> {
+            val p = phase(t, 2600)
+            repeat(14) { i ->
+                val angle = i / 14f * tau
+                val dir = Offset(cos(angle) * w * 0.6f, sin(angle) * h * 0.8f)
+                val c = Offset(w / 2f, h / 2f) + dir * p
+                drawLine(Color(0xFFFDE68A).copy(alpha = (1f - p) * 0.8f), c, c + dir * 0.08f, em * 0.04f, StrokeCap.Round)
+            }
+        }
+        TextEffectStyle.ECLIPSE -> orbit(Color(0xFFFBBF24), 1, 3400)
+        TextEffectStyle.HALO -> orbit(Color(0xFFE0E7FF), 2, 4200)
+        TextEffectStyle.ASTRAL_MONARCH, TextEffectStyle.PULSE -> orbit(Color(0xFFA5B4FC), 3, 3800)
+        TextEffectStyle.MIST_VEIL -> drawMist(t + 4000, w, h, 13000, 0.18f)
+        TextEffectStyle.CYBERWAVE, TextEffectStyle.SYNTHWAVE -> {
+            val y = h * 0.98f
+            val x = phase(t, 1800) * w * 1.4f - w * 0.2f
+            drawLine(
+                Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF22D3EE), Color(0xFFE879F9), Color.Transparent), x - w * 0.3f, x + w * 0.3f),
+                Offset(0f, y), Offset(w, y), em * 0.06f,
+            )
+        }
+        else -> Unit
+    }
+}
+
+private fun DrawScope.drawMist(t: Long, w: Float, h: Float, ms: Int, strength: Float) {
+    val radius = h * 1.3f
+    val center = Offset(-radius + phase(t, ms) * (w + radius * 2f), h / 2f)
+    drawCircle(
+        Brush.radialGradient(listOf(Color(0xFFE2E8F0).copy(alpha = strength), Color.Transparent), center, radius),
+        radius, center,
+    )
+}
+
+/** Short burst every 3s: RGB fringes plus one sliced band. The string never changes, so emoji and width stay put. */
+private inline fun DrawScope.drawGlitch(
+    layout: TextLayoutResult,
+    w: Float,
+    h: Float,
+    t: Long,
+    face: DrawScope.() -> Unit,
+) {
+    if (t % 3000 < 2740) {
+        face()
+        return
+    }
+    val random = Random(t / 65)
+    val shift = 1.4.dp.toPx()
+    translate(left = -shift) { drawText(layout, brush = SolidColor(Color(0xFFFF2D6A)), alpha = 0.7f, shadow = Shadow.None, drawStyle = Fill) }
+    translate(left = shift) { drawText(layout, brush = SolidColor(Color(0xFF00E5FF)), alpha = 0.7f, shadow = Shadow.None, drawStyle = Fill) }
+
+    val pad = h
+    val top = random.nextFloat() * h * 0.65f
+    val bottom = top + h * (0.14f + random.nextFloat() * 0.16f)
+    val dx = (random.nextFloat() - 0.5f) * shift * 4f
+    clipRect(-pad, -pad, w + pad, top) { face() }
+    clipRect(-pad, top, w + pad, bottom) { translate(left = dx) { face() } }
+    clipRect(-pad, bottom, w + pad, h + pad) { face() }
+}
+
+@Composable
+fun ZenkaiGlitchText(
+    text: String,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.sp,
+    letterSpacing: TextUnit = 2.4.sp,
+    fontFamily: FontFamily = FontFamily.Default,
+    baseColor: Color = Color(0xFFCAD0E0),
+    fontWeight: FontWeight = FontWeight.Bold,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+) {
+    EffectText(
+        TextEffectStyle.RGB_GLITCH, text, modifier,
+        TextStyle(fontSize = fontSize, fontWeight = fontWeight, fontFamily = fontFamily, letterSpacing = letterSpacing),
+        maxLines, overflow, baseColor,
+    )
+}
+
+// ============================================================================
+// 4. MAIN TEXT EFFECT RENDERER
+// ============================================================================
+
 @Composable
 fun TextEffectRenderer(
     effectId: String?,
@@ -333,1589 +819,36 @@ fun TextEffectRenderer(
     maxLines: Int = 1,
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
-    val resolvedFont = remember(fontId) { com.nyyrox.aniverse.data.ascension.resolveFontFamily(fontId) }
-    val resolvedLetterSpacing = remember(fontId) { com.nyyrox.aniverse.data.ascension.resolveFontLetterSpacing(fontId) }
-    val isUppercase = remember(fontId) { com.nyyrox.aniverse.data.ascension.resolveFontUppercase(fontId) }
-    val renderedText = remember(text, isUppercase) { if (isUppercase) text.uppercase() else text }
-    val text = renderedText
-    val nameColor = remember(colorId) { com.nyyrox.aniverse.data.ascension.resolveNameColor(colorId) }
-    val nameBrush = remember(colorId) { com.nyyrox.aniverse.data.ascension.resolveNameColorBrush(colorId) }
+    val shown = remember(text, fontId) { if (com.nyyrox.aniverse.data.ascension.resolveFontUppercase(fontId)) text.uppercase() else text }
+    val effect = remember(effectId) { effectId?.let { ZenkaiDecorationCatalog.findById(it) }?.textEffectTheme?.effectStyle }
+    val base = TextStyle(
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        fontFamily = com.nyyrox.aniverse.data.ascension.resolveFontFamily(fontId),
+        letterSpacing = com.nyyrox.aniverse.data.ascension.resolveFontLetterSpacing(fontId),
+        fontStyle = if (effect == TextEffectStyle.SYNTHWAVE) FontStyle.Italic else FontStyle.Normal,
+    )
 
-    val item = remember(effectId) {
-        effectId?.let { ZenkaiDecorationCatalog.findById(it) }
-    }
-    val theme = item?.textEffectTheme
-
-    if (theme == null) {
-        if (nameBrush != null) {
-            Text(
-                text = text,
-                modifier = modifier,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                style = TextStyle(
-                    brush = nameBrush,
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.5f),
-                        offset = Offset(1f, 2f),
-                        blurRadius = 4f
-                    )
-                )
-            )
-        } else {
-            Text(
-                text = text,
-                modifier = modifier,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                color = nameColor,
-                maxLines = maxLines,
-                overflow = overflow,
-                style = TextStyle(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.5f),
-                        offset = Offset(1f, 2f),
-                        blurRadius = 4f
-                    )
-                )
-            )
-        }
+    if (effect != null) {
+        val tint = if (effect != TextEffectStyle.RGB_GLITCH) null
+        else if (com.nyyrox.aniverse.data.ascension.resolveNameColorBrush(colorId) != null) Color.White
+        else com.nyyrox.aniverse.data.ascension.resolveNameColor(colorId)
+        EffectText(effect, shown, modifier, base, maxLines, overflow, tint)
         return
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "TextEffect_${theme.effectStyle}")
-
-    when (theme.effectStyle) {
-        TextEffectStyle.RGB_GLITCH -> {
-            com.nyyrox.aniverse.ui.components.ZenkaiGlitchText(
-                text = text,
-                modifier = modifier,
-                fontSize = fontSize,
-                letterSpacing = resolvedLetterSpacing,
-                fontFamily = resolvedFont,
-                baseColor = if (nameBrush == null) nameColor else Color.White
-            )
-        }
-
-        TextEffectStyle.SHIMMER -> {
-            // Web: 110° specular sweep back-and-forth (200% background-size, animating position -200%→200%)
-            val progress by infiniteTransition.animateFloat(
-                initialValue = -1f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "ShimmerProgress"
-            )
-            val totalWidth = 800f
-            val startX = progress * totalWidth
-            val endX = startX + 300f
-            val brush = Brush.linearGradient(
-                colors = theme.primaryColors,
-                start = Offset(startX, 0f),
-                end = Offset(endX, 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = theme.glowColor.copy(alpha = 0.6f),
-                        blurRadius = theme.glowRadius
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.BOUNCE -> {
-            val bouncePhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 6.28318f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "BouncePhase"
-            )
-            val rawSin = sin(bouncePhase.toDouble()).toFloat()
-            val bounceY = -abs(rawSin) * 8.0f
-            val squashX = 1f + (abs(bounceY) * 0.035f)
-            val stretchY = 1f - (abs(bounceY) * 0.04f)
-            val brush = Brush.linearGradient(theme.primaryColors)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    translationY = bounceY * density
-                    scaleX = squashX
-                    scaleY = stretchY
-                },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = theme.glowColor.copy(alpha = 0.85f),
-                        offset = Offset(0f, 4f + abs(bounceY)),
-                        blurRadius = theme.glowRadius
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.PULSE -> {
-            val pulseScale by infiniteTransition.animateFloat(
-                initialValue = 0.97f,
-                targetValue = 1.05f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs / 2, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "PulseScale"
-            )
-            val brush = Brush.linearGradient(theme.primaryColors)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    scaleX = pulseScale
-                    scaleY = pulseScale
-                },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = theme.glowColor.copy(alpha = (pulseScale - 0.95f) * 7f),
-                        blurRadius = theme.glowRadius * pulseScale
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.HEARTBEAT -> {
-            val beatProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "HeartbeatProgress"
-            )
-            val scale = when {
-                beatProgress in 0.0f..0.12f -> 1.0f + (sin(beatProgress / 0.12f * Math.PI) * 0.14f).toFloat()
-                beatProgress in 0.18f..0.32f -> 1.0f + (sin((beatProgress - 0.18f) / 0.14f * Math.PI) * 0.18f).toFloat()
-                else -> 1.0f
-            }
-            val glowIntensity = if (scale > 1.02f) 0.95f else 0.45f
-            val brush = Brush.linearGradient(theme.primaryColors)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = theme.glowColor.copy(alpha = glowIntensity),
-                        blurRadius = theme.glowRadius * scale
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.FLICKER -> {
-            val flickerPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "FlickerPhase"
-            )
-            val alpha = when {
-                flickerPhase in 0.20f..0.24f -> 0.45f
-                flickerPhase in 0.28f..0.30f -> 0.70f
-                flickerPhase in 0.72f..0.76f -> 0.50f
-                flickerPhase in 0.82f..0.85f -> 0.65f
-                else -> 0.98f
-            }
-            val brush = Brush.linearGradient(theme.primaryColors)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer { this.alpha = alpha },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = theme.glowColor.copy(alpha = alpha * 0.8f),
-                        blurRadius = theme.glowRadius
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.THUNDERSTORM -> {
-            val thunderPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "ThunderPhase"
-            )
-            val isFlash = (thunderPhase in 0.12f..0.16f) || (thunderPhase in 0.19f..0.22f) || (thunderPhase in 0.85f..0.88f)
-            val brushColors = if (isFlash) listOf(Color.White, Color(0xFFFDE047), Color.White) else theme.primaryColors
-            val brush = Brush.linearGradient(brushColors)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = if (isFlash) Color.White else theme.glowColor,
-                        blurRadius = if (isFlash) theme.glowRadius * 2.0f else theme.glowRadius
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.MOLTEN -> {
-            // Volcanic magma heat distortion with bubbling ember pulse and fiery shifting core
-            val magmaProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "MoltenProgress"
-            )
-            val heatDistort = (sin(magmaProgress * 6.28318f * 3f) * 1.5f).toFloat()
-            val glowPulse = 14f + (sin(magmaProgress * 6.28318f * 2f) * 8f).toFloat()
-            val shift = magmaProgress * 300f
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFDC2626), // Deep Crimson
-                    Color(0xFFEA580C), // Molten Orange
-                    Color(0xFFF59E0B), // Lava Gold
-                    Color(0xFFFEF08A), // White-Hot Core
-                    Color(0xFFEA580C),
-                    Color(0xFFDC2626)
-                ),
-                start = Offset(shift, 0f),
-                end = Offset(shift + 180f, 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    translationY = heatDistort * 0.5f
-                },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = Color(0xFFFF4500).copy(alpha = 0.9f),
-                        blurRadius = glowPulse
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.FROSTBITE -> {
-            // Glacial crystalline shimmer with sub-zero cyan sparkles and breathing freeze mist
-            val frostProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "FrostProgress"
-            )
-            val sparkleX = frostProgress * 400f - 100f
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF0284C7), // Glacier Blue
-                    Color(0xFF38BDF8), // Ice Cyan
-                    Color.White,       // Pure Frost Diamond
-                    Color(0xFF06B6D4), // Teal Crystal
-                    Color(0xFF0284C7)
-                ),
-                start = Offset(sparkleX, 0f),
-                end = Offset(sparkleX + 160f, 40f)
-            )
-            val auraPulse = 12f + (sin(frostProgress * 6.28318f) * 6f).toFloat()
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = Color(0xFF38BDF8).copy(alpha = 0.85f),
-                        blurRadius = auraPulse
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.NEON_PRISM -> {
-            // High-speed chromatic rainbow spectrum with rotating radiant edge glow
-            val prismProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "PrismProgress"
-            )
-            val prismOffset = prismProgress * 500f
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFF007F), // Neon Magenta
-                    Color(0xFF7928CA), // Electric Purple
-                    Color(0xFF0070F3), // Cyan Blue
-                    Color(0xFF00DFD8), // Aquamarine
-                    Color(0xFFFF007F)  // Neon Magenta
-                ),
-                start = Offset(prismOffset, 0f),
-                end = Offset(prismOffset + 220f, 50f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = Color(0xFFFF007F).copy(alpha = 0.85f),
-                        blurRadius = 18f
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.FLOW -> {
-            // Liquid mercury & deep oceanic laminar wave rolling across letters
-            val flowProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 6.28318f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "FlowProgress"
-            )
-            val xShift = (sin(flowProgress.toDouble()) * 180f).toFloat()
-            val yShift = (cos(flowProgress.toDouble()) * 30f).toFloat()
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF0D9488), Color(0xFF14B8A6), Color(0xFF5EEAD4),
-                    Color(0xFF06B6D4), Color(0xFF0D9488)
-                ),
-                start = Offset(xShift, yShift),
-                end = Offset(xShift + 250f, yShift + 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = Color(0xFF14B8A6).copy(alpha = 0.8f),
-                        blurRadius = 14f
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.PHANTOM -> {
-            // Ghostly eerie ethereal spirit drift: floating translation and misty alpha wave
-            val phantomProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 6.28318f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "PhantomProgress"
-            )
-            val driftY = (sin(phantomProgress.toDouble()) * 3.0).toFloat()
-            val driftX = (cos(phantomProgress.toDouble() * 0.5) * 2.0).toFloat()
-            val ghostAlpha = 0.70f + (sin(phantomProgress.toDouble() * 2.0) * 0.25f).toFloat()
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF8B5CF6).copy(alpha = ghostAlpha),
-                    Color(0xFFC084FC).copy(alpha = ghostAlpha),
-                    Color(0xFFDDD6FE).copy(alpha = ghostAlpha)
-                )
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    translationY = driftY * density
-                    translationX = driftX * density
-                },
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(
-                        color = Color(0xFFA855F7).copy(alpha = ghostAlpha * 0.9f),
-                        blurRadius = 16f
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.ELECTRIC -> {
-            // High-voltage erratic micro-jitter with plasma electric blue and lightning arc flashes
-            val electricPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "ElectricPhase"
-            )
-            val isDischarge = (electricPhase in 0.15f..0.22f) || (electricPhase in 0.58f..0.65f) || (electricPhase in 0.88f..0.94f)
-            val jitterX = if (isDischarge) ((electricPhase * 100f) % 4f - 2f) else 0f
-            val brushColors = if (isDischarge) {
-                listOf(Color.White, Color(0xFF38BDF8), Color.White)
-            } else {
-                listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFF67E8F9))
-            }
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer { translationX = jitterX * density },
-                style = TextStyle(
-                    brush = Brush.linearGradient(brushColors),
-                    shadow = Shadow(
-                        color = if (isDischarge) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                        blurRadius = if (isDischarge) 22f else 12f
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.STARFALL -> {
-            // Web: cosmic starfall — celestial indigo, periwinkle & cyan drift with twinkling star particles
-            val starProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(9000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "StarfallProgress"
-            )
-            val twinkle by infiniteTransition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "StarfallTwinkle"
-            )
-            val loopWidth = 400f
-            val startX = starProgress * loopWidth
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF6366F1),
-                    Color(0xFFA5B4FC),
-                    Color(0xFF67E8F9),
-                    Color(0xFFC4B5FD),
-                    Color(0xFF6366F1)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + loopWidth, 35f)
-            )
-
-            Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
-                Text(
-                    text = text,
-                    fontSize = fontSize,
-                    fontWeight = fontWeight,
-                    fontFamily = resolvedFont,
-                    letterSpacing = resolvedLetterSpacing,
-                    maxLines = maxLines,
-                    overflow = overflow,
-                    style = TextStyle(
-                        brush = brush,
-                        shadow = Shadow(
-                            color = Color(0xFF818CF8).copy(alpha = 0.55f),
-                            blurRadius = 8f
-                        )
-                    )
-                )
-
-                // Twinkling celestial star particles drifting across text
-                Canvas(
-                    modifier = Modifier
-                        .matchParentSize()
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@Canvas
-
-                    // Fixed positions scaled across canvas
-                    val starOffsets = listOf(
-                        Offset(w * 0.12f, h * 0.25f),
-                        Offset(w * 0.38f, h * 0.70f),
-                        Offset(w * 0.65f, h * 0.30f),
-                        Offset(w * 0.88f, h * 0.65f),
-                        Offset(w * 0.52f, h * 0.15f)
-                    )
-
-                    for ((idx, pos) in starOffsets.withIndex()) {
-                        val phaseOffset = (idx * 0.35f)
-                        val pAlpha = (twinkle + phaseOffset) % 1f
-                        val radius = if (idx % 2 == 0) 1.8f else 1.2f
-                        drawCircle(
-                            color = if (idx % 2 == 0) Color.White.copy(alpha = pAlpha.coerceIn(0.2f, 1f)) else Color(0xFFE0E7FF).copy(alpha = pAlpha.coerceIn(0.2f, 0.9f)),
-                            radius = radius,
-                            center = pos
-                        )
-                    }
-                }
-            }
-        }
-
-        TextEffectStyle.AURORA -> {
-            // Web: northern lights undulating gradient with NO glow
-            val auroraProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "AuroraProgress"
-            )
-            val span = 600f
-            val startX = auroraProgress * span
-            val brush = Brush.linearGradient(
-                colors = theme.primaryColors,
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(brush = brush) // Pure gradient, NO glow as in web
-            )
-        }
-
-        TextEffectStyle.SUPERNOVA -> {
-            // Web: 3-4 color hue-shifting plasma (#00f0ff, #c084fc, #ffd700, #f43f5e) with NO glow effect
-            val novaProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "SupernovaProgress"
-            )
-            val span = 600f
-            val startX = novaProgress * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF00F0FF), Color(0xFFC084FC), Color(0xFFFFD700), Color(0xFFF43F5E), Color(0xFF00F0FF)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(brush = brush) // NO glow effect as requested
-            )
-        }
-
-        TextEffectStyle.ECLIPSE -> {
-            // Web: void black solar core (#07070D) with delicate golden rim light and subtle edge flare, no heavy outer glow
-            val eclipseProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "EclipseProgress"
-            )
-            // Subtle side rim flare (offset x shifts slightly, low blur radius 4-6f)
-            val rimGlowAlpha = 0.70f + 0.25f * eclipseProgress
-            val sideOffset = (sin(eclipseProgress * 6.28318f) * 1.5f).toFloat()
-
-            Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
-                // Background golden stroke rim & corona glow matching web -webkit-text-stroke + zk-corona
-                Text(
-                    text = text,
-                    fontSize = fontSize,
-                    fontWeight = fontWeight,
-                    fontFamily = resolvedFont,
-                    letterSpacing = resolvedLetterSpacing,
-                    maxLines = maxLines,
-                    overflow = overflow,
-                    style = TextStyle(
-                        color = Color(0xFFFDE047),
-                        drawStyle = Stroke(
-                            width = with(LocalDensity.current) { 2.2.dp.toPx() },
-                            join = StrokeJoin.Round
-                        ),
-                        shadow = Shadow(
-                            color = Color(0xFFF59E0B).copy(alpha = rimGlowAlpha),
-                            offset = Offset(sideOffset, 0f),
-                            blurRadius = 6f
-                        )
-                    )
-                )
-                // Dark lunar core disk on top
-                Text(
-                    text = text,
-                    fontSize = fontSize,
-                    fontWeight = fontWeight,
-                    fontFamily = resolvedFont,
-                    letterSpacing = resolvedLetterSpacing,
-                    maxLines = maxLines,
-                    overflow = overflow,
-                    style = TextStyle(
-                        color = Color(0xFF07070D),
-                        drawStyle = Fill
-                    )
-                )
-            }
-        }
-
-        TextEffectStyle.PRISM -> {
-            // Web: smooth one-side loop rainbow spectrum (#ff5f6d, #ffc371, #47e891, #3ac7ff, #a77bff), not too wide, no glow
-            val prismProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "PrismProgress"
-            )
-            val loopWidth = 320f
-            val startX = prismProgress * loopWidth
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFF5F6D), Color(0xFFFFC371), Color(0xFF47E891),
-                    Color(0xFF3AC7FF), Color(0xFFA77BFF), Color(0xFFFF5F6D)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + loopWidth, 35f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(brush = brush) // Clean smooth one-side loop, not too wide, no glow
-            )
-        }
-
-        TextEffectStyle.CYBERWAVE -> {
-            // Web: proper two-colour shift (cyan #22D3EE to magenta #E879F9) with dynamic dual glow and glint stripe
-            val cyberProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(theme.animationDurationMs, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "CyberwaveProgress"
-            )
-            val glintX = cyberProgress * 500f - 100f
-            val glintWidth = 90f
-            // Dynamic two-colour glow shifting between cyan and magenta
-            val glowPhase = (sin(cyberProgress * 6.28318f) * 0.5f + 0.5f).toFloat()
-            val dualGlowColor = Color(
-                red = 0.13f + (0.91f - 0.13f) * glowPhase,
-                green = 0.83f + (0.47f - 0.83f) * glowPhase,
-                blue = 0.93f + (0.98f - 0.93f) * glowPhase,
-                alpha = 0.75f
-            )
-            val brush = Brush.linearGradient(
-                colorStops = arrayOf(
-                    0.0f to Color(0xFF22D3EE),
-                    0.45f to Color(0xFF6366F1),
-                    0.50f to Color.White.copy(alpha = 0.95f), // glint center
-                    0.55f to Color(0xFFE879F9),
-                    1.0f to Color(0xFF22D3EE)
-                ),
-                start = Offset(glintX, 0f),
-                end = Offset(glintX + glintWidth * 3f, 40f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = dualGlowColor, blurRadius = 14f)
-                )
-            )
-        }
-
-        TextEffectStyle.BLOSSOM_STORM -> {
-            // Web: pink silk lettering + small cherry blossom petals falling in a smooth loop
-            val petalPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(5500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "BlossomStormPetals"
-            )
-            val driftPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(7000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "BlossomDrift"
-            )
-            val pinkBrush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFFE4EF), Color(0xFFFFB7D1), Color(0xFFFF8FB8),
-                    Color(0xFFFFD1E3), Color(0xFFFFE4EF)
-                ),
-                start = Offset(driftPhase * 300f, 0f),
-                end = Offset(driftPhase * 300f + 300f, 50f)
-            )
-            Box(modifier = modifier) {
-                Text(
-                    text = text,
-                    fontSize = fontSize,
-                    fontWeight = fontWeight,
-                    fontFamily = resolvedFont,
-                    letterSpacing = resolvedLetterSpacing,
-                    maxLines = maxLines,
-                    overflow = overflow,
-                    style = TextStyle(
-                        brush = pinkBrush,
-                        shadow = Shadow(color = Color(0xFFFF8FB8).copy(alpha = 0.4f), blurRadius = 8f)
-                    )
-                )
-                // Small falling petals canvas overlay
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val petalOffsets = listOf(
-                        0.15f to 0.0f,
-                        0.35f to 0.4f,
-                        0.58f to 0.15f,
-                        0.75f to 0.7f,
-                        0.90f to 0.35f
-                    )
-                    petalOffsets.forEach { (xRel, yPhaseOffset) ->
-                        val yProg = (petalPhase + yPhaseOffset) % 1.0f
-                        val y = yProg * (h + 20f) - 10f
-                        val sway = sin((yProg * 4.0 * Math.PI).toDouble()).toFloat() * 6f
-                        val x = xRel * w + sway
-                        drawOval(
-                            color = Color(0xFFFFB7D1).copy(alpha = (1.0f - abs(yProg - 0.5f) * 1.5f).coerceIn(0.2f, 0.85f)),
-                            topLeft = Offset(x, y),
-                            size = Size(7f, 4f)
-                        )
-                    }
-                }
-            }
-        }
-
-        TextEffectStyle.MIST_VEIL -> {
-            // Web parity: Two visible mist streams (one behind, one drifting over text) moving in opposite directions
-            val fogDrift1 by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(11000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "MistVeilDrift1"
-            )
-            val fogDrift2 by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(15000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "MistVeilDrift2"
-            )
-            val fogAlpha by infiniteTransition.animateFloat(
-                initialValue = 0.60f,
-                targetValue = 0.95f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "MistVeilAlpha"
-            )
-
-            Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
-                // Mist Stream 1: Multiple rolling fog puffs behind text, drifting left to right
-                Canvas(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer { clip = false }
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@Canvas
-
-                    val cycle1 = fogDrift1
-                    val baseX = -w * 0.4f + cycle1 * (w * 1.8f)
-
-                    // 3 overlapping misty clouds in stream 1
-                    val puffs1 = listOf(
-                        Triple(0f, 0f, 0.9f),
-                        Triple(-w * 0.25f, -h * 0.2f, 0.75f),
-                        Triple(w * 0.25f, h * 0.15f, 0.8f)
-                    )
-
-                    for ((dx, dy, scale) in puffs1) {
-                        val cx = baseX + dx
-                        val cy = h * 0.5f + dy + (sin((cycle1 + dx / 100f) * 6.28318f) * h * 0.2f).toFloat()
-                        val cw = maxOf(w * 0.7f, 95f) * scale
-                        val ch = maxOf(h * 2.2f, 52f) * scale
-
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xA6CBD5E1).copy(alpha = fogAlpha * 0.70f),
-                                    Color(0x5594A3B8).copy(alpha = fogAlpha * 0.35f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(cx, cy),
-                                radius = maxOf(cw * 0.5f, ch * 0.5f)
-                            ),
-                            topLeft = Offset(cx - cw * 0.5f, cy - ch * 0.5f),
-                            size = androidx.compose.ui.geometry.Size(cw, ch)
-                        )
-                    }
-                }
-
-                // Moonlit text with soft misty breathing shadow
-                Text(
-                    text = text,
-                    fontSize = fontSize,
-                    fontWeight = fontWeight,
-                    fontFamily = resolvedFont,
-                    letterSpacing = resolvedLetterSpacing,
-                    maxLines = maxLines,
-                    overflow = overflow,
-                    style = TextStyle(
-                        color = Color(0xFFE8EDF5),
-                        shadow = Shadow(
-                            color = Color(0xFFCBD5E1).copy(alpha = fogAlpha * 0.75f),
-                            blurRadius = 12f
-                        )
-                    )
-                )
-
-                // Mist Stream 2: Multiple counter-drifting vapor clouds passing in FRONT of text, moving right to left
-                Canvas(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer { clip = false }
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@Canvas
-
-                    val cycle2 = fogDrift2
-                    val baseX = w * 1.4f - cycle2 * (w * 1.8f)
-
-                    val puffs2 = listOf(
-                        Triple(0f, 0f, 0.95f),
-                        Triple(w * 0.3f, h * 0.15f, 0.7f),
-                        Triple(-w * 0.2f, -h * 0.25f, 0.8f)
-                    )
-
-                    for ((dx, dy, scale) in puffs2) {
-                        val cx = baseX + dx
-                        val cy = h * 0.5f + dy + (cos((cycle2 + dx / 100f) * 6.28318f) * h * 0.18f).toFloat()
-                        val cw = maxOf(w * 0.8f, 105f) * scale
-                        val ch = maxOf(h * 2.0f, 48f) * scale
-
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0x88F1F5F9).copy(alpha = fogAlpha * 0.60f),
-                                    Color(0x44CBD5E1).copy(alpha = fogAlpha * 0.28f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(cx, cy),
-                                radius = maxOf(cw * 0.5f, ch * 0.5f)
-                            ),
-                            topLeft = Offset(cx - cw * 0.5f, cy - ch * 0.5f),
-                            size = androidx.compose.ui.geometry.Size(cw, ch)
-                        )
-                    }
-                }
-            }
-        }
-
-        TextEffectStyle.FROST -> {
-            // Web: proper light blue with white shimmer (no heavy glow)
-            val frostPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(5000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "FrostPhase"
-            )
-            val span = 400f
-            val startX = frostPhase * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFE0F2FE), Color(0xFF7DD3FC), Color(0xFFFFFFFF),
-                    Color(0xFF38BDF8), Color(0xFFE0F2FE)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 40f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(brush = brush) // Proper light blue with white shimmer, no glow
-            )
-        }
-
-        TextEffectStyle.HALO -> {
-            // Web: pure white text wrapped in soft breathing moonlight glow
-            val haloPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "HaloBreath"
-            )
-            val glowAlpha = 0.45f + 0.4f * haloPhase
-            val glowBlur = 8f + 10f * haloPhase
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    color = Color(0xFFF5F7FF), // Pure white
-                    shadow = Shadow(
-                        color = Color(0xFFC7D2FE).copy(alpha = glowAlpha),
-                        blurRadius = glowBlur
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.SAKURA_FREE -> {
-            // Web: cherry blossom fade — delicate soft pink petal gradient with slow 9s shimmer
-            val blossomPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(9000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "BlossomFade"
-            )
-            val span = 400f
-            val startX = blossomPhase * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFBCFE8), Color(0xFFF9A8D4), Color(0xFFFFFFFF),
-                    Color(0xFFF472B6), Color(0xFFFBCFE8)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 40f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = Color(0xFFF9A8D4).copy(alpha = 0.5f), blurRadius = 8f)
-                )
-            )
-        }
-
-        TextEffectStyle.SUNSET -> {
-            // Web: Neo-Tokyo sunset warm dusk gradient (amber -> rose -> magenta -> deep violet)
-            val sunsetPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(6500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "SunsetDrift"
-            )
-            val span = 500f
-            val startX = sunsetPhase * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFBBF24), Color(0xFFFB7185), Color(0xFFC026D3),
-                    Color(0xFF6D28D9), Color(0xFFFB7185)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 50f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = Color(0xFFFB7185).copy(alpha = 0.6f), blurRadius = 12f)
-                )
-            )
-        }
-
-        TextEffectStyle.ASTRAL_MONARCH -> {
-            // Web: sky-blue / white text with white core & cyan-violet coronal glow flares
-            val astralPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "AstralSurge"
-            )
-            val glowColor = Color(
-                red = 0.0f + (0.66f - 0.0f) * astralPhase,
-                green = 0.94f + (0.53f - 0.94f) * astralPhase,
-                blue = 1.0f,
-                alpha = 0.85f
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    color = Color(0xFFF5F3FF), // Skyblue-white text
-                    shadow = Shadow(color = glowColor, blurRadius = 12f + 4f * astralPhase)
-                )
-            )
-        }
-
-        TextEffectStyle.CHROME -> {
-            // Web: liquid mercury chrome with moving specular stripes
-            val chromePhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3600, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "ChromeGlide"
-            )
-            val span = 500f
-            val startX = chromePhase * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF0F172A), Color(0xFF94A3B8), Color(0xFFFFFFFF),
-                    Color(0xFF334155), Color(0xFFF8FAFC), Color(0xFF64748B), Color(0xFFFFFFFF)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 70f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = Color(0xFFE2E8F0).copy(alpha = 0.6f), blurRadius = 10f)
-                )
-            )
-        }
-
-        TextEffectStyle.GOLD -> {
-            // Web: 24K sovereign gold with dark brown gradient and fast white specular stripes moving
-            val goldPhase by infiniteTransition.animateFloat(
-                initialValue = -1f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2600, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "GoldSpecularGlide"
-            )
-            val startX = goldPhase * 600f
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF451A03), Color(0xFFB45309), Color(0xFFFEF08A),
-                    Color(0xFFFFFFFF), Color(0xFFFDE047), Color(0xFFD97706), Color(0xFF78350F)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + 300f, 60f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = Color(0xFFF59E0B).copy(alpha = 0.7f), blurRadius = 12f)
-                )
-            )
-        }
-
-        TextEffectStyle.MELT, TextEffectStyle.ACID -> {
-            // Web: viscous blood meltdown / toxic slime fluid sag with ripple displacement
-            val meltProgress by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "MeltSag"
-            )
-            val sagY = (sin(meltProgress * 6.28318f) * 2.0f).toFloat()
-            val scaleY = 1.0f + (sin(meltProgress * 6.28318f) * 0.04f).toFloat()
-            val colors = if (theme.effectStyle == TextEffectStyle.ACID) {
-                listOf(Color.White, Color(0xFFD9F99D), Color(0xFF84CC16), Color(0xFF4D7C0F), Color(0xFF1A2E05))
-            } else {
-                listOf(Color.White, Color(0xFFFF4D6D), Color(0xFFE11D48), Color(0xFF9F1239), Color(0xFF4C0519))
-            }
-            val glowCol = if (theme.effectStyle == TextEffectStyle.ACID) Color(0xFF84CC16) else Color(0xFFE11D48)
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    translationY = sagY * density
-                    this.scaleY = scaleY
-                },
-                style = TextStyle(
-                    brush = Brush.verticalGradient(colors = colors),
-                    shadow = Shadow(color = glowCol.copy(alpha = 0.75f), blurRadius = 14f)
-                )
-            )
-        }
-
-        TextEffectStyle.HOLOGRAPHIC -> {
-            // Web: prismatic secret rare foil with rainbow pastel hue-shift and specular stripes
-            val holoPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(4500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "HoloDiffraction"
-            )
-            val span = 600f
-            val startX = holoPhase * span
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFF7675), Color(0xFFFFEAA7), Color(0xFF55EFC4),
-                    Color(0xFF74B9FF), Color(0xFFA29BFE), Color(0xFFFF7675)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + span, 70f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = brush,
-                    shadow = Shadow(color = Color(0xFFC084FC).copy(alpha = 0.65f), blurRadius = 14f)
-                )
-            )
-        }
-
-        TextEffectStyle.TOKYO -> {
-            // Web: Tokyo cyberpunk neon — white-pink core with intense magenta neon tube discharge glow
-            val neonDischarge by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "TokyoNeonDischarge"
-            )
-            val glowBlur = 10f + 6f * neonDischarge
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    color = Color(0xFFFFF1F2), // White-pink core
-                    shadow = Shadow(color = Color(0xFFFF007F).copy(alpha = 0.85f), blurRadius = glowBlur)
-                )
-            )
-        }
-
-        TextEffectStyle.INFERNO -> {
-            // Web: combustion flame inferno — white hot core with upward licking flames and heat glow
-            val infernoFlicker by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "InfernoFlicker"
-            )
-            val upwardOffset = -4f - (sin(infernoFlicker * 6.28318f) * 3f).toFloat()
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    color = Color(0xFFFFFFFF),
-                    shadow = Shadow(
-                        color = Color(0xFFF59E0B).copy(alpha = 0.9f),
-                        offset = Offset(0f, upwardOffset),
-                        blurRadius = 14f + 4f * infernoFlicker
-                    )
-                )
-            )
-        }
-
-        TextEffectStyle.ELECTRIC, TextEffectStyle.ELECTRIC_SURGE -> {
-            // Web: 100,000V high-voltage surge — white text + electric blue plasma flicker and lightning arcs
-            val surgePhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "VoltageSurge"
-            )
-            val isFlicker = (surgePhase in 0.18f..0.22f) || (surgePhase in 0.53f..0.57f)
-            val textColor = if (isFlicker) Color(0xFFE0E7FF) else Color.White
-            val glowColor = if (isFlicker) Color(0xFF818CF8) else Color(0xFF00F0FF)
-            val glowBlur = if (isFlicker) 8f else 14f
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    color = textColor,
-                    shadow = Shadow(color = glowColor.copy(alpha = 0.9f), blurRadius = glowBlur)
-                )
-            )
-        }
-
-        TextEffectStyle.MATRIX -> {
-            // Web: green phosphor cathode-ray tube with vertical raster scroll
-            val matrixPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1600, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "MatrixRaster"
-            )
-            val scrollY = matrixPhase * 200f
-            val matrixBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF15803D), Color(0xFF22C55E), Color(0xFFBBF7D0),
-                    Color(0xFFFFFFFF), Color(0xFF4ADE80), Color(0xFF16A34A), Color(0xFF14532D)
-                ),
-                startY = -200f + scrollY,
-                endY = scrollY
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(
-                    brush = matrixBrush,
-                    shadow = Shadow(color = Color(0xFF22C55E).copy(alpha = 0.85f), blurRadius = 14f)
-                )
-            )
-        }
-
-        TextEffectStyle.SYNTHWAVE -> {
-            // Web: 80s Miami Outrun synthwave — vertical metallic horizon reflection with italic styling
-            val synthPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "SynthwaveSunset"
-            )
-            val synthBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFFFFFFF), Color(0xFFFBCFE8), Color(0xFFFF1177),
-                    Color(0xFF1E1B4B), Color(0xFF8B5CF6), Color(0xFF00F0FF)
-                )
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer {
-                    translationY = (sin(synthPhase * 6.28318f) * 0.6f) * density
-                },
-                style = TextStyle(
-                    brush = synthBrush,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                    shadow = Shadow(color = Color(0xFFFF1177).copy(alpha = 0.7f), blurRadius = 12f)
-                )
-            )
-        }
-
-        TextEffectStyle.SAKURA -> {
-            // Web: Imperial Kyoto Sakura Sheen — crimson red text (#9f1239, #881337) with pink/white light specular sheen
-            val sakuraGlide by infiniteTransition.animateFloat(
-                initialValue = -1f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "SakuraSilkGlide"
-            )
-            val startX = sakuraGlide * 600f
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF9F1239), Color(0xFFF43F5E), Color(0xFFFBCFE8),
-                    Color(0xFFFFFFFF), Color(0xFFF472B6), Color(0xFFFB7185), Color(0xFF881337)
-                ),
-                start = Offset(startX, 0f),
-                end = Offset(startX + 300f, 50f)
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier,
-                style = TextStyle(brush = brush) // Text itself doesn't have heavy glowing background
-            )
-        }
-
-        TextEffectStyle.FOG -> {
-            // Web: spectral phantom mist — white on top fading to ghost grey-slate with slow opacity oscillation
-            val mistPhase by infiniteTransition.animateFloat(
-                initialValue = 0.8f,
-                targetValue = 1.0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "PhantomMistDrift"
-            )
-            val mistBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFF64748B), Color(0xFF334155)
-                )
-            )
-            Text(
-                text = text,
-                fontSize = fontSize,
-                fontWeight = fontWeight,
-                fontFamily = resolvedFont,
-                letterSpacing = resolvedLetterSpacing,
-                maxLines = maxLines,
-                overflow = overflow,
-                modifier = modifier.graphicsLayer { alpha = mistPhase },
-                style = TextStyle(
-                    brush = mistBrush,
-                    shadow = Shadow(color = Color(0xFF94A3B8).copy(alpha = 0.5f), blurRadius = 10f)
-                )
-            )
-        }
-    }
+    val shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(1f, 2f), 4f)
+    val brush = com.nyyrox.aniverse.data.ascension.resolveNameColorBrush(colorId)
+    Text(
+        text = shown,
+        modifier = modifier,
+        style = if (brush != null) base.copy(brush = brush, shadow = shadow)
+        else base.copy(color = com.nyyrox.aniverse.data.ascension.resolveNameColor(colorId), shadow = shadow),
+        maxLines = maxLines,
+        overflow = overflow,
+    )
 }
 
-/**
- * ══════════════════════════════════════════════════════════════════════════════
- * 4. NAMEPLATE RENDERER (Backward-Compatible Wrapper)
- * ══════════════════════════════════════════════════════════════════════════════
- */
 @Composable
 fun NameplateRenderer(
     nameplateId: String?,

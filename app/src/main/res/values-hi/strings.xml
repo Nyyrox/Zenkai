@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Zenkai</string>
+    <string name="player_episodes_header">एपिसोड</string>
+    <string name="player_now_playing">अभी चल रहा है</string>
+    <string name="player_synopsis_more">अधिक</string>
+    <string name="player_synopsis_less">कम</string>
+    <string name="player_action_download">डाउनलोड</string>
+    <string name="player_action_mark_watched">देखा हुआ चिह्नित करें</string>
+    <string name="player_action_share">साझा करें</string>
+    <string name="player_action_download_all">सभी डाउनलोड करें</string>
+    <string name="player_action_retry">पुनः प्रयास</string>
+    <string name="player_action_lock">लॉक</string>
+    <string name="player_action_unlock">अनलॉक</string>
+    <string name="player_action_settings">सेटिंग्स</string>
+    <string name="player_action_quality">क्वालिटी</string>
+    <string name="player_action_subtitles">सबटाइटल्स</string>
+    <string name="player_action_audio_track">ऑडियो ट्रैक</string>
+    <string name="player_action_speed">स्पीड</string>
+    <string name="player_action_play">चलाएं</string>
+    <string name="player_action_pause">रोकें</string>
+    <string name="player_action_back">वापस</string>
+    <string name="player_action_close">बंद करें</string>
+</resources>

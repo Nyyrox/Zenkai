@@ -279,7 +279,7 @@ fun MoviePlayerScreen(
             if (selectedServerId != extLockedServer.id) {
                 selectedServerId = extLockedServer.id
             }
-        } else if (partyPinnedServerId == null && partyInitApplied && visibleServers.none { it.id == selectedServerId }) {
+        } else if (partyPinnedServerId == null && partyInitApplied && selectedServerId != "downloaded_offline" && visibleServers.none { it.id == selectedServerId }) {
             val fallbackId = visibleServers.firstOrNull { it.id == "moviebox" }?.id
                 ?: visibleServers.firstOrNull { it.id == "acdn" }?.id
                 ?: visibleServers.firstOrNull()?.id
@@ -753,6 +753,8 @@ fun MoviePlayerScreen(
         if (canPlayOfflineEp) {
             activeStreamJob?.cancel()
             activeRequestSeq++
+            selectedServerId = "downloaded_offline"
+            userLockedServer = true
             streamResult = buildOfflineStreamResult(offlineEp!!)
             streamError = null
             hybridSnifferFallback = false
@@ -2113,6 +2115,7 @@ fun MoviePlayerScreen(
                                             Toast.makeText(context, "Only the party host can switch audio", Toast.LENGTH_SHORT).show()
                                         } else {
                                             selectedDub = track.id
+                                            selectedStreamUrl = null
                                             storage.setPreferredMovieDub(id, type, track.id)
                                             partyController?.localDub(track.id)
                                             Toast.makeText(context, "Loading ${track.label}...", Toast.LENGTH_SHORT).show()
@@ -2196,6 +2199,9 @@ fun MoviePlayerScreen(
                                         } else if (isLivePlayback && liveAutoRefreshCount < 2 && (System.currentTimeMillis() - lastLiveRefreshAtMs) >= 8_000L) {
                                             Toast.makeText(context, "Refreshing ${currentServer.label} live stream...", Toast.LENGTH_SHORT).show()
                                             refreshLiveStream(manual = false)
+                                        } else if (selectedServerId == "downloaded_offline" || streamResult?.server == "Offline Download") {
+                                            streamError = "Offline downloaded file failed to play."
+                                            streamResult = null
                                         } else if (!currentServer.isDirect) {
                                             Toast.makeText(context, "Direct stream failed — switching to ${currentServer.label} sniffer...", Toast.LENGTH_SHORT).show()
                                             streamResult = null

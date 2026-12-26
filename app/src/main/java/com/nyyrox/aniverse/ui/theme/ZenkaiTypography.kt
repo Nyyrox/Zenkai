@@ -1,18 +1,26 @@
 ﻿package com.nyyrox.aniverse.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.nyyrox.aniverse.R
 
-// Core Inbuilt Modern UI Font
-val MainAppFontFamily = FontFamily.SansSerif
-val OutfitFontFamily = FontFamily(
-    Font(R.font.outfit, FontWeight.Normal)
+// Core Inbuilt Modern UI Font (Nunito - bold, curved rounded sans bundled locally in res/font)
+@OptIn(ExperimentalTextApi::class)
+val MainAppFontFamily = FontFamily(
+    Font(R.font.nunito_regular, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.nunito_regular, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.nunito_regular, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+    Font(R.font.nunito_regular, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(800))),
+    Font(R.font.nunito_regular, FontWeight.ExtraBold, variationSettings = FontVariation.Settings(FontVariation.weight(850))),
+    Font(R.font.nunito_regular, FontWeight.Black, variationSettings = FontVariation.Settings(FontVariation.weight(900)))
 )
+val OutfitFontFamily = MainAppFontFamily
 
 // Inbuilt Anime Action / Header Font (Russo One)
 val ZenkaiFontFamily = FontFamily(

@@ -163,21 +163,19 @@ fun DirectChatScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0C0F))
+            .background(Color(0xFF000000))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header Bar - Clean Instagram DM Aesthetic
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0F1117))
-                    .statusBarsPadding()
-                    .border(width = 0.5.dp, color = Color(0x1AFFFFFF))
+            // Top Header Bar - Monochrome Material 3 Surface
+            Surface(
+                color = Color(0xFF0D0D11),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                        .statusBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(

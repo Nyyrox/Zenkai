@@ -79,7 +79,7 @@ fun DiscordIntegrationSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0D0F14),
+        containerColor = Color(0xFF0A0A0D),
         dragHandle = null
     ) {
         Column(
@@ -97,9 +97,9 @@ fun DiscordIntegrationSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF5865F2)),
+                            .background(Color(0xFF1C1C22)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -135,9 +135,8 @@ fun DiscordIntegrationSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF131722))
-                        .border(1.dp, Color(0x355865F2), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF131317))
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

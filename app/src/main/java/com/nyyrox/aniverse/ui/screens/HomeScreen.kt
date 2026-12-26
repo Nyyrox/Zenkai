@@ -705,32 +705,17 @@ private const val TWO_PI = (2.0 * Math.PI).toFloat()
 
 private val HeroEase = CubicBezierEasing(0.32f, 0f, 0.15f, 1f)
 
-/** Progressive dark blur for a screen edge: strongest at the edge, gone toward the middle. */
+/** Clean vertical edge scrim for top/bottom chrome without per-frame Haze GPU blur overhead. */
 @Composable
 internal fun HomeEdgeBlur(haze: HazeState?, atTop: Boolean, tint: Color, modifier: Modifier = Modifier) {
-    val strong = tint.copy(alpha = if (haze != null) 0.80f else 0.95f)
-    val mid = tint.copy(alpha = if (haze != null) 0.42f else 0.68f)
+    val strong = tint.copy(alpha = 0.94f)
+    val mid = tint.copy(alpha = 0.62f)
     val clear = tint.copy(alpha = 0f)
-    Box(modifier) {
-        if (haze != null) {
-            Box(
-                Modifier.fillMaxSize().hazeEffect(
-                    state = haze,
-                    style = HazeStyle(backgroundColor = tint, tint = null, blurRadius = 28.dp, noiseFactor = 0f)
-                ) {
-                    progressive = HazeProgressive.verticalGradient(
-                        startIntensity = if (atTop) 1f else 0f,
-                        endIntensity = if (atTop) 0f else 1f
-                    )
-                }
-            )
-        }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(if (atTop) listOf(strong, mid, clear) else listOf(clear, mid, strong))
-            )
+    Box(
+        modifier.background(
+            Brush.verticalGradient(if (atTop) listOf(strong, mid, clear) else listOf(clear, mid, strong))
         )
-    }
+    )
 }
 
 /**
@@ -825,12 +810,13 @@ internal fun HomeHero(
 
             val isCurrentPage = pagerState.currentPage == page
             val kenBurns = remember { Animatable(1f) }
-            LaunchedEffect(isCurrentPage) {
-                if (isCurrentPage) kenBurns.animateTo(1.10f, tween(7000, easing = LinearEasing))
+            val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
+            LaunchedEffect(isCurrentPage, reduceMotion) {
+                if (isCurrentPage && !reduceMotion) kenBurns.animateTo(1.10f, tween(7000, easing = LinearEasing))
                 else kenBurns.snapTo(1f)
             }
 
-            // Pages stay in place: the incoming one fades in sharp out of a blur while it settles back from a zoom.
+            // Lightweight crossfade/slide without per-frame RenderEffect blur or duplicate offscreen image passes
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -843,8 +829,6 @@ internal fun HomeHero(
                             d > 0f -> 1f - d
                             else -> 1f
                         }
-                        val blurPx = away * 22.dp.toPx()
-                        renderEffect = if (blurOk && blurPx > 1f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
                         clip = true
                     }
             ) {
@@ -852,7 +836,7 @@ internal fun HomeHero(
                     .fillMaxSize()
                     .graphicsLayer {
                         val d = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
-                        val scale = kenBurns.value * pressZoom * (1f + 0.12f * abs(d).coerceAtMost(1f))
+                        val scale = kenBurns.value * pressZoom * (1f + 0.06f * abs(d).coerceAtMost(1f))
                         scaleX = scale
                         scaleY = scale
                     }
@@ -863,34 +847,6 @@ internal fun HomeHero(
                     modifier = imageMotion,
                     contentScale = ContentScale.Crop
                 )
-
-                // Progressive blur: a blurred copy shown only toward the top and bottom edges.
-                if (blurOk) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    Brush.verticalGradient(
-                                        0f to Color.Black,
-                                        0.24f to Color.Transparent,
-                                        0.50f to Color.Transparent,
-                                        0.82f to Color.Black
-                                    ),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                    ) {
-                        AsyncImage(
-                            model = backdrop,
-                            contentDescription = null,
-                            modifier = imageMotion.blur(28.dp),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                }
 
                 Box(
                     Modifier.fillMaxSize().background(
@@ -905,12 +861,6 @@ internal fun HomeHero(
                 )
             }
         }
-
-        WinterSnowfall(
-            modifier = Modifier.fillMaxSize(),
-            flakes = 24,
-            strength = 0.62f
-        )
 
         // Foreground details & actions aligned to bottom
         val currentAnime = tmdbPngShows[pagerState.currentPage.mod(count)]

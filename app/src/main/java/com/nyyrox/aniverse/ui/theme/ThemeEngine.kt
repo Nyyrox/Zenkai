@@ -360,13 +360,9 @@ val LocalThemeColors = compositionLocalOf { getThemeColors(AnimeTheme.GOJO_LIMIT
 
 @Composable
 fun ThemeEngineProvider(settings: ThemeSettings, content: @Composable () -> Unit) {
-    val activeMode = ThemeModeState.mode
-    val dark = when (activeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> isSystemInDarkTheme() // auto-switches on system change
-    }
-    val effective = remember(settings, activeMode) { settings.copy(mode = activeMode) }
+    val activeMode = ThemeMode.DARK
+    val dark = true
+    val effective = remember(settings) { settings.copy(mode = activeMode) }
     val colors = remember(
         settings.theme,
         settings.useCustomColors,

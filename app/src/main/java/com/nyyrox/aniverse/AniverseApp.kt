@@ -301,9 +301,12 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
         val payload = currentRoute.removePrefix("manga_reader:")
         val lastColon = payload.lastIndexOf(':')
         if (lastColon > 0) {
-            listOf(payload.substring(0, lastColon), payload.substring(lastColon + 1))
+            listOf(
+                android.net.Uri.decode(payload.substring(0, lastColon)),
+                android.net.Uri.decode(payload.substring(lastColon + 1))
+            )
         } else {
-            listOf(payload, "")
+            listOf(android.net.Uri.decode(payload), "")
         }
     } else emptyList()
     val mangaReaderId = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mangaReaderParts.getOrNull(0).orEmpty())
@@ -845,9 +848,13 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                             when {
                                 screen == "splash" -> {
                                     LaunchedEffect(Unit) {
-                                        navStack = listOf("home")
                                         if (vm.trending.isEmpty()) vm.loadHome()
                                     }
+                                    ZenkaiSplashScreen(
+                                        onSplashFinished = {
+                                            navStack = listOf("home")
+                                        }
+                                    )
                                 }
 
                                 screen == "home" -> {
@@ -865,7 +872,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onMangaReadClick = { mId, chId ->
                                             val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mId)
                                             val cc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chId)
-                                            push("manga_reader:$cm:$cc")
+                                            push("manga_reader:${android.net.Uri.encode(cm)}:${android.net.Uri.encode(cc)}")
                                         },
                                         onNovelClick = { slug, title, poster -> vm.openNovelDetail(slug, title, poster) },
                                         onNovelReadClick = { nSlug, chSlug -> push("novel_reader:$nSlug:$chSlug") },
@@ -899,7 +906,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onReadClick = { mId, chId ->
                                             val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mId)
                                             val cc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chId)
-                                            push("manga_reader:$cm:$cc")
+                                            push("manga_reader:${android.net.Uri.encode(cm)}:${android.net.Uri.encode(cc)}")
                                         },
                                         onDownloadsClick = { push("downloads") }
                                     )
@@ -1077,7 +1084,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onReadMangaChapter = { mangaId, chapterId ->
                                             val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mangaId)
                                             val cc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chapterId)
-                                            push("manga_reader:$cm:$cc")
+                                            push("manga_reader:${android.net.Uri.encode(cm)}:${android.net.Uri.encode(cc)}")
                                         },
                                         onPlayMovie = { movieId, type, season, episode ->
                                             push("movie_player:$movieId:$type:$season:$episode")
@@ -1085,7 +1092,79 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
-                                screen == "settings" || screen == "customize_profile" || screen.startsWith("customize_profile:") -> {
+                                screen == "my_profile" -> {
+                                    val uid = (vm.authState as? AuthState.LoggedIn)?.userId
+                                        ?: vm.supabaseRepo.getCurrentUserId()
+                                    if (!uid.isNullOrBlank()) {
+                                        PublicProfileScreen(
+                                            userId = uid,
+                                            vm = vm,
+                                            onBack = { pop() },
+                                            onAnimeClick = { vm.openAnimeDetail(it) },
+                                            onMangaClick = { vm.openMangaDetail(it) },
+                                            onNovelClick = { vm.openNovelDetail(it) },
+                                            onCustomizeClick = { push("customize_profile:0") }
+                                        )
+                                    } else {
+                                        ProfileScreen(
+                                            vm = vm,
+                                            onAnimeClick = { vm.openAnimeDetail(it) },
+                                            onPlayEpisode = { id, ep -> push("player:$id:$ep:") },
+                                            onMangaClick = { vm.openMangaDetail(it) },
+                                            onOpenSavedManga = { push("watchlist:manga") },
+                                            onOpenNovelHistory = { push("watchlist:novel") },
+                                            onBack = { pop() },
+                                            onSeeAllWatchlist = { push("watchlist") },
+                                            onLogin = { push("login") },
+                                            onAvatarPicker = { push("avatar_picker") },
+                                            onBannerPicker = { push("banner_picker") },
+                                            onOpenDecorations = { push("decorations") },
+                                            onOpenCustomize = { tab -> push("customize_profile:$tab") },
+                                            onOpenNotifications = { push("notifications") },
+                                            onOpenRankings = { push("community_rankings") },
+                                            onOpenUserProfile = { push("public_profile:$it") },
+                                            onBrowseExtension = { ext -> push("browse:extensions:${ext.serverId}") },
+                                            onNavigate = { target ->
+                                                if (listOf("home", "browse", "manga", "novel", "profile").contains(target)) {
+                                                    switchTab(target)
+                                                } else {
+                                                    push(target)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                screen == "settings" -> {
+                                    ProfileScreen(
+                                        vm = vm,
+                                        onAnimeClick = { vm.openAnimeDetail(it) },
+                                        onPlayEpisode = { id, ep -> push("player:$id:$ep:") },
+                                        onMangaClick = { vm.openMangaDetail(it) },
+                                        onOpenSavedManga = { push("watchlist:manga") },
+                                        onOpenNovelHistory = { push("watchlist:novel") },
+                                        onBack = { pop() },
+                                        onSeeAllWatchlist = { push("watchlist") },
+                                        onLogin = { push("login") },
+                                        onAvatarPicker = { push("avatar_picker") },
+                                        onBannerPicker = { push("banner_picker") },
+                                        onOpenDecorations = { push("decorations") },
+                                        onOpenCustomize = { tab -> push("customize_profile:$tab") },
+                                        onOpenNotifications = { push("notifications") },
+                                        onOpenRankings = { push("community_rankings") },
+                                        onOpenUserProfile = { push("public_profile:$it") },
+                                        onBrowseExtension = { ext -> push("browse:extensions:${ext.serverId}") },
+                                        onNavigate = { target ->
+                                            if (listOf("home", "browse", "manga", "novel", "profile").contains(target)) {
+                                                switchTab(target)
+                                            } else {
+                                                push(target)
+                                            }
+                                        }
+                                    )
+                                }
+
+                                screen == "customize_profile" || screen.startsWith("customize_profile:") -> {
                                     val initTab = screen.substringAfter(":", "0").toIntOrNull() ?: 0
                                     com.nyyrox.aniverse.ui.screens.ProfileCustomizeScreen(
                                         vm = vm,
@@ -1338,7 +1417,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         onReadManga = { mId, chId ->
                                             val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mId)
                                             val cc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chId)
-                                            push("manga_reader:$cm:$cc")
+                                            push("manga_reader:${android.net.Uri.encode(cm)}:${android.net.Uri.encode(cc)}")
                                         },
                                         onNovelClick = { vm.openNovelDetail(it) },
                                         onReadNovel = { nSlug, chSlug -> push("novel_reader:$nSlug:$chSlug") },
@@ -1519,7 +1598,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     onReadChapter = { mId, chId ->
                                         val cm = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mId)
                                         val cc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chId)
-                                        push("manga_reader:$cm:$cc")
+                                        push("manga_reader:${android.net.Uri.encode(cm)}:${android.net.Uri.encode(cc)}")
                                     },
                                     onAnimeClick = { animeId ->
                                         sharedPosterCoordinator.reset()
@@ -1675,7 +1754,7 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                      onSelectChapter = { newCh ->
                                          val cleanCh = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(newCh)
                                          val withoutReader = navStack.filterNot { it.startsWith("manga_reader:") }
-                                         navStack = withoutReader + "manga_reader:$mangaReaderId:$cleanCh"
+                                         navStack = withoutReader + "manga_reader:${android.net.Uri.encode(mangaReaderId)}:${android.net.Uri.encode(cleanCh)}"
                                      }
                                 )
                             }

@@ -200,8 +200,6 @@ fun ZenkaiHubScreen(
                 onOpenAscension = onOpenAscension,
                 modifier = Modifier.fillMaxSize()
             )
-            // Very light, so chat stays readable.
-            WinterSnowfall(Modifier.matchParentSize(), flakes = 12, strength = 0.3f)
         }
         return
     }
@@ -335,7 +333,8 @@ fun ZenkaiHubScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 72.dp)
+                    .statusBarsPadding()
+                    .padding(top = 66.dp, bottom = 84.dp)
             ) {
                 if (currentUserId.isNullOrBlank()) {
                     Column(
@@ -734,13 +733,10 @@ fun ZenkaiHubScreen(
         }
         }
 
-        if (hubTab != 3) {
-            WinterSnowfall(Modifier.matchParentSize(), flakes = 16, strength = 0.4f)
-        }
-
         val topSectionIndex = when (hubTab) {
             4 -> 1 // Chats -> Community Chat + Zenka AI pinned + DMs
             5 -> 2 // Ranks -> standalone Mochy leaderboard
+            2 -> 3 // Profile -> user profile inside Hub
             else -> 0 // Feed (includes Moments & Saved pills)
         }
 
@@ -1021,7 +1017,7 @@ fun ZenkaiHubScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("Feed", "Chats", "Ranks").forEachIndexed { idx, label ->
+                listOf("Feed", "Chats", "Ranks", "Profile").forEachIndexed { idx, label ->
                     val selected = topSectionIndex == idx
                     Box(
                         modifier = Modifier
@@ -1029,7 +1025,7 @@ fun ZenkaiHubScreen(
                             .height(36.dp)
                             .clip(CircleShape)
                             .background(if (selected) Color(0x1AFFFFFF) else Color.Transparent)
-                            .clickable { hubTab = when (idx) { 1 -> 4; 2 -> 5; else -> 0 } },
+                            .clickable { hubTab = when (idx) { 1 -> 4; 2 -> 5; 3 -> 2; else -> 0 } },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

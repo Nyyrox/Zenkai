@@ -43,14 +43,14 @@ fun MoreScreen(
         MoreFeatureItem("zenka_ai", "Zenkai Chatbot", "Anime & episode AI companion", icon = Icons.Default.SmartToy),
         MoreFeatureItem("community", "Zenkai Hub", "Community threads & discussions", icon = Icons.Default.Forum),
         MoreFeatureItem("downloads", "Downloads", "Offline episodes & queue", icon = Icons.Default.Download),
-        MoreFeatureItem("profile", "Profile", "Stats, badges & closet", icon = Icons.Default.Person),
+        MoreFeatureItem("my_profile", "Profile", "Stats, badges & closet", icon = Icons.Default.Person),
         MoreFeatureItem("settings", "Settings", "Player, extensions & theme", icon = Icons.Default.Settings),
     )
 
     val byRoute = (essentials + navigation).associateBy { it.route }
     val featured = listOf("music", "wrapped", "live_tv", "shorts_tv")
     val library = listOf("downloads", "airing", "party", "wallet", "moviebox_hub")
-    val social = listOf("zenka_ai", "community", "profile", "settings")
+    val social = listOf("zenka_ai", "community", "my_profile", "settings")
 
     @Composable
     fun tile(route: String, modifier: Modifier) {

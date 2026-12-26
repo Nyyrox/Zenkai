@@ -2347,15 +2347,15 @@ class SupabaseRepository {
 
     // ── Notifications System Methods ──────────────────────────────
 
-    suspend fun fetchNotifications(userId: String?, forceRefresh: Boolean = false): List<AppNotification> {
+    suspend fun fetchNotifications(userId: String?, forceRefresh: Boolean = false): List<AppNotification> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val cacheUid = userId?.takeIf { it.isNotBlank() } ?: "anon"
         if (!forceRefresh) {
             SupabaseLocalCache.getNotifications(cacheUid, SupabaseLocalCache.TTL_NOTIFICATIONS_MS)?.let {
-                return it
+                return@withContext it
             }
         }
 
-        return try {
+        return@withContext try {
             val url = buildString {
                 append("${SupabaseManager.SUPABASE_URL}/rest/v1/notifications?")
                 if (!userId.isNullOrBlank()) {

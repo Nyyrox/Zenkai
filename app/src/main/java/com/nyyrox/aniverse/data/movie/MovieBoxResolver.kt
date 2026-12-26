@@ -44,7 +44,7 @@ object MovieBoxResolver {
     private const val SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
     private const val SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
     private const val CLIENT_BUILD_SALT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410oneroom"
-    private const val MODERN_USER_AGENT = "com.community.mbox.in/50020142 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+    private const val MODERN_USER_AGENT = "com.community.oneroom/50020132 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
     private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
     private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
     private const val MOBILE_CONFIG_URL = "$NATIVE_API_BASE/wefeed-mobile-bff/app/config"
@@ -53,7 +53,7 @@ object MovieBoxResolver {
     private const val H5_API_BASE = "https://h5-api.aoneroom.com"
     private const val H5_BOOTSTRAP_URL = "$H5_API_BASE/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox"
     private const val H5_WEB_BASE = "https://h5.aoneroom.com"
-    private const val H5_WEB_MIRROR_BASE = "https://123moviesfree.club"
+    private const val H5_WEB_MIRROR_BASE = "https://themovie.top"
 
     val LIVE_STREAM_HEADERS: Map<String, String> = mapOf(
         "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
@@ -301,7 +301,7 @@ object MovieBoxResolver {
     }
 
     private fun generateClientInfo(devId: String): String {
-        return """{"package_name":"com.community.mbox.in","version_name":"4.0.05.1217.03","version_code":50020142,"os":"android","os_version":"14","device_id":"$devId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
+        return """{"package_name":"com.community.oneroom","version_name":"4.0.03.1028.03","version_code":50020132,"os":"android","os_version":"14","device_id":"$devId","install_store":"gp","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
     }
 
     private fun buildCanonicalString(
@@ -1178,7 +1178,9 @@ object MovieBoxResolver {
             val size: Long,
             val duration: Double,
             val referer: String? = null,
-            val codec: String = ""
+            val codec: String = "",
+            val signCookie: String = "",
+            val streamFormat: String = ""
         )
 
         fun normalizeCodecLabel(raw: String?): String {
@@ -1532,7 +1534,10 @@ object MovieBoxResolver {
                                 resolutionNum = resVal,
                                 url = stUrl,
                                 size = stSize,
-                                duration = stDur
+                                duration = stDur,
+                                codec = normalizeCodecLabel(st.optString("codecName")),
+                                signCookie = st.optString("signCookie").trim(),
+                                streamFormat = st.optString("format").trim()
                             )
                         )
                     }
@@ -1584,7 +1589,10 @@ object MovieBoxResolver {
                                         resolutionNum = resVal,
                                         url = stUrl,
                                         size = stSize,
-                                        duration = stDur
+                                        duration = stDur,
+                                        codec = normalizeCodecLabel(st.optString("codecName")),
+                                        signCookie = st.optString("signCookie").trim(),
+                                        streamFormat = st.optString("format").trim()
                                     )
                                 )
                             }
@@ -1603,14 +1611,15 @@ object MovieBoxResolver {
             Log.d(TAG, "MovieBox extracted ${sortedSubtitles.size} native captions for '${matched.title}'")
         }
 
-        // Filter out trailer/clip streams (< 20 min) for feature-length movies and verify TMDB runtime when known
+        // Filter out true short trailer/clip streams (< 5 min & < 80 MB) for feature-length movies.
+        // Note: MovieBox /preview/ DASH streams report duration=900 even for 450MB-1GB+ full streams.
         if (rawStreams.isNotEmpty()) {
             val withKnownDur = rawStreams.filter { it.duration > 0.0 }
             if (targetType == "movie") {
-                if (withKnownDur.isNotEmpty() && withKnownDur.all { it.duration < 1200.0 }) {
+                if (withKnownDur.isNotEmpty() && withKnownDur.all { it.duration < 300.0 && it.size < 80_000_000L }) {
                     throw IllegalStateException("MovieBox only has a trailer/clip for '${matched.title}'")
                 }
-                val fullLengthOnly = rawStreams.filter { it.duration <= 0.0 || it.duration >= 1200.0 }
+                val fullLengthOnly = rawStreams.filter { it.duration <= 0.0 || it.duration >= 300.0 || it.size >= 80_000_000L }
                 if (fullLengthOnly.isNotEmpty()) {
                     rawStreams.retainAll(fullLengthOnly.toSet())
                 }
@@ -1622,10 +1631,10 @@ object MovieBoxResolver {
                     maxOf(expectedRuntimeSec * 0.35, 1200.0)
                 }
                 fun durationMatches(dur: Double): Boolean =
-                    dur <= 0.0 || abs(dur - expectedRuntimeSec) <= toleranceSec
+                    dur <= 0.0 || dur == 900.0 || abs(dur - expectedRuntimeSec) <= toleranceSec
 
                 if (rawStreams.none { it.duration > 0.0 && durationMatches(it.duration) } &&
-                    rawStreams.all { it.duration > 0.0 }
+                    rawStreams.all { it.duration > 0.0 && it.duration != 900.0 }
                 ) {
                     throw IllegalStateException(
                         "Wrong stream on MovieBox for '${matched.title}' (duration mismatch vs ${expectedRuntimeSec.toInt() / 60}m)"
@@ -1672,7 +1681,7 @@ object MovieBoxResolver {
             val baseQual = buildList {
                 add(s.quality)
                 if (s.codec.isNotBlank()) add(s.codec)
-                add("MP4")
+                add(if (s.streamFormat.equals("DASH", true) || s.url.contains(".mpd", true)) "DASH" else "MP4")
             }.joinToString(" · ")
             val qCnt = (usedQualLabels[baseQual] ?: 0) + 1
             usedQualLabels[baseQual] = qCnt
@@ -1681,28 +1690,34 @@ object MovieBoxResolver {
             val fileBase = listOf(matched.title, epTag, dubTag, "[$uniqueQuality]").filter { it.isNotBlank() }.joinToString(" ").trim()
             val downloadFileName = "$fileBase.mp4"
 
-            // Web CDN (bcdnxw / bcdnw / H5 web streams) requires explicit Referer (e.g. 123moviesfree.club)
-            // Native mobile CDN (api3 mobile without referer) requires no Referer and ExoPlayer UA
+            // Web CDN (bcdnxw / bcdnw / H5 web streams) requires explicit Referer
+            // Native mobile CDN (api3 mobile without referer) uses ExoPlayer UA + optional signCookie
             val host = try { android.net.Uri.parse(s.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
             val hasWebReferer = !s.referer.isNullOrBlank()
             val isWebCdn = hasWebReferer || host.contains("bcdnxw") || host.contains("123moviesfree") || host.contains("sflix") || s.url.contains("/bt/")
             val isNativeCdn = !isWebCdn && (host.contains("hakunaymatata") || host.contains("aoneroom"))
 
-            val streamHeaders = when {
+            val baseHeaders = when {
                 isNativeCdn -> mapOf(
                     "User-Agent" to "ExoPlayerLib/2.19.1"
                 )
                 isWebCdn -> mapOf(
-                    "Referer" to (s.referer?.takeIf { it.isNotBlank() } ?: activeReferer.ifBlank { "https://123moviesfree.club/" }),
+                    "Referer" to (s.referer?.takeIf { it.isNotBlank() } ?: activeReferer.ifBlank { "$H5_WEB_MIRROR_BASE/" }),
                     "User-Agent" to com.nyyrox.aniverse.player.StreamSniffer.TARGET_UA
                 )
                 else -> emptyMap()
             }
+            val streamHeaders = if (s.signCookie.isNotBlank()) {
+                baseHeaders + ("Cookie" to s.signCookie)
+            } else {
+                baseHeaders
+            }
+            val streamFmt = if (s.streamFormat.equals("DASH", true) || s.url.contains(".mpd", true)) "dash" else "mp4"
 
             MovieStream(
                 quality = uniqueQuality,
                 resolutionNum = s.resolutionNum,
-                format = "mp4",
+                format = streamFmt,
                 size = s.size.takeIf { it > 0 },
                 sizeLabel = formatSize(s.size),
                 duration = s.duration.takeIf { it > 0 },
@@ -1722,7 +1737,7 @@ object MovieBoxResolver {
             streamUrl = best.streamUrl,
             downloadUrl = best.downloadUrl,
             quality = best.quality,
-            format = "mp4",
+            format = best.format,
             duration = best.duration,
             dubs = finalDubs,
             streams = formattedStreams,

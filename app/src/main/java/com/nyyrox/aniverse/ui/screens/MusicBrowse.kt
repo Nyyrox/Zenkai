@@ -1316,6 +1316,7 @@ internal fun BrowseScreen(open: (YTItem, List<SongItem>) -> Unit) {
                 open = open,
             )
         } else {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Text(
                 text = "Search",
                 color = Color.White,
@@ -1430,6 +1431,7 @@ internal fun BrowseScreen(open: (YTItem, List<SongItem>) -> Unit) {
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1602,78 +1604,77 @@ private fun MoodGenreDetailScreen(
     }
     val description = remember(title) { moodEditorialDescription(title) }
     val currentId = playerValue { it.currentSong?.id }
+    val listState = rememberLazyListState()
+    val collapseProgress by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 220f).coerceIn(0f, 1f)
+        }
+    }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF000000)),
-        contentPadding = PaddingValues(bottom = 110.dp),
-    ) {
-        // Blurred Editorial Hero Header
-        item(key = "mood_hero") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-            ) {
-                if (!heroCover.isNullOrBlank()) {
-                    AsyncImage(
-                        model = heroCover,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .matchParentSize()
-                            .blur(42.dp)
-                            .graphicsLayer { alpha = 0.55f },
-                    )
-                }
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 110.dp),
+        ) {
+            // Blurred Edge-to-Edge Editorial Hero Header (matches status bar gradient)
+            item(key = "mood_hero") {
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x44000000),
-                                0.65f to Color(0xBB000000),
-                                1f to Color(0xFF000000),
-                            ),
-                        ),
-                )
-                Column(
-                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(bottom = 14.dp),
                 ) {
-                    Surface(
-                        onClick = onBack,
-                        shape = CircleShape,
-                        color = Color(0x44FFFFFF),
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    if (!heroCover.isNullOrBlank()) {
+                        AsyncImage(
+                            model = heroCover,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .blur(46.dp)
+                                .graphicsLayer { alpha = 0.62f },
+                        )
                     }
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontFamily = MusicUiFont,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.6).sp,
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color(0x33000000),
+                                    0.65f to Color(0xBB000000),
+                                    1f to Color(0xFF000000),
+                                ),
+                            ),
                     )
-                    Text(
-                        text = description,
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(start = 18.dp, end = 18.dp, top = 58.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontFamily = MusicUiFont,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.6).sp,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = (1f - collapseProgress * 1.35f).coerceIn(0f, 1f)
+                                translationY = -collapseProgress * 18f
+                            },
+                        )
+                        Text(
+                            text = description,
+                            color = Color(0xCCFFFFFF),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
                 }
             }
-        }
 
         if (loading && playlists.isEmpty() && songs.isEmpty()) {
             item(key = "mood_loading") {
@@ -1818,6 +1819,76 @@ private fun MoodGenreDetailScreen(
             }
             items(songs.take(25), key = { "ms_${it.id}" }) { s ->
                 SongRow(s, s.id == currentId) { open(s, songs) }
+            }
+        }
+        }
+
+        // Pinned Collapsing Top Bar with Blurred Backdrop & Sliding Title
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            if (collapseProgress > 0.02f) {
+                if (!heroCover.isNullOrBlank()) {
+                    AsyncImage(
+                        model = heroCover,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .blur(32.dp)
+                            .graphicsLayer { alpha = (collapseProgress * 0.45f).coerceIn(0f, 0.45f) },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0xEE000000).copy(alpha = (collapseProgress * 0.92f).coerceIn(0f, 0.92f)),
+                                0.78f to Color(0xCC000000).copy(alpha = (collapseProgress * 0.80f).coerceIn(0f, 0.80f)),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = Color(0x44FFFFFF),
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontFamily = MusicUiFont,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = collapseProgress
+                        translationY = (1f - collapseProgress) * 16f
+                    },
+                )
             }
         }
     }
@@ -2754,7 +2825,8 @@ private fun SongRow(song: SongItem, current: Boolean, rank: Int? = null, onClick
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp)),
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(14.dp)),
     ) {
         // Swipe background: Right = Play next, Left = Add to queue
         if (swipeX.value > 8f) {
@@ -2762,26 +2834,26 @@ private fun SongRow(song: SongItem, current: Boolean, rank: Int? = null, onClick
                 modifier = Modifier
                     .matchParentSize()
                     .background(Color(0xFF1A2A1E))
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
             ) {
                 Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Play next", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Play next", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         } else if (swipeX.value < -8f) {
             Row(
                 modifier = Modifier
                     .matchParentSize()
                     .background(Color(0xFF1F232B))
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Queue", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Add to queue", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
 
@@ -2789,11 +2861,12 @@ private fun SongRow(song: SongItem, current: Boolean, rank: Int? = null, onClick
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(swipeX.value.roundToInt(), 0) }
-                .background(Color.Transparent)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF000000))
                 .pointerInput(song.id) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            val threshold = 110f
+                            val threshold = 180f
                             when {
                                 swipeX.value >= threshold -> {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2814,12 +2887,12 @@ private fun SongRow(song: SongItem, current: Boolean, rank: Int? = null, onClick
                     ) { change, dx ->
                         change.consume()
                         scope.launch {
-                            swipeX.snapTo((swipeX.value + dx).coerceIn(-180f, 180f))
+                            swipeX.snapTo((swipeX.value + dx).coerceIn(-340f, 340f))
                         }
                     }
                 }
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (rank != null) {
@@ -3021,7 +3094,7 @@ private fun ImportPlaylistDialog(
                 androidx.compose.material3.OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Playlist name") },
+                    label = { Text("Playlist name (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -3040,7 +3113,7 @@ private fun ImportPlaylistDialog(
         },
         confirmButton = {
             androidx.compose.material3.TextButton(
-                enabled = !busy && name.isNotBlank() && input.isNotBlank(),
+                enabled = !busy && input.isNotBlank(),
                 onClick = {
                     busy = true
                     status = "Importing…"

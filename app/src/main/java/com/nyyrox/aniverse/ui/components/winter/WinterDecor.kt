@@ -24,13 +24,10 @@ import kotlin.math.sin
 
 /** One switch for every winter decoration. Runs December to February. */
 object WinterSeason {
-    var forceOff = false
+    var forceOff = true
 
     val isActive: Boolean
-        get() {
-            val month = Calendar.getInstance().get(Calendar.MONTH)
-            return !forceOff && (month == Calendar.DECEMBER || month == Calendar.JANUARY || month == Calendar.FEBRUARY)
-        }
+        get() = false
 }
 
 private fun frac(v: Float) = v - floor(v)

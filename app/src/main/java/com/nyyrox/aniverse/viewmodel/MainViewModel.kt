@@ -133,9 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val themePrefs = application.getSharedPreferences("aniverse_theme_mode", Context.MODE_PRIVATE)
 
-    private fun loadThemeMode(): ThemeMode =
-
-        runCatching { ThemeMode.valueOf(themePrefs.getString("mode", null) ?: "DARK") }.getOrDefault(ThemeMode.DARK)
+    private fun loadThemeMode(): ThemeMode = ThemeMode.DARK
 
     
 
@@ -3196,11 +3194,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
 
-        themePrefs.edit().putString("mode", mode.name).apply()
+        val forced = ThemeMode.DARK
 
-        ThemeModeState.mode = mode
+        themePrefs.edit().putString("mode", forced.name).apply()
 
-        val updated = themeSettings.copy(mode = mode)
+        ThemeModeState.mode = forced
+
+        val updated = themeSettings.copy(mode = forced)
 
         storage.saveThemeSettings(updated)
 

@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -7,9 +8,13 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,12 +59,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -157,76 +169,79 @@ fun isNewerVersion(latest: String, current: String): Boolean {
  * (preventing overzooming) and smoothly navigates into the main app when finished or tapped.
  */
 @OptIn(UnstableApi::class)
+private fun splashPoly(vararg p: Float) = Path().apply {
+    moveTo(p[0], p[1])
+    for (i in 2 until p.size step 2) lineTo(p[i], p[i + 1])
+    close()
+}
+
 @Composable
 fun ZenkaiSplashScreen(
     onSplashFinished: () -> Unit
 ) {
     val context = LocalContext.current
-    var hasFinished by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("zenkai", Context.MODE_PRIVATE) }
+    val firstRun = remember { !prefs.getBoolean("flashbang_seen", false) }
 
-    fun triggerFinish() {
-        if (!hasFinished) {
-            hasFinished = true
+    if (firstRun) {
+        FlashbangIntro {
+            prefs.edit().putBoolean("flashbang_seen", true).apply()
             onSplashFinished()
         }
+        return
     }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.zenkai_splash}")
-            setMediaItem(MediaItem.fromUri(uri))
-            repeatMode = Player.REPEAT_MODE_OFF
-            playWhenReady = true
-            prepare()
-            addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) {
-                        triggerFinish()
-                    }
-                }
-            })
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            exoPlayer.release()
-        }
-    }
-
-    // Safety timeout in case video fails or gets stuck
+    val t = remember { Animatable(0f) }
+    val z = remember { splashPoly(411f, 340f, 716f, 340f, 336f, 637f, 638f, 637f, 747f, 565f, 636f, 684f, 205f, 684f, 590f, 387f, 410f, 387f, 315f, 450f) }
+    val stripe = remember { splashPoly(753f, 340f, 820f, 340f, 450f, 620f, 387f, 620f) }
+    val measure = remember { PathMeasure() }
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(6500)
-        triggerFinish()
+        repeat(2) { withFrameNanos { } }
+        t.animateTo(2600f, tween(2600, easing = LinearEasing))
+        onSplashFinished()
     }
-
-    Box(
-        modifier = Modifier
+    Canvas(
+        Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .focusable()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { triggerFinish() }
-            ),
-        contentAlignment = Alignment.Center
+                onClick = onSplashFinished
+            )
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
+        val ms = t.value
+        fun c(a: Float, b: Float) = FastOutSlowInEasing.transform(((ms - a) / (b - a)).coerceIn(0f, 1f))
+        val exit = c(2300f, 2600f)
+        val fade = 1f - exit
+        val zoom = size.width / 1024f * (1.05f - .05f * c(100f, 1900f) + .08f * exit)
+
+        withTransform({
+            translate(center.x, center.y)
+            scale(zoom, zoom, Offset.Zero)
+            translate(-512f, -480f)
+        }) {
+            val q = c(100f, 1300f) / 2
+            val line = (1f - c(1600f, 1900f)) * fade
+            if (ms > 100) for (shape in listOf(z, stripe)) {
+                measure.setPath(shape, false)
+                val len = measure.length
+                for (from in listOf(0f, .5f)) {
+                    val part = Path()
+                    measure.getSegment(from * len, (from + q) * len, part, true)
+                    drawPath(part, Color.White, alpha = line, style = Stroke(4f))
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+            }
+            val o = Offset(568f, 480f)
+            val u = Offset(.794f, -.608f)
+            val n = Offset(.608f, .794f) * 2000f
+            val a = o - u * 2000f
+            val b = o + u * (-450f + 900f * c(1150f, 1750f))
+            clipPath(splashPoly(a.x - n.x, a.y - n.y, b.x - n.x, b.y - n.y, b.x + n.x, b.y + n.y, a.x + n.x, a.y + n.y)) {
+                drawPath(z, Color(0xFFF0F0F0), alpha = fade)
+                drawPath(stripe, Color(0xFFA3A3A3), alpha = fade)
+            }
+        }
     }
 }
 

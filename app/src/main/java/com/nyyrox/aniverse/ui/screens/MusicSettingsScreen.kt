@@ -51,9 +51,12 @@ import com.nyyrox.aniverse.ui.components.rememberZkHaptics
 import com.nyyrox.aniverse.ui.components.zkColors
 import com.nyyrox.aniverse.data.music.DlStatus
 import com.nyyrox.aniverse.data.music.DownloadRepository
+import com.nyyrox.aniverse.data.music.AudioEffectMode
 import com.nyyrox.aniverse.data.music.AudioSource
+import com.nyyrox.aniverse.data.music.EqPreset
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import com.nyyrox.aniverse.data.music.MusicFlag
+import com.nyyrox.aniverse.data.music.MusicPlayerDesign
 import com.nyyrox.aniverse.data.music.MusicRepository
 import com.nyyrox.aniverse.data.music.on
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,10 +66,11 @@ private val SettingsFont = FontFamily(androidx.compose.ui.text.font.Font(R.font.
 private val Ease = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 private enum class Page(val title: String, val icon: ImageVector, val blurb: String) {
+    Equaliser("Equaliser & Audio FX", Icons.Default.GraphicEq, "5-band EQ, 8D Audio, Slowed + Reverb, Nightcore & more"),
     Downloads("Downloads", Icons.Default.Download, "Offline songs, Wi-Fi only"),
     Playback("Playback", Icons.Default.PlayCircleOutline, "Speed, sleep timer, skip silence"),
     Content("Content Preferences", Icons.Default.Tune, "What shows on Home"),
-    Appearance("Appearance", Icons.Default.Palette, "Player look and lyrics"),
+    Appearance("Appearance", Icons.Default.Palette, "4 player designs and lyrics"),
     Performance("Performance", Icons.Default.Speed, "Smoother on slower phones"),
     Storage("Storage", Icons.Default.Storage, "Downloads and history"),
     Network("Network", Icons.Default.SignalCellularAlt, "Audio quality on Wi-Fi / data"),
@@ -180,12 +184,18 @@ private fun PageBody(page: Page) {
 
 @Composable
 private fun settingsFor(page: Page): List<Setting> = when (page) {
+    Page.Equaliser -> listOf(
+        Setting("Audio FX Mode", "Normal, Slowed + Reverb, Speed Up", { AudioFxCard() }),
+        Setting("5-Band Equaliser", "Presets and custom frequency bands", { EqualiserCard() }),
+        Setting("Live Audio Details", "Codec, sample rate, channels & bitrate", { AudioDetailsCard() }),
+    )
     Page.Downloads -> listOf(
         flagSetting(Icons.Default.Wifi, "Download over Wi-Fi only", "Pause downloads on mobile data", MusicFlag.DownloadWifiOnly),
         flagSetting(Icons.Default.CloudDownload, "Auto-download on Wi-Fi", "Automatically save songs you play while on Wi-Fi", MusicFlag.AutoDownloadWifi),
         flagSetting(Icons.Default.OfflinePin, "Smart offline playback", "Prefer downloaded local audio whenever available", MusicFlag.SmartOfflinePlayback),
     )
     Page.Playback -> listOf(
+        Setting("Audio FX Mode", "Normal, Slowed + Reverb, Speed Up", { AudioFxCard() }),
         Setting("Sleep timer", "Stop playback after a while", { SleepRow() }),
         Setting("Playback speed", "0.5x – 2x", { SpeedRow() }),
         flagSetting(Icons.Default.GraphicEq, "Skip silence", "Jump over quiet gaps in tracks", MusicFlag.SkipSilence),
@@ -204,6 +214,7 @@ private fun settingsFor(page: Page): List<Setting> = when (page) {
         flagSetting(Icons.Default.GridView, "Square thumbnails", "Show song art as squares", MusicFlag.SquareThumbnails),
     )
     Page.Appearance -> listOf(
+        Setting("Player Design", "Choose from 4 player layouts", { PlayerDesignCard() }),
         flagSetting(Icons.Default.Fullscreen, "Full-screen cover art", "Run the cover to the edges of the player", MusicFlag.FullScreenCover),
         flagSetting(Icons.Default.Timer, "Show total duration", "Full length instead of time remaining", MusicFlag.ShowTotalDuration),
         flagSetting(Icons.Default.Lyrics, "Hide lyrics preview", "Hide the lyric line on the player screen", MusicFlag.HideLyricsPreview),
@@ -540,4 +551,206 @@ private fun ClearDownloadsRow() {
         confirmButton = { TextButton({ DownloadRepository.clearAll(); confirm = false }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun PlayerDesignCard() {
+    val active = playerSlice { it.playerDesign }
+    val haptics = rememberZkHaptics()
+    Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Player Design", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("Switch between 4 full-screen player layouts", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        MusicPlayerDesign.values().forEach { design ->
+            val sel = design == active
+            Surface(
+                onClick = {
+                    haptics.tick()
+                    MusicRepository.setPlayerDesign(design)
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else zkColors.bg.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(design.title, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                        Text(design.subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (sel) {
+                        Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioFxCard() {
+    val fx = playerSlice { it.audioEffectMode }
+    val haptics = rememberZkHaptics()
+    Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Trending Audio FX", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (fx != AudioEffectMode.NORMAL) {
+                Surface(
+                    onClick = {
+                        haptics.tick()
+                        MusicRepository.setAudioEffectMode(AudioEffectMode.NORMAL)
+                    },
+                    shape = CircleShape,
+                    color = zkColors.bg.copy(alpha = 0.75f),
+                ) {
+                    Text(
+                        "Reset",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AudioEffectMode.values().toList().chunked(2).forEach { rowModes ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowModes.forEach { mode ->
+                        val sel = mode == fx
+                        Surface(
+                            onClick = {
+                                haptics.tick()
+                                MusicRepository.setAudioEffectMode(mode)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (sel) MaterialTheme.colorScheme.primary else zkColors.bg.copy(alpha = 0.6f),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = mode.subtitle,
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (rowModes.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EqualiserCard() {
+    val eqOn = playerSlice { it.eqEnabled }
+    val preset = playerSlice { it.eqPreset }
+    val bands = playerSlice { it.eqBandsMb }
+    val haptics = rememberZkHaptics()
+    val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+
+    Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Equaliser", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (eqOn) "${preset.label} active" else "Tap to enable 5-band EQ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ZkSwitch(checked = eqOn, onCheckedChange = {
+                haptics.tick()
+                MusicRepository.setEqEnabled(it)
+            })
+        }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EqPreset.values().forEach { p ->
+                val sel = p == preset && eqOn
+                Surface(
+                    onClick = {
+                        haptics.tick()
+                        MusicRepository.selectEqPreset(p)
+                    },
+                    shape = CircleShape,
+                    color = if (sel) MaterialTheme.colorScheme.primary else zkColors.bg.copy(alpha = 0.6f),
+                ) {
+                    Text(
+                        text = p.label,
+                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+
+        bandLabels.forEachIndexed { idx, hz ->
+            val mb = bands.getOrElse(idx) { 0 }
+            val db = mb / 100f
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(hz, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(46.dp))
+                Slider(
+                    value = mb.toFloat(),
+                    onValueChange = { MusicRepository.setEqBandLevel(idx, it.toInt()) },
+                    valueRange = -1200f..1200f,
+                    enabled = eqOn,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = String.format("%+.1fdB", db),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(48.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioDetailsCard() {
+    val details = playerSlice { it.audioDetails }
+    val src = playerSlice { it.currentAudioSource }
+    val fx = playerSlice { it.audioEffectMode }
+    Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Audio Output Telemetry", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val rows = listOf(
+            "Source" to (src?.audioSource?.label ?: "Idle"),
+            "Codec" to details.codec.ifBlank { src?.audioSource?.qualityTag ?: "—" },
+            "Sample Rate" to if (details.sampleRateHz > 0) "${details.sampleRateHz / 1000.0} kHz" else "—",
+            "Channels" to if (details.channelCount > 0) "${details.channelCount}ch" else "—",
+            "Bitrate" to if (details.bitrateBps > 0) "${details.bitrateBps / 1000} kbps" else "—",
+            "Audio FX" to fx.label,
+        )
+        rows.forEach { (k, v) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(k, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(v, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }

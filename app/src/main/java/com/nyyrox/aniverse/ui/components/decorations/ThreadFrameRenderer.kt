@@ -62,8 +62,20 @@ data class ThreadFrameStyle(
 }
 
 fun resolveThreadFrameStyle(decorationId: String?): ThreadFrameStyle? {
-    val key = decorationId?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "none" && it != "null" }
+    val rawKey = decorationId?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "none" && it != "null" }
         ?: return null
+    val key = when (rawKey) {
+        "obsidian_edge", "obsidian-edge" -> "tf_obsidian_edge"
+        "blood_moon", "blood-moon" -> "tf_blood_moon"
+        "winter_frost", "winter-frost" -> "tf_winter_frost"
+        "crimson_christmas", "crimson-christmas" -> "tf_crimson_christmas"
+        "sakura_moon", "sakura-moon" -> "tf_sakura_moon"
+        "royal_sovereign", "royal-sovereign" -> "tf_royal_sovereign"
+        "zenkai_cyber", "zenkai-cyber" -> "tf_zenkai_cyber"
+        "golden_dragon", "golden-dragon" -> "tf_golden_dragon"
+        "celestial_astra", "celestial-astra" -> "tf_celestial_astra"
+        else -> rawKey
+    }
     return when (key) {
         // 1. Free / Starter: Machined steel double hairline + corner brackets
         "tf_obsidian_edge" -> ThreadFrameStyle(

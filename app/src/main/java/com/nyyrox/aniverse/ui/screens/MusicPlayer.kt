@@ -4,6 +4,7 @@ import com.nyyrox.aniverse.ui.theme.mochyPress
 import com.metrolist.innertubex.extraction.AudioQuality
 import android.content.Context
 import android.view.ViewGroup
+import androidx.compose.foundation.basicMarquee
 import com.nyyrox.aniverse.data.music.MonochromeSessionManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -122,7 +123,7 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
 private val LyricsFontFamily = FontFamily.SansSerif
-private const val MORPH_DRAG_PX = 320f
+private const val MORPH_DRAG_PX = 200f
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Shared bits for the mini players
@@ -296,6 +297,9 @@ fun MusicEdgeMiniOverlay(
 
     var expanded by remember { mutableStateOf(false) }
     val dragX = remember { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        if (expanded) dragX.snapTo(0f)
+    }
 
     // One-shot nudge when the song changes. No endless animation = no idle frame wake-ups app-wide.
     val nudge = remember { Animatable(0f) }
@@ -353,8 +357,9 @@ fun MusicEdgeMiniOverlay(
                         .width(34.dp)
                         .height(72.dp)
                         .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
+                        .background(Color(0xF50E0E12))
                         .background(
-                            Brush.horizontalGradient(listOf(tint.copy(alpha = 0.55f), Color(0xF2101014)))
+                            Brush.horizontalGradient(listOf(tint.copy(alpha = 0.20f), Color.Transparent))
                         )
                         .border(
                             1.dp,
@@ -395,19 +400,19 @@ fun MusicEdgeMiniOverlay(
                         translationX = dragX.value
                         alpha = 1f - (dragX.value / 700f).coerceIn(0f, 0.5f)
                     }
-                    .shadow(18.dp, RoundedCornerShape(25.dp), ambientColor = tint, spotColor = tint)
+                    .shadow(16.dp, RoundedCornerShape(25.dp), ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(RoundedCornerShape(25.dp))
-                    .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.38f), Color(0xF50A0A0C), Color(0xFA0A0A0C))))
-                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(25.dp))
+                    .background(Color(0xF50D0D11))
+                    .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.14f), Color.Transparent)))
+                    .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(25.dp))
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
                                 scope.launch {
                                     if (dragX.value > 90f) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        dragX.animateTo(size.width.toFloat(), tween(140))
+                                        dragX.animateTo(size.width.toFloat() + 48f, tween(130))
                                         expanded = false
-                                        dragX.snapTo(0f)
                                     } else {
                                         dragX.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium))
                                     }
@@ -551,6 +556,20 @@ internal fun MiniPlayer(
 
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
+    var miniSpinDeg by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                if (lastNs != 0L) {
+                    val dt = (ns - lastNs) / 1_000_000_000f
+                    miniSpinDeg = (miniSpinDeg + dt * 24f) % 360f
+                }
+                lastNs = ns
+            }
+        }
+    }
     val shape = CircleShape
 
     Box(
@@ -559,8 +578,9 @@ internal fun MiniPlayer(
             .graphicsLayer {
                 translationX = offsetX.value
                 translationY = offsetY.value
-                val away = (kotlin.math.abs(offsetX.value) / (size.width.coerceAtLeast(1f))).coerceIn(0f, 1f)
-                alpha = 1f - away * 0.6f
+                val awayX = (kotlin.math.abs(offsetX.value) / (size.width.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                val awayY = (offsetY.value.coerceAtLeast(0f) / 140f).coerceIn(0f, 1f)
+                alpha = 1f - maxOf(awayX * 0.6f, awayY * 0.65f)
                 rotationZ = offsetX.value / size.width.coerceAtLeast(1f) * 6f
             }
             .clip(shape)
@@ -595,6 +615,12 @@ internal fun MiniPlayer(
                                     onExpand()
                                     offsetY.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium))
                                 }
+                                axis == 2 && offsetY.value > 48.dp.toPx() -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    offsetY.animateTo(180f, tween(150))
+                                    MusicRepository.stopPlayback()
+                                    offsetY.snapTo(0f)
+                                }
                                 else -> {
                                     launch { offsetX.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium)) }
                                     offsetY.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium))
@@ -618,7 +644,7 @@ internal fun MiniPlayer(
                     scope.launch {
                         when (axis) {
                             1 -> offsetX.snapTo(offsetX.value + drag.x)
-                            2 -> offsetY.snapTo((offsetY.value + drag.y).coerceIn(-140f, 10f))
+                            2 -> offsetY.snapTo((offsetY.value + drag.y).coerceIn(-140f, 140f))
                         }
                     }
                 }
@@ -646,6 +672,7 @@ internal fun MiniPlayer(
                             .graphicsLayer {
                                 scaleX = artScale
                                 scaleY = artScale
+                                rotationZ = miniSpinDeg
                                 alpha = if (hideArt) 0f else 1f
                             },
                         CircleShape,
@@ -745,6 +772,21 @@ internal fun NowPlayingScreen(
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember(song.id) { mutableStateOf(false) }
     var showVideoQualityMenu by remember { mutableStateOf(false) }
+    var showAudioFxSheet by remember { mutableStateOf(false) }
+    var vinylSpinDeg by remember(song.id) { mutableFloatStateOf(0f) }
+    LaunchedEffect(state.isPlaying, state.playerDesign, song.id) {
+        if (!state.isPlaying || state.playerDesign != com.nyyrox.aniverse.data.music.MusicPlayerDesign.VINYL) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                if (lastNs != 0L) {
+                    val dt = (ns - lastNs) / 1_000_000_000f
+                    vinylSpinDeg = (vinylSpinDeg + dt * 20f) % 360f
+                }
+                lastNs = ns
+            }
+        }
+    }
     var likeBannerText by remember { mutableStateOf<String?>(null) }
     var likeBannerSeq by remember { mutableIntStateOf(0) }
     var doubleTapHeartSeq by remember { mutableIntStateOf(0) }
@@ -964,21 +1006,27 @@ internal fun NowPlayingScreen(
                 }) {
                     Icon(Icons.Default.KeyboardArrowDown, "Minimize", Modifier.size(30.dp), tint = Color.White)
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                ) {
                     Text(
                         text = "PLAYING NOW",
                         color = Color(0x88FFFFFF),
                         fontSize = 10.5.sp,
                         letterSpacing = 2.2.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
                     Text(
                         text = song.album?.name ?: song.artists.firstOrNull()?.name ?: "Music",
                         color = Color.White,
                         fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.basicMarquee(),
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1055,25 +1103,40 @@ internal fun NowPlayingScreen(
                             label = "pressScale",
                         )
 
-                        SongVideoToggle(
-                            video = state.isVideoMode,
-                            onSelect = { wantVideo ->
-                                if (wantVideo != state.isVideoMode) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    MusicRepository.toggleVideoMode()
-                                }
-                            },
-                        )
-                        Spacer(Modifier.height(14.dp))
+                        Box(Modifier.graphicsLayer { alpha = chromeAlpha() }) {
+                            SongVideoToggle(
+                                video = state.isVideoMode,
+                                onSelect = { wantVideo ->
+                                    if (wantVideo != state.isVideoMode) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        MusicRepository.toggleVideoMode()
+                                    }
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
                         val cardAspect by animateFloatAsState(
                             targetValue = if (state.isVideoMode) state.videoAspect.coerceAtLeast(1f) else 1f,
                             animationSpec = tween(320, easing = FastOutSlowInEasing),
                             label = "cardAspect",
                         )
 
+                        val design = state.playerDesign
+                        val cardCorner = when (design) {
+                            com.nyyrox.aniverse.data.music.MusicPlayerDesign.IMMERSIVE -> 0.dp
+                            com.nyyrox.aniverse.data.music.MusicPlayerDesign.STUDIO -> 18.dp
+                            else -> 25.dp
+                        }
+                        val isVinyl = design == com.nyyrox.aniverse.data.music.MusicPlayerDesign.VINYL && !state.isVideoMode
+                        val isStudio = design == com.nyyrox.aniverse.data.music.MusicPlayerDesign.STUDIO && !state.isVideoMode
+                        val isImmersive = design == com.nyyrox.aniverse.data.music.MusicPlayerDesign.IMMERSIVE && !state.isVideoMode
+
                         AnimatedContent(
                             targetState = song,
                             contentKey = { it.id },
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth(if (isStudio) 0.72f else 1f),
                             transitionSpec = {
                                 val dir = state.lastSlideDirection
                                 (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { dir * it / 2 } +
@@ -1100,14 +1163,16 @@ internal fun NowPlayingScreen(
                                     }
                                     .graphicsLayer {
                                         val isCur = cardSong.id == song.id
+                                        val m = effectiveMorph()
                                         translationX = if (isCur) animatedCardX else 0f
-                                        translationY = 0f
-                                        val base = artScale * pressScale
+                                        translationY = if (isCur) dragY * 0.85f else 0f
+                                        val base = artScale * pressScale * (1f - m * 0.25f)
                                         scaleX = base
                                         scaleY = base
-                                        alpha = if (isCur && latestHideArt) 0f else 1f
+                                        rotationZ = if (isCur && isVinyl) vinylSpinDeg else 0f
+                                        alpha = if (isCur && latestHideArt) 0f else (1f - m).coerceIn(0f, 1f)
                                     }
-                                    .clip(RoundedCornerShape(25.dp))
+                                    .clip(if (isVinyl) CircleShape else RoundedCornerShape(cardCorner))
                                     .pointerInput(cardSong.id, isFavorite) {
                                         detectTapGestures(
                                             onPress = {
@@ -1142,14 +1207,79 @@ internal fun NowPlayingScreen(
                                         }
                                     },
                             ) {
-                                Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(25.dp))
+                                if (isVinyl) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF101013)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize(0.92f)
+                                                .clip(CircleShape)
+                                                .border(1.dp, Color(0x22FFFFFF), CircleShape),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize(0.76f)
+                                                .clip(CircleShape)
+                                                .border(1.dp, Color(0x16FFFFFF), CircleShape),
+                                        )
+                                        Art(cardThumb, Modifier.fillMaxSize(0.68f), CircleShape)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF0A0A0D))
+                                                .border(2.dp, Color(0x55FFFFFF), CircleShape),
+                                        )
+                                        // Angled metallic tonearm
+                                        Canvas(Modifier.fillMaxSize()) {
+                                            drawLine(
+                                                color = Color(0xFFD4D4DC),
+                                                start = Offset(size.width * 0.88f, size.height * 0.14f),
+                                                end = Offset(size.width * 0.64f, size.height * 0.44f),
+                                                strokeWidth = 4.dp.toPx(),
+                                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                            )
+                                            drawCircle(
+                                                color = Color(0xFFE4E4EC),
+                                                radius = 7.dp.toPx(),
+                                                center = Offset(size.width * 0.88f, size.height * 0.14f),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Art(cardThumb, Modifier.fillMaxSize(), RoundedCornerShape(cardCorner))
+                                    if (isImmersive) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        0.45f to Color.Transparent,
+                                                        1.0f to Color(0xD8000000),
+                                                    ),
+                                                ),
+                                        )
+                                    }
+                                }
                                 if (cardSong.id == song.id && state.isVideoMode) {
                                     // TextureView, unlike SurfaceView, follows the card's clip, scale and fade.
                                     androidx.compose.ui.viewinterop.AndroidView(
-                                        factory = { android.view.TextureView(it) },
+                                        factory = { ctx ->
+                                            android.view.TextureView(ctx).also { tv ->
+                                                MusicRepository.videoPlayer?.setVideoTextureView(tv)
+                                            }
+                                        },
                                         update = { MusicRepository.videoPlayer?.setVideoTextureView(it) },
                                         onRelease = { MusicRepository.videoPlayer?.clearVideoTextureView(it) },
-                                        modifier = Modifier.align(Alignment.Center).aspectRatio(state.videoAspect),
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .fillMaxWidth()
+                                            .aspectRatio(state.videoAspect.coerceAtLeast(0.5f)),
                                     )
                                 }
                                 if (cardSong.id == song.id && doubleTapHeartAlpha.value > 0.01f) {
@@ -1170,7 +1300,7 @@ internal fun NowPlayingScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         Box(Modifier.graphicsLayer { alpha = chromeAlpha() }) {
                             LivePlayingLyricPreview(
@@ -1211,44 +1341,85 @@ internal fun NowPlayingScreen(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         song.title,
                         fontSize = 24.sp,
-                        lineHeight = 28.sp,
+                        lineHeight = 30.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.4).sp,
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.basicMarquee(),
                     )
                     Text(
                         song.artists.joinToString { it.name }.ifBlank { "Music" },
                         color = Color(0xC0FFFFFF),
                         fontSize = 15.sp,
+                        lineHeight = 20.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.1.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    state.currentAudioSource?.let { src ->
-                        Spacer(Modifier.height(6.dp))
+                    if (state.playerDesign == com.nyyrox.aniverse.data.music.MusicPlayerDesign.STUDIO) {
+                        Spacer(Modifier.height(8.dp))
                         Surface(
-                            shape = CircleShape,
-                            color = Color(0x1FFFFFFF),
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0x1CFFFFFF),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = if (state.isVideoMode) "Video · InnerTube" else src.audioSource.label.uppercase(),
-                                color = Color(0xDDFFFFFF),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val spec = buildString {
+                                    append(state.audioDetails.codec.ifBlank { state.currentAudioSource?.audioSource?.label ?: "AUDIO" })
+                                    if (state.audioDetails.sampleRateHz > 0) append(" · ${state.audioDetails.sampleRateHz / 1000.0}kHz")
+                                    if (state.audioDetails.bitrateBps > 0) append(" · ${state.audioDetails.bitrateBps / 1000}kbps")
+                                }
+                                Text(
+                                    spec,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                MiniEqualizer(playing = state.isPlaying, color = Color.White)
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 26.dp)
+                                .padding(top = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            state.currentAudioSource?.let { src ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0x1FFFFFFF),
+                                ) {
+                                    Text(
+                                        text = if (state.isVideoMode) "VIDEO · INNERTUBE" else src.audioSource.label.uppercase(),
+                                        color = Color(0xDDFFFFFF),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                     state.error?.let {
-                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 AnimatedLikeButton(
@@ -1425,51 +1596,66 @@ internal fun NowPlayingScreen(
                 Spacer(Modifier.height(14.dp))
             }
 
-            // 2. Song Info & Credits Card (Scroll Keyframe)
+            // 2. Song Info & Credits Card (Material 3 Surface)
             ScrollKeyframeCard(scrollPx = scrollPx, startPx = viewportPx * 0.25f, spanPx = viewportPx * 0.38f) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0A0A0C))
-                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF131317),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Song Info", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    InfoMetaRow("Title", song.title)
-                    song.album?.let { alb ->
-                        InfoMetaRow(
-                            label = "Album",
-                            value = alb.name,
-                            clickable = true,
-                            onClick = { onOpenAlbum(AlbumItem(id = alb.id, title = alb.name, thumbnail = song.thumbnail, artists = song.artists)) },
-                        )
-                    }
-                    InfoMetaRow("Duration", formatDuration(state.durationMs.coerceAtLeast(0L)))
-                    InfoMetaRow("Audio Quality", state.audioQuality.name)
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Song Info", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        InfoMetaRow("Title", song.title)
+                        song.album?.let { alb ->
+                            InfoMetaRow(
+                                label = "Album",
+                                value = alb.name,
+                                clickable = true,
+                                onClick = { onOpenAlbum(AlbumItem(id = alb.id, title = alb.name, thumbnail = song.thumbnail, artists = song.artists)) },
+                            )
+                        }
+                        InfoMetaRow("Duration", formatDuration(state.durationMs.coerceAtLeast(0L)))
+                        InfoMetaRow("Source", state.currentAudioSource?.audioSource?.label ?: state.audioQuality.name)
+                        if (state.audioDetails.codec.isNotBlank()) {
+                            InfoMetaRow("Codec", state.audioDetails.codec)
+                        }
+                        if (state.audioDetails.sampleRateHz > 0) {
+                            InfoMetaRow("Sample Rate", "${state.audioDetails.sampleRateHz / 1000.0} kHz")
+                        }
+                        if (state.audioDetails.bitrateBps > 0) {
+                            InfoMetaRow("Bitrate", "${state.audioDetails.bitrateBps / 1000} kbps")
+                        }
+                        InfoMetaRow("Audio FX", state.audioEffectMode.label)
 
-                    if (song.artists.isNotEmpty()) {
-                        HorizontalDivider(color = Color(0x14FFFFFF))
-                        Text("Artists", color = Color(0x99FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        song.artists.forEach { artRef ->
-                            val aId = artRef.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = !aId.isNullOrBlank()) {
+                        if (song.artists.isNotEmpty()) {
+                            HorizontalDivider(color = Color(0x14FFFFFF))
+                            Text("Artists", color = Color(0x99FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            song.artists.forEach { artRef ->
+                                val aId = artRef.id
+                                Surface(
+                                    onClick = {
                                         if (!aId.isNullOrBlank()) {
                                             onOpenArtist(ArtistItem(id = aId, title = artRef.name, thumbnail = song.thumbnail))
                                         }
+                                    },
+                                    enabled = !aId.isNullOrBlank(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF1A1A20),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(artRef.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        if (!aId.isNullOrBlank()) {
+                                            Icon(Icons.Default.ChevronRight, null, tint = Color(0x77FFFFFF), modifier = Modifier.size(18.dp))
+                                        }
                                     }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(artRef.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                if (!aId.isNullOrBlank()) {
-                                    Icon(Icons.Default.ChevronRight, null, tint = Color(0x77FFFFFF), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1479,34 +1665,33 @@ internal fun NowPlayingScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // 3. More Songs Like This (Scroll Keyframe)
+            // 3. More Songs Like This (Material 3 Surface)
             if (similarSongs.isNotEmpty()) {
                 ScrollKeyframeCard(scrollPx = scrollPx, startPx = viewportPx * 0.40f, spanPx = viewportPx * 0.40f) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF0A0A0C))
-                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
-                            .padding(16.dp),
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF131317),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("More Songs Like This", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(Modifier.height(10.dp))
-                        similarSongs.forEach { sim ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .mochyPress { MusicRepository.playSong(sim, similarSongs) }
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Art(sim.thumbnail, Modifier.size(46.dp), RoundedCornerShape(8.dp))
-                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text(sim.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(sim.artists.joinToString { it.name }.ifBlank { "Music" }, color = Color(0x88FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Text("More Songs Like This", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Spacer(Modifier.height(10.dp))
+                            similarSongs.forEach { sim ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .mochyPress { MusicRepository.playSong(sim, similarSongs) }
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .padding(vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Art(sim.thumbnail, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(sim.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(sim.artists.joinToString { it.name }.ifBlank { "Music" }, color = Color(0x88FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(Icons.Default.PlayArrow, "Play", tint = Color(0xAAFFFFFF), modifier = Modifier.size(20.dp))
                                 }
-                                Icon(Icons.Default.PlayArrow, "Play", tint = Color(0xAAFFFFFF), modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -1594,6 +1779,91 @@ internal fun NowPlayingScreen(
     if (showSettingsSheet) {
         SleepTimerSheet(state = state, onDismiss = { showSettingsSheet = false })
     }
+    if (showAudioFxSheet) {
+        var fxTab by remember { mutableIntStateOf(0) }
+        ModalBottomSheet(
+            onDismissRequest = { showAudioFxSheet = false },
+            containerColor = Color(0xFF0E0E12),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Equaliser & Audio FX",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            "${state.audioEffectMode.label} · ${if (state.eqEnabled) state.eqPreset.label else "EQ Off"}",
+                            color = Color(0x99FFFFFF),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { showAudioFxSheet = false }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xCCFFFFFF))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x18FFFFFF))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("Audio FX", "Equaliser", "Output").forEachIndexed { tabIdx, label ->
+                        val active = fxTab == tabIdx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (active) Color.White else Color.Transparent)
+                                .clickable { fxTab = tabIdx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) Color.Black else Color(0xCCFFFFFF),
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    when (fxTab) {
+                        0 -> AudioFxCard()
+                        1 -> EqualiserCard()
+                        else -> AudioDetailsCard()
+                    }
+                }
+            }
+        }
+    }
     if (showOptionsSheet) {
         TrackOptionsSheet(
             song = song,
@@ -1604,6 +1874,10 @@ internal fun NowPlayingScreen(
             onOpenAudioSources = {
                 showOptionsSheet = false
                 showAudioSourcesSheet = true
+            },
+            onOpenAudioFx = {
+                showOptionsSheet = false
+                showAudioFxSheet = true
             },
             onToggleFavorite = { triggerLikeToggle() },
             onOpenPlaylistPicker = {
@@ -1844,15 +2118,16 @@ private fun InfoMetaRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Color(0x88FFFFFF), fontSize = 13.sp)
+        Text(label, color = Color(0x88FFFFFF), fontSize = 13.sp, maxLines = 1)
         Text(
             value,
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 16.dp),
+            modifier = Modifier.weight(1f).padding(start = 16.dp),
         )
     }
 }
@@ -2136,6 +2411,7 @@ private fun TrackOptionsSheet(
     currentSourceLabel: String? = null,
     onDismiss: () -> Unit,
     onOpenAudioSources: () -> Unit = {},
+    onOpenAudioFx: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onOpenPlaylistPicker: () -> Unit,
     onToggleLyrics: () -> Unit,
@@ -2218,6 +2494,13 @@ private fun TrackOptionsSheet(
                 leadingContent = { Icon(Icons.Default.GraphicEq, null) },
                 colors = itemColors,
                 modifier = Modifier.clickable(onClick = onOpenAudioSources),
+            )
+            ListItem(
+                headlineContent = { Text("Equaliser & Audio FX") },
+                supportingContent = { Text("5-band EQ, Slowed + Reverb, Speed Up", fontSize = 12.sp) },
+                leadingContent = { Icon(Icons.Default.Tune, null) },
+                colors = itemColors,
+                modifier = Modifier.clickable(onClick = onOpenAudioFx),
             )
             ListItem(
                 headlineContent = { Text("Go to Queue") },
@@ -2882,8 +3165,13 @@ private fun LivePlayingLyricPreview(
                     targetState = activeLine,
                     contentKey = { it.startMillis },
                     transitionSpec = {
-                        (slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(160)))
+                        val ease = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (slideInVertically(tween(340, easing = ease)) { it / 2 } +
+                            scaleIn(tween(340, easing = ease), initialScale = 0.95f) +
+                            fadeIn(tween(260))) togetherWith
+                            (slideOutVertically(tween(240, easing = ease)) { -it / 2 } +
+                                scaleOut(tween(240), targetScale = 0.95f) +
+                                fadeOut(tween(180)))
                     },
                     label = "liveLine",
                 ) { line ->
@@ -3105,6 +3393,8 @@ private fun UtilityPill(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
             color = if (active) Color.White else Color(0xCCFFFFFF),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

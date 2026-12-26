@@ -1978,7 +1978,7 @@ fun CinePlayerView(
         }
     }
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, isTrailerMode) {
         (context as? ComponentActivity)?.let { act ->
             val vSize = exoPlayer?.videoSize
             val rat = if (vSize != null && vSize.width > 0 && vSize.height > 0) {
@@ -1986,7 +1986,7 @@ fun CinePlayerView(
             } else {
                 android.util.Rational(16, 9)
             }
-            MainActivity.updatePipParams(act, isPlaying, rat)
+            MainActivity.updatePipParams(act, isPlaying && !isTrailerMode, rat)
         }
     }
 
@@ -3102,7 +3102,8 @@ fun CinePlayerView(
                 if (liveDur != C.TIME_UNSET && liveDur > 0L && liveDur != durationMs) {
                     durationMs = liveDur
                 }
-                if (now - lastUiTimeSyncMs >= 100L || kotlin.math.abs(livePos - currentPositionMs) > 500L) {
+                val uiIntervalMs = if (showControls || isScrubbing || isSwipeSeeking) 120L else 1000L
+                if (now - lastUiTimeSyncMs >= uiIntervalMs || kotlin.math.abs(livePos - currentPositionMs) > 1200L) {
                     currentPositionMs = livePos
                     bufferedPositionMs = p.bufferedPosition.coerceAtLeast(0L)
                     lastUiTimeSyncMs = now
@@ -3110,11 +3111,15 @@ fun CinePlayerView(
                         durationMs = liveDur
                         if (!isEffectiveLive && livePos > 0L && (initialTimeMs <= 1000L || hasAppliedInitialSeek || livePos >= initialTimeMs - 5_000L) && (now - lastProgressReport >= 1000L)) {
                             onProgressUpdate(livePos, durationMs)
-                            refreshStreamInfo(p)
+                            if (showPlayerSettingsModal || (now / 1000L) % 15L == 0L) {
+                                refreshStreamInfo(p)
+                            }
                             lastProgressReport = now
                         }
                     } else if (isEffectiveLive && (now - lastProgressReport >= 1000L)) {
-                        refreshStreamInfo(p)
+                        if (showPlayerSettingsModal || (now / 1000L) % 15L == 0L) {
+                            refreshStreamInfo(p)
+                        }
                         lastProgressReport = now
                     }
                 }
@@ -3201,10 +3206,15 @@ fun CinePlayerView(
                 }
             }
 
-            // High-frequency 20ms refresh tick when playing or seeking with captions enabled for zero-latency frame sync;
-            // power-saving 100ms when paused without active scrubbing
-            val isFastSync = isCaptionsEnabled && activeLoadedCues.isNotEmpty() && (exoPlayer?.isPlaying == true || isScrubbing || isSwipeSeeking)
-            if (isFastSync) androidx.compose.runtime.withFrameNanos { } else delay(100L)
+            // Adaptive power-saving tick: 50ms when scrubbing, 120ms for live captions/visible controls,
+            // 350ms when playing with controls hidden, 500ms when paused.
+            val tickMs = when {
+                isScrubbing || isSwipeSeeking -> 50L
+                exoPlayer?.isPlaying == true && (showControls || (isCaptionsEnabled && activeLoadedCues.isNotEmpty())) -> 120L
+                exoPlayer?.isPlaying == true -> 350L
+                else -> 500L
+            }
+            delay(tickMs)
         }
     }
 
@@ -5782,6 +5792,14 @@ fun CinePlayerView(
                                             }
                                         }
 
+                                        val noOpHaptics = remember {
+                                            object : androidx.compose.ui.hapticfeedback.HapticFeedback {
+                                                override fun performHapticFeedback(hapticFeedbackType: androidx.compose.ui.hapticfeedback.HapticFeedbackType) {}
+                                            }
+                                        }
+                                        androidx.compose.runtime.CompositionLocalProvider(
+                                            androidx.compose.ui.platform.LocalHapticFeedback provides noOpHaptics
+                                        ) {
                                         Slider(
                                             value = playedFrac,
                                             enabled = !isPartyGuest && durationMs > 0L,
@@ -5839,6 +5857,7 @@ fun CinePlayerView(
                                             ),
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        }
                                         if (isPartyGuest) {
                                             Box(
                                                 modifier = Modifier
