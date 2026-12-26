@@ -2,15 +2,13 @@
 
 <br/>
 
-<img src="./logo.png" alt="Zenkai Logo" width="112" />
+<img src="./logo.png" alt="Zenkai Logo" width="96" />
 
 <br/><br/>
 
-# `Z E N K A I`
+<img src="./banner.svg" alt="Zenkai Monochrome Banner" width="100%" />
 
-**Monochrome Material 3 streaming & entertainment suite for Android**
-
-<br/>
+<br/><br/>
 
 [![Stars](https://img.shields.io/github/stars/Nyyrox/Zenkai?style=for-the-badge&logo=github&label=Stars&color=000000&labelColor=141416&logoColor=white)](https://github.com/Nyyrox/Zenkai/stargazers)
 [![Downloads](https://img.shields.io/github/downloads/Nyyrox/Zenkai/total?style=for-the-badge&logo=android&label=Downloads&color=000000&labelColor=141416&logoColor=white)](https://github.com/Nyyrox/Zenkai/releases)
@@ -19,13 +17,13 @@
 
 <br/>
 
-</div>
+<img src="./divider.svg" alt="" width="100%" />
 
----
+</div>
 
 ## Latest Release — `v1.8.2`
 
-> **Direct Download:** [`ZENKAI.apk`](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk) · [`v1.8.2` Downloads](https://github.com/Nyyrox/Zenkai/releases/tag/v1.8.2) · [All Releases](https://github.com/Nyyrox/Zenkai/releases)
+> **Direct Download:** [`ZENKAI.apk`](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk) · [`v1.8.2` Release Notes](https://github.com/Nyyrox/Zenkai/releases/tag/v1.8.2) · [All Releases](https://github.com/Nyyrox/Zenkai/releases)
 
 ### What's New in `v1.8.2`
 
@@ -37,7 +35,7 @@
 - **Zenkai Hub & Customization** — Integrated Feed, Chats, Ranks, and Profile tabs inside Zenkai Hub, refreshed Monochrome login, onboarding tour, and 60fps draw-only username text effects.
 - **Feedback & Motion Controls** — Dedicated Settings toggles for Haptics (enable/disable + `Light` / `Medium` / `Strong` intensity) and **Reduce Motion**.
 
----
+<img src="./divider.svg" alt="" width="100%" />
 
 ## Core Features
 
@@ -49,7 +47,7 @@
 | **Live Sports** | Live events feed with countdowns, category icons, and multi-source playback |
 | **Zenkai Hub** | Community feed, Moments, direct & lounge chats, leaderboards, and custom profiles |
 
----
+<img src="./divider.svg" alt="" width="100%" />
 
 ## Installation
 

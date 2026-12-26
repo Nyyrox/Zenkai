@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="880" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050507"/>
+      <stop offset="50%" stop-color="#0B0B0E"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <animate attributeName="x1" values="-100%;100%" dur="4.2s" repeatCount="indefinite"/>
+      <animate attributeName="x2" values="0%;200%" dur="4.2s" repeatCount="indefinite"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="880" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="218" rx="22" fill="url(#bg)" stroke="url(#borderGrad)" stroke-width="1.2"/>
+  <rect x="1" y="1" width="878" height="218" rx="22" fill="url(#sweep)"/>
+
+  <!-- Subtle monochrome corner brackets -->
+  <path d="M26 42 V26 H42" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M854 42 V26 H838" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M26 178 V194 H42" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M854 178 V194 H838" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- Animated status pill -->
+  <g transform="translate(362, 34)">
+    <rect width="156" height="24" rx="12" fill="#141416" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+    <circle cx="16" cy="12" r="3.5" fill="#FFFFFF">
+      <animate attributeName="opacity" values="1;0.25;1" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+    <text x="28" y="16" fill="#D4D4D8" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="10.5" font-weight="600" letter-spacing="1.6">RELEASE v1.8.2</text>
+  </g>
+
+  <!-- Main Wordmark -->
+  <text x="440" y="114" text-anchor="middle" fill="#FFFFFF" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="50" font-weight="800" letter-spacing="16">ZENKAI</text>
+
+  <!-- Subtitle -->
+  <text x="440" y="148" text-anchor="middle" fill="#A1A1AA" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13.5" font-weight="500" letter-spacing="2.4">ANIME · MOVIES · MANGA · HI-FI MUSIC · LIVE SPORTS</text>
+
+  <!-- Animated monochrome equalizer bars -->
+  <g transform="translate(408, 172)">
+    <rect x="0" y="4" width="4" height="12" rx="2" fill="#FFFFFF" fill-opacity="0.85">
+      <animate attributeName="height" values="6;16;6" dur="0.9s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="10;0;10" dur="0.9s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="10" y="0" width="4" height="16" rx="2" fill="#FFFFFF" fill-opacity="0.65">
+      <animate attributeName="height" values="16;5;16" dur="1.15s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="0;11;0" dur="1.15s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="20" y="6" width="4" height="10" rx="2" fill="#FFFFFF" fill-opacity="0.95">
+      <animate attributeName="height" values="8;16;8" dur="0.75s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="8;0;8" dur="0.75s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="30" y="2" width="4" height="14" rx="2" fill="#FFFFFF" fill-opacity="0.7">
+      <animate attributeName="height" values="14;6;14" dur="1.05s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="2;10;2" dur="1.05s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="40" y="5" width="4" height="11" rx="2" fill="#FFFFFF" fill-opacity="0.9">
+      <animate attributeName="height" values="5;15;5" dur="0.85s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="11;1;11" dur="0.85s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="50" y="1" width="4" height="15" rx="2" fill="#FFFFFF" fill-opacity="0.6">
+      <animate attributeName="height" values="15;7;15" dur="1.2s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="1;9;1" dur="1.2s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="60" y="4" width="4" height="12" rx="2" fill="#FFFFFF" fill-opacity="0.85">
+      <animate attributeName="height" values="7;16;7" dur="0.95s" repeatCount="indefinite"/>
+      <animate attributeName="y" values="9;0;9" dur="0.95s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+</svg>
