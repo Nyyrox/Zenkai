@@ -2,14 +2,20 @@
 
 <br/>
 
+<img src="./logo.png" alt="Zenkai Logo" width="112" />
+
+<br/><br/>
+
 # `Z E N K A I`
 
 **Monochrome Material 3 streaming & entertainment suite for Android**
 
-[![Latest Release](https://img.shields.io/badge/Release-v1.8.2-000000?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Nyyrox/Zenkai/releases/tag/v1.8.2)
-[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-141416?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Nyyrox/Zenkai/releases/latest)
-[![UI](https://img.shields.io/badge/Design-OLED%20Monochrome-1C1C1F?style=for-the-badge)](#highlights)
-[![Download](https://img.shields.io/badge/Download-ZENKAI.apk-FFFFFF?style=for-the-badge&logoColor=black)](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk)
+<br/>
+
+[![Stars](https://img.shields.io/github/stars/Nyyrox/Zenkai?style=for-the-badge&logo=github&label=Stars&color=000000&labelColor=141416&logoColor=white)](https://github.com/Nyyrox/Zenkai/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/Nyyrox/Zenkai/total?style=for-the-badge&logo=android&label=Downloads&color=000000&labelColor=141416&logoColor=white)](https://github.com/Nyyrox/Zenkai/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v1.8.2-141416?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Nyyrox/Zenkai/releases/tag/v1.8.2)
+[![Download APK](https://img.shields.io/badge/Download-ZENKAI.apk-FFFFFF?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk)
 
 <br/>
 
@@ -19,7 +25,7 @@
 
 ## Latest Release — `v1.8.2`
 
-> **Direct Download:** [`ZENKAI.apk`](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk) · [All Releases](https://github.com/Nyyrox/Zenkai/releases)
+> **Direct Download:** [`ZENKAI.apk`](https://github.com/Nyyrox/Zenkai/releases/download/v1.8.2/ZENKAI.apk) · [`v1.8.2` Downloads](https://github.com/Nyyrox/Zenkai/releases/tag/v1.8.2) · [All Releases](https://github.com/Nyyrox/Zenkai/releases)
 
 ### What's New in `v1.8.2`
 
@@ -55,6 +61,6 @@
 
 <div align="center">
 
-<sub>Built for Android · <a href="https://github.com/Nyyrox/Zenkai/releases">Releases</a></sub>
+<sub>Built for Android 8.0+ · <a href="https://github.com/Nyyrox/Zenkai/releases">Releases</a> · <a href="https://github.com/Nyyrox/Zenkai/stargazers">Stars</a></sub>
 
 </div>
